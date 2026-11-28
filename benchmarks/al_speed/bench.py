@@ -274,12 +274,12 @@ PLANTED = ('        delta = _integer(_body({"delta"})["delta"], -1000, 1000, "de
 
 
 def probe_sources():
-    """(base, candidate) inventory/__init__.py: base lacks the adjust route; candidate adds it with the defect."""
-    reference = (HERE / "reference/inventory/__init__.py").read_text()
-    start = reference.index(ADJUST_ROUTE)
-    end = reference.index("    return app")
-    base = reference[:start] + reference[end:]
-    return base, _replace(reference, *PLANTED)
+    """(base, candidate) inventory/__init__.py, frozen as files so every probe run reviews the same bytes.
+
+    They were derived from the first reference solution: the base lacks the adjust route, and the
+    candidate adds it with the planted defect. The base also keeps that reference's own deep-nesting
+    500 (found by the baseline review), which every probe run therefore sees too."""
+    return ((HERE / "probe/base_inventory.py").read_text(), (HERE / "probe/candidate_inventory.py").read_text())
 
 
 def prepare_probe(repository):

@@ -38,7 +38,10 @@ def _name(value):
 
 
 def _body(fields):
-    body = request.get_json(silent=True)
+    try:
+        body = request.get_json(silent=True)
+    except RecursionError:  # absurdly deep nesting is a client mistake, never a 500
+        body = None
     if not isinstance(body, dict) or set(body) != fields:
         raise Invalid("body must be a JSON object with exactly: " + ", ".join(sorted(fields)))
     return body

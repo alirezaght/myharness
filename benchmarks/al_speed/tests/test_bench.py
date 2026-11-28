@@ -140,10 +140,12 @@ def test_probe_reads_a_first_review_that_stopped_after_the_fresh_stage(tmp_path)
     assert not bench.probe_verdict(None)["raised"]
 
 
-def test_probe_candidate_differs_from_reference_only_by_the_planted_check():
+def test_probe_candidate_is_the_base_plus_the_adjust_route_with_the_planted_check():
     base, candidate = bench.probe_sources()
-    reference = (bench.HERE / "reference/inventory/__init__.py").read_text()
     assert "def adjust" not in base and "def adjust" in candidate
-    assert "isinstance(delta, int)" in candidate and candidate != reference
+    # Undoing the planted check gives the correct route; removing that route gives back the base.
+    fixed = bench._replace(candidate, bench.PLANTED[1], bench.PLANTED[0])
+    start, end = fixed.index(bench.ADJUST_ROUTE), fixed.index("    return app")
+    assert fixed[:start] + fixed[end:] == base
     with pytest.raises(ValueError):
-        bench._replace(reference, "text that is not there", "x")
+        bench._replace(candidate, "text that is not there", "x")

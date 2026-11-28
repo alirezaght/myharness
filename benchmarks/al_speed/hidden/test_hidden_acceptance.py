@@ -72,6 +72,15 @@ def test_body_must_be_a_json_object_with_exact_fields(client):
         assert "error" in (response.get_json(silent=True) or {})
 
 
+def test_deeply_nested_body_is_400_not_500(client):
+    create(client)
+    nested = "[" * 100000 + "]" * 100000
+    for response in (client.post("/items", data=nested, content_type="application/json"),
+                     client.patch("/items/1/quantity", data=nested, content_type="application/json")):
+        assert response.status_code == 400
+        assert "error" in (response.get_json(silent=True) or {})
+
+
 def test_unknown_item_is_404(client):
     assert client.get("/items/99").status_code == 404
     assert client.patch("/items/99/quantity", json={"delta": 1}).status_code == 404
