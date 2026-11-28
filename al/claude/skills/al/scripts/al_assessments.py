@@ -45,7 +45,16 @@ def validate(report,candidate):
                 if d['status']=='EVIDENCED':
                     artifact_bytes(d.get('artifacts'),'rollout '+dimension,required=True)
                 elif 'artifacts' in d:artifact_bytes(d['artifacts'],'rollout '+dimension)
+        elif item.get('status')=='UNVERIFIED':
+            # The host could not attach or drive a browser (#64): the UI is reported unverified with
+            # the host's exact limitation and what was attempted, never as passed and never through
+            # a policy bypass or a native screenshot standing in for browser proof.
+            for field in ('host_limitation','attempted'):
+                if not item.get(field):refuse('unverified UI assessment needs '+field)
+                J.text(item[field],'UI '+field)
+            if 'artifacts' in item:artifact_bytes(item['artifacts'],'rendered UI')
         else:
+            if item.get('status') not in (None,'EVIDENCED'):refuse('unknown UI assessment status')
             if not item.get('browser') or not item.get('viewport') or not item.get('functional_checks') or not item.get('alignment_observations') or not item.get('ux_observations'): refuse('rendered UI metadata/checks missing')
             for raw in artifact_bytes(item.get('artifacts'),'rendered UI',required=True):
                 if not raw: refuse('empty rendered artifact')
