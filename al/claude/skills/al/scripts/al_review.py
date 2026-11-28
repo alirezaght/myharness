@@ -83,17 +83,18 @@ def _review_inputs(st):
     # A verification-only run reviews a change AL did not write; its own tests not demonstrating a
     # scenario is a finding for the review, not a reason it cannot start (#190). Approval still
     # needs every observation (approval_gaps).
-    behavior=[] if review_only(st) else behavior_gaps(st)
+    unobserved=behavior_gaps(st)
+    behavior=[] if review_only(st) else unobserved
     missing=S.unresolved_index_gaps(S.capture_candidate(st))+S.child_content_gaps(S.capture_candidate(st))+workflow_gaps(st)+L.gaps(st,'broad')+candidate_gaps(st)+behavior
     if st.get('gate_manifests'):
         # The one full inventory between planning and approval: the candidate's obligations must
         # still match the planned manifest.
         import al_gate_inventory as V
         missing+=V.gaps(st,A.read_json(st['gate_manifests'][-1]))
-    if missing:return missing,None
+    if missing:return missing,None,unobserved
     candidate=S.capture_candidate(st)
     candidate['changed_paths']=S.changed_paths(candidate['base'])
-    return missing,candidate
+    return missing,candidate,unobserved
 
 
 @S.decision
@@ -108,8 +109,8 @@ def _admitted_inputs(st):
     import copy
     work=copy.deepcopy(st)
     require_transition(work,'review-start','REVIEW')
-    missing,candidate=_review_inputs(work)
-    return work,missing,candidate
+    missing,candidate,unobserved=_review_inputs(work)
+    return work,missing,candidate,unobserved
 
 
 def observation_todo(st,missing):
@@ -134,7 +135,7 @@ def observation_todo(st,missing):
 
 
 def cmd_review_start(a,sid):
-    st,missing,candidate=_admitted_inputs(al_store.load(sid))
+    st,missing,candidate,unobserved=_admitted_inputs(al_store.load(sid))
     if missing: refuse('review evidence incomplete: '+str(missing)+observation_todo(st,missing))
     st['review_iteration']+=1
     import al_review_delta as Delta
@@ -143,8 +144,7 @@ def cmd_review_start(a,sid):
     st['review']={'id':'R'+str(st['review_iteration']),'stage':'fresh','candidate':candidate,'task_hash':al_task.task_hash(st),'packets':{},'correction_consumed':False,
                   'mode':mode,'plan_basis':Delta.plan_basis(st),'snapshot':Delta.snapshot(st,sid,candidate),'started_at':time.time()}
     if detail:st['review']['delta']=Delta.record(sid,detail)
-    unobserved=behavior_gaps(st) if review_only(st) else []
-    if unobserved:
+    if review_only(st) and unobserved:
         st['review']['behavior_gaps_at_start']=unobserved
         print('AL · review-start · reviewing without behavior observations for '+str(len(unobserved))+' scenario(s); '
               'the reviewer judges them from the change itself (the packet lists them); approval needs them recorded and a new review')
