@@ -1623,13 +1623,6 @@
         "mode": 420
       }
     },
-    "installer:al/tests/test_runtime_successor.py": {
-      "test": "c1b55039095414b31d70db92bfc7fd36ce3ca0e0fccdc00b912e49b750867285",
-      "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
-        "mode": 420
-      }
-    },
     "installer:al/tests/test_runtime_successor_channel.py": {
       "test": "b3be75338f48cfc4fa410fe038c5cb051fbb473aa9b3b39b952f6d99300af7c6",
       "fixtures": {
@@ -1639,13 +1632,6 @@
     },
     "installer:al/tests/test_runtime_successor_isolation.py": {
       "test": "375070a1086bb790ab122999ca43cb55faa8684e789729ceca88cb1b7b5816a5",
-      "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
-        "mode": 420
-      }
-    },
-    "installer:al/tests/test_runtime_successor_lineage.py": {
-      "test": "d139bc646c521bdc136ae5da022c9a332f2c0b95393715944270bb445690cca0",
       "fixtures": {
         "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
         "mode": 420
