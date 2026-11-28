@@ -138,6 +138,13 @@ class Stages:
         now = _index(self.active)
         changed = {path for path in now.keys() | recorded.keys() if now.get(path) != recorded.get(path)}
         wanted = stage['index']
+        # A changed path under an entry that is now a symlink would be resolved through that link
+        # (removing files outside the active tree): restore the whole tree instead, which never
+        # follows links.
+        links = {path for path, entry in now.items() if entry[0] == stat.S_IFLNK}
+        if any(os.path.dirname(path) and any(path.startswith(link + os.sep) for link in links) for path in changed):
+            self._replace_all(stage)
+            return
         # Remove foreign or replaced entries deepest first, then recreate shallowest first.
         for relative in sorted(changed, key=lambda item: item.count(os.sep), reverse=True):
             path = self.active / relative

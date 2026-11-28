@@ -73,6 +73,14 @@ def test_stages_restore_changed_entries_exactly_and_refuse_a_modified_copy(tmp_p
     assert os.lstat(active / 'state/keep').st_ino == kept  # an unchanged entry is not rewritten
     (active / 'state/record').write_bytes(b'changed again')
     assert stages.restore('base')['nested'] == [1] and _digest(active) == digest_base
+    # A stage directory replaced by a symlink: the restore never resolves paths through the link.
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    (outside / 'member').write_bytes(b'outside')
+    shutil.rmtree(active / 'pins/p')
+    os.symlink(outside, active / 'pins/p')
+    assert stages.restore('base')['nested'] == [1] and _digest(active) == digest_base
+    assert (outside / 'member').read_bytes() == b'outside'
     assert stages.take('base') is None
     def step(root, value):
         (root / 'more').write_text('more')
@@ -390,6 +398,16 @@ def _in_fixture(w, monkeypatch):
         yield
 
 
+def completed_retained(w, monkeypatch):
+    """The whole reviewed update, in process (every revalidation and the real transaction run): it
+    must complete, and the retained-runtime receipt it journals is returned."""
+    result = update_in_process(w, monkeypatch, stop=False)
+    assert result[0] == 'updated', result
+    row = load_record(w['state'], w['row']['target_id'])
+    assert not row.get('pending')
+    return read_json(row['current']['journal'])['reviewed_runtime_compatibility']['retained']
+
+
 def observe_retained(w, monkeypatch):
     """The reviewed update's retained-runtime decision (reviewed_runtime_pins.observe), in process,
     with the exact target, runtime roots and invoking context the public command passes."""
@@ -569,15 +587,16 @@ def test_existing_refusals_are_not_overridden(_stages, monkeypatch):
 
 # Each fault proves the failure handling of one kind of refusal inside the real transaction (run in
 # process; the retry goes through the launcher): race-state a barrier refusal after the first
-# platform applied, preimage the pre-apply recheck, second-platform an engine failure. Which change
-# each barrier refuses is decided by the guard (test below); the journey proves each barrier's place.
-@pytest.mark.parametrize('fault', ['race-state', 'preimage', 'second-platform'])
+# platform applied, late-state a change after smoke verification (the final barrier must run after
+# verification, just before publication), preimage the pre-apply recheck, second-platform an engine
+# failure. Which change each barrier refuses is decided by the guard (test below).
+@pytest.mark.parametrize('fault', ['race-state', 'late-state', 'preimage', 'second-platform'])
 def test_barrier_mutation_and_partial_failure_keep_manual_recovery(enrolled, fault, monkeypatch):
     w = enrolled
     history = w['repo'] / '.codex/al-runtime/old-session.json'
     old_state = history.read_bytes()
     old_bindings = immutable_bytes(w['state'] / 'al-run-pins')
-    apply, recheck = O.D.apply, O._recheck
+    apply, recheck, smoke = O.D.apply, O._recheck, O.smoke_installation
 
     def inject(patch):
         # The same places as a fault edited into the installer: around the engine apply of a platform,
@@ -593,11 +612,18 @@ def test_barrier_mutation_and_partial_failure_keep_manual_recovery(enrolled, fau
         def changed_then_recheck(prepared):
             (w['home'] / '.codex/skills/al/SKILL.md').write_text('preimage changed after planning')
             return recheck(prepared)
+        def smoke_then_change(*args, **kwargs):
+            checks = smoke(*args, **kwargs)
+            write_json(history, dict(read_json(history), review_iteration=999))
+            return checks
         patch.setattr(O.D, 'apply', faulted_apply)
         if fault == 'preimage':
             patch.setattr(O, '_recheck', changed_then_recheck)
+        if fault == 'late-state':
+            patch.setattr(O, 'smoke_installation', smoke_then_change)
     result = update_in_process(w, monkeypatch, inject=inject, stop=False)
     rule = {'race-state': 'retained runtime evidence changed between installation barriers',
+            'late-state': 'retained runtime evidence changed between installation barriers',
             'preimage': 'resource changed after preparation', 'second-platform': 'injected second platform failure'}[fault]
     assert result[0] == 'refused' and rule in result[2], result
     row = load_record(w['state'], w['row']['target_id'])
@@ -608,7 +634,7 @@ def test_barrier_mutation_and_partial_failure_keep_manual_recovery(enrolled, fau
         assert (package_path(row['target'], 'codex') / 'scripts/al_writer_progress.py').is_file()
     else:
         assert not (package_path(row['target'], 'codex') / 'scripts/al_writer_progress.py').exists()
-    if fault != 'race-state':
+    if fault not in {'race-state', 'late-state'}:
         assert history.read_bytes() == old_state
     assert immutable_bytes(w['state'] / 'al-run-pins') == old_bindings
     again = update(w)
@@ -617,13 +643,12 @@ def test_barrier_mutation_and_partial_failure_keep_manual_recovery(enrolled, fau
 
 def test_actual_reserved_initialization_is_preserved_with_unknown_settlement(_stages, monkeypatch):
     # A real failed fixed-pin start through the old launcher leaves an actual RESERVED binding.
-    w = _stage(_stages, 'installed').restore('installed')
-    w['env'] = _environment(w['home'])
-    _inject(w['root'], w, 'reserved', w['env'])
-    w['row'] = O.records(w['state'])[0]
+    base = _stage(_stages, 'installed').restore('installed')
+    # The reserved start (in _finish), then the new bootstrap and update reviews, as for any case.
+    w = _finish(base['root'], base, 'reserved')
     before = immutable_bytes(w['state'] / 'al-run-pins')
-    # The update's retained-runtime decision; its result is the receipt the update journals.
-    contexts = observe_retained(w, monkeypatch)['contexts']
+    # The completed update journals the retained-runtime decision as its receipt.
+    contexts = completed_retained(w, monkeypatch)['contexts']
     reserved = next(item for item in contexts if item['status'] == 'RESERVED')
     assert reserved['classification'] == 'pinned-initialization-settlement-unknown'
     assert reserved['state_sha256'] is None
@@ -730,8 +755,8 @@ def test_supported_private_layout_metadata_is_covered_with_real_pin(enrolled, ve
     transaction, state_path = add_layout_metadata(w, version)
     before = immutable_bytes(w['state'] / 'al-run-pins')
     state = state_path.read_bytes()
-    # The update's retained-runtime decision; its result is the receipt the update journals.
-    contexts = observe_retained(w, monkeypatch)['contexts']
+    # The completed update journals the retained-runtime decision as its receipt.
+    contexts = completed_retained(w, monkeypatch)['contexts']
     assert any(item['schema_version'] == version and item['run_id'] == transaction['run_id']
                and item['state_sha256'] == digest(state) for item in contexts)
     assert immutable_bytes(w['state'] / 'al-run-pins') == before and state_path.read_bytes() == state
@@ -909,7 +934,7 @@ def test_missing_state_superseded_is_bookkeeping_noncapability(enrolled, monkeyp
     w = enrolled
     chain = superseded_chain(w, missing=True)
     before = immutable_bytes(w['state'] / 'al-run-pins')
-    contexts = observe_retained(w, monkeypatch)['contexts']
+    contexts = completed_retained(w, monkeypatch)['contexts']
     old = next(item for item in contexts if item['status'] == 'SUPERSEDED')
     assert old['classification'] == 'protected-superseded-non-capability'
     assert old['current_sqlite_epoch_and_approval_authority'] == 'NOT_ASSESSED'

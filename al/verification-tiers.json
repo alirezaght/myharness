@@ -594,7 +594,7 @@
       "seconds": 553.4
     },
     "installer:al/tests/test_reviewed_runtime_update.py": {
-      "tests": 43,
+      "tests": 44,
       "seconds": 5942.4
     },
     "installer:al/tests/test_rework_recovery_pin.py": {
