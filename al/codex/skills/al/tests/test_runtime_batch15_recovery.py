@@ -97,3 +97,20 @@ def test_corrupt_running_done_cannot_create_agent_failure_artifacts(cli, repo, t
     before=state_file().read_bytes();members=artifacts(st)
     invoke(cli,'agent-failed','al-engineer','--reason','Must not reopen DONE','--retry-safe','yes',ok=False)
     assert state_file().read_bytes()==before and artifacts(st)==members
+
+
+def test_approval_derives_the_notes_count_and_refuses_a_contradicting_one(cli, tmp_path, run_state):
+    """`approved` without --with-notes records the comparison's non-blocking notes itself (#184);
+    a supplied count that contradicts the review is still refused before any effect."""
+    from hook_regression_helpers import finish_review
+    run_state("verified")
+    note={'id':'N-1','source':'AC-01','severity':'NON_BLOCKING','description':'A naming nit worth a follow-up.'}
+    finish_review(cli,tmp_path,findings=[note])
+    invoke(cli,'phase','FINAL_VERIFICATION')
+    before=state(cli)
+    refused=cli('approved','--with-notes','0')
+    assert refused[0]!=0 and 'approval notes count differs' in str(refused)
+    assert state(cli)['status']=='RUNNING' and state(cli)['phase']==before['phase']
+    assert cli('approved')[0]==0
+    st=state(cli)
+    assert st['status']=='APPROVED' and st['approved_with_notes']==1
