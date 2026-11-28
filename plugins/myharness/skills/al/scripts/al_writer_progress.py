@@ -52,6 +52,10 @@ _STAGES = {
 }
 _ACTIVE = ContextVar('al_writer_progress', default=None)
 _INTERVAL = 5.0
+# A command that finishes within this many seconds prints no stage lines: they would only say it
+# was fast, while every line lands in the calling agent's context (#184). Slower commands report
+# every stage from then on, and silent phases still get the heartbeat below.
+_QUIET = 1.0
 # Silent phases longer than this still print a still-working line with the elapsed time.
 _HEARTBEAT = 15.0
 _WRITE = threading.Lock()
@@ -202,6 +206,10 @@ def report(stage, *, count=None, total=None, force=False):
         changed = state['stage'] != stage
         state['count'] = count if type(count) is int else None
         state['total'] = total if type(total) is int else None
+        if now - state['started'] < _QUIET:
+            # Remembered without printing; the first report after the quiet window prints it.
+            state['stage'] = stage
+            return
         if (not force and not changed and state['last'] is not None
                 and now - state['last'] < _INTERVAL):
             return

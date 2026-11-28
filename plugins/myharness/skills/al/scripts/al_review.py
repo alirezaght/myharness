@@ -94,9 +94,30 @@ def _admitted_inputs(st):
     return work,missing,candidate
 
 
+def observation_todo(st,missing):
+    """For missing behavior observations, the ready-to-fill templates and the one command that
+    records them (#184). Written outside the run's state, so the refusal changes nothing; when
+    the templates cannot be built the refusal stays as it was."""
+    if not any(str(m).startswith('missing current behavior scenario') for m in missing):return ''
+    try:
+        import tempfile
+        import al_behavior_observations as Observations
+        import al_planning_template as Template
+        templates=Template.observation_templates(st,Observations.behavior_packet(st))
+        if not templates:return ''
+        handle,path=tempfile.mkstemp(prefix='al-'+st['session_id']+'-observations-',suffix='.json')
+        with open(handle,'w') as out:json.dump(templates,out,indent=2,sort_keys=True)
+    except (Exception,SystemExit):
+        # A diagnostic never replaces the refusal it accompanies.
+        return ''
+    return ('. '+str(len(templates))+' ready-to-fill observation template(s) for exactly these scenarios: '+path+
+            ' (replace every FILL: value from the passing runs: evidence ids, assertion locations, what each run showed), '
+            'then record them all at once with `behavior observe --file '+path+'`')
+
+
 def cmd_review_start(a,sid):
     st,missing,candidate=_admitted_inputs(al_store.load(sid))
-    if missing: refuse('review evidence incomplete: '+str(missing))
+    if missing: refuse('review evidence incomplete: '+str(missing)+observation_todo(st,missing))
     st['review_iteration']+=1
     import al_review_delta as Delta
     previous=st.get('review')
@@ -128,7 +149,7 @@ def cmd_packet(a,sid):
     st=al_store.load(sid); r=st.get('review')
     if not r or st['phase']!='REVIEW': refuse('review not started')
     if r['candidate']['fingerprint']!=S.capture_candidate(st)['fingerprint']: refuse('review candidate changed')
-    if a.stage=='compare' and r['stage'] not in {'comparison','comparison-saved'}: refuse('comparison unavailable until independent fresh report saved and compare started')
+    if a.stage=='compare' and r['stage'] not in {'comparison','comparison-saved'}: refuse('comparison unavailable until independent fresh report saved and compare started'+stage_hint(r))
     binding,new=B.issue(st,sid,a.stage,getattr(a,'replace_unavailable_attempt',False))
     if not new:
         ref=r['packets'][a.stage];raw=A.read(ref);data=json.loads(raw)
@@ -186,11 +207,31 @@ def validate_report(st,report,stage):
     if stage=='fresh':fresh_history_compatible(st,report['findings'])
     return counts
 
+NEXT={'fresh':'`review-packet --stage fresh`, then `review-fresh --file REPORT`',
+      'fresh-saved':'`review-compare-start --plan PLAN`',
+      'comparison':'`review-packet --stage compare`, then `review-result --file REPORT`',
+      'comparison-saved':'the review result is saved; continue with the approval or the correction it requires'}
+
+
+def stage_hint(r):
+    """Where the review is and the command that comes next (#184), for every out-of-order refusal."""
+    if not r:return ' (no review started; next: `review-start`)'
+    return ' (review '+str(r.get('id'))+' is at stage '+str(r.get('stage'))+'; next: '+NEXT.get(r.get('stage'),'`next`')+')'
+
+
 def cmd_report(a,sid):
     st=al_store.load(sid); r=st.get('review')
     stage='fresh' if a.cmd=='review-fresh' else 'compare'
     if not a.file: refuse('count-only review results cannot approve; provide structured --file')
-    if not r or st['phase']!='REVIEW' or r['stage']!=('fresh' if stage=='fresh' else 'comparison'): refuse('report is not allowed at this review stage')
+    if r and st['phase']=='REVIEW' and a.file and r.get('fresh' if stage=='fresh' else 'comparison'):
+        # Resubmitting the exact report that was saved is a no-op, not a refusal (#184).
+        saved=r['fresh' if stage=='fresh' else 'comparison']
+        try:same=Path(a.file).read_bytes()==A.read(saved)
+        except OSError:same=False
+        if same and r['candidate']['fingerprint']==S.capture_candidate(st)['fingerprint']:
+            print('AL · '+('fresh' if stage=='fresh' else 'comparison')+' report already saved (identical resubmission)'+stage_hint(r))
+            return
+    if not r or st['phase']!='REVIEW' or r['stage']!=('fresh' if stage=='fresh' else 'comparison'): refuse('report is not allowed at this review stage'+stage_hint(r))
     if r['candidate']['fingerprint']!=S.capture_candidate(st)['fingerprint']: refuse('candidate changed during review')
     raw=Path(a.file).read_bytes()
     if Behavior.enabled(st):
@@ -219,7 +260,7 @@ def cmd_report(a,sid):
 
 def cmd_compare(a,sid):
     st=al_store.load(sid); r=st.get('review')
-    if not r or r['stage']!='fresh-saved': refuse('save independent fresh review first')
+    if not r or r['stage']!='fresh-saved': refuse('save independent fresh review first'+stage_hint(r))
     if r['candidate']['fingerprint']!=S.capture_candidate(st)['fingerprint']: refuse('candidate changed')
     A.read(r['fresh'])
     Behavior.validate_review_lineage(st,r,A.read_json(r['packets']['fresh']))

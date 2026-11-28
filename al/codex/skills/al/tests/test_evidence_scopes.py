@@ -119,3 +119,35 @@ def test_a_mistaken_planned_check_is_retired_with_reason_and_its_run_kept(cli, r
     state = json.loads(state_file().read_text())
     assert "wrong" not in state["evidence"]["plan"] and state["evidence"]["retired"][-1]["replaced_by"] == [right]
     assert any(e["area"] == "wrong" for e in state["evidence"]["entries"])
+
+
+def test_a_writer_may_plan_evidence_for_files_it_will_create_but_running_needs_them(cli, repo, run_state, state_file):
+    """Greenfield work (#184): `evidence plan` before the writer has written anything. A scope path
+    the run's active writer declared may not exist yet; any other missing path is still refused,
+    and running the check still requires every path to exist."""
+    run_state("implemented")
+    assert cli("writer", "start", "--id", "eng", "--role", "al-engineer",
+               "--files", "inventory/app.py,tests")[0] == 0
+    body = repo.parent / "handoff-body.md"
+    body.write_text("Implement the inventory module.\n")
+    unregistered, *_ = cli("writer", "handoff", "--id", "eng", "--body-file", str(body))
+    assert isinstance(unregistered, str) and "handoff requires registered evidence areas" in unregistered
+    assert "`evidence plan --area <name> --tier broad --scope inventory/app.py,tests -- <test command>`" in unregistered
+    refused, *_ = cli("evidence", "plan", "--area", "typo", "--scope", "inventry", "--", *ok_cmd("1 passed"))
+    assert isinstance(refused, str) and "inventry matches nothing" in refused and "--files" in refused
+    planned = cli("evidence", "plan", "--area", "unit", "--scope", "inventory,tests/test_app.py",
+                  "--", *ok_cmd("1 passed"))
+    assert planned[0] == 0, planned
+    early, *_ = cli("evidence", "run", "--area", "unit")
+    assert isinstance(early, str) and "matches nothing" in early
+    assert [e for e in entries(state_file) if e["area"] == "unit"] == []
+    (repo / "inventory").mkdir()
+    (repo / "inventory/app.py").write_text("x = 1\n")
+    (repo / "tests").mkdir(exist_ok=True)
+    (repo / "tests/test_app.py").write_text("def test_x():\n    pass\n")
+    assert cli("writer", "finish", "--id", "eng", "--outcome", "success")[0] == 0
+    # Only an active writer's declared files may be missing: once it finished, nobody will create them.
+    finished, *_ = cli("evidence", "plan", "--area", "late", "--scope", "tests/test_later.py", "--", *ok_cmd("1 passed"))
+    assert isinstance(finished, str) and "tests/test_later.py matches nothing" in finished
+    assert cli("evidence", "run", "--area", "unit")[0] == 0
+    assert [e["status"] for e in entries(state_file) if e["area"] == "unit"] == ["PASS"]

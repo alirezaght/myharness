@@ -66,7 +66,12 @@ def cmd_handoff(a, sid):
     if BEGIN in body or END in body: refuse('handoff body contains a managed evidence block')
     plan = st['evidence']['plan']
     areas = sorted(set(a.area if a.area is not None else plan))
-    if not areas: refuse('handoff requires registered evidence areas')
+    if not areas:
+        # Name the registration that unblocks it, with this writer's own files as the scope (#184).
+        scope=','.join(writer.get('files') or ['<paths>'])
+        refuse('handoff requires registered evidence areas; register the check this writer must pass first: '
+               '`evidence plan --area <name> --tier broad --scope '+scope+' -- <test command>`'
+               ' (paths the writer will create are accepted), then generate the handoff again')
     if any(area not in plan for area in areas): refuse('handoff names an unknown evidence area')
     # Repository brief (#30): reached units, consumers, gates and gaps, so the writer does not
     # rediscover them by hand. It never refuses; missing facts are named.

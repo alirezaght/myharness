@@ -151,8 +151,10 @@ def cmd_approved(a, sid):
     st['approval'] = {'review': st['review']['id'], 'fingerprint': st['review']['candidate']['fingerprint'],
                       'task_hash': al_task.task_hash(st), 'evidence': [e['id'] for e in st['evidence']['entries'] if al_evidence.L.entry_verdict(st,e)[0]=='VALID'],
                       'fresh': st['review']['fresh'], 'comparison': st['review']['comparison']}
-    if a.with_notes != st["findings"]["nonblocking"]: al_schema.refuse("approval notes count differs from Architect findings")
-    st["approved_with_notes"] = a.with_notes
+    # The count is the review's own (#184); a supplied --with-notes must agree with it.
+    notes = st["findings"]["nonblocking"]
+    if a.with_notes is not None and a.with_notes != notes: al_schema.refuse("approval notes count differs from Architect findings")
+    st["approved_with_notes"] = notes
     set_phase(st, "DONE")
     st["status"] = "APPROVED"
     st["pending_phases"] = []
@@ -251,7 +253,7 @@ def _main():
     s.set_defaults(fn=cmd_agent_failed)
     s = sub.add_parser("model-unavailable"); s.add_argument("model"); s.add_argument("--reason", default="")
     s.set_defaults(fn=cmd_model_unavailable)
-    s = sub.add_parser("approved"); s.add_argument("--with-notes", type=int, default=0)
+    s = sub.add_parser("approved"); s.add_argument("--with-notes", type=int, default=None)
     s.set_defaults(fn=cmd_approved)
     s = sub.add_parser("stopped"); s.add_argument("--reason", default=""); s.set_defaults(fn=cmd_stopped)
     sub.add_parser("clear").set_defaults(fn=cmd_clear)
