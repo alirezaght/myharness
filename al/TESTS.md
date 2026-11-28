@@ -137,6 +137,16 @@ The end-to-end journeys that stay public: the SMALL, STANDARD and COMPLEX routes
 the acceptance tier (`acceptance` in `al/verification-obligations.json`), and the key refusals in
 `test_core_hardening.py` and `test_hook_regressions.py`.
 
+`test_reviewed_runtime_update.py` (#182; supersedes its count in the fixture-repair section): the
+genuine old install and its enrollment are built once per process as two same-path stages
+(`al/tests/delta_stages.py`). The acceptance journey runs on that never-restored construction (or its
+own fresh one) and also proves the four barrier receipts; every other case restores only the entries
+whose inode or ctime changed, compared with the stage copy. Refusal, barrier, layout, reserved and
+superseded-chain rules run through `cli.main` in process (stopped at `_execute`, or the real
+transaction with an in-process fault) or `reviewed_runtime_pins.observe`, with only the launcher
+storage gates pinned to the fixture's storage; batches start with an accepted control and match each
+refusal's own message. The superseded update, the v2/v3 refusals and the retries stay on the launcher.
+
 ## 4. Regression batches: invariant map and deletions
 
 Every test of `test_runtime_batch*`, `test_hook_batch*` and `test_hook_regressions` was mapped to
