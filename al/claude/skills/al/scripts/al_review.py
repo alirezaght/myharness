@@ -208,7 +208,13 @@ def cmd_report(a,sid):
     review_accepted(st, ref, stage)
     if stage=='compare':
         st['review_status']=data['status']; st['findings']=dict(NO_FINDINGS,blocking=blocking,nonblocking=notes)
-        st['review_history'].append({'review':st['review_iteration'],'status':data['status'],'blocking':blocking,'nonblocking':notes,'fresh':r['fresh'],'comparison':ref,'resolution_validation':al_review_history.receipt(st,sid,r['fresh'],ref),'at':time.time()})
+        entry={'review':st['review_iteration'],'status':data['status'],'blocking':blocking,'nonblocking':notes,'fresh':r['fresh'],'comparison':ref,'resolution_validation':al_review_history.receipt(st,sid,r['fresh'],ref),'at':time.time()}
+        ui=al_assessments.unverified_ui(data)
+        if ui:
+            # Reported with the review, never passed and never silent (#64).
+            entry['ui_unverified']=ui
+            print('AL · UI check unverified (host limitation): '+ui['host_limitation'])
+        st['review_history'].append(entry)
     al_store.save(sid,st)
 
 def cmd_compare(a,sid):

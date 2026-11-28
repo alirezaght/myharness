@@ -31,6 +31,7 @@ def validate(report,candidate):
         if type(item.get('applicable')) is not bool or (applicable and not item['applicable']): refuse('required '+name+' assessment omitted')
         J.text(item['reason'],name+' assessment reason')
         if not item['applicable']:
+            if name=='ui' and item.get('status') is not None:refuse('a non-applicable UI assessment has no status')
             if name=='ui' and 'artifacts' in item:artifact_bytes(item['artifacts'],'rendered UI')
             if name=='rollout':
                 for dimension in ROLLOUT:
@@ -58,3 +59,11 @@ def validate(report,candidate):
             if not item.get('browser') or not item.get('viewport') or not item.get('functional_checks') or not item.get('alignment_observations') or not item.get('ux_observations'): refuse('rendered UI metadata/checks missing')
             for raw in artifact_bytes(item.get('artifacts'),'rendered UI',required=True):
                 if not raw: refuse('empty rendered artifact')
+
+
+def unverified_ui(report):
+    """The UI check a reviewer recorded as unverified because the host could not run it, or None (#64)."""
+    item=(report.get('assessments') or {}).get('ui') or {}
+    if item.get('applicable') is True and item.get('status')=='UNVERIFIED':
+        return {'host_limitation':item['host_limitation'],'attempted':item['attempted']}
+    return None

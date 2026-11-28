@@ -60,3 +60,46 @@ def test_schema_accepts_unverified_and_still_requires_evidence_otherwise():
     plain = {k: v for k, v in UNVERIFIED.items() if k not in {'status', 'host_limitation', 'attempted'}}
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(plain, ui_schema)
+
+
+def test_unverified_fields_must_be_real_text_and_artifacts_real_references():
+    with pytest.raises(SystemExit):
+        al_assessments.validate(report(dict(UNVERIFIED, host_limitation='   ')), CANDIDATE)
+    with pytest.raises(SystemExit):
+        al_assessments.validate(report(dict(UNVERIFIED, artifacts=['not-a-reference'])), CANDIDATE)
+
+
+def test_a_non_applicable_ui_assessment_carries_no_status():
+    off = {'applicable': False, 'reason': 'No rendered surface changed.'}
+    al_assessments.validate(report(off), {'changed_paths': ['svc/app.py'], 'diff': ''})
+    with pytest.raises(SystemExit, match='non-applicable UI assessment has no status'):
+        al_assessments.validate(report(dict(off, status='UNVERIFIED')), {'changed_paths': ['svc/app.py'], 'diff': ''})
+
+
+def test_an_unverified_ui_check_is_extracted_for_the_review_record():
+    assert al_assessments.unverified_ui(report(dict(UNVERIFIED))) == {
+        'host_limitation': UNVERIFIED['host_limitation'], 'attempted': UNVERIFIED['attempted']}
+    evidenced = {k: v for k, v in UNVERIFIED.items() if k not in {'status', 'host_limitation', 'attempted'}}
+    assert al_assessments.unverified_ui(report(evidenced)) is None
+
+
+def test_a_real_comparison_records_an_unverified_ui_check_in_review_history(cli, tmp_path, state_file, run_state):
+    """End to end: the saved comparison carries the unverified UI check into review history (#64)."""
+    from evidence_helpers import plan_and_run_broad, complete_review
+    from test_review_contract import _contract_validator
+
+    run_state('implemented')
+    assert plan_and_run_broad(cli) == 0
+    assert cli('phase', 'VERIFICATION')[0] == 0
+
+    def inspect(review):
+        if review['stage'] == 'compare':
+            review['assessments'] = {'rollout': dict(ROLLOUT_OFF), 'ui': dict(UNVERIFIED)}
+        return []
+
+    complete_review(cli, tmp_path, blocking=False, inspect_report=inspect)
+    st = json.loads(state_file().read_bytes())
+    assert st['review_history'][-1]['ui_unverified'] == {
+        'host_limitation': UNVERIFIED['host_limitation'], 'attempted': UNVERIFIED['attempted']}
+    saved = json.loads(Path(st['review']['comparison']['stored_path']).read_bytes())
+    assert not list(_contract_validator('architect-report').iter_errors(saved))
