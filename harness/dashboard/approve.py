@@ -163,7 +163,16 @@ def approve_task(db_path: Path, body: bytes, specs: str | None) -> tuple[int, di
                     if existing and existing["approval_id"] == approval.id
                     else "claude"
                 )
-                launch = start_execution(controller, task_id, host=host, specs=specs)
+                from harness.execution_hosts import plugin_session
+
+                if plugin_session():
+                    # Plugin sessions continue in the developer's conversation (#177): reserve
+                    # and initialize the AL run in-session; no native child is launched.
+                    from harness.execution_in_session import start_in_session
+
+                    launch = start_in_session(controller, task_id, host=host, specs=specs)
+                else:
+                    launch = start_execution(controller, task_id, host=host, specs=specs)
                 result.update(execution=launch["execution"], launch=launch["launch"])
             except (OSError, ValueError) as error:
                 result.update(execution=None, launch={"status": "Unavailable", "error": str(error)})

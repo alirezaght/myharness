@@ -41,14 +41,22 @@ def al_source(execution, envelope):
     return root / (execution["al_session_id"] + ".json")
 
 
+def plugin_session():
+    """True when Harness runs from the myharness plugin's own wrapper (#177)."""
+    return os.environ.get("HARNESS_PLUGIN") == "1"
+
+
 def managed_launcher():
     """The protected `alctl` launcher that admits every new AL run command.
 
     `alctl` on PATH wins; otherwise `HARNESS_ALCTL` names the launcher (default
     `~/.local/bin/alctl`). Test sessions point it at a missing path so no test can
-    reach the global install and its run registry (#37)."""
-    found = shutil.which("alctl")
-    fallback = os.environ.get("HARNESS_ALCTL") or str(Path.home() / ".local" / "bin" / "alctl")
+    reach the global install and its run registry (#37). In a plugin session the
+    plugin's private launcher (`HARNESS_ALCTL`) wins over PATH, so a user's global
+    `alctl` is never used for a plugin-pinned run (#177)."""
+    private = os.environ.get("HARNESS_ALCTL")
+    found = None if plugin_session() and private else shutil.which("alctl")
+    fallback = private or str(Path.home() / ".local" / "bin" / "alctl")
     candidate = Path(found) if found else Path(fallback)
     if not candidate.is_file() or not os.access(candidate, os.X_OK):
         raise ValueError("managed alctl launcher unavailable; install AL globally first")
@@ -74,10 +82,24 @@ def al_argv(
     ]
 
 
-def installed_package(host, repository):
+def _plugin_path(name):
+    value = os.environ.get(name)
+    return Path(value) if value else None
+
+
+def installed_package(host, repository, *, require_executable=True):
+    """The AL package Harness hands to the selected host.
+
+    The plugin's own AL skill (`HARNESS_AL_PACKAGE`) and role directory (`HARNESS_AL_ROLES`)
+    come first for the Claude host, then the per-project and global installs. An in-session
+    execution passes `require_executable=False`: the current conversation runs AL, so no
+    `claude`/`codex` CLI executable is needed (#177)."""
+    plugin_package = _plugin_path("HARNESS_AL_PACKAGE") if host == "claude" else None
+    plugin_roles = _plugin_path("HARNESS_AL_ROLES") if host == "claude" else None
     # Native per-project installation wins over the user's selected platform skill.
     if host == "claude":
         roots = [
+            *([plugin_package] if plugin_package else []),
             Path(repository) / ".claude" / "skills" / "al",
             Path.home() / ".claude" / "skills" / "al",
         ]
@@ -89,8 +111,8 @@ def installed_package(host, repository):
         ]
     else:
         raise ValueError("unsupported native host")
-    executable = shutil.which(host)
-    if executable is None:
+    executable = shutil.which(host) if require_executable else None
+    if require_executable and executable is None:
         raise ValueError(
             f"{host} CLI unavailable; install/authenticate the selected host explicitly"
         )
@@ -133,10 +155,8 @@ def installed_package(host, repository):
         "al-builder",
         "al-scout",
     )
-    if any(
-        not any((base / (role + suffix)).is_file() for base in (role_root, global_roles))
-        for role in roles
-    ):
+    role_bases = (*([plugin_roles] if plugin_roles else []), role_root, global_roles)
+    if any(not any((base / (role + suffix)).is_file() for base in role_bases) for role in roles):
         raise ValueError("installed AL role resources unavailable")
     return {
         "host": host,
