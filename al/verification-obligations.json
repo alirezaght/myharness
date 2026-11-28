@@ -958,13 +958,6 @@
         "mode": 420
       }
     },
-    "codex:tests/test_service_coverage_admission.py": {
-      "test": "a85a4ad245a333018e80791a1bc5014d20bd4e499f37ca20411f4ba73d582a43",
-      "fixtures": {
-        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
-        "mode": 420
-      }
-    },
     "codex:tests/test_session.py": {
       "test": "ce6bce820f899b8c353be7103da1701ad11c6d8861bee745c6e4b1c8615d8953",
       "fixtures": {

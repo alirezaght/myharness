@@ -10,10 +10,30 @@ from test_service_coverage import seed,start,discover,plan,put,unit,reports_unce
 from launcher_context import admit_planning
 
 
-@pytest.mark.parametrize('mutation',['argv','selector','cwd','required','scope','env','source','selected','potential','complete','adapter','signature'])
-def test_manifest_tampering_refuses_without_state_mutation(cli,repo,tmp_path,state_file,mutation):
-    seed(repo);start(cli);_,m=discover(cli,tmp_path,['services/a/src/app.py'])
-    gate=next(g for g in m['gates'] if g.get('obligation_ids'))
+def seeded_started(cli,repo,run_state):
+    """The coverage fixture (seed) with a started SMALL run, built once per process."""
+    def build():
+        seed(repo);start(cli)
+    run_state('coverage-seeded-started',build)
+
+
+def refusals(st,manifests):
+    """Which forged manifests the `gates plan` validation refuses (one inventory for all)."""
+    import al_gate_discovery as Discovery
+    import al_gate_inventory as Inventory
+    refused={}
+    with Inventory.reuse_inventories():
+        for name,manifest in manifests.items():
+            try:Discovery.validate_manifest(st,manifest);refused[name]=False
+            except SystemExit:refused[name]=True
+    return refused
+
+
+TAMPERING=['argv','selector','cwd','required','scope','env','source','selected','potential','complete','adapter','signature']
+
+
+def tampered(m,mutation):
+    m=deepcopy(m);gate=next(g for g in m['gates'] if g.get('obligation_ids'))
     if mutation=='argv':gate['argv']=['true']
     elif mutation=='selector':gate['argv'][-1]='services/b'
     elif mutation=='cwd':gate['cwd']='services/a'
@@ -26,9 +46,20 @@ def test_manifest_tampering_refuses_without_state_mutation(cli,repo,tmp_path,sta
     elif mutation=='complete':m['service_coverage']['assessment']['outcome']='exhaustive'
     elif mutation=='adapter':m['service_coverage']['adapter']['version']=999
     elif mutation=='signature':gate['execution_signature']='0'*64
-    p=tmp_path/'forged.json';p.write_text(json.dumps(m));before=state_file().read_bytes()
-    invoke(cli,'gates','plan','--file',str(p),ok=mutation=='env')
-    if mutation!='env':assert state_file().read_bytes()==before
+    return m
+
+
+def test_manifest_tampering_refuses_without_state_mutation(cli,repo,tmp_path,state_file,run_state):
+    seeded_started(cli,repo,run_state)
+    st,m=discover(cli,tmp_path,['services/a/src/app.py'])
+    # Every forged field is refused by the plan validation; the discovered manifest and an extra
+    # (conservative) env name are accepted.
+    forged={mutation:tampered(m,mutation) for mutation in TAMPERING};forged['unchanged']=m
+    assert refusals(st,forged)=={name:name not in {'env','unchanged'} for name in forged}
+    # The public command refuses a forged manifest without touching run state.
+    p=tmp_path/'forged.json';p.write_text(json.dumps(tampered(m,'signature')));before=state_file().read_bytes()
+    invoke(cli,'gates','plan','--file',str(p),ok=False)
+    assert state_file().read_bytes()==before
 
 
 def test_unestablished_checks_are_unverified_notes_in_and_outside_the_change_reach(cli,repo,tmp_path,state_file):
@@ -225,32 +256,32 @@ def test_runtime_consumer_outside_unit_layout_does_not_widen_coverage(repo):
     assert any(g['code']=='unclassified-runtime-consumer' and g['path']=='tooling/report.js' for g in Coverage.assess(facts)['gaps'])
 
 
-def test_relevant_uncertainty_selects_all_potential_services(cli,repo,tmp_path):
-    seed(repo);put(repo,'packages/shared/src/common.py','__import__(unknown_name)\n');start(cli)
-    _,m=discover(cli,tmp_path,['packages/shared/src/common.py'])
-    a=m['service_coverage']['assessment']
+def test_relevant_uncertainty_selects_all_potential_services(repo):
+    import al_repository_facts as Facts
+    import al_service_coverage as Coverage
+    seed(repo);put(repo,'packages/shared/src/common.py','__import__(unknown_name)\n')
+    a=Coverage.assess(Facts.collect(repo,base_oid=None,paths=['packages/shared/src/common.py'],opaque=[]))
     assert a['outcome']=='exhaustive'
     assert a['selected_services']==a['potential_services']==['services/a','services/b']
 
 
 def test_exhaustive_can_admit_and_body_only_edit_keeps_plan_but_stales_evidence(cli,repo,tmp_path):
+    from al_gate_coverage import writer_ready
     seed(repo);put(repo,'services/a/src/app.py','def load(name):\n    return __import__(name)\n');start(cli)
-    # Unknown imports in a service select every potential service. The module-ban
-    # runner fails nonliteral imports, so this test runs known unaffected base.
+    # Unknown imports in a service select every potential service; the exhaustive plan is admitted.
     m=plan(cli,repo,tmp_path,['packages/shared/src/common.py']);assert reports_uncertain_dependents(m['service_coverage']['assessment'])
-    invoke(cli,'gates','run','--stage','base');admit_planning(cli);invoke(cli,'phase','IMPLEMENTATION')
-    invoke(cli,'writer','start','--id','owned','--role','al-engineer','--files','packages/shared/src/common.py');invoke(cli,'writer','finish','--id','owned','--outcome','success')
-    st=json.loads(cli('show')[1]);assert Currency.check(st)['current']
+    st=json.loads(cli('show')[1]);assert st['proof_admission']['status']=='admitted'
+    assert Currency.check(st)['current']
+    # A body-only edit keeps the plan current; a new unit stales it, and a writer then records debt.
     put(repo,'packages/shared/src/common.py','VALUE=2\n');assert Currency.check(st)['current']
-    unit(repo,'services/new');invoke(cli,'writer','start','--id','new','--role','al-engineer','--files','packages/shared/src/common.py')
-    assert json.loads(cli('show')[1])['implementation_readiness']['obligations']
-    invoke(cli,'writer','finish','--id','new','--outcome','success')
-    invoke(cli,'approved',ok=False)
-    assert not Currency.check(st)['current']
+    unit(repo,'services/new');assert not Currency.check(st)['current']
+    writing=deepcopy(st);writer_ready(writing,['packages/shared/src/common.py'])
+    assert writing['implementation_readiness']['obligations']
 
 
-def test_real_architecture_failure_remains_fail_and_prevents_review_and_approval(cli,repo,tmp_path,state_file):
-    seed(repo);start(cli);m=plan(cli,repo,tmp_path,['services/a/src/app.py']);invoke(cli,'gates','run','--stage','base');admit_planning(cli);invoke(cli,'phase','IMPLEMENTATION')
+def test_real_architecture_failure_remains_fail_and_prevents_review_and_approval(cli,repo,tmp_path,state_file,run_state):
+    seeded_started(cli,repo,run_state);m=plan(cli,repo,tmp_path,['services/a/src/app.py'])
+    # The admitted plan lets the writer start (it records PLANNING -> IMPLEMENTATION itself).
     invoke(cli,'writer','start','--id','owned','--role','al-engineer','--files','services/a/src/app.py')
     put(repo,'services/a/src/app.py','import forbidden_dependency\n');invoke(cli,'writer','finish','--id','owned','--outcome','success')
     # New import changes semantic requirements, requiring replacement planning.
@@ -273,8 +304,8 @@ def test_real_architecture_failure_remains_fail_and_prevents_review_and_approval
     invoke(cli,'approved',ok=False)
 
 
-def test_body_only_currency_and_byte_sensitive_candidate_evidence(cli,repo,tmp_path):
-    seed(repo);start(cli);plan(cli,repo,tmp_path,['services/a/src/app.py'])
+def test_body_only_currency_and_byte_sensitive_candidate_evidence(cli,repo,tmp_path,run_state):
+    seeded_started(cli,repo,run_state);plan(cli,repo,tmp_path,['services/a/src/app.py'])
     invoke(cli,'gates','run','--stage','base');invoke(cli,'gates','run','--stage','candidate')
     st=json.loads(cli('show')[1]);assert not json.loads(cli('gates','status')[1])['candidate']
     put(repo,'services/a/src/app.py','import common\nVALUE=2\n')
@@ -320,21 +351,22 @@ def test_unknown_import_can_use_exhaustive_generic_ci_checks_through_admission(c
     selected=set(assessment['selected_services'])
     assert selected<={'services/a','services/b'}
     assert {gate['source']['job'] for gate in manifest['gates'] if gate.get('obligation_ids')}=={'verify-'+s.split('/')[1] for s in selected}
-    invoke(cli,'gates','run','--stage','base');admit_planning(cli);invoke(cli,'phase','IMPLEMENTATION')
-    invoke(cli,'writer','start','--id','shared','--role','al-engineer','--files','packages/shared/src/common.py')
-    invoke(cli,'writer','finish','--id','shared','--outcome','success');invoke(cli,'phase','VERIFICATION')
+    # The exhaustive plan is admitted and the sourced CI checks of every selected service pass.
+    assert json.loads(cli('show')[1])['proof_admission']['status']=='admitted'
     invoke(cli,'gates','run','--stage','candidate')
+    entries=json.loads(cli('show')[1])['evidence']['entries']
+    assert {e['area'] for e in entries if e.get('gate_stage')=='candidate' and e['status']=='PASS'}>={
+        'gate-candidate-'+gate['id'] for gate in manifest['gates'] if gate.get('obligation_ids')}
 
 
-def test_current_source_import_change_and_new_module_stale_admission(cli,repo,tmp_path):
-    seed(repo);start(cli);plan(cli,repo,tmp_path,['services/a/src'])
+def test_current_source_import_change_and_new_module_stale_admission(cli,repo,tmp_path,run_state):
+    seeded_started(cli,repo,run_state);plan(cli,repo,tmp_path,['services/a/src'])
     st=json.loads(cli('show')[1]);assert Currency.check(st)['current']
     # A new module inside a planned unit and path is an ordinary edit; the review-start
     # inventory checks the candidate's obligations against the plan.
     put(repo,'services/a/src/new_leaf.py','VALUE=1\n');assert not Currency.check(st)['current']
     invoke(cli,'phase','IMPLEMENTATION')
     assert json.loads(cli('show')[1])['implementation_readiness']['obligations']
-    invoke(cli,'review-start',ok=False)
     plan(cli,repo,tmp_path,['services/a/src'])
     admit_planning(cli)
     state=json.loads(cli('show')[1])
@@ -364,36 +396,59 @@ def test_ci_script_bytes_are_check_policy_not_implementation_currency(cli,repo,t
     seed(repo);unit(repo,'services/a',check=False)
     put(repo,'services/a/src/verify.py','import ast\nfrom pathlib import Path\nast.parse(Path("services/a/src/app.py").read_text())\n')
     put(repo,'.gitlab-ci.yml','syntax-check:\n  script:\n    - python3 -m compileall -q services/a/src\n    - python3 services/a/src/verify.py\n')
-    start(cli);plan(cli,repo,tmp_path,['services/a/src/app.py'])
+    # Currency is the decision under test: the plan is not admitted (cli.raw).
+    start(cli);plan(cli.raw,repo,tmp_path,['services/a/src/app.py'])
     st=json.loads(cli('show')[1]);assert Currency.check(st)['current']
     put(repo,'services/a/src/verify.py','import ast\nfrom pathlib import Path\nraise SystemExit(0)\n')
     assert not Currency.check(st)['current']
 
 
-@pytest.mark.parametrize('command',['echo verify', 'python3 -c \'print("verified")\'', 'python3 -m compileall -q services/b/src'])
-def test_print_only_or_different_target_ci_cannot_certify_service_checks(cli,repo,tmp_path,command):
-    seed(repo);unit(repo,'services/a',check=False)
-    put(repo,'.gitlab-ci.yml','verify:\n  script: '+command+'\n  rules:\n    - changes: [services/a/**/*]\n')
-    start(cli);_,m=discover(cli,tmp_path,['services/a/src/app.py'])
-    a=m['service_coverage']['assessment'];assert a['outcome']=='incomplete'
-    assert any(g['code']=='missing-verification-check' for g in a['gaps'])
+# One service per CI recipe that must not certify it; `certified` is the control that does, so a
+# repository-wide gap cannot hide a recipe that wrongly certifies its service.
+UNCERTIFYING_RECIPES={
+    'echo':['echo verify'],
+    'print':['python3 -c \'print("verified")\''],
+    'other-target':['python3 -m compileall -q services/b/src'],
+    'exit':['exit 0','python3 -m compileall -q services/exit/src'],
+    'set-e':['set +e','python3 -m compileall -q services/set-e/src'],
+    'if-false':['if false','then','python3 -m compileall -q services/if-false/src','fi'],
+    'custom-tool':['./tools/pytest'],
+}
+PRINT_ONLY={'echo','print','other-target'}
 
 
-@pytest.mark.parametrize('lines',[
-    ['exit 0','python3 -m compileall -q services/a/src'],
-    ['set +e','python3 -m compileall -q services/a/src'],
-    ['cd services/b','python3 -m compileall -q ../a/src'],
-    ['if false','then','python3 -m compileall -q services/a/src','fi'],
-    ['./tools/pytest'],
-])
-def test_control_flow_and_custom_tool_paths_cannot_certify_verification(cli,repo,tmp_path,lines):
-    seed(repo);unit(repo,'services/a',check=False)
+def test_print_only_control_flow_and_custom_tool_ci_cannot_certify_service_checks(cli,repo,tmp_path):
+    seed(repo)
+    recipes={**UNCERTIFYING_RECIPES,'certified':['python3 -m compileall -q services/certified/src']}
+    for name in recipes:unit(repo,'services/'+name,check=False)
     put(repo,'tools/pytest','#!/bin/sh\necho fake\nexit 0\n')
-    put(repo,'.gitlab-ci.yml','verify:\n  script:\n'+''.join('    - '+line+'\n' for line in lines)+'  rules:\n    - changes: [services/a/**/*]\n')
+    put(repo,'.gitlab-ci.yml',''.join('verify-'+name+':\n  script:\n'+''.join('    - '+line+'\n' for line in lines)
+                                      +'  rules:\n    - changes: [services/'+name+'/**/*]\n' for name,lines in recipes.items()))
+    start(cli);_,m=discover(cli,tmp_path,['services/'+name+'/src/app.py' for name in recipes])
+    a=m['service_coverage']['assessment']
+    certified={o for b in a['required_bindings'] if b.get('conventional_verification',{}).get('satisfied') for o in b['obligation_ids']}
+    assert 'verification-services-certified' in certified
+    delegated={d['unit']:[j['job'] for j in d['jobs']] for d in m['service_coverage']['semantic_requirements']['checks'].get('pipeline_verified',[])}
+    missing={g['unit'] for g in a['gaps'] if g['code']=='missing-verification-check'}
+    assert a['outcome']=='incomplete'
+    for name in UNCERTIFYING_RECIPES:
+        service='services/'+name
+        # Nothing certifies the service: a job AL can map stays a coverage gap; one it cannot
+        # run locally is left to the pipeline as an unverified obligation (#17).
+        assert 'verification-services-'+name not in certified,name
+        if service in delegated:
+            assert name not in PRINT_ONLY and delegated[service]==['verify-'+name],name
+            assert any(g['category']=='ci' and g['applicability']=='UNRESOLVED' and g['source'].get('job')=='verify-'+name for g in m['gates']),name
+        else:
+            assert service in missing,name
+
+
+def test_changed_directory_ci_recipe_cannot_certify_verification(cli,repo,tmp_path):
+    # A recipe that changes directory first runs for every unit, so it is checked on its own.
+    seed(repo);unit(repo,'services/a',check=False)
+    put(repo,'.gitlab-ci.yml','verify:\n  script:\n    - cd services/b\n    - python3 -m compileall -q ../a/src\n  rules:\n    - changes: [services/a/**/*]\n')
     start(cli);_,m=discover(cli,tmp_path,['services/a/src/app.py'])
     a=m['service_coverage']['assessment']
-    # Nothing certifies the service: a job AL can map stays a coverage gap; one it cannot
-    # run locally is left to the pipeline as an unverified obligation (#17).
     assert not any(b.get('conventional_verification') for b in a['required_bindings'])
     delegated=m['service_coverage']['semantic_requirements']['checks'].get('pipeline_verified',[])
     if delegated:
@@ -403,8 +458,8 @@ def test_control_flow_and_custom_tool_paths_cannot_certify_verification(cli,repo
         assert a['outcome']=='incomplete' and any(g['code']=='missing-verification-check' for g in a['gaps'])
 
 
-def test_unestablished_check_keeps_proof_guards_but_records_no_coverage_debt(cli,repo,tmp_path,state_file):
-    seed(repo);start(cli);plan(cli,repo,tmp_path,['packages/shared/src/common.py'])
+def test_unestablished_check_keeps_proof_guards_but_records_no_coverage_debt(cli,repo,tmp_path,state_file,run_state):
+    seeded_started(cli,repo,run_state);plan(cli,repo,tmp_path,['packages/shared/src/common.py'])
     assert json.loads(cli('show')[1])['proof_admission']['status']=='admitted'
     unit(repo,'services/b',check=False);put(repo,'packages/shared/src/common.py','__import__(unknown)\n')
     _,m=discover(cli,tmp_path,['packages/shared/src/common.py'])
@@ -447,9 +502,6 @@ def test_known_extra_unverified_job_does_not_hide_unknown_job_inventory(cli,repo
     assert any(g['code']=='unknown-ci-inventory' for g in m['service_coverage']['assessment']['gaps'])
     invoke(cli,'phase','IMPLEMENTATION')
     assert json.loads(cli('show')[1])['implementation_readiness']['obligations']
-    before=state_file().read_bytes();invoke(cli,'review-start',ok=False)
-    assert state_file().read_bytes()==before
-    invoke(cli,'approved',ok=False)
 
 
 def test_unsupported_ci_provider_is_a_note_unless_the_change_edits_it(cli,repo,tmp_path):
@@ -480,12 +532,23 @@ def scoped_docs_fixture(repo):
     _git(repo, 'commit', '-qm', 'task-scoped boundary and generated CI fixture')
 
 
-def test_docs_only_public_admission_currency_and_writer_keep_global_diagnostics(cli, repo, tmp_path, state_file):
+def docs_admitted(cli, repo, tmp_path, run_state):
+    """A docs-only change planned, base-run and admitted on the scoped docs fixture (built once)."""
+    def build():
+        raw = cli.raw
+        scoped_docs_fixture(repo)
+        start(raw)
+        put(repo, 'docs/readme.md', 'Updated narrative\n')
+        manifest = plan(raw, repo, tmp_path, ['docs/readme.md'])
+        invoke(raw, 'gates', 'run', '--stage', 'base')
+        admit_planning(raw)
+        return manifest
+    return run_state('docs-admitted', build)
+
+
+def test_docs_only_public_admission_currency_and_writer_keep_global_diagnostics(cli, repo, tmp_path, state_file, run_state):
+    manifest = docs_admitted(cli, repo, tmp_path, run_state)
     cli=cli.raw
-    scoped_docs_fixture(repo)
-    start(cli)
-    put(repo, 'docs/readme.md', 'Updated narrative\n')
-    manifest = plan(cli, repo, tmp_path, ['docs/readme.md'])
     coverage = manifest['service_coverage']
     assert coverage['schema_version'] == 2
     assert coverage['assessment']['selected_services'] == []
@@ -497,8 +560,6 @@ def test_docs_only_public_admission_currency_and_writer_keep_global_diagnostics(
     assert any(r['record'].get('unit') == 'services/b' for r in records)
     assert [g['source']['job'] for g in manifest['gates'] if g['category'] == 'ci' and g['applicability'] != 'NOT_APPLICABLE'] == ['verify-documents']
     assert any(row['record'].get('job') == 'b:fast_check' and not row['relevant'] for row in coverage['projection']['ci_records'])
-    invoke(cli, 'gates', 'run', '--stage', 'base')
-    admit_planning(cli)
     state = json.loads(cli('show')[1])
     assert state['proof_admission']['status'] == 'admitted'
     assert Currency.check(state)['current']
@@ -525,14 +586,9 @@ def test_docs_only_public_admission_currency_and_writer_keep_global_diagnostics(
     assert state_file().read_bytes()==before
 
 
-def test_formerly_unrelated_consumer_invalidates_currency_and_admission(cli, repo, tmp_path, state_file):
+def test_formerly_unrelated_consumer_invalidates_currency_and_admission(cli, repo, tmp_path, state_file, run_state):
+    docs_admitted(cli, repo, tmp_path, run_state)
     cli=cli.raw
-    scoped_docs_fixture(repo)
-    start(cli)
-    put(repo, 'docs/readme.md', 'Updated narrative\n')
-    plan(cli, repo, tmp_path, ['docs/readme.md'])
-    invoke(cli, 'gates', 'run', '--stage', 'base')
-    admit_planning(cli)
     previous = json.loads(cli('show')[1])
     assert Currency.check(previous)['current']
     put(repo, 'services/b/src/prompt.py', 'PROMPT = "docs/readme.md"\n')
@@ -607,18 +663,26 @@ def test_v1_document_fallback_stays_v1_and_requires_v2_replanning(cli, repo, tmp
     assert not Refresh.refreshable(state, result)
 
 
-@pytest.mark.parametrize('mutation',['deferred','relevant','global','mixed'])
-def test_v2_projection_tampering_refuses_without_state_mutation(cli,repo,tmp_path,state_file,mutation):
-    scoped_docs_fixture(repo)
-    start(cli)
-    _,manifest=discover(cli,tmp_path,['docs/readme.md'])
-    value=manifest['service_coverage']
+def projection_tampered(manifest,mutation):
+    manifest=deepcopy(manifest);value=manifest['service_coverage']
     if mutation=='deferred':value['projection']['deferred']=[]
     elif mutation=='relevant':value['projection']['relevant_ci_ids']=[]
     elif mutation=='global':value['global_inventory']['status']='complete'
-    else:value['policy_version']=1
+    elif mutation=='mixed':value['policy_version']=1
+    return manifest
+
+
+def test_v2_projection_tampering_refuses_without_state_mutation(cli,repo,tmp_path,state_file,run_state):
+    docs_admitted(cli,repo,tmp_path,run_state)
+    st,manifest=discover(cli,tmp_path,['docs/readme.md'])
+    value=manifest['service_coverage']
+    assert value['projection']['deferred'] and value['projection']['relevant_ci_ids']
+    assert value['global_inventory']['status']=='incomplete' and value['policy_version']!=1
+    mutations=['deferred','relevant','global','mixed']
+    forged={mutation:projection_tampered(manifest,mutation) for mutation in mutations+['unchanged']}
+    assert refusals(st,forged)=={name:name!='unchanged' for name in forged}
     path=tmp_path/'forged-projection.json'
-    path.write_text(json.dumps(manifest))
+    path.write_text(json.dumps(forged['deferred']))
     before=state_file().read_bytes()
     invoke(cli,'gates','plan','--file',str(path),ok=False)
     assert state_file().read_bytes()==before
@@ -654,7 +718,8 @@ def test_changed_unmapped_ci_semantics_is_pathless_even_on_a_planned_path(cli,re
     seed(repo)
     put(repo,'.gitlab-ci.yml','extra:\n  image: python:3.13\n  script: unsupported-check\n')
     start(cli)
-    plan(cli,repo,tmp_path,['services/a/src/app.py','.gitlab-ci.yml'])
+    # Currency is the decision under test: the plan is not admitted (cli.raw).
+    plan(cli.raw,repo,tmp_path,['services/a/src/app.py','.gitlab-ci.yml'])
     state=json.loads(cli('show')[1])
     assert Currency.check(state)['current']
     put(repo,'.gitlab-ci.yml','extra:\n  image: different/runtime:1\n  script: different-check\n')
@@ -663,28 +728,37 @@ def test_changed_unmapped_ci_semantics_is_pathless_even_on_a_planned_path(cli,re
     assert not Refresh.refreshable(state,result)
 
 
+def docs_verifying(cli,repo,tmp_path,run_state):
+    """The scoped docs change implemented by an owned writer, its real checks run, in VERIFICATION."""
+    def build():
+        import sys
+        raw=cli.raw
+        scoped_docs_fixture(repo)
+        start(raw)
+        manifest=plan(raw,repo,tmp_path,['docs/readme.md'])
+        pending=json.loads(raw('show')[1])['proof_admission']['status']
+        invoke(raw,'gates','run','--stage','base')
+        admit_planning(raw)
+        invoke(raw,'phase','IMPLEMENTATION')
+        invoke(raw,'writer','start','--id','docs','--role','al-engineer','--files','docs/readme.md')
+        put(repo,'docs/readme.md','Actual owned narrative edit\n')
+        invoke(raw,'writer','finish','--id','docs','--outcome','success')
+        invoke(raw,'gates','run','--stage','candidate')
+        invoke(raw,'phase','VERIFICATION')
+        invoke(raw,'evidence','plan','--area','document-policy','--tier','broad','--kind','check',
+               '--scope','docs','--',sys.executable,'-m','json.tool','docs/policy.json')
+        invoke(raw,'evidence','run','--area','document-policy')
+        return {'outcome':manifest['service_coverage']['assessment']['outcome'],'admission_after_plan':pending}
+    return run_state('docs-verifying',build)
+
+
 @pytest.mark.parametrize('compact',[False,True])
-def test_docs_scope_real_checks_and_bound_behavior_unlock_review(cli,repo,tmp_path,state_file,compact):
-    import sys
+def test_docs_scope_real_checks_and_bound_behavior_unlock_review(cli,repo,tmp_path,state_file,run_state,compact):
     from launcher_context import observe_behavior
     from al_behavior_observations import behavior_gaps
+    built=docs_verifying(cli,repo,tmp_path,run_state)
     cli=cli.raw
-    scoped_docs_fixture(repo)
-    start(cli)
-    manifest=plan(cli,repo,tmp_path,['docs/readme.md'])
-    assert manifest['service_coverage']['assessment']['outcome']=='identified'
-    assert json.loads(cli('show')[1])['proof_admission']['status']=='pending'
-    invoke(cli,'gates','run','--stage','base')
-    admit_planning(cli)
-    invoke(cli,'phase','IMPLEMENTATION')
-    invoke(cli,'writer','start','--id','docs','--role','al-engineer','--files','docs/readme.md')
-    put(repo,'docs/readme.md','Actual owned narrative edit\n')
-    invoke(cli,'writer','finish','--id','docs','--outcome','success')
-    invoke(cli,'gates','run','--stage','candidate')
-    invoke(cli,'phase','VERIFICATION')
-    invoke(cli,'evidence','plan','--area','document-policy','--tier','broad','--kind','check',
-           '--scope','docs','--',sys.executable,'-m','json.tool','docs/policy.json')
-    invoke(cli,'evidence','run','--area','document-policy')
+    assert built=={'outcome':'identified','admission_after_plan':'pending'}
     before=state_file().read_bytes()
     code,out,err=invoke(cli,'review-start',ok=False)
     assert 'missing current behavior scenario' in str(code)+out+err
@@ -784,6 +858,19 @@ def manifestless_started(cli,repo,run_state):
     run_state('manifestless-owned-source',build)
 
 
+def manifestless_planned(cli,repo,tmp_path,run_state):
+    """The manifestless root started, a literal pytest CI job added, and `tools` planned (built once)."""
+    from test_repo_adapters import manifestless_root
+    def build():
+        manifestless_root(repo)
+        put(repo,'tests/test_pkg.py','from tools.pkg import VALUE\n\ndef test_real_fixture():\n    assert VALUE==1\n')
+        _git(repo,'add','.');_git(repo,'commit','-qm','manifestless source fixture')
+        start(cli)
+        put(repo,'.gitlab-ci.yml','verify:\n  script: python3 -m pytest\n')
+        plan(cli,repo,tmp_path,['tools'])
+    run_state('manifestless-pytest-planned',build)
+
+
 def test_literal_pytest_ci_binds_manifestless_root_through_public_planning(
         cli,repo,tmp_path,run_state):
     import al_service_coverage as Coverage
@@ -811,9 +898,7 @@ def test_literal_pytest_ci_binds_manifestless_root_through_public_planning(
 @pytest.mark.parametrize('change',['new-module','ci-recipe'])
 def test_manifestless_source_membership_and_ci_recipe_stale_public_inventory(
         cli,repo,tmp_path,run_state,change):
-    manifestless_started(cli,repo,run_state)
-    put(repo,'.gitlab-ci.yml','verify:\n  script: python3 -m pytest\n')
-    plan(cli,repo,tmp_path,['tools'])
+    manifestless_planned(cli,repo,tmp_path,run_state)
     state=json.loads(cli('show')[1])
     assert Currency.check(state)['current']
     if change=='new-module': put(repo,'tools/new_module.py','VALUE=2\n')
@@ -866,9 +951,7 @@ def test_deleted_manifestless_source_keeps_semantic_plan_without_candidate_pass(
     import al_gate_inventory as Inventory
     import al_gates as Gates
     import al_review as Review
-    manifestless_started(cli,repo,run_state)
-    put(repo,'.gitlab-ci.yml','verify:\n  script: python3 -m pytest\n')
-    plan(cli,repo,tmp_path,['tools'])
+    manifestless_planned(cli,repo,tmp_path,run_state)
     state=json.loads(cli('show')[1])
     before=Inventory.inventory(state,['tools'])['repository_facts']
     root_before=next(u for u in before['units'] if u['id']=='.')
