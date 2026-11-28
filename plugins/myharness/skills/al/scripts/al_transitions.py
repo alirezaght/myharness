@@ -56,6 +56,16 @@ def verification_only_route(st, src):
             + ': record each edge with `phase <NEXT>`; no writer is needed for changes that already exist; then `review-start`')
 
 
+def observed_rereview(st):
+    """A completed review that started without behavior observations can never approve (#190);
+    once every observation is recorded, a new review may start from it so one that sees them can."""
+    review = st.get('review') or {}
+    if not review.get('behavior_gaps_at_start') or review.get('stage') != 'comparison-saved':
+        return False
+    from al_behavior_observations import behavior_gaps
+    return not behavior_gaps(st)
+
+
 def _transition_preflight(st, command, destination, implementation_edge):
     """Reject impossible edges before collecting repository-wide verification debt."""
     src = st['phase']
@@ -83,7 +93,9 @@ def _transition_preflight(st, command, destination, implementation_edge):
     else:
         allowed = {'review-start': {'VERIFICATION'}, 'correction': {'REVIEW'},
                    'rework': {'FINALIZATION','VERIFICATION'}, 'approved': {'FINAL_VERIFICATION'}}
-        if src not in allowed.get(command, set()):
+        if command == 'review-start' and src in {'REVIEW','FINAL_VERIFICATION'} and observed_rereview(st):
+            pass
+        elif src not in allowed.get(command, set()):
             if command == 'rework':
                 refuse(f'rework is not allowed from {src}; it is a pre-review return after FINALIZATION or VERIFICATION. '
                        'Continue already-authorized scoped implementation through the writer workflow '
