@@ -1009,3 +1009,76 @@ def test_missing_observations_refusal_hands_over_templates_for_exactly_those_sce
     assert state_file().read_bytes()==before
     refused=invoke(cli,'behavior','observe','--file',found.group(1),ok=False)
     assert 'FILL:' in str(refused) and state_file().read_bytes()==before
+
+
+def docs_review_only(cli,repo,tmp_path,run_state):
+    """The same docs change as docs_verifying, but present without any AL writer: a
+    verification-only run (whole-MR or pre-existing change) with its real checks run."""
+    def build():
+        import sys
+        raw=cli.raw
+        scoped_docs_fixture(repo)
+        start(raw)
+        plan(raw,repo,tmp_path,['docs/readme.md'])
+        invoke(raw,'gates','run','--stage','base')
+        admit_planning(raw)
+        invoke(raw,'phase','IMPLEMENTATION')
+        put(repo,'docs/readme.md','Actual narrative edit under review\n')
+        invoke(raw,'gates','run','--stage','candidate')
+        invoke(raw,'phase','VERIFICATION')
+        invoke(raw,'evidence','plan','--area','document-policy','--tier','broad','--kind','check',
+               '--scope','docs','--',sys.executable,'-m','json.tool','docs/policy.json')
+        invoke(raw,'evidence','run','--area','document-policy')
+    return run_state('docs-review-only',build)
+
+
+def test_a_review_only_run_reviews_without_observations_but_cannot_approve_on_that_review(cli,repo,tmp_path,run_state):
+    """#184/#190: in a verification-only run the change's own tests may not demonstrate every
+    scenario, which is exactly what the review must judge. Review starts and the reviewer sees the
+    gaps; approval still needs every observation, and a review that started without them cannot
+    approve (a new review must see them)."""
+    from al_behavior_observations import behavior_gaps
+    docs_review_only(cli,repo,tmp_path,run_state)
+    protocol,cli=cli,cli.raw
+    state=json.loads(cli('show')[1])
+    gaps=behavior_gaps(state)
+    assert gaps and not state['writers']
+    started=invoke(cli,'review-start')
+    assert 'without behavior observations' in str(started)
+    review=json.loads(cli('show')[1])['review']
+    assert review['behavior_gaps_at_start']==gaps
+    import al_review
+    reviewing=json.loads(cli('show')[1])
+    assert reviewing['phase']=='REVIEW' and reviewing['review']['stage']=='fresh'
+    # The approval decision on this run's real state: the review that began without observations
+    # can never approve, even with nothing else missing.
+    blocked=[g for g in al_review.approval_gaps(reviewing) if 'started without behavior observations' in g]
+    assert len(blocked)==1 and 'start a new review' in blocked[0]
+
+
+def test_a_review_begun_without_observations_never_approves_and_reopens_only_once_they_exist(monkeypatch):
+    """Decisions behind #190, on the run state alone: the approval blocker is fixed by the review
+    that began with gaps (recording observations later does not lift it); a new review may start
+    from that review only once it is complete and every observation exists; and only that case
+    widens where review-start is allowed."""
+    import al_behavior_observations as Observations
+    import al_review
+    import al_transitions as T
+    gaps=['missing current behavior scenario: p/q']
+    done={'id':'R1','stage':'comparison-saved','behavior_gaps_at_start':gaps}
+    st={'phase':'REVIEW','status':'RUNNING','writers':{},'evidence':{'entries':[],'plan':{}},'review':dict(done)}
+    monkeypatch.setattr(Observations,'behavior_gaps',lambda state:[])  # every observation recorded since
+    blocked=al_review.started_without_observations(st)
+    assert len(blocked)==1 and 'R1' in blocked[0]
+    assert al_review.started_without_observations({'review':{'id':'R2','stage':'fresh'}})==[]
+    assert T.observed_rereview(st)
+    assert not T.observed_rereview({**st,'review':dict(done,stage='fresh')})              # review unfinished
+    assert not T.observed_rereview({**st,'review':{'id':'R1','stage':'comparison-saved'}})  # began observed
+    monkeypatch.setattr(Observations,'behavior_gaps',lambda state:gaps)
+    assert not T.observed_rereview(st)                                                       # still missing
+    monkeypatch.setattr(T,'observed_rereview',lambda state:True)
+    assert T._transition_preflight(st,'review-start','REVIEW',False)=='REVIEW'
+    assert T._transition_preflight({**st,'phase':'FINAL_VERIFICATION'},'review-start','REVIEW',False)=='FINAL_VERIFICATION'
+    monkeypatch.setattr(T,'observed_rereview',lambda state:False)
+    with pytest.raises(SystemExit,match='review-start is not allowed from REVIEW'):
+        T._transition_preflight(st,'review-start','REVIEW',False)
