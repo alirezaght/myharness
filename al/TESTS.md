@@ -137,6 +137,16 @@ The end-to-end journeys that stay public: the SMALL, STANDARD and COMPLEX routes
 the acceptance tier (`acceptance` in `al/verification-obligations.json`), and the key refusals in
 `test_core_hardening.py` and `test_hook_regressions.py`.
 
+`test_reviewed_runtime_update.py` (#182; supersedes its count in the fixture-repair section): the
+genuine old install and its enrollment are built once per process as two same-path stages
+(`al/tests/delta_stages.py`). The acceptance journey runs on that never-restored construction (or its
+own fresh one) and also proves the four barrier receipts; every other case restores only the entries
+whose inode or ctime changed, compared with the stage copy. Refusal, barrier, layout, reserved and
+superseded-chain rules run through `cli.main` in process (stopped at `_execute`, or the real
+transaction with an in-process fault) or `reviewed_runtime_pins.observe`, with only the launcher
+storage gates pinned to the fixture's storage; batches start with an accepted control and match each
+refusal's own message. The superseded update, the v2/v3 refusals and the retries stay on the launcher.
+
 ## 4. Regression batches: invariant map and deletions
 
 Every test of `test_runtime_batch*`, `test_hook_batch*` and `test_hook_regressions` was mapped to
@@ -205,6 +215,15 @@ has. Per file:
 | runtime_batch14_consumers, 14_context, 16_writers | body-only edits, changed obligations, active operations, corrupt markers, CI context history, writer admission coverage |
 | runtime_batch15_recovery | stopping commands on finished runs; stop/resume and retry occurrences; terminalization |
 
+`test_runtime_batch6.py` (#182) builds its ruled, gated and second-round runs on the prebuilt
+`verified` state (`tests/batch6_states.py::derived_state`, recorded once per process). Refusals
+that leave the state unchanged share one run, each naming its rule and followed by an accepted
+unmutated control (ledger identity, unmet needs, the corrupted historical row, fresh-report
+resolution keys; embedded and invalid-link comparison fixes); the log-fault journey also carries
+the linked UNSATISFIED fresh review to approval. Git cases check `al_shell.check` and the ownership
+decision (`al_parallel.parse_commands`, `shared_state_hits`) per command; one public `ownership`
+call refuses every denied command, naming each, and one admits the inert list unsplit.
+
 ## 5. Host-neutral tests run once
 
 `al/codex/skills/al/tests/single-run.json` lists 120 test files that exercise only shared
@@ -224,6 +243,12 @@ hide in a single-run file. A file that names a host only as fixture data for a s
 `literal_data` with the reviewed reason; the import and boundary checks still apply to it. `verification_affected.py` treats a change to either byte-identical
 copy of a shared script or resource as a change to both, so `verify_changed.py` still selects the
 single-run tests when only the Claude copy is named.
+
+A file whose subject is only partly host-specific is split instead (#182): `test_rework_recovery.py`
+keeps, in both suites, the two acceptance journeys and the Architect model-policy cases (the
+recovery attempt resolves through each host's `al_models`), and its host-neutral rules run once in
+the Codex-only `test_rework_recovery_rules.py`. Both import their request builders from
+`rework_recovery_helpers.py`, so the single-run guard never follows an `al_models` import.
 
 ## 6. No test touches the real AL registry (#37)
 

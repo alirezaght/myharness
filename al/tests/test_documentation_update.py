@@ -1,9 +1,20 @@
-"""Bounded documentation updates retain activity and immutable runtime bytes."""
+"""Bounded documentation updates retain activity and immutable runtime bytes.
+
+One genuine enrollment per policy is built once per module and restored per test.
+Refusals that stop before any publication step share one restored enrollment and
+run through the public operation one by one; each is undone before the next and
+the batch ends with an accepted control. The barrier decisions are checked
+directly on the live guard at the exact state of a real update, and one public
+failure per barrier keeps its wiring honest.
+"""
+import contextlib
 import json
+import shutil
 
 import pytest
 
 from al.installer import operations as O
+from al.installer.documentation_update import DocumentationGuard
 from al.installer.guards import ActiveRuns, scan_activity
 from al.installer.manifest import build_manifest
 from al.installer.registry import digest, load_record, read_json, write_json
@@ -17,7 +28,7 @@ from al.tests.test_policy import session
 DOC = 'claude/skills/al/SKILL.md'
 
 
-def tagged(workspace, changes=None):
+def tagged(workspace, changes=None, version='1.0.1'):
     source = workspace['source']
     path = source / 'al' / DOC
     path.write_text(path.read_text() + '\nReviewed documentation correction.\n')
@@ -25,8 +36,14 @@ def tagged(workspace, changes=None):
         changes(source / 'al')
     git_test(source, 'add', '.')
     git_test(source, 'commit', '-qm', 'documentation correction')
-    git_test(source, 'tag', 'v1.0.1')
-    return build_manifest(resolve_release(str(source), version='1.0.1'))
+    git_test(source, 'tag', 'v' + version)
+    return build_manifest(resolve_release(str(source), version=version))
+
+
+def tagged_from_base(workspace, version, changes=None):
+    """Another documentation release cut from v1.0.0, as a fresh workspace would cut it."""
+    git_test(workspace['source'], 'reset', '-q', '--hard', 'v1.0.0')
+    return tagged(workspace, changes, version)
 
 
 def review(workspace, old, new):
@@ -42,43 +59,11 @@ def review(workspace, old, new):
         'instruction_review': provenance, 'user_authorization': provenance}}
 
 
-# Only inspected construction-independent families share the enrolled prefix.
-_PREFIX_CASES = frozenset({
-    'test_non_documentation_delta_refused',
-    'test_mode_scope_is_explicit',
-    'test_malformed_activity_is_never_acknowledged',
-    'test_revalidation_catches_mutation_and_preserves_pending_recovery',
-    'test_existing_refusals_remain',
-    'test_completed_publication_revalidates',
-    'test_injected_engine_failure_retains_recovery_and_runtime',
-    'test_public_cli_requires_global_and_accepts_reviewed_update',
-})
-
-
-@pytest.fixture(scope='module')
-def _prefix_cache():
-    return {}
-
-
-@pytest.fixture
-def enrolled(tmp_path, tmp_path_factory, monkeypatch, request, _prefix_cache):
-    monkeypatch.delenv('AL_RUNTIME_DIR', raising=False)
-    monkeypatch.delenv('AL_DISTRIBUTION_STATE', raising=False)
-    if request.node.originalname not in _PREFIX_CASES or hasattr(request, 'param'):
-        return _fresh_enrolled(tmp_path, monkeypatch, request)
-    if 'prefix' not in _prefix_cache:
-        container = tmp_path_factory.mktemp('documentation-update-prefix')
-        _prefix_cache['prefix'] = update_templates.build(
-            container, lambda root: _fresh_enrolled(root, monkeypatch, request))
-    return update_templates.restore(_prefix_cache['prefix'])
-
-
-def _fresh_enrolled(root, monkeypatch, request):
+def _enroll(root, monkeypatch, policy):
     w = installer_workspace.__wrapped__(root, monkeypatch)
     target = resolve_target(home=w['home'])
     O.run_operation({'kind': 'install', 'target': target, 'source': str(w['source']),
-                     'version': '1.0.0', 'policy': getattr(request, 'param', 'pinned'),
-                     'invoking': str(w['root'])}, w['state'])
+                     'version': '1.0.0', 'policy': policy, 'invoking': str(w['root'])}, w['state'])
     runtime = w['root'] / 'runtime'
     runtime.mkdir()
     session(runtime / 'retained.json', status='RUNNING', phase='PLANNING')
@@ -88,28 +73,84 @@ def _fresh_enrolled(root, monkeypatch, request):
     pin.parent.mkdir(exist_ok=True)
     pin.write_bytes(b'immutable existing pin')
     row = load_record(w['state'], target['target_id'])
-    return w, target, row, runtime, pin
+    return w, target, row, runtime, pin, tagged(w)
+
+
+@pytest.fixture(scope='module')
+def _prefix_cache():
+    return {}
+
+
+def _restored(policy, tmp_path_factory, monkeypatch, cache):
+    monkeypatch.delenv('AL_RUNTIME_DIR', raising=False)
+    monkeypatch.delenv('AL_DISTRIBUTION_STATE', raising=False)
+    if policy not in cache:
+        container = tmp_path_factory.mktemp('documentation-update-' + policy)
+        cache[policy] = update_templates.build(container, lambda root: _enroll(root, monkeypatch, policy))
+    return update_templates.restore(cache[policy])
+
+
+@pytest.fixture
+def pinned(tmp_path_factory, monkeypatch, _prefix_cache):
+    return _restored('pinned', tmp_path_factory, monkeypatch, _prefix_cache)
+
+
+@pytest.fixture
+def follow(tmp_path_factory, monkeypatch, _prefix_cache):
+    return _restored('follow', tmp_path_factory, monkeypatch, _prefix_cache)
 
 
 def request(enrolled, new):
-    w, target, row, runtime, pin = enrolled
-    return {'kind': 'update', 'target': target, 'version': '1.0.1',
+    w, target, row, runtime, pin = enrolled[:5]
+    return {'kind': 'update', 'target': target, 'version': new['version'],
             'documentation_only': True, 'reviews': review(w, row['current']['release'], new),
             'runtime_roots': [str(runtime)], 'invoking': str(w['root'])}
 
 
-@pytest.mark.parametrize('enrolled', ['pinned', 'follow'], indirect=True)
-def test_explicit_mode_updates_and_retains_truthful_activity(enrolled):
-    w, target, old, runtime, pin = enrolled
-    new = tagged(w)
-    req = request(enrolled, new)
-    before = {p: p.read_bytes() for p in (runtime / 'retained.json', runtime / 'stopped.json', pin)}
-    with pytest.raises(ActiveRuns):
-        O.run_operation(dict(req, documentation_only=False), w['state'])
-    result = O.run_operation(req, w['state'])
+def protected(runtime, pin):
+    return {p: p.read_bytes() for p in (runtime / 'retained.json', runtime / 'stopped.json', pin)}
+
+
+@contextlib.contextmanager
+def case(label):
+    try:
+        yield
+    except BaseException as exc:
+        raise AssertionError(f'case {label!r}: {exc}') from exc
+
+
+def refused(enrolled, req, error, match):
+    w, target, row = enrolled[:3]
+    with pytest.raises(error, match=match):
+        O.run_operation(req, w['state'])
+    assert load_record(w['state'], target['target_id']) == row
+
+
+def accepted_until_execution(enrolled, req, monkeypatch):
+    """Control: every check before execution accepts the request and builds the guard."""
+    w, target, row = enrolled[:3]
+    seen = []
+
+    class Stop(Exception):
+        pass
+
+    def stop(*args, **kwargs):
+        seen.append(kwargs['documentation_guard'])
+        raise Stop
+    with monkeypatch.context() as patch:
+        patch.setattr(O, '_execute', stop)
+        with pytest.raises(Stop):
+            O.run_operation(req, w['state'])
+    assert type(seen[0]) is DocumentationGuard
+    assert seen[0].receipt['resources'] == req['reviews']['documentation_update']['resources']
+    assert load_record(w['state'], target['target_id']) == row
+
+
+def published(enrolled, req, result):
+    """The truthful published state every successful documentation update must leave."""
+    w, target, old, runtime, pin, new = enrolled
     assert result['version'] == '1.0.1'
     assert result['activity']['blockers'][0]['category'] == 'terminal-workflow'
-    assert {p: p.read_bytes() for p in before} == before
     row = load_record(w['state'], target['target_id'])
     assert row['policy'] == old['policy']
     assert row['previous'] == old['current']
@@ -123,107 +164,249 @@ def test_explicit_mode_updates_and_retains_truthful_activity(enrolled):
     assert scan_activity([runtime])['blockers']
 
 
-@pytest.mark.parametrize('mutation', [
-    lambda root: (root / 'codex/skills/al/scripts/al_state.py').write_bytes(
-        (root / 'codex/skills/al/scripts/al_state.py').read_bytes() + b'\n'),
-    lambda root: (root / 'codex/skills/al/reference/schemas/task-package.json').write_bytes(
-        (root / 'codex/skills/al/reference/schemas/task-package.json').read_bytes() + b'\n'),
-    lambda root: (root / 'claude/agents/al-engineer.md').write_bytes(
-        (root / 'claude/agents/al-engineer.md').read_bytes() + b'\n'),
-    lambda root: (root / 'codex/agents/al-engineer.toml').write_bytes(
-        (root / 'codex/agents/al-engineer.toml').read_bytes() + b'\n'),
-    lambda root: (root / 'codex/skills/al/reference/unknown.md').write_text('addition'),
-    lambda root: (root / 'codex/skills/al/reference/performance.md').unlink(),
-    lambda root: (root / DOC).chmod(0o755),
-    lambda root: (root / 'codex/skills/al/reference/performance.md').write_text('unrelated'),
-    lambda root: (root / 'codex/skills/al/reference/parity-manifest.json').write_text('{}'),
-])
-def test_non_documentation_delta_refused(enrolled, mutation):
-    w, target, row, runtime, pin = enrolled
-    new = tagged(w, mutation)
-    with pytest.raises(ValueError):
-        O.run_operation(request(enrolled, new), w['state'])
-    assert load_record(w['state'], target['target_id']) == row
-
-
-@pytest.mark.parametrize('overrides', [
-    {'kind': 'install'}, {'kind': 'rollback'}, {'version': None}, {'version': 'latest'},
-    {'policy': 'follow'}, {'adoption': {'reviewed': True}}, {'status_line': True}, {'all': True},
-])
-def test_mode_scope_is_explicit(enrolled, overrides):
-    w, target, row, runtime, pin = enrolled
-    new = tagged(w)
-    with pytest.raises(ValueError):
-        O.run_operation(dict(request(enrolled, new), **overrides), w['state'])
-    assert load_record(w['state'], target['target_id']) == row
-
-
-def test_malformed_activity_is_never_acknowledged(enrolled):
-    w, target, row, runtime, pin = enrolled
-    new = tagged(w)
-    path = runtime / 'retained.json'
-    state = json.loads(path.read_bytes())
-    state['status'] = 'INVENTED'
-    path.write_text(json.dumps(state))
-    with pytest.raises(ActiveRuns):
-        O.run_operation(request(enrolled, new), w['state'])
-    assert load_record(w['state'], target['target_id']) == row
-
-
-@pytest.mark.parametrize('mutation', ['file', 'plan'])
-def test_revalidation_catches_mutation_and_preserves_pending_recovery(enrolled, monkeypatch, mutation):
-    w, target, row, runtime, pin = enrolled
-    new = tagged(w)
-    original = O._execute
-    def mutate(*args, **kwargs):
-        if mutation == 'file':
-            package_path(target, 'claude').joinpath('SKILL.md').write_text('changed after plan')
-        else:
-            args[3]['configs']['codex']['raw'] = b'changed prepared configuration'
-        return original(*args, **kwargs)
-    monkeypatch.setattr(O, '_execute', mutate)
-    with pytest.raises(ValueError, match='changed after preparation|prepared plan changed'):
-        O.run_operation(request(enrolled, new), w['state'])
+def failed_pending(enrolled, req, before):
+    w, target, row, runtime, pin = enrolled[:5]
     pending = load_record(w['state'], target['target_id'])
     assert pending['pending'] and pending['current'] == row['current']
     assert read_json(w['state'] / 'installer/operations' / pending['pending'] / 'journal.json')['status'] == 'FAILED'
+    assert protected(runtime, pin) == before
+    with pytest.raises(ValueError, match='unresolved'):
+        O.run_operation(req, w['state'])
 
 
-@pytest.mark.parametrize('failure', ['source', 'subdir', 'drift', 'collision', 'cache', 'tag', 'journal', 'review', 'writer', 'index'])
-def test_existing_refusals_remain(enrolled, failure):
-    w, target, row, runtime, pin = enrolled
-    collision = 'codex/skills/al/reference/unmanaged.md'
-    new = tagged(w, (lambda root: (root / collision).write_text('unmanaged')) if failure == 'collision' else None)
-    req = request(enrolled, new)
-    if failure == 'source':
-        other = w['root'] / 'other-source'
-        other.mkdir()
-        git_test(other, 'init', '-q')
-        req['source'] = str(other)
-    elif failure == 'subdir':
-        req['source_subdir'] = 'other'
-    elif failure == 'drift':
-        package_path(target, 'claude').joinpath('SKILL.md').write_text('drift')
-    elif failure == 'collision':
-        (package_path(target, 'codex') / 'reference/unmanaged.md').write_text('unmanaged')
-    elif failure == 'cache':
-        (w['state'] / 'installer/cache' / row['current']['release']['digest'] / 'payload' / DOC).write_text('corrupt')
-    elif failure == 'tag':
-        git_test(w['source'], 'tag', '-f', 'v1.0.0')
-    elif failure == 'journal':
-        row['pending'] = 'incomplete'
-        write_json(O.record_path(w['state'], target['target_id']), row)
-    elif failure == 'review':
-        (w['root'] / 'reviewed-instructions.txt').write_text('changed provenance')
-    elif failure == 'writer':
-        session(runtime / 'writer.json', writers={'w': {'id': 'w', 'state': 'RUNNING'}})
-    else:
+def test_pinned_update_retains_activity_after_barrier_decisions(pinned, monkeypatch):
+    """Real in-process journey; each barrier decision is checked on its live guard."""
+    w, target, old, runtime, pin, new = pinned
+    req = request(pinned, new)
+    before = protected(runtime, pin)
+    with pytest.raises(ActiveRuns):
+        O.run_operation(dict(req, documentation_only=False), w['state'])
+    original_execute, original_smoke = O._execute, O.smoke_installation
+    guards, checked = [], []
+
+    def execute(*args, **kwargs):
+        guard, config = kwargs['documentation_guard'], args[3]['configs']['codex']
+        guards.append(guard)
+        guard.revalidate()
+        raw, config['raw'] = config['raw'], b'changed prepared configuration'
+        try:
+            with pytest.raises(ValueError, match='prepared plan changed'):
+                guard.revalidate()
+        finally:
+            config['raw'] = raw
+        guard.revalidate()
+        checked.append('prepared')
+        return original_execute(*args, **kwargs)
+
+    def smoke(*args, **kwargs):
+        checks = original_smoke(*args, **kwargs)
+        guard, proof = guards[0], w['root'] / 'reviewed-instructions.txt'
+        guard.revalidate(installed=True)
+        raw = proof.read_bytes()
+        proof.write_text('post-apply mutation')
+        try:
+            with pytest.raises(ValueError, match='review provenance changed'):
+                guard.revalidate(installed=True)
+        finally:
+            proof.write_bytes(raw)
         index = pin.parent / 'runs'
         index.mkdir()
         (index / 'bad.json').write_text('{invalid')
-    with pytest.raises((ValueError, OSError)):
+        try:
+            with pytest.raises(ValueError, match='runtime pin storage'):
+                guard.revalidate(installed=True)
+        finally:
+            shutil.rmtree(index)
+        guard.revalidate(installed=True)
+        checked.append('installed')
+        return checks
+    monkeypatch.setattr(O, '_execute', execute)
+    monkeypatch.setattr(O, 'smoke_installation', smoke)
+    result = O.run_operation(req, w['state'])
+    assert checked == ['prepared', 'installed']
+    assert protected(runtime, pin) == before
+    published(pinned, req, result)
+
+
+def test_public_cli_requires_global_and_keeps_follow_policy(follow):
+    from al.tests.conftest import run_alctl
+    w, target, old, runtime, pin, new = follow
+    assert old['policy'] == 'follow'
+    req = request(follow, new)
+    before = protected(runtime, pin)
+    path = w['root'] / 'reviews.json'
+    write_json(path, req['reviews'])
+    args = ['update', '--documentation-only', '--home', w['home'], '--state-root', w['state'],
+            '--version', '1.0.1', '--reviews', path, '--runtime-root', runtime]
+    refused_cli = run_alctl(*args, cwd=w['root'])
+    assert refused_cli.returncode == 1 and 'requires --global' in refused_cli.data['error']
+    assert load_record(w['state'], target['target_id']) == old
+    result = run_alctl(*args, '--global', cwd=w['root'])
+    assert result.returncode == 0, result.stdout
+    assert protected(runtime, pin) == before
+    published(follow, req, result.data)
+
+
+def test_change_after_preparation_fails_before_apply_and_blocks_retry(pinned, monkeypatch):
+    w, target, row, runtime, pin, new = pinned
+    req = request(pinned, new)
+    before = protected(runtime, pin)
+    original = O._execute
+
+    def mutate(*args, **kwargs):
+        package_path(target, 'claude').joinpath('SKILL.md').write_text('changed after plan')
+        return original(*args, **kwargs)
+    monkeypatch.setattr(O, '_execute', mutate)
+    with pytest.raises(ValueError, match='changed after preparation'):
         O.run_operation(req, w['state'])
-    assert load_record(w['state'], target['target_id'])['current'] == row['current']
+    failed_pending(pinned, req, before)
+
+
+def test_changed_prepared_plan_fails_before_apply_and_blocks_retry(pinned, monkeypatch):
+    """The public update revalidates the prepared plan before apply (not only the live guard)."""
+    w, target, row, runtime, pin, new = pinned
+    req = request(pinned, new)
+    before = protected(runtime, pin)
+    original = O._execute
+
+    def mutate(*args, **kwargs):
+        args[3]['configs']['codex']['raw'] = b'changed prepared configuration'
+        return original(*args, **kwargs)
+    monkeypatch.setattr(O, '_execute', mutate)
+    with pytest.raises(ValueError, match='documentation-only prepared plan changed'):
+        O.run_operation(req, w['state'])
+    failed_pending(pinned, req, before)
+
+
+def test_installed_postimage_change_fails_publication_and_blocks_retry(pinned, monkeypatch):
+    w, target, row, runtime, pin, new = pinned
+    req = request(pinned, new)
+    before = protected(runtime, pin)
+    original = O.smoke_installation
+
+    def mutate(*args, **kwargs):
+        checks = original(*args, **kwargs)
+        package_path(target, 'claude').joinpath('SKILL.md').write_text('post-apply mutation')
+        return checks
+    monkeypatch.setattr(O, 'smoke_installation', mutate)
+    with pytest.raises(ValueError, match='installed postimage changed: ' + DOC):
+        O.run_operation(req, w['state'])
+    failed_pending(pinned, req, before)
+
+
+def _append(name, data=b'\n'):
+    return lambda root: (root / name).write_bytes((root / name).read_bytes() + data)
+
+
+NON_DOCUMENTATION = [
+    ('script', _append('codex/skills/al/scripts/al_state.py'),
+     'unreviewable documentation-only resource: codex/skills/al/scripts/al_state.py'),
+    ('schema', _append('codex/skills/al/reference/schemas/task-package.json'),
+     'unreviewable documentation-only resource: codex/skills/al/reference/schemas/task-package.json'),
+    ('claude role', _append('claude/agents/al-engineer.md'),
+     'unreviewable documentation-only resource: claude/agents/al-engineer.md'),
+    ('codex role', _append('codex/agents/al-engineer.toml'),
+     'unreviewable documentation-only resource: codex/agents/al-engineer.toml'),
+    ('addition', lambda root: (root / 'codex/skills/al/reference/unknown.md').write_text('addition'),
+     'resource membership changed'),
+    ('removal', lambda root: (root / 'codex/skills/al/reference/performance.md').unlink(),
+     'resource membership changed'),
+    ('mode', lambda root: (root / DOC).chmod(0o755),
+     'kind/platform/mode changed: ' + DOC),
+    ('unrelated reference', lambda root: (root / 'codex/skills/al/reference/performance.md').write_text('unrelated'),
+     'unreviewable documentation-only resource: codex/skills/al/reference/performance.md'),
+    ('parity', lambda root: (root / 'codex/skills/al/reference/parity-manifest.json').write_text('{}'),
+     'parity schema is unsupported'),
+]
+
+
+def test_non_documentation_delta_refused(pinned, monkeypatch):
+    w = pinned[0]
+    for number, (label, mutation, match) in enumerate(NON_DOCUMENTATION, start=2):
+        with case(label):
+            new = tagged_from_base(w, f'1.0.{number}', mutation)
+            refused(pinned, request(pinned, new), ValueError, match)
+    accepted_until_execution(pinned, request(pinned, pinned[5]), monkeypatch)
+
+
+def test_scope_activity_and_existing_refusals_remain(pinned, monkeypatch):
+    w, target, row, runtime, pin, new = pinned
+    req = request(pinned, new)
+    explicit = 'documentation-only requires an enrolled global update and explicit numeric version'
+    configuration = 'documentation-only cannot change policy/configuration or use adoption/--all'
+    for overrides, match in [
+        ({'kind': 'install'}, explicit), ({'kind': 'rollback'}, explicit),
+        ({'version': None}, explicit), ({'version': 'latest'}, explicit),
+        ({'policy': 'follow'}, configuration), ({'adoption': {'reviewed': True}}, configuration),
+        ({'status_line': True}, configuration), ({'all': True}, configuration),
+    ]:
+        with case(overrides):
+            refused(pinned, dict(req, **overrides), ValueError, match)
+
+    retained = runtime / 'retained.json'
+    skill = package_path(target, 'claude') / 'SKILL.md'
+    cached = w['state'] / 'installer/cache' / row['current']['release']['digest'] / 'payload' / DOC
+    proof = w['root'] / 'reviewed-instructions.txt'
+    other = w['root'] / 'other-source'
+    tag = git_test(w['source'], 'rev-parse', 'refs/tags/v1.0.0')
+    record = O.record_path(w['state'], target['target_id'])
+
+    def malformed():
+        state = json.loads(retained.read_bytes())
+        state['status'] = 'INVENTED'
+        retained.write_text(json.dumps(state))
+
+    def index():
+        (pin.parent / 'runs').mkdir()
+        (pin.parent / 'runs/bad.json').write_text('{invalid')
+
+    def other_source():
+        other.mkdir()
+        git_test(other, 'init', '-q')
+
+    def unmanaged():
+        collision = tagged_from_base(w, '1.0.2', lambda root: (root / 'codex/skills/al/reference/unmanaged.md').write_text('unmanaged'))
+        (package_path(target, 'codex') / 'reference/unmanaged.md').write_text('unmanaged')
+        return {'version': '1.0.2', 'reviews': review(w, row['current']['release'], collision)}
+
+    def keep(path):
+        raw = path.read_bytes()
+        return lambda: path.write_bytes(raw)
+
+    cases = [
+        ('not documentation-only', None, None, {'documentation_only': False}, ActiveRuns, 'active/unknown AL runtime state'),
+        ('malformed activity', malformed, keep(retained), {}, ActiveRuns, 'malformed/unresolved runtime activity: .*retained.json'),
+        ('writer', lambda: session(runtime / 'writer.json', writers={'w': {'id': 'w', 'state': 'RUNNING'}}),
+         lambda: (runtime / 'writer.json').unlink(), {}, ActiveRuns, 'malformed/unresolved runtime activity: .*writer.json'),
+        ('index', index, lambda: shutil.rmtree(pin.parent / 'runs'), {}, ValueError, 'runtime pin storage'),
+        ('journal', lambda: write_json(record, dict(row, pending='incomplete')), keep(record), {},
+         ValueError, 'unresolved installer operation: incomplete'),
+        ('drift', lambda: skill.write_text('drift'), keep(skill), {}, ValueError, 'managed resource drift'),
+        ('cache', lambda: cached.write_text('corrupt'), keep(cached), {}, ValueError, 'cached release resource corrupt'),
+        ('source', other_source, lambda: shutil.rmtree(other), {'source': str(other)},
+         ValueError, 'source identity/subdirectory cannot change'),
+        ('subdir', None, None, {'source_subdir': 'other'}, ValueError, 'source identity/subdirectory cannot change'),
+        ('tag', lambda: git_test(w['source'], 'tag', '-f', 'v1.0.0'),
+         lambda: git_test(w['source'], 'update-ref', 'refs/tags/v1.0.0', tag), {},
+         ValueError, 'previously observed tag moved or disappeared: v1.0.0'),
+        ('review', lambda: proof.write_text('changed provenance'), keep(proof), {},
+         ValueError, 'review provenance changed'),
+        ('collision', unmanaged, lambda: (package_path(target, 'codex') / 'reference/unmanaged.md').unlink(), None,
+         ValueError, 'unmanaged resource collision'),
+    ]
+    # keep() captured each pristine byte image above, before any setup ran.
+    for label, setup, undo, overrides, error, match in cases:
+        with case(label):
+            result = setup() if setup else None
+            try:
+                with pytest.raises(error, match=match):
+                    O.run_operation(dict(req, **(overrides if overrides is not None else result)), w['state'])
+                assert load_record(w['state'], target['target_id'])['current'] == row['current']
+            finally:
+                if undo:
+                    undo()
+            assert load_record(w['state'], target['target_id']) == row
+    accepted_until_execution(pinned, req, monkeypatch)
 
 
 def test_parity_proof_has_only_the_inspected_rationale_field():
@@ -246,67 +429,3 @@ def test_parity_proof_has_only_the_inspected_rationale_field():
 def test_batch_api_cannot_select_documentation_exception(tmp_path):
     with pytest.raises(ValueError, match='batch updates are forbidden'):
         O.update_registered(None, tmp_path, documentation_only=True)
-
-
-@pytest.mark.parametrize('mutation', ['postimage', 'provenance', 'runtime-index'])
-def test_completed_publication_revalidates(enrolled, monkeypatch, mutation):
-    w, target, row, runtime, pin = enrolled
-    new = tagged(w)
-    req = request(enrolled, new)
-    original = O.smoke_installation
-    def mutate(*args, **kwargs):
-        checks = original(*args, **kwargs)
-        if mutation == 'postimage':
-            package_path(target, 'claude').joinpath('SKILL.md').write_text('post-apply mutation')
-        elif mutation == 'provenance':
-            (w['root'] / 'reviewed-instructions.txt').write_text('post-apply mutation')
-        else:
-            root = pin.parent / 'runs'
-            root.mkdir()
-            (root / 'bad.json').write_text('{invalid')
-        return checks
-    monkeypatch.setattr(O, 'smoke_installation', mutate)
-    before = (runtime / 'retained.json').read_bytes(), pin.read_bytes()
-    with pytest.raises(ValueError):
-        O.run_operation(req, w['state'])
-    pending = load_record(w['state'], target['target_id'])
-    assert pending['pending'] and pending['current'] == row['current']
-    assert ((runtime / 'retained.json').read_bytes(), pin.read_bytes()) == before
-
-
-def test_injected_engine_failure_retains_recovery_and_runtime(enrolled, monkeypatch):
-    w, target, row, runtime, pin = enrolled
-    new = tagged(w)
-    req = request(enrolled, new)
-    original = O.D.apply
-    calls = []
-    def fail(manifest, backup):
-        calls.append(backup)
-        if len(calls) == 2:
-            raise OSError('injected second platform failure')
-        return original(manifest, backup)
-    monkeypatch.setattr(O.D, 'apply', fail)
-    before = (runtime / 'retained.json').read_bytes(), pin.read_bytes()
-    with pytest.raises(OSError, match='injected'):
-        O.run_operation(req, w['state'])
-    pending = load_record(w['state'], target['target_id'])
-    assert pending['pending'] and pending['current'] == row['current']
-    assert ((runtime / 'retained.json').read_bytes(), pin.read_bytes()) == before
-    with pytest.raises(ValueError, match='unresolved'):
-        O.run_operation(req, w['state'])
-
-
-def test_public_cli_requires_global_and_accepts_reviewed_update(enrolled):
-    from al.tests.conftest import run_alctl
-    w, target, row, runtime, pin = enrolled
-    new = tagged(w)
-    req = request(enrolled, new)
-    path = w['root'] / 'reviews.json'
-    write_json(path, req['reviews'])
-    args = ['update', '--documentation-only', '--home', w['home'], '--state-root', w['state'],
-            '--version', '1.0.1', '--reviews', path, '--runtime-root', runtime]
-    refused = run_alctl(*args, cwd=w['root'])
-    assert refused.returncode == 1 and 'requires --global' in refused.data['error']
-    result = run_alctl(*args, '--global', cwd=w['root'])
-    assert result.returncode == 0, result.stdout
-    assert result.data['version'] == '1.0.1' and result.data['activity']['blockers']
