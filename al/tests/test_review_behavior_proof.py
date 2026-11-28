@@ -3,8 +3,8 @@
 import copy
 import json
 from pathlib import Path
-
-import pytest
+import subprocess
+import sys
 
 from al.tests.editorial_receipt_helpers import state, state_path, succeed
 from al.tests.review_behavior_helpers import (
@@ -13,7 +13,7 @@ from al.tests.review_behavior_helpers import (
     report_for,
     save_review,
 )
-from al.tests.runtime_run_helpers import launched, public_run
+from al.tests.runtime_run_helpers import launched, launched_state, public_run
 from al.tests.test_task_editorial_revision import editorial, request_for
 
 
@@ -23,12 +23,48 @@ def overlay(launched, platform, identifier, document):
     return json.loads(succeed(editorial(launched, platform, request)).stdout)["document"]["hash"]
 
 
-# Platform-agnostic flow: the shared scripts are byte-identical across platforms (parity test).
-@pytest.mark.parametrize("platform", ["codex", "claude"])
-def test_actual_review_requires_fresh_counterexamples_and_preserves_inflight_packets(
-    launched, platform
-):
-    issued = ready_for_review(launched, platform)
+# The review rules live in shared scripts that are byte-identical across hosts (test_parity); the
+# Claude-only scripts (session binding, start, model slots) are exercised through this same
+# ready-for-review -> fresh -> comparison -> approved route by test_pinned_terminal.py[claude].
+platform = "codex"
+
+
+def ready(launched):
+    """The genuine ready-for-review run (real launcher commands), built once per process (#182)."""
+    return launched_state(launched, "ready-for-review", lambda value: ready_for_review(value, platform))
+
+
+# The `review-fresh` decision, read-only, against the genuine issued state in one child process.
+DECIDE = """
+import json, sys
+sys.path[:0] = [sys.argv[1], sys.argv[2]]
+import al_review
+state_path, reports = sys.argv[3], json.loads(sys.stdin.read())
+for report in reports:
+    try:
+        al_review.validate_report(json.loads(open(state_path, "rb").read()), report, "fresh")
+    except SystemExit as refusal:
+        print(json.dumps("refused: " + str(refusal.code)))
+    else:
+        print(json.dumps("accepted"))
+"""
+
+
+def fresh_decisions(launched, reports):
+    source, _, repo, _, env = launched
+    scripts = source / platform / "skills/al/scripts"
+    child = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", DECIDE, str(scripts), str(source), str(state_path(launched, platform))],
+        cwd=repo, env=env, input=json.dumps(reports), capture_output=True, text=True, timeout=120,
+    )
+    assert child.returncode == 0, (child.stdout[-2000:], child.stderr[-2000:])
+    decisions = [json.loads(line) for line in child.stdout.splitlines()]
+    assert len(decisions) == len(reports), (child.stdout[-2000:], child.stderr[-2000:])
+    return decisions
+
+
+def test_actual_review_requires_fresh_counterexamples_and_preserves_inflight_packets(launched):
+    issued = ready(launched)
     packet = issued["content"]
     assert packet["schema_version"] == 2 and packet["kind"] == "review-packet-v2"
     assert len(packet["behavior"]["observations"]) == 2
@@ -84,11 +120,17 @@ def test_actual_review_requires_fresh_counterexamples_and_preserves_inflight_pac
     ]
     invalid.append(value)
     path = state_path(launched, platform)
-    for value in invalid:
-        before = path.read_bytes()
-        rejected = save_review(launched, platform, value)
-        assert rejected.returncode != 0, value
-        assert path.read_bytes() == before
+    # One public refusal proves the command leaves the state untouched; every variant (and the valid
+    # report, so a broken harness cannot pass) goes through the command's own read-only decision.
+    before = path.read_bytes()
+    rejected = save_review(launched, platform, invalid[0])
+    assert rejected.returncode != 0
+    assert path.read_bytes() == before
+    decisions = fresh_decisions(launched, [report, *invalid])
+    assert decisions[0] == "accepted", decisions[0]
+    for value, decision in zip(invalid, decisions[1:]):
+        assert decision.startswith("refused"), (decision, value)
+    assert path.read_bytes() == before
     document = overlay(launched, platform, "during-fresh", packet["document_hash"])
     assert document != packet["document_hash"]
     succeed(save_review(launched, platform, report))
@@ -120,9 +162,8 @@ def test_actual_review_requires_fresh_counterexamples_and_preserves_inflight_pac
     assert Path(issued["packet"]["stored_path"]).read_bytes() == raw
 
 
-@pytest.mark.parametrize("platform", ["codex", "claude"])
-def test_blocked_fresh_proof_remains_a_criterion_blocker_in_comparison(launched, platform):
-    issued = ready_for_review(launched, platform)
+def test_blocked_fresh_proof_remains_a_criterion_blocker_in_comparison(launched):
+    issued = ready(launched)
     report = report_for(launched, platform, issued, "fresh", "blocked-independent-fresh")
     report["status"] = "CHANGES_REQUIRED"
     report["criteria"][0]["status"] = "UNSATISFIED"

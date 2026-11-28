@@ -11,10 +11,22 @@ import pytest
 
 from al.installer.runtime_successor_lineage import observe_candidate, revisions
 from al.tests.runtime_run_helpers import launched  # noqa: F401
+from al.tests.successor_states import prepared_state, registered_state
 from harness.execution_bootstrap import prepared_authority_snapshot
 from harness.execution_initialization_channel import InitializationChannel, build_start_resources
-from tests.conftest import conn, controller, db_path, global_alctl_shadow, isolated_home  # noqa: F401
-from tests.test_template_classification_integration import operations, registered  # noqa: F401
+from tests.conftest import global_alctl_shadow, isolated_home  # noqa: F401
+
+
+@pytest.fixture
+def registered(tmp_path_factory, launched, monkeypatch, request):  # noqa: F811
+    """The genuine `registered` state, built once per process and restored per test (#182)."""
+    return registered_state(tmp_path_factory, launched, monkeypatch, request)
+
+
+@pytest.fixture
+def prepared(tmp_path_factory, launched, monkeypatch, request):  # noqa: F811
+    """`registered` plus its first genuine managed preparation, built once per process."""
+    return prepared_state(tmp_path_factory, launched, monkeypatch, request, prepare)
 
 
 def prepare(registered, *, change=None, saved_request=None, after_request=None):
@@ -75,10 +87,9 @@ def prepare(registered, *, change=None, saved_request=None, after_request=None):
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS prepared-start containment")
-def test_genuine_prepared_start_is_fresh_and_non_authoritative(registered):  # noqa: F811
-    operation, _, _, initialization, package, execution, envelope = registered[0]
-    original = Path(initialization["source"]).read_bytes()
-    receipt, _ = prepare(registered)
+def test_genuine_prepared_start_is_fresh_and_non_authoritative(prepared):
+    registered, receipt, _, original = prepared
+    _, _, _, initialization, package, execution, envelope = registered[0]
     assert receipt["state"] == "PREPARED" and receipt["product_authority"] is False
     assert Path(initialization["source"]).read_bytes() == original
     state = json.loads(Path(receipt["successor_state_ref"]["stored_path"]).read_bytes())
@@ -125,8 +136,8 @@ def test_changed_prepared_grants_refuse_before_capture(registered):  # noqa: F81
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS prepared-start containment")
-def test_prepared_response_retry_reuses_reservation_and_receipt(registered):
-    first, request = prepare(registered)
+def test_prepared_response_retry_reuses_reservation_and_receipt(prepared):
+    registered, first, request, _ = prepared
     second, retried = prepare(registered)
     assert retried == request and second == first
 
