@@ -13,7 +13,7 @@ from al.installer.runtime_harness_start import (
     _require_unambiguous_origin,
 )
 from al.installer.runtime_pin_transaction import key
-from al.tests.runtime_run_helpers import _environment, invoke, launched, public_run, run_record
+from al.tests.runtime_run_helpers import _LAUNCHED, _environment, invoke, launched, public_run, run_record
 from al.tests.tree_templates import tree_digest
 
 # Genuine launched prefixes (a real public start, or a real absence query) built once per process
@@ -25,7 +25,15 @@ _PREFIXES = {}
 def _prefixed(request, tmp_path_factory, name, build):
     base = tmp_path_factory.getbasetemp() / "launched"
     if name not in _PREFIXES:
-        runtime = request.getfixturevalue("launched")
+        request.getfixturevalue("launched")
+        # The build starts from a pristine launcher copy even when this test already used `launched`
+        # (for example for another prefix), so no earlier work leaks into the template.
+        shutil.rmtree(base)
+        shutil.copytree(_LAUNCHED["template"], base, symlinks=True)
+        if tree_digest(base) != _LAUNCHED["digest"]:
+            raise AssertionError("proof prefix build did not start from a pristine launcher copy")
+        home = base / "home"
+        runtime = base / "source/al", home, base / "repo", home / "bin/alctl", _environment(home)
         build(runtime)
         template = tmp_path_factory.getbasetemp() / ("proof-prefix-" + name)
         shutil.copytree(base, template, symlinks=True)

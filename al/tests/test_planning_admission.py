@@ -121,11 +121,14 @@ def refused_report(report, mutation):
 
 
 # The `planning report` decision, read-only, against the genuine issued state in one child process:
-# the strict model-JSON parse, then the report validation the command runs before saving anything.
+# the checks `cmd_report` makes on the report before saving anything (no invocation stamp or
+# discovery supplement is supplied, so those steps are no-ops): the strict model-JSON parse, the
+# template's fixed identity fields (restored when omitted, refused when changed), then the report
+# validation. Authoring readiness needs the protected launcher; the public refusal above covers it.
 DECIDE = """
 import json, sys
 sys.path[:0] = [sys.argv[1], sys.argv[2]]
-import al_planning, al_proof_json
+import al_planning, al_planning_template as Template, al_proof_json
 state_path, reports = sys.argv[3], json.loads(sys.stdin.read())
 for raw in reports:
     before = open(state_path, "rb").read()
@@ -133,6 +136,10 @@ for raw in reports:
     try:
         current, contents, attempt = al_planning.packet(st, current_source=False)
         report = al_proof_json.loads(raw.encode())
+        if isinstance(report, dict):
+            revision = al_planning.revision_lineage(st, contents)
+            Template.restore_fixed(report, Template.template(current["packet"], contents, lineage=revision),
+                                   Template.restored(revision))
         al_planning.validate_report(st, report, current, contents, attempt, None)
     except SystemExit as refusal:
         decision = "refused: " + str(refusal.code)
