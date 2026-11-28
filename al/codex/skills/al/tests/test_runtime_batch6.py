@@ -204,11 +204,15 @@ def test_review_needs_full_ledger_identity_and_fresh_reports_carry_no_resolution
         data['criteria'][0]['status']='UNSATISFIED';data['status']='CHANGES_REQUIRED'
         data['findings']=[{'id':'F-unsat','source':'AC-01','severity':'BLOCKING','description':'Unresolved criterion',
             'resolution':{'status':'fixed','rationale':'claimed','locations':['svc/app.py:1'],'evidence':[evidence]}}]
+    def unsatisfied_unlinked(data):
+        data['criteria'][0]['status']='UNSATISFIED';data['status']='CHANGES_REQUIRED';data['findings']=[]
     def finding(data):data['findings']=[{'id':'F','source':'AC-01','severity':'NON_BLOCKING','description':'claim','resolution':None}]
     def prior(data):data['prior_resolutions']=[claimed]
     file=tmp_path/'fresh.json'
     resolution_keys='fresh report cannot contain any resolution keys'
-    for name,mutate,reason in (('unsatisfied',unsatisfied_fixed,resolution_keys),('finding',finding,resolution_keys),
+    for name,mutate,reason in (('unsatisfied',unsatisfied_fixed,resolution_keys),
+                               ('unsatisfied-unlinked',unsatisfied_unlinked,'UNSATISFIED criterion requires linked blocking finding'),
+                               ('finding',finding,resolution_keys),
                                ('prior',prior,"extra=['prior_resolutions']")):
         data=report_data(cli,'fresh',name);mutate(data);file.write_text(json.dumps(data));before=state_file().read_bytes()
         refusal=_refusal(invoke(cli,'review-fresh','--file',str(file),ok=False))
