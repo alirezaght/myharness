@@ -53,7 +53,10 @@ TAG = re.compile(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 HOSTS = ("claude", "codex")
 LOG_LIMIT = 1 << 20
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
-ENSURE_TIMEOUT = 45
+# hooks/hooks.json kills the SessionStart hook at 60 s: readying the plugin's AL launcher and
+# checking Harness share this one budget, so the hook always answers before it is killed.
+SESSION_BUDGET = 50
+MINIMUM_STEP = 1
 
 
 def interval():
@@ -83,6 +86,20 @@ def now():
     return time.time()
 
 
+def clock():
+    return time.monotonic()
+
+
+def session_deadline():
+    return clock() + SESSION_BUDGET
+
+
+def time_left(deadline):
+    """Seconds left before `deadline`, or None when too little remains to start a step."""
+    left = deadline - clock()
+    return left if left >= MINIMUM_STEP else None
+
+
 def plugin_version():
     """This plugin's version (= the AL release it carries), or None outside a plugin."""
     try:
@@ -99,11 +116,18 @@ def private_launcher():
     return home() / ".local/state/myharness-plugin" / version / "bin/alctl"
 
 
-def ensure_private_launcher():
+def ensure_private_launcher(deadline=None):
     """(launcher, problem): bootstrap the plugin's private alctl through its wrapper."""
     wrapper = PLUGIN_ROOT / "scripts/alctl"
     if not wrapper.is_file() or not plugin_version():
         return None, "this plugin copy has no AL launcher wrapper"
+    left = time_left(session_deadline() if deadline is None else deadline)
+    pending = (
+        "the plugin's AL launcher is still being prepared; it finishes on first use of "
+        + str(wrapper)
+    )
+    if left is None:
+        return None, pending
     try:
         result = subprocess.run(
             [sys.executable, str(wrapper)],
@@ -111,13 +135,10 @@ def ensure_private_launcher():
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=ENSURE_TIMEOUT,
+            timeout=left,
         )
     except subprocess.TimeoutExpired:
-        return None, (
-            "the plugin's AL launcher is still being prepared; it finishes on first use of "
-            + str(wrapper)
-        )
+        return None, pending
     except OSError as exc:
         return None, "the plugin's AL launcher could not start (" + str(exc) + ")"
     if result.returncode:
@@ -125,11 +146,14 @@ def ensure_private_launcher():
     return result.stdout.strip(), None
 
 
-def harness_runtime():
+def harness_runtime(deadline=None):
     """(python, problem) for the plugin's harness wrapper (needs Python 3.13)."""
     wrapper = PLUGIN_ROOT / "scripts/harness"
     if not wrapper.is_file():
         return None, "this plugin copy has no harness wrapper"
+    left = time_left(session_deadline() if deadline is None else deadline)
+    if left is None:
+        return None, "harness availability unknown (session start time budget used up)"
     try:
         result = subprocess.run(
             [sys.executable, str(wrapper)],
@@ -137,7 +161,7 @@ def harness_runtime():
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=ENSURE_TIMEOUT,
+            timeout=left,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return None, "harness availability unknown (" + type(exc).__name__ + ")"
@@ -716,13 +740,16 @@ def emit(host, lines, context=()):
         print(text)
 
 
-def plugin_session():
-    """(notices, context) for a Claude plugin session: the plugin's own AL and Harness (C1, C4)."""
+def plugin_session(deadline=None):
+    """(notices, context) for a Claude plugin session: the plugin's own AL and Harness (C1, C4).
+
+    Both steps share one deadline (SESSION_BUDGET from the hook's start)."""
     version = plugin_version()
     if not version:
         return [], []
+    deadline = session_deadline() if deadline is None else deadline
     lines, context = [], []
-    launcher, problem = ensure_private_launcher()
+    launcher, problem = ensure_private_launcher(deadline)
     if launcher:
         context.append(
             "- AL "
@@ -738,7 +765,7 @@ def plugin_session():
             "- A global AL is also installed: a bare /al runs that one; plugin sessions use "
             "/myharness:al."
         )
-    python, problem = harness_runtime()
+    python, problem = harness_runtime(deadline)
     if python:
         context.append(
             "- Harness: run `" + str(PLUGIN_ROOT / "scripts/harness") + "` (Python " + python + ")."
@@ -752,6 +779,7 @@ def hook(host):
     """SessionStart: show notices, start a due check; Claude: ready the plugin's AL. Never fails."""
     if fcntl is None:
         return 0
+    deadline = session_deadline()
     try:
         lines, due = [], False
         with lock() as held:
@@ -771,7 +799,7 @@ def hook(host):
             spawn(host)
         context = []
         if host == "claude":
-            problems, context = plugin_session()
+            problems, context = plugin_session(deadline)
             lines.extend(problems)
         emit(host, lines, context)
     except Exception:  # the session must start whatever happens here

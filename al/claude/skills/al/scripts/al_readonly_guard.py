@@ -28,5 +28,7 @@ def main():
         hits=al_shell.check(tool['command'],'readonly')
         if hits: deny('; '.join(hits)+'. '+IDIOMS)
     except (ValueError,TypeError): deny('malformed hook JSON/input')
+    except Exception as exc:  # any crash (e.g. RecursionError on deep nesting) must deny, never allow
+        deny('the read-only guard could not check this command ('+type(exc).__name__+')')
 
 if __name__=='__main__': main()

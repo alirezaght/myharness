@@ -555,6 +555,62 @@ def test_hook_never_loses_what_a_worker_saved(world, monkeypatch):
     assert [n["shown"] for n in status["notices"] if n["id"] == "late"] == [True]
 
 
+def test_session_start_work_shares_one_deadline_inside_the_hook_timeout(world, monkeypatch):
+    # hooks/hooks.json kills SessionStart at 60 s: readying the launcher and checking Harness
+    # share one budget from the hook's start, so the hook always answers in time.
+    hooks = json.loads((PLUGIN / "hooks/hooks.json").read_text())
+    [start] = hooks["hooks"]["SessionStart"]
+    killed_at = start["hooks"][0]["timeout"]
+    spec = importlib.util.spec_from_file_location("bridge_under_test", BRIDGE)
+    bridge = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bridge)
+    assert bridge.SESSION_BUDGET <= 50 < killed_at
+    monkeypatch.setenv("HOME", str(world.home))
+    monkeypatch.setattr(bridge, "spawn", lambda host: None)
+    clock = [1000.0]
+    monkeypatch.setattr(bridge, "clock", lambda: clock[0])
+    timeouts = []
+
+    def slow(argv, **kwargs):
+        # Each step uses all the time it is given and then times out.
+        timeouts.append(kwargs["timeout"])
+        clock[0] += kwargs["timeout"]
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(bridge.subprocess, "run", slow)
+    real_lock = bridge.lock
+
+    def slow_lock():
+        clock[0] += 5  # status bookkeeping before the plugin steps counts against the budget
+        return real_lock()
+
+    monkeypatch.setattr(bridge, "lock", slow_lock)
+    printed = []
+    monkeypatch.setattr(bridge, "emit", lambda host, lines, context=(): printed.append(lines))
+    assert bridge.hook("claude") == 0
+    assert timeouts == [bridge.SESSION_BUDGET - 5]  # nothing left for a second full wait
+    assert clock[0] - 1000.0 <= bridge.SESSION_BUDGET
+    [lines] = printed
+    assert any("still being prepared" in line for line in lines)
+    assert any("time budget used up" in line for line in lines)
+    # A fast first step leaves the rest of the same budget to the second.
+    timeouts.clear()
+    clock[0] = 0.0
+
+    def quick_then_slow(argv, **kwargs):
+        timeouts.append(kwargs["timeout"])
+        if len(timeouts) == 1:
+            clock[0] += 12
+            return subprocess.CompletedProcess(argv, 0, "/launcher\n", "")
+        clock[0] += kwargs["timeout"]
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(bridge.subprocess, "run", quick_then_slow)
+    bridge.plugin_session(bridge.session_deadline())
+    assert timeouts == [bridge.SESSION_BUDGET, bridge.SESSION_BUDGET - 12]
+    assert clock[0] == bridge.SESSION_BUDGET
+
+
 def test_release_selection_ordering_and_retention(world):
     for tag in ("v0.1.9", "v0.1.10", "v1.2.3-rc1", "v1.2", "v01.2.3", "v0.1.070"):
         git(world.source, "tag", "-a", tag, "-m", tag)

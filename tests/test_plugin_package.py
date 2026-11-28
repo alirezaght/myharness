@@ -90,6 +90,31 @@ def test_hand_edits_to_generated_files_are_detected_and_rebuilt(plugin_copy, mon
     assert "${CLAUDE_PLUGIN_ROOT}/scripts/alctl" in skill.read_text()
 
 
+def test_only_tracked_harness_files_are_vendored(tmp_path, monkeypatch):
+    repo = tmp_path / "source"
+    (repo / "harness/sub").mkdir(parents=True)
+    (repo / "harness/__init__.py").write_text("")
+    (repo / "harness/sub/tracked.py").write_text("tracked = 1\n")
+    git = ["git", "-C", str(repo)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "harness"], check=True)
+    # Untracked files, ignored or not, never reach the plugin.
+    (repo / "harness/local_scratch.py").write_text("secret = 'local only'\n")
+    (repo / ".gitignore").write_text("*.log\n")
+    (repo / "harness/debug.log").write_text("ignored\n")
+    build = load_build()
+    monkeypatch.setattr(build, "ROOT", repo)
+    assert [p.relative_to(repo).as_posix() for p in build.harness_files()] == [
+        "harness/__init__.py",
+        "harness/sub/tracked.py",
+    ]
+    # Without a usable Git listing the build refuses instead of vendoring the whole directory.
+    monkeypatch.setattr(build, "ROOT", tmp_path / "not-a-repo")
+    (tmp_path / "not-a-repo/harness").mkdir(parents=True)
+    with pytest.raises(SystemExit, match="tracked harness files"):
+        build.harness_files()
+
+
 # --- generated content -----------------------------------------------------------------------
 
 
@@ -180,9 +205,12 @@ def test_plugin_ships_no_bin_directory_or_symlinks():
 
 
 def run_wrapper(path, *args, home, extra=None, timeout=180):
+    # As a user's session runs it: no test-suite registry override, so the launcher's default
+    # state root would be the global registry under HOME unless the wrapper redirects it.
+    inherited = {k: v for k, v in os.environ.items() if k != "AL_DISTRIBUTION_STATE"}
     return subprocess.run(
         [str(path), *args],
-        env=dict(os.environ, HOME=str(home), **(extra or {})),
+        env=dict(inherited, HOME=str(home), **(extra or {})),
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -196,6 +224,16 @@ def test_alctl_wrapper_bootstraps_a_private_launcher_once(plugin_copy, tmp_path)
     version = plugin_version()
     state = home / ".local/state/myharness-plugin" / version
     launcher = state / "bin/alctl"
+    # A user's global registry (the launcher's default state root) holding one installation.
+    registry = home / ".local/state/al-distribution/registry"
+    registry.mkdir(parents=True)
+    seeded = {
+        "schema_version": 1,
+        "target": str(home / "global-project/.claude/skills/al"),
+        "platform": "claude",
+    }
+    (registry / "global.json").write_text(json.dumps(seeded))
+    global_before = sorted(p.relative_to(home) for p in registry.parent.rglob("*"))
 
     first = run_wrapper(wrapper, "--version", home=home)
     assert first.returncode == 0, first.stderr
@@ -210,10 +248,12 @@ def test_alctl_wrapper_bootstraps_a_private_launcher_once(plugin_copy, tmp_path)
     assert launcher.stat().st_mtime_ns == stamp  # reused, not bootstrapped again
     assert json.loads((state / "bootstrap.json").read_text()) == record
     listed = run_wrapper(wrapper, "list", "--json", home=home)
-    assert json.loads(listed.stdout) == {"installations": [], "legacy": []}
-    # The global launcher and registry are never created.
+    # Plugin commands use the private registry: the global one is never seen or listed.
+    assert json.loads(listed.stdout) == {"installations": [], "legacy": []}, listed.stderr
+    # The global launcher is never created and the global registry is never touched.
     assert not (home / ".local/bin").exists()
-    assert not (home / ".local/state/al-distribution").exists()
+    assert sorted(p.relative_to(home) for p in registry.parent.rglob("*")) == global_before
+    assert json.loads((registry / "global.json").read_text()) == seeded
 
     # Other vendored content (a different plugin build) bootstraps again.
     reference = plugin_copy / "vendor/al/claude/skills/al/reference/routing.md"
@@ -290,6 +330,9 @@ ARCHITECTS = (
     "al-architect",
     "myharness:al-architect-fallback",
     "al-architect-fallback",
+    # Any scope: the role is the agent name's final `:` component.
+    "other-plugin:al-architect",
+    "org:myharness:al-architect-fallback",
 )
 
 
@@ -310,7 +353,14 @@ def test_architect_mutations_are_denied_as_the_readonly_guard_denies(agent):
 
 
 def test_other_roles_and_the_main_session_are_not_restricted():
-    for agent in (None, "myharness:al-engineer", "al-builder", "general-purpose"):
+    for agent in (
+        None,
+        "myharness:al-engineer",
+        "al-builder",
+        "general-purpose",
+        "myharness:al-architect-helper",
+        "al-architect:reviewer",
+    ):
         result = guard(bash("rm -rf build && echo done > log", agent))
         assert (result.returncode, result.stdout) == (0, ""), agent
 
@@ -339,3 +389,25 @@ def test_guard_fails_closed_without_the_readonly_guard(plugin_copy):
         bash("git status", "myharness:al-architect"), plugin_copy / GUARD.relative_to(PLUGIN)
     )
     assert result.returncode == 2 and "guard unavailable" in result.stderr
+
+
+def test_a_crash_while_checking_an_architect_call_denies():
+    # Exit 1 is non-blocking for Claude Code: a crash must deny, never let the command run.
+    deep = "echo " + "$(" * 500 + "touch pwned" + ")" * 500
+    result = guard(bash(deep, "myharness:al-architect"))
+    assert result.returncode == 2
+    assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_an_injected_readonly_guard_exception_denies_architect_calls(plugin_copy):
+    script = plugin_copy / "skills/al/scripts/al_readonly_guard.py"
+    script.write_text("def main():\n    raise RuntimeError('injected guard failure')\n")
+    copied = plugin_copy / GUARD.relative_to(PLUGIN)
+    result = guard(bash("git status", "myharness:al-architect"), copied)
+    assert result.returncode == 2
+    decision = json.loads(result.stdout)["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    assert "could not check" in decision["permissionDecisionReason"]
+    assert "RuntimeError" in result.stderr
+    # Other agents never reach the read-only guard.
+    assert guard(bash("git status", "al-builder"), copied).returncode == 0

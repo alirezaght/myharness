@@ -154,10 +154,11 @@ note, never AL proof).
 
 Use the fixed role/model/effort slots from `show --models`:
 Architect Fable/MEDIUM, Designer Fable/LOW, Engineer Opus/MEDIUM, Builder Sonnet/MEDIUM, Scout Sonnet/LOW.
-Dispatch with the Agent tool's `subagent_type` for the selected role. When the session advertises
-the plugin-scoped role (`myharness:<role>`, for example `myharness:al-architect`) and not the bare
-name, dispatch the scoped name for that role and its fallback; if neither is advertised, use the
-Role-host handback. Its agent definition pins model and effort together; use the selected fallback definition
+Dispatch with the Agent tool's `subagent_type` for the selected role. In a plugin session (this
+skill was loaded from the myharness plugin, i.e. invoked as `/myharness:al`), dispatch the
+plugin-scoped role `myharness:<role>` (for example `myharness:al-architect`, and likewise its
+fallback) when the session advertises it; otherwise dispatch the bare name. If neither is
+advertised, use the Role-host handback. Its agent definition pins model and effort together; use the selected fallback definition
 when the recorded model policy requires it. The detailed Claude workflow gives
 the invocation contract, including for existing pinned runs.
 Only genuine model unavailability enables the documented fallback; never silently

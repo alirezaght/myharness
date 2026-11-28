@@ -65,10 +65,24 @@ def cmd_execution(args):
         elif args.action == "start":
             from harness.execution_in_session import IN_SESSION, default_mode, start_in_session
 
+            epoch = _epoch_args(args)
             if default_mode(native=args.native, in_session=args.in_session) == IN_SESSION:
                 # The current conversation runs AL; no native CLI is launched or required.
                 result = start_in_session(
-                    controller, args.task_id, host=args.host, specs=args.specs
+                    controller,
+                    args.task_id,
+                    host=args.host,
+                    specs=args.specs,
+                    epoch=(
+                        (epoch["expected_epoch_id"], epoch["expected_authority_generation"])
+                        if epoch
+                        else None
+                    ),
+                )
+            elif epoch:
+                raise ValueError(
+                    "--expected-epoch re-claims an in-session execution; a native start "
+                    "takes no epoch (use resume or reconnect)"
                 )
             else:
                 result = start_execution(
@@ -322,6 +336,12 @@ def add_execution_parser(subparsers):
                     action="store_true",
                     help="launch the detached native host child (default outside the plugin)",
                 )
+                p.add_argument(
+                    "--expected-epoch",
+                    help="in-session re-claim at a selected runtime epoch (with "
+                    "--expected-authority-generation), as `execution status` prints it",
+                )
+                p.add_argument("--expected-authority-generation", type=int)
             continue
         p.add_argument("execution_id")
         if action in {"planning-preview", "planning-start", "planning-inspect", "planning-finish"}:

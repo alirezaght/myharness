@@ -9,7 +9,7 @@ here, never edited by hand:
   skills/harness/SKILL.md    .claude/commands/harness.md as a skill, rewritten
   agents/al-*.md             al/claude/agents/al-*.md without the frontmatter `hooks:` block
   vendor/al/                 exactly al/installer/validator_origin.py:closure_paths(al)
-  vendor/harness/harness/    the `harness` package (tracked and unignored files)
+  vendor/harness/harness/    the `harness` package (tracked files only)
   codex-skills/myharness/    a copy of skills/myharness for Codex, which must not load the
                              Claude-only AL and Harness skills
   version                    `version` in .claude-plugin/plugin.json and .codex-plugin/plugin.json
@@ -130,17 +130,19 @@ def strip_hooks(text, name):
 
 
 def harness_files():
-    package = ROOT / "harness"
+    """The tracked files of the `harness` package: a local untracked file is never vendored."""
     try:
         listed = subprocess.run(
-            ["git", "-C", str(ROOT), "ls-files", "-z", "-co", "--exclude-standard", "harness"],
+            ["git", "-C", str(ROOT), "ls-files", "-z", "--", "harness"],
             capture_output=True,
             check=True,
         ).stdout.decode()
-        names = sorted({n for n in listed.split("\0") if n})
-        paths = [ROOT / n for n in names if (ROOT / n).is_file()]
-    except (OSError, subprocess.CalledProcessError):
-        paths = sorted(p for p in package.rglob("*") if p.is_file())
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise SystemExit(
+            "build_plugin: cannot list the tracked harness files with git (" + str(error) + ")"
+        ) from error
+    names = sorted({n for n in listed.split("\0") if n})
+    paths = [ROOT / n for n in names if (ROOT / n).is_file()]
     return [p for p in paths if "__pycache__" not in p.parts and p.suffix not in (".pyc", ".pyo")]
 
 

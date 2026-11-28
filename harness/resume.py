@@ -150,7 +150,14 @@ def resume_point(
 
         execution = latest_execution(controller.conn, tid)
         current = controller.workspace(tid).latest_approval()
-        from harness.execution_in_session import IN_SESSION, continuation, execution_mode
+        from harness.execution_in_session import (
+            IN_SESSION,
+            claimable,
+            continuation,
+            execution_mode,
+            start_command,
+            status_command,
+        )
 
         in_session = (
             execution is not None
@@ -159,13 +166,22 @@ def resume_point(
         )
         if execution is None or execution["approval_id"] != current.id:
             command = f"harness execution start {tid}"
-        elif execution["status"] == "Reserved":
-            command = f"harness execution start {tid}" + (" --in-session" if in_session else "")
+        elif execution["status"] == "Reserved" and not in_session:
+            command = f"harness execution start {tid}"
         elif execution["status"] == "Completed":
             command, resumable = None, False
+        elif in_session and claimable(execution):
+            # Unowned: a fresh reservation, or a runtime recovery cleared ownership (#177).
+            command = start_command(execution)
+            if execution["status"] != "Reserved":
+                try:
+                    follow = continuation(controller.conn, execution)
+                    extra = (f"in-session: {follow['instruction']}",)
+                except (OSError, ValueError) as error:
+                    extra = (f"in-session continuation unavailable: {error}",)
         elif in_session:
             # The conversation continues the AL run; status follows it (#177).
-            command = f"harness execution status {tid} {execution['id']}"
+            command = status_command(execution)
             try:
                 follow = continuation(controller.conn, execution)
                 extra = (f"in-session: {follow['instruction']}",)

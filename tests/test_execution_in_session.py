@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -15,9 +16,13 @@ from harness.execution_in_session import (
     IN_SESSION,
     NATIVE,
     TOKEN_PREFIX,
+    _claim,
+    claimable,
+    continuation,
     default_mode,
     execution_mode,
     refresh_in_session,
+    start_command,
     start_in_session,
 )
 from harness.execution_models import ExecutionConflict
@@ -143,6 +148,28 @@ def test_execution_start_cli_selects_the_mode(
     assert calls == [expected]
 
 
+def test_execution_start_cli_passes_an_explicit_epoch_to_an_in_session_reclaim(
+    monkeypatch, controller, db_path
+):
+    from harness import cli_execution
+    from harness.cli import main
+
+    tid = controller.create_task("Re-claim at a selected runtime epoch", "trivial").id
+    calls = []
+    monkeypatch.setattr(
+        "harness.execution_in_session.start_in_session",
+        lambda *a, **k: calls.append(k["epoch"]) or {},
+    )
+    monkeypatch.setattr(cli_execution, "start_execution", lambda *a, **k: calls.append("native"))
+    epoch = ["--expected-epoch", "epoch-2", "--expected-authority-generation", "3"]
+    assert main(["--db", str(db_path), "execution", "start", tid, "--in-session", *epoch]) == 0
+    assert main(["--db", str(db_path), "execution", "start", tid, "--in-session"]) == 0
+    assert calls == [("epoch-2", 3), None]
+    # A native start takes no epoch: native recovery has its own resume/reconnect commands.
+    assert main(["--db", str(db_path), "execution", "start", tid, "--native", *epoch]) == 1
+    assert calls == [("epoch-2", 3), None]
+
+
 def test_execution_start_cli_refuses_both_modes(db_path, capsys):
     from harness.cli import main
 
@@ -198,6 +225,134 @@ def test_a_native_reservation_refuses_an_in_session_start(controller, sample_rep
         start_execution(controller, tid, launch=False, mode=IN_SESSION)
     with pytest.raises(ExecutionConflict, match="native execution"):
         start_in_session(controller, tid)
+
+
+# --- re-claim after a runtime-recovery activation ------------------------------------------------
+
+
+def _as_after_activation(conn, eid, status="Interrupted"):
+    """What execution_runtime_activation leaves at the selected epoch: no owner, recoverable."""
+    conn.execute(
+        "UPDATE executions SET status=?,worker_token=NULL,al_run_id='run-recovered',error=NULL "
+        "WHERE id=?",
+        (status, eid),
+    )
+    return get_execution(conn, eid)
+
+
+@pytest.mark.parametrize("status", ["Interrupted", "Unavailable", "RecoveryRequired"])
+def test_a_recovery_cleared_in_session_execution_is_reclaimed_in_session(
+    controller, sample_repo, monkeypatch, status
+):
+    from harness.execution_recovery import resume_execution
+    from harness.resume import resume_point
+
+    tid = _approved(controller, sample_repo, monkeypatch)
+    eid = start_execution(controller, tid, launch=False, mode=IN_SESSION)["execution"]["id"]
+    conn = controller.conn
+    execution = _as_after_activation(conn, eid, status)
+    assert claimable(execution)
+    # The conversation is told exactly how to re-claim it, never to go native.
+    instruction = continuation(conn, execution)["instruction"]
+    assert f"`harness execution start {tid} --in-session`" in instruction
+    assert "re-claim" in instruction and "never native" in instruction
+    point = resume_point(controller, tid, SpecStore(sample_repo / "docs/specs" / tid), sample_repo)
+    assert point.next_command == f"harness execution start {tid} --in-session"
+    assert any("re-claim" in note for note in point.notes)
+    # Unowned, so a refresh leaves it alone until it is re-claimed.
+    assert refresh_in_session(controller, eid) is None
+    assert get_execution(conn, eid)["status"] == status
+    token = _claim(conn, eid)
+    claimed = get_execution(conn, eid)
+    assert token.startswith(TOKEN_PREFIX) and claimed["worker_token"] == token
+    assert claimed["status"] == "Launching" and not claimable(claimed)
+    assert _claim(conn, eid) == token  # the conversation keeps its ownership
+    # The mode rule holds: native recovery never applies.
+    with pytest.raises(ExecutionConflict, match="runs in-session"):
+        resume_execution(controller, eid)
+
+
+def test_reclaim_never_takes_a_native_or_finished_execution(controller, sample_repo, monkeypatch):
+    tid = _approved(controller, sample_repo, monkeypatch)
+    eid = start_execution(controller, tid, launch=False, mode=IN_SESSION)["execution"]["id"]
+    conn = controller.conn
+    _as_after_activation(conn, eid)
+    conn.execute("UPDATE executions SET worker_token='native-worker' WHERE id=?", (eid,))
+    with pytest.raises(ExecutionConflict, match="owned by a native worker"):
+        _claim(conn, eid)
+    conn.execute("UPDATE executions SET status='Completed',worker_token=NULL WHERE id=?", (eid,))
+    with pytest.raises(ExecutionConflict, match="unclaimed reservation or a recoverable"):
+        _claim(conn, eid)
+    conn.execute("UPDATE executions SET status='Running' WHERE id=?", (eid,))
+    with pytest.raises(ExecutionConflict, match="unclaimed reservation or a recoverable"):
+        _claim(conn, eid)
+    # A native execution in the same state is never claimed in-session.
+    other = _approved(controller, sample_repo, monkeypatch)
+    native = start_execution(controller, other, launch=False)["execution"]["id"]
+    _as_after_activation(conn, native)
+    with pytest.raises(ExecutionConflict, match="native execution"):
+        _claim(conn, native)
+    assert get_execution(conn, native)["worker_token"] is None
+
+
+def test_reclaim_at_a_selected_epoch_names_and_requires_that_epoch(
+    controller, sample_repo, monkeypatch
+):
+    from harness import execution_epochs
+
+    tid = _approved(controller, sample_repo, monkeypatch)
+    eid = start_execution(controller, tid, launch=False, mode=IN_SESSION)["execution"]["id"]
+    execution = dict(_as_after_activation(controller.conn, eid))
+    execution.update(epoch_id="epoch-2", authority_generation=3)
+    assert start_command(execution) == (
+        f"harness execution start {tid} --in-session --expected-epoch epoch-2 "
+        "--expected-authority-generation 3"
+    )
+    seen = []
+    real = execution_epochs.require_active_epoch
+
+    def spy(conn, execution_id, **kwargs):
+        seen.append(kwargs)
+        return real(conn, execution_id, **kwargs)
+
+    monkeypatch.setattr(execution_epochs, "require_active_epoch", spy)
+    _claim(controller.conn, eid, ("legacy-0", 0))
+    assert seen == [
+        {"mutation": True, "expected_epoch_id": "legacy-0", "expected_authority_generation": 0}
+    ]
+    # A stale epoch is refused exactly as every other mutation refuses it.
+    controller.conn.execute("UPDATE executions SET worker_token=NULL WHERE id=?", (eid,))
+    with pytest.raises(ExecutionConflict, match="stale_epoch"):
+        _claim(controller.conn, eid, ("epoch-2", 3))
+
+
+def test_plugin_continuation_names_the_plugin_wrapper_and_quotes_the_prefix(
+    controller, sample_repo, monkeypatch, tmp_path
+):
+    tid = _approved(controller, sample_repo, monkeypatch)
+    eid = start_execution(controller, tid, launch=False, mode=IN_SESSION)["execution"]["id"]
+    conn = controller.conn
+    root = tmp_path / "plugin cache/myharness"
+    launcher = _executable(root / "scripts/alctl")
+    monkeypatch.setenv("HARNESS_PLUGIN", "1")
+    monkeypatch.setenv("HARNESS_ALCTL", str(launcher))
+    wrapper = shlex.quote(str(root / "scripts/harness"))
+    reserved = continuation(conn, get_execution(conn, eid))
+    assert f"`{wrapper} execution start {tid} --in-session`" in reserved["instruction"]
+    assert reserved["status_command"] == f"{wrapper} execution status {tid} {eid}"
+    conn.execute(
+        "UPDATE executions SET status='Running',worker_token=?,al_run_id='run-1' WHERE id=?",
+        (TOKEN_PREFIX + "fixture", eid),
+    )
+    running = continuation(conn, get_execution(conn, eid))
+    # The launcher path holds a space: the prefix is shell-quoted and splits back exactly.
+    argv = shlex.split(running["launcher_prefix"])
+    assert argv[0] == str(launcher) and argv[-1] == "--"
+    assert f"`{running['launcher_prefix']} <command>`" in running["instruction"]
+    monkeypatch.delenv("HARNESS_PLUGIN")
+    assert continuation(conn, get_execution(conn, eid))["status_command"] == (
+        f"harness execution status {tid} {eid}"
+    )
 
 
 # --- status follows the AL run -----------------------------------------------------------------
@@ -320,7 +475,7 @@ def test_in_session_start_initializes_once_and_prints_the_exact_continuation(
     assert len(starts) == 1
     assert execution["native_id"] is None and execution["worker_token"].startswith(TOKEN_PREFIX)
     assert not controller.conn.execute("SELECT 1 FROM execution_attempts").fetchall()
-    prefix = " ".join(
+    prefix = shlex.join(
         al_argv(str(launcher), "claude", repo, execution["al_session_id"], existing_run=True)
     )
     assert follow == follow | {
@@ -346,7 +501,7 @@ def test_in_session_start_initializes_once_and_prints_the_exact_continuation(
         start_execution(controller, tid)
     # The conversation stops the run through the protected launcher; status follows it.
     stopped = subprocess.run(
-        [*prefix.split(" "), "stopped", "--reason", "Developer paused the run"],
+        [*shlex.split(prefix), "stopped", "--reason", "Developer paused the run"],
         cwd=repo,
         capture_output=True,
         text=True,
@@ -358,3 +513,17 @@ def test_in_session_start_initializes_once_and_prints_the_exact_continuation(
     status = get_execution(controller.conn, eid)
     assert status["status"] == "Interrupted"
     assert status["error"] == "AL run stopped with STOPPED_WITH_BLOCKERS: Developer paused the run"
+    # A runtime-recovery activation clears ownership; the conversation re-claims the same run
+    # in-session through the guarded initialization, which never starts AL again.
+    controller.conn.execute("UPDATE executions SET worker_token=NULL WHERE id=?", (eid,))
+    assert (
+        "re-claim"
+        in continuation(controller.conn, get_execution(controller.conn, eid))["instruction"]
+    )
+    again = start_in_session(controller, tid)
+    reclaimed = get_execution(controller.conn, eid)
+    assert again["created"] is False and len(starts) == 1
+    assert reclaimed["worker_token"].startswith(TOKEN_PREFIX)
+    assert reclaimed["al_run_id"] == execution["al_run_id"]
+    assert reclaimed["status"] == "Interrupted" and "Developer paused the run" in reclaimed["error"]
+    assert not controller.conn.execute("SELECT 1 FROM execution_attempts").fetchall()

@@ -11,12 +11,14 @@ whether the run is RUNNING or stopped. No heartbeat, worker or native recovery a
 """
 
 import json
+import os
 import secrets
+import shlex
 import subprocess
 from functools import lru_cache
 from pathlib import Path
 
-from harness.execution_models import TERMINAL, ExecutionConflict
+from harness.execution_models import RECOVERABLE, TERMINAL, ExecutionConflict
 
 NATIVE, IN_SESSION = "native", "in-session"
 MODES = frozenset({NATIVE, IN_SESSION})
@@ -79,9 +81,38 @@ def refuse_native(execution, action="native launch or recovery"):
     if execution_mode(execution, strict=False) == IN_SESSION:
         raise ExecutionConflict(
             f"execution {execution['id']} runs in-session; {action} does not apply. Continue the "
-            f"AL run in your conversation: harness execution status {execution['task_id']} "
-            f"{execution['id']} prints the exact continuation."
+            f"AL run in your conversation: {status_command(execution)} prints the exact "
+            "continuation."
         )
+
+
+def harness_command():
+    """How the conversation runs Harness: the plugin's wrapper (beside its private `alctl`,
+    `<root>/scripts/harness`) in a plugin session, so the text works without a global install."""
+    from harness.execution_hosts import plugin_session
+
+    alctl = os.environ.get("HARNESS_ALCTL")
+    if plugin_session() and alctl:
+        return shlex.quote(str(Path(alctl).parent / "harness"))
+    return "harness"
+
+
+def start_command(execution):
+    """The exact in-session start (or re-claim) command; a non-legacy epoch names itself, as
+    every mutation at a selected runtime epoch must."""
+    from harness.execution_epochs import LEGACY
+
+    command = f"{harness_command()} execution start {execution['task_id']} --in-session"
+    if (execution["epoch_id"], execution["authority_generation"]) != (LEGACY, 0):
+        command += (
+            f" --expected-epoch {shlex.quote(execution['epoch_id'])}"
+            f" --expected-authority-generation {execution['authority_generation']}"
+        )
+    return command
+
+
+def status_command(execution):
+    return f"{harness_command()} execution status {execution['task_id']} {execution['id']}"
 
 
 def skill_command():
@@ -115,7 +146,7 @@ def continuation(conn, execution):
     skill = skill_command()
     try:
         launcher = managed_launcher()
-        prefix = " ".join(
+        prefix = shlex.join(
             al_argv(
                 launcher,
                 execution["host"],
@@ -136,9 +167,18 @@ def continuation(conn, execution):
         )
     elif run_id is None:
         instruction = (
-            "The AL run is not initialized yet. Run `harness execution start "
-            f"{execution['task_id']} --in-session` to initialize it through the guarded "
-            "launcher; never start an AL run yourself."
+            f"The AL run is not initialized yet. Run `{start_command(execution)}` to "
+            "initialize it through the guarded launcher; never start an AL run yourself."
+        )
+    elif claimable(execution):
+        instruction = (
+            f"The in-session AL run {execution['al_session_id']} / {run_id} is "
+            f"{execution['status']} at runtime epoch {execution['epoch_id']} (authority "
+            f"generation {execution['authority_generation']}) and has no owner: a runtime "
+            f"recovery selected this epoch. Run `{start_command(execution)}` to re-claim it "
+            "in this conversation through the guarded launcher (it reuses the existing run and "
+            "never starts another; it stays in-session, never native), then continue it with "
+            f"{skill}."
         )
     else:
         instruction = (
@@ -170,22 +210,43 @@ def continuation(conn, execution):
         "task_package": package,
         "launcher_prefix": prefix,
         "launcher_error": launcher_error,
-        "status_command": f"harness execution status {execution['task_id']} {execution['id']}",
+        "status_command": status_command(execution),
         "instruction": instruction,
     }
 
 
-def _claim(conn, execution_id):
-    """Take conversation ownership of a fresh reservation, or keep the existing one."""
+def claimable(execution):
+    """An unowned in-session execution the conversation may (re)claim: a fresh reservation, or
+    a recoverable one whose ownership a runtime-recovery activation cleared at its new epoch."""
+    return execution["worker_token"] is None and (
+        execution["status"] == "Reserved" or execution["status"] in RECOVERABLE
+    )
+
+
+def _claim(conn, execution_id, epoch=None):
+    """Take conversation ownership of an unowned execution, or keep the existing one.
+
+    `epoch` is the caller's (epoch_id, authority_generation); a selected (non-legacy) runtime
+    epoch refuses the claim without it, exactly as every other mutation there does."""
     from harness.db import transaction, utcnow
     from harness.execution_epochs import require_active_epoch
 
+    expected = (
+        {}
+        if epoch is None
+        else {"expected_epoch_id": epoch[0], "expected_authority_generation": epoch[1]}
+    )
     with transaction(conn):
-        execution = require_active_epoch(conn, execution_id, mutation=True)
+        execution = require_active_epoch(conn, execution_id, mutation=True, **expected)
+        if execution_mode(execution) != IN_SESSION:
+            raise ExecutionConflict(mode_conflict(NATIVE))
         token = execution["worker_token"]
         if token is None:
-            if execution["status"] != "Reserved":
-                raise ExecutionConflict("in-session start requires its unclaimed reservation")
+            if not claimable(execution):
+                raise ExecutionConflict(
+                    "in-session start requires its unclaimed reservation or a recoverable "
+                    "execution at the active runtime epoch"
+                )
             token = TOKEN_PREFIX + secrets.token_hex(24)
             conn.execute(
                 "UPDATE executions SET status='Launching',worker_token=?,error=NULL,updated_at=? "
@@ -203,7 +264,7 @@ def _package(execution, envelope):
     return installed_package(execution["host"], envelope["repository"], require_executable=False)
 
 
-def initialize_in_session(controller, execution_id):
+def initialize_in_session(controller, execution_id, *, epoch=None):
     """Guarded AL initialization for the conversation; AL's `start` runs at most once."""
     from harness.execution_authority import require_execution_authority
     from harness.execution_initialization import initialize_execution
@@ -223,7 +284,7 @@ def initialize_in_session(controller, execution_id):
         }
     # Non-blocking: a concurrent start or refresh holds the same lock a native worker would.
     with worker_lock(execution):
-        token = _claim(conn, execution_id)
+        token = _claim(conn, execution_id, epoch)
         execution = get_execution(conn, execution_id)
         first = _initialized_run(conn, execution) is None
         try:
@@ -265,7 +326,7 @@ def initialize_in_session(controller, execution_id):
 
 
 def start_in_session(
-    controller, task_id, *, host="claude", specs=None, expected_approval_binding=None
+    controller, task_id, *, host="claude", specs=None, expected_approval_binding=None, epoch=None
 ):
     """Reserve in-session (no native child), initialize AL once, print the continuation."""
     from harness.execution import start_execution
@@ -281,7 +342,7 @@ def start_in_session(
         expected_approval_binding=expected_approval_binding,
     )
     execution_id = reserved["execution"]["id"]
-    launch = initialize_in_session(controller, execution_id)
+    launch = initialize_in_session(controller, execution_id, epoch=epoch)
     return {
         "created": reserved["created"],
         "execution": execution_view(controller.conn, execution_id),

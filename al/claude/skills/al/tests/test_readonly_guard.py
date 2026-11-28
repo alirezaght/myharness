@@ -82,3 +82,36 @@ def test_readonly_role_configuration_preserves_guarded_bash_boundary():
         codex = (root / 'codex/agents' / ('al-' + role + '.toml')).read_text()
         assert 'sandbox_mode = "read-only"' in codex
         assert 'background tool execution' in codex
+
+
+def test_a_guard_crash_denies_instead_of_failing_open():
+    # Exit 1 is non-blocking for Claude Code, so a crash would let the command run: a command
+    # nested deeper than the parser's recursion limit must be denied like any refused command.
+    deep = 'echo ' + '$(' * 500 + 'touch pwned' + ')' * 500
+    result = run_hook({'tool_name': 'Bash', 'tool_input': {'command': deep}})
+    assert result.returncode == 2 and decision(result) == 'deny'
+    assert 'RecursionError' in json.loads(result.stdout)['hookSpecificOutput'][
+        'permissionDecisionReason']
+
+
+def test_any_unexpected_guard_exception_denies(monkeypatch, capsys):
+    import io
+    sys.path.insert(0, str(GUARD.parent))
+    try:
+        import al_readonly_guard
+        import al_shell
+    finally:
+        sys.path.remove(str(GUARD.parent))
+
+    def broken(command, mode):
+        raise RuntimeError('injected parser failure')
+
+    monkeypatch.setattr(al_shell, 'check', broken)
+    monkeypatch.setattr(sys, 'stdin', io.StringIO(json.dumps(
+        {'tool_name': 'Bash', 'tool_input': {'command': 'git status'}})))
+    with pytest.raises(SystemExit) as exited:
+        al_readonly_guard.main()
+    assert exited.value.code == 2
+    reason = json.loads(capsys.readouterr().out)['hookSpecificOutput']
+    assert reason['permissionDecision'] == 'deny' and 'RuntimeError' in reason[
+        'permissionDecisionReason']
