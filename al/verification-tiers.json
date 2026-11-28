@@ -76,10 +76,6 @@
       "tests": 5,
       "seconds": 174.6
     },
-    "claude:tests/test_runtime_batch6.py": {
-      "tests": 64,
-      "seconds": 714.6
-    },
     "claude:tests/test_runtime_batch7_native.py": {
       "tests": 5,
       "seconds": 6.8
@@ -616,6 +612,10 @@
     "installer:al/tests/test_runtime_run_native.py": {
       "tests": 2,
       "seconds": 98.1
+    },
+    "installer:al/tests/test_runtime_service_journeys.py": {
+      "tests": 2,
+      "seconds": 140.0
     },
     "installer:al/tests/test_runtime_service_pin_guard.py": {
       "tests": 18,

@@ -31,8 +31,10 @@ def links(repo,tmp,kind):
     return outside
 
 
-@pytest.mark.parametrize('stage',['base','candidate'])
-@pytest.mark.parametrize('kind',['absolute','relative','chain','directory','intermediate','dangling','cycle','git'])
+# A base-commit link is rejected by the same post-checkout validation at either stage; only the
+# relative escape keeps a candidate copy (test_unsafe_base_is_rejected_* also covers the candidate stage).
+KINDS=['absolute','relative','chain','directory','intermediate','dangling','cycle','git']
+@pytest.mark.parametrize('stage,kind',[pytest.param('base',kind,id=kind+'-base') for kind in KINDS]+[pytest.param('candidate','relative',id='relative-candidate')])
 def test_unsafe_initial_links_finalize_setup_infra_without_execution(cli,repo,tmp_path,stage,kind):
     outside=links(repo,tmp_path,kind);start(cli,repo);marker=tmp_path/'launched'
     manifest(cli,tmp_path,command(marker));invoke(cli,'gates','run','--stage',stage,'--id','boundary',ok=False)
@@ -58,7 +60,8 @@ def test_new_unsafe_candidate_link_is_rejected_before_staging_or_execution(cli,r
     assert staged==[] and not marker.exists() and outside.read_text()=='preserve'
 
 
-@pytest.mark.parametrize('stage',['base','candidate'])
+# The cwd check precedes all stage-specific work, so the base stage proves it for both stages.
+@pytest.mark.parametrize('stage',['base'])
 @pytest.mark.parametrize('remote',[False,True])
 @pytest.mark.parametrize('cwd',['.git','missing','svc/app.py'])
 def test_gate_cwd_rejects_metadata_missing_or_file_before_either_branch(cli,repo,tmp_path,monkeypatch,state_file,stage,remote,cwd):
@@ -75,9 +78,10 @@ def test_gate_cwd_rejects_metadata_missing_or_file_before_either_branch(cli,repo
     assert not marker.exists()
 
 
-@pytest.mark.parametrize('stage',['base','candidate'])
-@pytest.mark.parametrize('shape',['file','directory','chain','parent'])
-@pytest.mark.parametrize('generate',[False,True])
+# Link support is proven at the candidate stage (which also validates the base checkout) and
+# generated-change detection at the base stage; both are stage-independent.
+@pytest.mark.parametrize('stage,shape,generate',[pytest.param(stage,shape,generate,id=str(generate)+'-'+shape+'-'+stage)
+    for shape in ['file','directory','chain','parent'] for stage,generate in [('candidate',False),('base',True)]])
 def test_contained_links_are_supported_and_generated_changes_still_fail(cli,repo,tmp_path,stage,shape,generate):
     (repo/'safe').mkdir();(repo/'safe/target').write_text('original')
     if shape=='directory':

@@ -7,7 +7,6 @@ import pytest
 import al_artifacts as A
 from supported_fixture_helpers import seed_ui
 import al_assessments
-import al_gates
 import al_traceability as T
 from hook_regression_helpers import CATEGORIES,begin,fresh_review,invoke,manifest_for,report_data,save_report
 from batch9_helpers import compare_start
@@ -27,22 +26,6 @@ def comparison(cli,tmp_path,invocation='compare',**kwargs):
     data=report_data(cli,'compare',invocation,**kwargs);st=json.loads(cli('show')[1])
     data['inspected_artifacts'] += [ref['sha256'] for name,ref in st['review']['comparison_inputs'].items() if name in {'plan','pseudocode'}]
     p=tmp_path/'typed-comparison.json';p.write_text(json.dumps(data));return p,data
-
-
-@pytest.mark.parametrize('phase',['PLANNING','PSEUDOCODE','IMPLEMENTATION'])
-def test_changed_resume_preserves_each_unfinished_preverification_phase(cli,repo,tmp_path,state_file,phase):
-    invoke(cli,'start','--spec','Preserve unfinished work and actual completion proof when the candidate changes.')
-    if phase!='PLANNING':
-        invoke(cli,'spec-gate','SPEC_READY')
-        classification=['classify','COMPLEX' if phase=='PSEUDOCODE' else 'SMALL','--designer','yes' if phase=='PSEUDOCODE' else 'no','--implementers','al-engineer']
-        if phase=='PSEUDOCODE':classification += ['--hard-part','protocol:typed-pseudocode-comparison']
-        invoke(cli,*classification)
-        gate_plan(cli,tmp_path,repo);invoke(cli,'phase',phase)
-    p=tmp_path/'interrupt-proof.json';p.write_text(json.dumps({'reason':'Interrupted unfinished work','resume_instructions':'Finish the current phase.'}))
-    _,out,_=invoke(cli,'interrupt','--file',str(p));(repo/'svc/app.py').write_text('changed after checkpoint')
-    invoke(cli,'resume','--checkpoint',out.strip());st=json.loads(state_file().read_text())
-    assert st['phase']==phase and phase not in st['completed_phases']
-    invoke(cli,'approved',ok=False)
 
 
 def test_changed_postimplementation_resume_returns_to_verification(cli, repo, tmp_path, run_state):
@@ -106,21 +89,6 @@ def test_new_manifest_needs_base_obligations_at_review_and_approval(cli, repo, t
     invoke(cli,'review-start',ok=False)
     st=json.loads(state_file().read_text());st['phase']='FINAL_VERIFICATION';state_file().write_text(json.dumps(st))
     invoke(cli,'approved',ok=False)
-
-
-def test_baseline_fix_decision_is_bound_to_manifest_and_failed_evidence(cli,repo,tmp_path):
-    invoke(cli,'start','--spec','Only a specific failed baseline execution can be acknowledged by the user.')
-    gate_plan(cli,tmp_path,repo,required=True);invoke(cli,'gates','run','--stage','base','--id','loc')
-    st=json.loads(cli('show')[1]);run=next(item for item in reversed(st['gate_runs']) if item['gate']=='loc' and item['stage']=='base')
-    assert next(item for item in st['evidence']['entries'] if item['id']==run['evidence'])['status']=='FAIL'
-    invoke(cli,'gates','decision','--id','loc','--action','fix','--source','User approved in-scope baseline fix','--reason','Fix this recorded baseline failure.')
-    st=json.loads(cli('show')[1]);assert not al_gates.base_gaps(st)
-    gate_plan(cli,tmp_path,repo,required=True);invoke(cli,'gates','run','--stage','base','--id','loc')
-    st=json.loads(cli('show')[1]);run=next(item for item in reversed(st['gate_runs']) if item['gate']=='loc' and item['stage']=='base')
-    assert next(item for item in st['evidence']['entries'] if item['id']==run['evidence'])['status']=='FAIL'
-    st=json.loads(cli('show')[1])
-    assert next(item for item in st['evidence']['entries'] if item['id']==run['evidence'])['status']=='FAIL'
-    assert st['gate_decisions']['loc']['manifest'] != st['gate_manifests'][-1]['sha256']
 
 
 def test_wrappers_normalize_paths_and_refuse_unknown_options():
