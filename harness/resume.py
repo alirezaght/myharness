@@ -126,7 +126,7 @@ def resume_point(
 ) -> ResumePoint:
     task = controller.get_task(task_id)
     tid, ws = task.id, controller.workspace(task.id)
-    question, approval, resumable = None, None, True
+    question, approval, resumable, extra = None, None, True, ()
     advance = f"harness phase {tid} next"
     if task.phase is Phase.APPROVAL:
         approval = ApprovalGate(controller, tid, store, repo_root).status()
@@ -150,12 +150,43 @@ def resume_point(
 
         execution = latest_execution(controller.conn, tid)
         current = controller.workspace(tid).latest_approval()
+        from harness.execution_in_session import (
+            IN_SESSION,
+            claimable,
+            continuation,
+            execution_mode,
+            start_command,
+            status_command,
+        )
+
+        in_session = (
+            execution is not None
+            and execution["approval_id"] == current.id
+            and execution_mode(execution, strict=False) == IN_SESSION
+        )
         if execution is None or execution["approval_id"] != current.id:
             command = f"harness execution start {tid}"
-        elif execution["status"] == "Reserved":
+        elif execution["status"] == "Reserved" and not in_session:
             command = f"harness execution start {tid}"
         elif execution["status"] == "Completed":
             command, resumable = None, False
+        elif in_session and claimable(execution):
+            # Unowned: a fresh reservation, or a runtime recovery cleared ownership (#177).
+            command = start_command(execution)
+            if execution["status"] != "Reserved":
+                try:
+                    follow = continuation(controller.conn, execution)
+                    extra = (f"in-session: {follow['instruction']}",)
+                except (OSError, ValueError) as error:
+                    extra = (f"in-session continuation unavailable: {error}",)
+        elif in_session:
+            # The conversation continues the AL run; status follows it (#177).
+            command = status_command(execution)
+            try:
+                follow = continuation(controller.conn, execution)
+                extra = (f"in-session: {follow['instruction']}",)
+            except (OSError, ValueError) as error:
+                extra = (f"in-session continuation unavailable: {error}",)
         else:
             action = (
                 "status"
@@ -172,7 +203,7 @@ def resume_point(
         pending_question=question,
         next_command=command,
         approval=approval,
-        notes=_draft_note(ws, store),
+        notes=_draft_note(ws, store) + extra,
         resumable=resumable,
     )
 

@@ -63,13 +63,35 @@ def cmd_execution(args):
                 task_id=args.task_id,
             )
         elif args.action == "start":
-            result = start_execution(
-                controller,
-                args.task_id,
-                host=args.host,
-                specs=args.specs,
-                accept_unverified_host_version=args.accept_unverified_host_version,
-            )
+            from harness.execution_in_session import IN_SESSION, default_mode, start_in_session
+
+            epoch = _epoch_args(args)
+            if default_mode(native=args.native, in_session=args.in_session) == IN_SESSION:
+                # The current conversation runs AL; no native CLI is launched or required.
+                result = start_in_session(
+                    controller,
+                    args.task_id,
+                    host=args.host,
+                    specs=args.specs,
+                    epoch=(
+                        (epoch["expected_epoch_id"], epoch["expected_authority_generation"])
+                        if epoch
+                        else None
+                    ),
+                )
+            elif epoch:
+                raise ValueError(
+                    "--expected-epoch re-claims an in-session execution; a native start "
+                    "takes no epoch (use resume or reconnect)"
+                )
+            else:
+                result = start_execution(
+                    controller,
+                    args.task_id,
+                    host=args.host,
+                    specs=args.specs,
+                    accept_unverified_host_version=args.accept_unverified_host_version,
+                )
         else:
             execution = get_execution(controller.conn, args.execution_id)
             if execution["task_id"] != args.task_id:
@@ -140,7 +162,13 @@ def cmd_execution(args):
                         preview_sha256=args.preview_sha256,
                     )
             elif args.action == "status":
+                from harness.execution_in_session import refresh_in_session
+
+                # An in-session execution has no worker: status follows its AL run here.
+                diagnostic = refresh_in_session(controller, args.execution_id)
                 result = execution_view(controller.conn, args.execution_id)
+                if diagnostic:
+                    result["refresh_error"] = diagnostic
             elif args.action == "events":
                 result = event_page(controller.conn, args.execution_id, args.after, args.limit)
             elif args.action == "logs":
@@ -295,6 +323,25 @@ def add_execution_parser(subparsers):
                 "start records the override in the execution evidence",
             )
             p.add_argument("--repo" if action == "readiness" else "--specs")
+            if action == "start":
+                modes = p.add_mutually_exclusive_group()
+                modes.add_argument(
+                    "--in-session",
+                    action="store_true",
+                    help="initialize the AL run for the current conversation to continue "
+                    "(default when HARNESS_PLUGIN=1); no native CLI is launched",
+                )
+                modes.add_argument(
+                    "--native",
+                    action="store_true",
+                    help="launch the detached native host child (default outside the plugin)",
+                )
+                p.add_argument(
+                    "--expected-epoch",
+                    help="in-session re-claim at a selected runtime epoch (with "
+                    "--expected-authority-generation), as `execution status` prints it",
+                )
+                p.add_argument("--expected-authority-generation", type=int)
             continue
         p.add_argument("execution_id")
         if action in {"planning-preview", "planning-start", "planning-inspect", "planning-finish"}:

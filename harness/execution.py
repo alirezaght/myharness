@@ -63,9 +63,19 @@ def start_execution(
     launch=True,
     expected_approval_binding=None,
     accept_unverified_host_version=False,
+    mode="native",
 ):
+    """Reserve the approval's one execution. `mode` is sealed into the handoff: "native" runs a
+    detached native child; "in-session" is continued by the current conversation (#177) and
+    never launches one. One approval keeps one mode."""
     if host not in {"claude", "codex"}:
         raise ValueError("host must be claude or codex")
+    from harness.execution_in_session import IN_SESSION, MODES, execution_mode, mode_conflict
+
+    if mode not in MODES:
+        raise ValueError("execution mode must be native or in-session")
+    if mode == IN_SESSION and launch:
+        raise ValueError("an in-session execution never launches a native child")
     from harness.policy.deadlines import origin_receipt, record_origin
 
     timing_origin = origin_receipt()
@@ -92,6 +102,8 @@ def start_execution(
             binding["execution_id"] = saved["id"]
             if saved["host"] != host or saved["binding"] != binding:
                 raise ExecutionConflict("approval already reserved with another host/binding")
+            if execution_mode(saved) != mode:
+                raise ExecutionConflict(mode_conflict(execution_mode(saved)))
             created = False
             if launch and saved["status"] == "Reserved":
                 from harness.launch_readiness import LaunchReadinessError, require_launch_ready
@@ -191,6 +203,9 @@ def start_execution(
                 ).check_recipes(plan.to_dict()),
                 "task_package": package,
             }
+            if mode == IN_SESSION:
+                # Sealed with the approval: the mode cannot change after reservation.
+                envelope["execution_mode"] = IN_SESSION
             if len(canonical(envelope).encode()) > MAX_HANDOFF:
                 raise ValueError("approved execution handoff exceeds the 4 MiB limit")
             handoff = runtime / "handoff.json"

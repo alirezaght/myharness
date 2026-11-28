@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""harness for myharness plugin sessions: runs the plugin's vendored Harness package.
+
+Harness needs Python 3.13 or later and has no third-party dependencies. The wrapper finds such an
+interpreter (python3.13, python3, then `uv python find 3.13` when uv exists) and runs
+`python -m harness.cli <args>` with the vendored package on PYTHONPATH. `-m harness.<module>`
+runs that Harness module instead (for example `-m harness.redesign`). Without a suitable
+interpreter it prints the remedy and exits 3; AL keeps working (it needs only Python 3.11).
+
+The environment tells Harness it runs from the plugin: HARNESS_PLUGIN=1, HARNESS_ALCTL (the
+plugin's private alctl), HARNESS_AL_PACKAGE (the plugin's AL skill directory) and HARNESS_AL_ROLES
+(the plugin's AL role definitions). With MYHARNESS_HARNESS_CHECK_ONLY=1 it prints the interpreter
+it would use and exits (the SessionStart hook uses this).
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MODULE_PREFIX = "harness."
+REMEDY = (
+    "myharness: Harness needs Python 3.13 or later and none was found. Install it (for example "
+    "`uv python install 3.13`, or python3.13 from python.org or your package manager) and start a "
+    "new session. AL still works without it."
+)
+
+
+def suitable(executable):
+    try:
+        result = subprocess.run(
+            [executable, "-c", "import sys;print(sys.version_info[:2] >= (3, 13))"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and result.stdout.strip() == "True"
+
+
+def interpreter():
+    if sys.version_info[:2] >= (3, 13):
+        return sys.executable
+    for name in ("python3.13", "python3"):
+        found = shutil.which(name)
+        if found and suitable(found):
+            return found
+    if shutil.which("uv"):
+        try:
+            result = subprocess.run(
+                ["uv", "python", "find", "3.13"], capture_output=True, text=True, timeout=60
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        found = result.stdout.strip()
+        if result.returncode == 0 and found and suitable(found):
+            return found
+    return None
+
+
+def main(argv):
+    python = interpreter()
+    if not python:
+        print(REMEDY, file=sys.stderr)
+        return 3
+    if os.environ.get("MYHARNESS_HARNESS_CHECK_ONLY") == "1":
+        print(python)
+        return 0
+    module = "harness.cli"
+    if argv[:1] == ["-m"]:
+        if len(argv) < 2 or not argv[1].startswith(MODULE_PREFIX):
+            print("myharness harness: -m takes a harness.<module> name", file=sys.stderr)
+            return 2
+        module, argv = argv[1], argv[2:]
+    environment = dict(os.environ)
+    environment.pop("MYHARNESS_HARNESS_CHECK_ONLY", None)
+    vendored = str(ROOT / "vendor/harness")
+    existing = environment.get("PYTHONPATH")
+    environment.update(
+        PYTHONPATH=vendored + (os.pathsep + existing if existing else ""),
+        PYTHONDONTWRITEBYTECODE="1",  # never write into the installed plugin
+        HARNESS_PLUGIN="1",
+        HARNESS_ALCTL=str(ROOT / "scripts/alctl"),
+        HARNESS_AL_PACKAGE=str(ROOT / "skills/al"),
+        HARNESS_AL_ROLES=str(ROOT / "agents"),
+    )
+    os.execve(python, [python, "-m", module, *argv], environment)
+    return 127  # pragma: no cover
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -45,6 +45,9 @@ def isolated_home(tmp_path, global_alctl_shadow):
         # test refuses an alternate runtime directory, so it never inherits the runner's.
         fixture_patch.delenv("AL_RUNTIME_DIR", raising=False)
         fixture_patch.setenv("HARNESS_ALCTL", str(tmp_path / "no-global-alctl" / "alctl"))
+        # A plugin session's wrapper variables (#177) never leak into tests that do not set them.
+        for name in ("HARNESS_PLUGIN", "HARNESS_AL_PACKAGE", "HARNESS_AL_ROLES"):
+            fixture_patch.delenv(name, raising=False)
         fixture_patch.setenv("PATH", global_alctl_shadow(os.environ.get("PATH", "")))
         from tests.native_provider_fixture import isolated_provider_environment
 

@@ -1,0 +1,374 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "review-packet-v2",
+  "type": "object",
+  "required": [
+    "attempt",
+    "schema_version",
+    "review_id",
+    "stage",
+    "candidate_hash",
+    "task_hash",
+    "task_package",
+    "amendments",
+    "candidate",
+    "evidence",
+    "gates",
+    "kind",
+    "document_hash",
+    "verification_authority",
+    "behavior",
+    "rework_recovery_lineage",
+    "repository_review_rules",
+    "report_authoring_guidance"
+  ],
+  "properties": {
+    "attempt": {
+      "$ref": "review-attempt.json"
+    },
+    "schema_version": {
+      "const": 2
+    },
+    "review_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stage": {
+      "enum": [
+        "fresh",
+        "compare"
+      ]
+    },
+    "candidate_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "task_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "task_package": {
+      "type": "object"
+    },
+    "amendments": {
+      "type": "array"
+    },
+    "candidate": {
+      "type": "object"
+    },
+    "evidence": {
+      "type": [
+        "array",
+        "object"
+      ]
+    },
+    "gates": {
+      "type": "array"
+    },
+    "escapes": {
+      "type": "array"
+    },
+    "unverified": {
+      "description": "Checks AL did not verify, as `gates status` lists them: pipeline-verified CI jobs and services, supervisor-recorded remote CI results, verbatim-recipe mappings, pre-existing and advisory failures. Notes for the reviewer; they never block.",
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "reused_results": {
+      "description": "Checks whose result the action cache served (#26), each with the run where it originally executed (`reused_from`) and its cache key. Comparison packets only; the fresh packet shows the same origin on each evidence entry.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "area",
+          "status",
+          "argv",
+          "cwd",
+          "reused_from",
+          "key"
+        ]
+      }
+    },
+    "fresh": {
+      "type": "object"
+    },
+    "prior_findings": {
+      "type": "array"
+    },
+    "comparison_artifacts": {
+      "type": "array"
+    },
+    "approved_inputs": {
+      "type": "object"
+    },
+    "comparison_contents": {
+      "type": "array"
+    },
+    "repository_review_rules": {
+      "type": "object",
+      "required": [
+        "sources",
+        "omissions",
+        "discovery"
+      ],
+      "properties": {
+        "sources": {
+          "type": "array"
+        },
+        "omissions": {
+          "type": "array"
+        },
+        "discovery": {
+          "type": "string"
+        }
+      }
+    },
+    "kind": {
+      "const": "review-packet-v2"
+    },
+    "document_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "verification_authority": {
+      "type": "object",
+      "required": [
+        "hash",
+        "artifact"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "artifact": {
+          "type": "object"
+        }
+      }
+    },
+    "behavior": {
+      "type": "object"
+    },
+    "rework_recovery_lineage": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "review_mode": {
+      "description": "`delta` for an incremental correction-loop re-review (#30); absent for a full review.",
+      "enum": [
+        "delta"
+      ]
+    },
+    "delta": {
+      "description": "Delta review context (#30): the diff between the base review's snapshot and the candidate, the earlier findings with their status, the affected criteria and invariants, and the kept verdicts of unaffected criteria. The candidate, task package and approved plan are then hash references, not contents.",
+      "type": "object",
+      "required": [
+        "base_review",
+        "base_candidate",
+        "base_snapshot",
+        "paths",
+        "diff",
+        "diff_truncated",
+        "prior_findings",
+        "affected",
+        "kept_verdicts"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "base_review": {
+          "type": "string"
+        },
+        "base_candidate": {
+          "type": "string"
+        },
+        "base_snapshot": {
+          "type": "object"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "diff": {
+          "type": "string"
+        },
+        "diff_truncated": {
+          "type": "boolean"
+        },
+        "prior_findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "source",
+              "severity",
+              "status"
+            ]
+          }
+        },
+        "affected": {
+          "type": "object",
+          "required": [
+            "criteria",
+            "invariants"
+          ]
+        },
+        "kept_verdicts": {
+          "type": "array"
+        },
+        "handoff_records": {
+          "description": "Compare stage only: implementer handoff records (agent-handoff-record-v1) stored since the base review, by hash with their original JSON.",
+          "type": "array"
+        }
+      }
+    },
+    "reserved_finding_ids": {
+      "description": "Historical finding IDs only, reserved across review rounds. Use review-specific IDs for new findings; historical clearance belongs to comparison. Contains no historical finding bodies or verdicts.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "report_authoring_guidance": {
+      "description": "Runtime authoring rules, independent of plans and historical finding bodies. Dynamic authority, filesystem and evidence rules remain runtime-validated.",
+      "type": "object",
+      "required": [
+        "locations",
+        "artifact_references",
+        "rollout",
+        "ui",
+        "invariants",
+        "counterexamples",
+        "placeholders"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "locations": {
+          "type": "string",
+          "minLength": 1
+        },
+        "artifact_references": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rollout": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ui": {
+          "type": "string",
+          "minLength": 1
+        },
+        "invariants": {
+          "type": "string",
+          "minLength": 1
+        },
+        "counterexamples": {
+          "type": "string",
+          "minLength": 1
+        },
+        "placeholders": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "stage": {
+            "const": "compare"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "fresh",
+          "prior_findings",
+          "comparison_artifacts",
+          "approved_inputs",
+          "comparison_contents",
+          "escapes"
+        ],
+        "properties": {
+          "evidence": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "stage": {
+            "const": "fresh"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "evidence": {
+            "type": "array"
+          }
+        },
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "fresh"
+              ]
+            },
+            {
+              "required": [
+                "prior_findings"
+              ]
+            },
+            {
+              "required": [
+                "comparison_artifacts"
+              ]
+            },
+            {
+              "required": [
+                "approved_inputs"
+              ]
+            },
+            {
+              "required": [
+                "comparison_contents"
+              ]
+            },
+            {
+              "required": [
+                "escapes"
+              ]
+            }
+          ]
+        },
+        "required": [
+          "reserved_finding_ids"
+        ]
+      }
+    }
+  ],
+  "additionalProperties": false,
+  "dependentRequired": {
+    "review_mode": [
+      "delta"
+    ],
+    "delta": [
+      "review_mode"
+    ]
+  }
+}

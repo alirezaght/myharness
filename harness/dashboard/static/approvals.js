@@ -97,12 +97,21 @@ function approvalResult(taskId, state) {
   }
   if (state.launch) {
     const launch = state.launch;
-    const status = el("p", `Approval recorded. AL launch: ${launch.status || launch.state || "requested"}${launch.error ? ` · ${launch.error}` : ""}`);
+    const inSession = launch.mode === "in-session";
+    const status = el("p", inSession && !launch.error
+      ? "Approval recorded. Continue in your conversation."
+      : `Approval recorded. AL ${inSession ? "initialization" : "launch"}: ${launch.status || launch.state || "requested"}${launch.error ? ` · ${launch.error}` : ""}`);
     status.id = "approval-launch-status";
     status.setAttribute("role", launch.error ? "alert" : "status");
     result.append(status);
+    if (inSession && launch.continuation) {
+      // The developer's own conversation runs AL on this exact run; nothing launches here.
+      const next = el("p", launch.continuation.instruction);
+      next.id = "approval-continuation";
+      result.append(next);
+    }
     if (launch.error || launch.status === "Unavailable") {
-      const retryLaunch = el("button", "Retry AL launch");
+      const retryLaunch = el("button", inSession ? "Retry AL initialization" : "Retry AL launch");
       retryLaunch.type = "button";
       retryLaunch.addEventListener("click", () => sendApproval(taskId, state.payload));
       result.append(retryLaunch);

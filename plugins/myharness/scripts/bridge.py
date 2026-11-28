@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""myharness bridge: keep the global Harness + AL installation at the newest release tag.
+"""myharness bridge: plugin session start, and existing global Harness + AL installs kept current.
 
-The plugin carries no copy of the Harness or AL skills and agents. On session start the hook makes a
-fast, non-blocking check; when a check is due it starts a detached worker that installs through the
-existing, supported routes only:
+Claude plugin sessions run AL and Harness from the plugin itself (#177): the SessionStart hook makes
+sure the plugin's private `alctl` launcher exists (scripts/alctl, offline, bounded time) and
+reports whether `harness` can run (it needs Python 3.13). Nothing is installed globally for that.
+
+At most once an hour the hook also starts a detached worker that reads the newest release tag. For
+Claude it notes once per release when a newer plugin version is available. It keeps existing global
+installs current through the supported routes only, and installs them on a clean machine only for
+Codex (whose plugins cannot ship AL's role agents) or on an explicit `apply --install-missing`:
 
   * Harness: `uv tool install --force <checkout of the release tag>`
-  * AL:      `alctl install --global --source <source>` on a clean machine,
+  * AL:      `alctl install --global --source <source>` (clean machine, Codex or explicit only),
              else `alctl update --global` for a target that follows releases
-  * alctl:   `al/alctl.py bootstrap` from the tag, only on a clean machine or once AL is at that tag
+  * alctl:   `al/alctl.py bootstrap` from the tag, only on such a clean machine or once AL is at
+             that tag
   * the global Harness skill files, from `harness skill show` where absent or bridge-written
 
 Harness and alctl are managed only when absent or provably installed by this bridge (uv receipt,
@@ -46,6 +52,11 @@ DEFAULT_INTERVAL = 3600
 TAG = re.compile(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 HOSTS = ("claude", "codex")
 LOG_LIMIT = 1 << 20
+PLUGIN_ROOT = Path(__file__).resolve().parent.parent
+# hooks/hooks.json kills the SessionStart hook at 60 s: readying the plugin's AL launcher and
+# checking Harness share this one budget, so the hook always answers before it is killed.
+SESSION_BUDGET = 50
+MINIMUM_STEP = 1
 
 
 def interval():
@@ -73,6 +84,119 @@ def status_path():
 
 def now():
     return time.time()
+
+
+def clock():
+    return time.monotonic()
+
+
+def session_deadline():
+    return clock() + SESSION_BUDGET
+
+
+def time_left(deadline):
+    """Seconds left before `deadline`, or None when too little remains to start a step."""
+    left = deadline - clock()
+    return left if left >= MINIMUM_STEP else None
+
+
+def plugin_version():
+    """This plugin's version (= the AL release it carries), or None outside a plugin."""
+    try:
+        value = json.loads((PLUGIN_ROOT / ".claude-plugin/plugin.json").read_text()).get("version")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, str) and TAG.match("v" + value) else None
+
+
+def private_launcher():
+    version = plugin_version()
+    if not version:
+        return None
+    return home() / ".local/state/myharness-plugin" / version / "bin/alctl"
+
+
+def ensure_private_launcher(deadline=None):
+    """(launcher, problem): bootstrap the plugin's private alctl through its wrapper."""
+    wrapper = PLUGIN_ROOT / "scripts/alctl"
+    if not wrapper.is_file() or not plugin_version():
+        return None, "this plugin copy has no AL launcher wrapper"
+    left = time_left(session_deadline() if deadline is None else deadline)
+    pending = (
+        "the plugin's AL launcher is still being prepared; it finishes on first use of "
+        + str(wrapper)
+    )
+    if left is None:
+        return None, pending
+    try:
+        result = subprocess.run(
+            [sys.executable, str(wrapper)],
+            env=dict(os.environ, MYHARNESS_ALCTL_ENSURE_ONLY="1"),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=left,
+        )
+    except subprocess.TimeoutExpired:
+        return None, pending
+    except OSError as exc:
+        return None, "the plugin's AL launcher could not start (" + str(exc) + ")"
+    if result.returncode:
+        return None, details(result.stdout, result.stderr, 500)
+    return result.stdout.strip(), None
+
+
+def harness_runtime(deadline=None):
+    """(python, problem) for the plugin's harness wrapper (needs Python 3.13)."""
+    wrapper = PLUGIN_ROOT / "scripts/harness"
+    if not wrapper.is_file():
+        return None, "this plugin copy has no harness wrapper"
+    left = time_left(session_deadline() if deadline is None else deadline)
+    if left is None:
+        return None, "harness availability unknown (session start time budget used up)"
+    try:
+        result = subprocess.run(
+            [sys.executable, str(wrapper)],
+            env=dict(os.environ, MYHARNESS_HARNESS_CHECK_ONLY="1"),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=left,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, "harness availability unknown (" + type(exc).__name__ + ")"
+    if result.returncode:
+        return None, (result.stderr.strip() or result.stdout.strip() or "harness unavailable")
+    return result.stdout.strip(), None
+
+
+def global_al_skill():
+    path = home() / ".claude/skills/al/SKILL.md"
+    return path if path.is_file() else None
+
+
+def plugin_update_notice(state, tag):
+    """Note once per release that a newer plugin exists; never installs anything."""
+    version = plugin_version()
+    if not version:
+        return
+    newer = TAG.match(tag) and tuple(int(x) for x in TAG.match(tag).groups()) > tuple(
+        int(x) for x in version.split(".")
+    )
+    key = "plugin-update:" + tag
+    state["notices"] = [
+        n
+        for n in state.get("notices", [])
+        if not n.get("id", "").startswith("plugin-update:") or (newer and n.get("id") == key)
+    ]
+    if newer:
+        notice(
+            state,
+            key,
+            "myharness " + tag + " is available (this plugin is v" + version + "); update with "
+            "`claude plugin update myharness@myharness` or enable auto-update in /plugin → "
+            "Marketplaces, then run /reload-plugins or start a new session to apply it.",
+        )
 
 
 def load():
@@ -371,8 +495,8 @@ def sync_harness_skills(state, tag):
             )
 
 
-def update(state, source, take_over):
-    missing = [tool for tool in ("git", "uv") if not shutil.which(tool)]
+def prerequisites(state, tools):
+    missing = [tool for tool in tools if not shutil.which(tool)]
     if missing:
         notice(
             state,
@@ -381,6 +505,15 @@ def update(state, source, take_over):
             "and AL (uv: https://docs.astral.sh/uv/).",
             "action",
         )
+        return False
+    return True
+
+
+def update(state, source, take_over, install_missing=False, notify_plugin=False):
+    """Keep existing global installs current; install missing ones only when asked (C5)."""
+    present, owned, installed = harness_install()
+    manage_harness = take_over or owned or (install_missing and not present)
+    if not prerequisites(state, ("git", "uv") if manage_harness or install_missing else ("git",)):
         return 1
     resolve(state, "prerequisites")
     release, error = latest_release(source)
@@ -390,14 +523,24 @@ def update(state, source, take_over):
     resolve(state, "source")
     tag, commit = release
     version, state["latest"] = tag[1:], tag
-    tree, error = checkout(source, tag, commit)
-    if not tree:
-        notice(state, "fetch", "Could not fetch " + tag + "; " + error, "action")
-        return 1
-    resolve(state, "fetch")
+    if notify_plugin:
+        plugin_update_notice(state, tag)
+    fetched = {}
 
-    present, owned, installed = harness_install()
-    if take_over or owned or not present:
+    def release_tree():
+        """The checkout of the release, fetched only when an install needs it."""
+        if "tree" not in fetched:
+            fetched["tree"], error = checkout(source, tag, commit)
+            if fetched["tree"]:
+                resolve(state, "fetch")
+            else:
+                notice(state, "fetch", "Could not fetch " + tag + "; " + error, "action")
+        return fetched["tree"]
+
+    if manage_harness:
+        tree = release_tree()
+        if not tree:
+            return 1
         if installed != str(tree):
             code, out, err = run(["uv", "tool", "install", "--force", tree], timeout=1800)
             if code == 0:
@@ -412,19 +555,31 @@ def update(state, source, take_over):
                     "Harness " + tag + " install failed; " + details(out, err),
                     "action",
                 )
-    else:
+    elif present:
         notice(state, "take-over:" + tag, take_over_text(tag, "Harness"))
 
     launcher = alctl_path()
     alctl_owned = bool(launcher) and file_digest(launcher) == state.get("alctl_sha256")
-    manage_alctl = take_over or alctl_owned or not launcher
-    if not launcher and manage_alctl and not bootstrap(state, tree, tag):
-        return 1
+    manage_alctl = take_over or alctl_owned or (install_missing and not launcher)
+    if not launcher and manage_alctl:
+        tree = release_tree()
+        if not tree or not bootstrap(state, tree, tag):
+            return 1
+    if not alctl_path():
+        # No global AL and none asked for: plugin sessions use the plugin's own AL.
+        resolve(state, "al")
+        state["al_version"] = state["al_policy"] = None
+        return 0
     row, error = global_target()
     if row is None:
         notice(state, "al", "AL status unavailable; " + error, "action")
         return 1
-    if not row:
+    if not row and not install_missing:
+        # alctl without a global AL target: no global AL is installed where none exists (C5).
+        state["al_version"] = state["al_policy"] = None
+        resolve(state, "al")
+        row = {}
+    elif not row:
         code, out, err = run(
             [alctl_path(), "install", "--global", "--source", source], timeout=3600
         )
@@ -486,8 +641,8 @@ def update(state, source, take_over):
     if row.get("version") == version:
         resolve(state, "al")
         # The coordinator moves only together with AL: never under a pinned or deferred target.
-        if manage_alctl and state.get("alctl_tag") != tag:
-            bootstrap(state, tree, tag)
+        if manage_alctl and state.get("alctl_tag") != tag and release_tree():
+            bootstrap(state, release_tree(), tag)
     if not manage_alctl and state.get("alctl_tag") != tag:
         notice(state, "take-over-alctl:" + tag, take_over_text(tag, "alctl"))
     return 0
@@ -502,7 +657,7 @@ def take_over_text(tag, name):
     )
 
 
-def apply(source=None, take_over=False):
+def apply(source=None, take_over=False, install_missing=False, host=None):
     if fcntl is None:
         print("myharness: this platform is not supported")
         return 1
@@ -517,7 +672,13 @@ def apply(source=None, take_over=False):
         source = state.get("source") or DEFAULT_SOURCE
         result = 1
         try:
-            result = update(state, source, take_over)
+            result = update(
+                state,
+                source,
+                take_over,
+                install_missing=install_missing or host == "codex",
+                notify_plugin=host != "codex",
+            )
             resolve(state, "crash")
             if take_over:
                 state["notices"] = [
@@ -550,7 +711,7 @@ def spawn(host):
     trim(output)
     with open(output, "ab") as handle:
         subprocess.Popen(
-            [sys.executable, str(Path(__file__).resolve()), "apply"],
+            [sys.executable, str(Path(__file__).resolve()), "apply", "--host", host],
             stdin=subprocess.DEVNULL,
             stdout=handle,
             stderr=handle,
@@ -559,48 +720,88 @@ def spawn(host):
         )
 
 
-def emit(host, lines):
-    if not lines:
+def emit(host, lines, context=()):
+    """Notices go to the user and the model; `context` lines only to the model (Claude)."""
+    if not lines and not context:
         return
-    text = "myharness (Harness + AL):\n" + "\n".join(lines)
+    header = "myharness (Harness + AL):\n"
+    text = header + "\n".join(lines)
     if host == "claude":
-        print(
-            json.dumps(
-                {
-                    "systemMessage": text,
-                    "hookSpecificOutput": {
-                        "hookEventName": "SessionStart",
-                        "additionalContext": text,
-                    },
-                }
-            )
-        )
-    else:
+        value = {
+            "hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": header + "\n".join([*lines, *context]),
+            }
+        }
+        if lines:
+            value["systemMessage"] = text
+        print(json.dumps(value))
+    elif lines:
         print(text)
 
 
+def plugin_session(deadline=None):
+    """(notices, context) for a Claude plugin session: the plugin's own AL and Harness (C1, C4).
+
+    Both steps share one deadline (SESSION_BUDGET from the hook's start)."""
+    version = plugin_version()
+    if not version:
+        return [], []
+    deadline = session_deadline() if deadline is None else deadline
+    lines, context = [], []
+    launcher, problem = ensure_private_launcher(deadline)
+    if launcher:
+        context.append(
+            "- AL "
+            + version
+            + " from this plugin: skill /myharness:al, role agents myharness:al-*, launcher `"
+            + str(PLUGIN_ROOT / "scripts/alctl")
+            + "` (private, never the global alctl)."
+        )
+    else:
+        lines.append("- AL from this plugin is not ready: " + problem)
+    if global_al_skill():
+        context.append(
+            "- A global AL is also installed: a bare /al runs that one; plugin sessions use "
+            "/myharness:al."
+        )
+    python, problem = harness_runtime(deadline)
+    if python:
+        context.append(
+            "- Harness: run `" + str(PLUGIN_ROOT / "scripts/harness") + "` (Python " + python + ")."
+        )
+    else:
+        lines.append("- Harness is unavailable in this session: " + problem)
+    return lines, context
+
+
 def hook(host):
-    """SessionStart fast path: show pending notices, start a due check. Never fails."""
+    """SessionStart: show notices, start a due check; Claude: ready the plugin's AL. Never fails."""
     if fcntl is None:
         return 0
+    deadline = session_deadline()
     try:
         lines, due = [], False
         with lock() as held:
-            if not held:
-                return 0
-            state = load()
-            for item in state.get("notices", []):
-                if item.get("level") == "action" or not item.get("shown"):
-                    lines.append("- " + item["text"])
-                    item["shown"] = True
-            due = now() - float(state.get("checked_at") or 0) >= interval()
-            if due:
-                state["checked_at"] = now()
-            if lines or due:
-                save(state)
+            # A running worker holds the lock: its notices show next session.
+            if held:
+                state = load()
+                for item in state.get("notices", []):
+                    if item.get("level") == "action" or not item.get("shown"):
+                        lines.append("- " + item["text"])
+                        item["shown"] = True
+                due = now() - float(state.get("checked_at") or 0) >= interval()
+                if due:
+                    state["checked_at"] = now()
+                if lines or due:
+                    save(state)
         if due:
             spawn(host)
-        emit(host, lines)
+        context = []
+        if host == "claude":
+            problems, context = plugin_session(deadline)
+            lines.extend(problems)
+        emit(host, lines, context)
     except Exception:  # the session must start whatever happens here
         with contextlib.suppress(Exception):
             log("hook error: " + traceback.format_exc())
@@ -618,17 +819,44 @@ def status(as_json):
             return "never"
         return datetime.datetime.fromtimestamp(value).isoformat(timespec="seconds")
 
-    rows = [
+    global_al = (
+        str(state.get("al_version")) + " (" + str(state.get("al_policy")) + ")"
+        if state.get("al_version")
+        else "none recorded"
+    )
+    rows = []
+    version = plugin_version()
+    if version:
+        launcher = private_launcher()
+        readiness = " (ready)" if launcher.is_file() else " (bootstrapped at next session start)"
+        python, problem = harness_runtime()
+        rows += [
+            ("plugin", version + " (" + str(PLUGIN_ROOT) + ")"),
+            (
+                "AL (plugin)",
+                "plugin sessions use /myharness:al, myharness:al-* roles and the private launcher "
+                + str(launcher)
+                + readiness,
+            ),
+            (
+                "bare /al",
+                "global AL skill " + str(global_al_skill())
+                if global_al_skill()
+                else "no global AL skill",
+            ),
+            ("harness (plugin)", "Python " + python if python else "unavailable: " + problem),
+        ]
+    rows += [
         ("source", state.get("source") or DEFAULT_SOURCE),
         ("latest", state.get("latest") or "unknown"),
         ("harness", state.get("harness_tag") or "not installed by myharness"),
         ("alctl", state.get("alctl_tag") or "not bootstrapped by myharness"),
-        ("AL (global)", str(state.get("al_version")) + " (" + str(state.get("al_policy")) + ")"),
+        ("AL (global)", global_al),
         ("last check", when(state.get("checked_at")) + "; done " + when(state.get("completed_at"))),
         ("log", str(state_dir() / "bridge.log")),
     ]
     for name, value in rows:
-        print((name + ":").ljust(14) + str(value))
+        print((name + ":").ljust(18) + str(value))
     for item in state.get("notices", []):
         print(("ACTION: " if item.get("level") == "action" else "note:   ") + item["text"])
     return 0
@@ -642,6 +870,12 @@ def main(argv=None):
     apply_parser = commands.add_parser("apply")
     apply_parser.add_argument("--source", help="record and use this release source from now on")
     apply_parser.add_argument(
+        "--install-missing",
+        action="store_true",
+        help="also install Harness and AL globally where none is installed (Codex does this)",
+    )
+    apply_parser.add_argument("--host", choices=HOSTS, help=argparse.SUPPRESS)
+    apply_parser.add_argument(
         "--take-over",
         action="store_true",
         help="also manage a Harness/alctl that was installed outside myharness",
@@ -652,7 +886,7 @@ def main(argv=None):
     if args.command == "hook":
         return hook(args.host)
     if args.command == "apply":
-        return apply(args.source, args.take_over)
+        return apply(args.source, args.take_over, args.install_missing, args.host)
     return status(args.json)
 
 

@@ -90,9 +90,11 @@ claude plugin marketplace add alirezaght/myharness && claude plugin install myha
 codex plugin marketplace add alirezaght/myharness && codex plugin add myharness@myharness
 ```
 
-The `myharness` plugin installs Harness and AL through `uv` and `alctl` and keeps them at the newest release tag on
-session start (checked at most hourly), without overriding pins, active runs or required reviews. In Codex, trust its SessionStart hook
-once. See [plugins/myharness/README.md](plugins/myharness/README.md).
+In Claude Code the `myharness` plugin is self-contained: it ships the AL skill (`/myharness:al`), the AL role agents,
+the Harness skill and the AL and Harness source, so planning and implementation run in the same session without a
+global install. Existing global installs are kept at the newest release tag (checked at most hourly), without
+overriding pins, active runs or required reviews. In Codex it installs Harness and AL globally through `uv` and
+`alctl`; trust its SessionStart hook once. See [plugins/myharness/README.md](plugins/myharness/README.md).
 
 ## Development
 

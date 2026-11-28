@@ -1,15 +1,21 @@
 ---
 name: myharness
-description: Check or update the Harness + AL installation that the myharness plugin keeps at the newest release; use when the user asks whether Harness or AL is installed, up to date, or why an update did not apply.
+description: Check which Harness and AL a session uses (the plugin's own copy or a global install) and whether a newer release is available; use when the user asks whether Harness or AL is installed, up to date, or why an update did not apply.
 ---
 
 # myharness status and updates
 
-The myharness plugin does not contain Harness or AL itself. It keeps the user's global installation at the
-newest release tag of https://github.com/alirezaght/myharness through the supported installers:
-`uv tool install` for Harness, `alctl install|update --global` for AL (Claude and Codex), and
-`al/alctl.py bootstrap` for `alctl` once AL is at that release. A session-start hook checks at most once an hour
-and updates in the background.
+In Claude Code the myharness plugin is self-contained: it ships the AL skill (`/myharness:al`), the
+AL role agents (`myharness:al-architect`, …), the Harness skill (`/myharness:harness`) and the AL and
+Harness source. Plugin sessions run `alctl` through `${CLAUDE_PLUGIN_ROOT}/scripts/alctl` (a private
+launcher under `~/.local/state/myharness-plugin/<version>/`, never the global `~/.local/bin/alctl`)
+and `harness` through `${CLAUDE_PLUGIN_ROOT}/scripts/harness` (needs Python 3.13). A bare `/al` still
+runs the user's own global AL skill when one is installed.
+
+Existing global installs (the `harness` uv tool, `alctl`, AL installed with `alctl install --global`)
+are kept at the newest release tag of https://github.com/alirezaght/myharness by a background check
+at most once an hour. On a clean machine the plugin installs nothing globally in Claude; in Codex,
+whose plugins cannot ship agents, it still installs Harness and AL globally.
 
 ## Find the bridge script
 
@@ -23,14 +29,19 @@ its first check: start a new session.
 python3 <bridge.py> status
 ```
 
-Report the versions and every `ACTION:` line to the user verbatim. Action lines name the exact command the user
-can run; do not run commands that change the global installation unless the user asks.
+Report the versions, which AL plugin sessions use (`AL (plugin)`), what a bare `/al` runs, whether Harness is
+available, and every `ACTION:` line to the user verbatim. Action lines name the exact command the user can
+run; do not run commands that change the global installation unless the user asks.
 
-## Update now
+## Updates
 
-When the user asks to update immediately, run `python3 <bridge.py> apply` and then `status`.
-`apply --take-over` additionally manages a Harness or `alctl` that was installed outside the plugin (for example
-from a development checkout) and replaces it with the newest release; run it only when the user asks for that.
+- The plugin itself: when a newer release exists, the status notes it. Update with
+  `claude plugin update myharness@myharness` (or turn on auto-update in `/plugin` → Marketplaces), then run
+  `/reload-plugins` or start a new session.
+- Existing global installs: when the user asks to update immediately, run `python3 <bridge.py> apply` and
+  then `status`. `apply --take-over` additionally manages a Harness or `alctl` that was installed outside the
+  plugin (for example from a development checkout); `apply --install-missing` installs Harness and AL globally
+  where none is installed. Run either only when the user asks for exactly that.
 
 ## Guards stay in charge
 

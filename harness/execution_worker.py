@@ -71,6 +71,10 @@ def launch_worker(
     if focus not in {None, "tooling", "verification"} or focus and mode != "resume":
         raise ValueError("supported continuation focus required")
     execution = get_execution(conn, execution_id)
+    from harness.execution_in_session import refuse_native
+
+    # An in-session execution is continued by its conversation, never by a native child.
+    refuse_native(execution)
     if (expected_epoch_id, expected_authority_generation) == (None, None):
         expected_epoch_id = execution["epoch_id"]
         expected_authority_generation = execution["authority_generation"]

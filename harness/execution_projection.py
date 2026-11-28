@@ -656,6 +656,13 @@ def execution_view(conn, execution_id):
     checks = presentation(annotate(entities(conn, execution_id, "test"), saved.get("al_run_id")))
     al_live = execution_al_live.read(saved)
     question_answers = execution_al_live.answers(saved)
+    from harness.execution_in_session import continuation, execution_mode
+
+    mode = execution_mode(saved, strict=False)
+    try:
+        in_session = continuation(conn, saved)
+    except (OSError, ValueError) as error:
+        in_session = {"mode": "in-session", "error": str(error)}
     return {
         k: saved[k]
         for k in (
@@ -678,6 +685,8 @@ def execution_view(conn, execution_id):
             "updated_at",
         )
     } | {
+        "mode": mode,
+        "in_session": in_session,
         "authored_work": recorded_work,
         "activity": activity,
         "implementation": implementation,

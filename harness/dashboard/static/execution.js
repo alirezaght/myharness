@@ -115,6 +115,13 @@ function renderExecutionSummary(execution) {
   ]) identity.append(executionField(label, value).children[0], executionField(label, value).children[1]);
   identityDetails.append(identity);
   section.append(identityDetails);
+  if (execution.mode === "in-session" && execution.in_session) {
+    // In-session (#177): the developer's conversation runs AL; no native child exists.
+    const follow = el("p", `Continue in your conversation. ${execution.in_session.instruction || execution.in_session.error || ""}`);
+    follow.className = "execution-in-session";
+    follow.setAttribute("role", "status");
+    section.append(follow);
+  }
   if (execution.error) section.append(alertText(`Execution issue: ${execution.error}`));
   if (execution.status_explanation) section.append(el("p", execution.status_explanation));
   if (execution.authored_work?.kind === "authored_work_recorded_verification_pending") {
@@ -123,7 +130,7 @@ function renderExecutionSummary(execution) {
     notice.setAttribute("role", "status");
     section.append(notice);
   }
-  if (execution.status === "Unavailable" || execution.status === "Interrupted" || execution.status === "RecoveryRequired") {
+  if (execution.mode !== "in-session" && (execution.status === "Unavailable" || execution.status === "Interrupted" || execution.status === "RecoveryRequired")) {
     section.append(el("p", "Review the recorded host identity and diagnostics before choosing a recovery action."));
   }
   return section;
@@ -136,7 +143,7 @@ function renderRunControls(execution) {
   section.append(el("h3", "Task controls"));
   const actions = el("div");
   actions.className = "execution-actions";
-  if (execution.status !== "Completed" && execution.status !== "Failed") {
+  if (execution.mode !== "in-session" && execution.status !== "Completed" && execution.status !== "Failed") {
     if (!execution.native_id) {
       const startup = execution.startup || {};
       section.append(el("p", startup.diagnostic || "Original startup diagnostic unavailable."));
