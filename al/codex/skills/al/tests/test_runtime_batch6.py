@@ -7,18 +7,30 @@ from pathlib import Path
 import pytest
 import al_artifacts as A
 import al_gates as G
-import al_ledger as L
+import al_parallel
 import al_review_history as H
 import al_shell
 import al_traceability as T
-from hook_regression_helpers import invoke,begin,report_data,finish_review,save_report
-from batch5_helpers import state,comparison,second_round
-from batch6_helpers import ruled,pause,replanned_approval,gated,conflict
+from hook_regression_helpers import invoke,report_data
+from batch5_helpers import state,comparison
+from batch6_helpers import pause,replanned_approval,conflict,ruled as ruled_from_seed
+from batch6_states import derived_state,ruled_after_begin,gated_after_begin,compare_issued_after_begin
+
+
+def ruled(cli,repo,tmp_path,run_state):
+    """`batch6_helpers.ruled` from the prebuilt `verified` run."""
+    return derived_state(run_state,'b6-ruled','verified',lambda:ruled_after_begin(cli,tmp_path,repo))
+
+
+def gated(cli,repo,tmp_path,run_state):
+    """`batch6_helpers.gated` from the prebuilt `verified` run."""
+    argv=[sys.executable,'-c',"print('gate passed')"]
+    return derived_state(run_state,'b6-gated','verified',lambda:gated_after_begin(cli,tmp_path,repo,argv))
 
 
 @pytest.mark.parametrize('route',['retry'])
 def test_changed_rules_replan_then_complete_fresh_approval(cli,repo,tmp_path,state_file,route,run_state):
-    run_state('ruled',lambda:ruled(cli,tmp_path,repo));old=state(cli)['gate_manifests'][-1]
+    ruled(cli,repo,tmp_path,run_state);old=state(cli)['gate_manifests'][-1]
     if route=='resume':checkpoint=pause(cli,tmp_path)
     else:invoke(cli,'agent-failed','al-engineer','--reason','transient','--retry-safe','yes')
     # A new rule source outside the planned paths needs the Architect's replacement plan.
@@ -31,7 +43,7 @@ def test_changed_rules_replan_then_complete_fresh_approval(cli,repo,tmp_path,sta
 
 
 def test_new_unplanned_units_require_planning(cli,repo,tmp_path,run_state):
-    run_state('ruled',lambda:ruled(cli,tmp_path,repo));checkpoint=pause(cli,tmp_path)
+    ruled(cli,repo,tmp_path,run_state);checkpoint=pause(cli,tmp_path)
     (repo/'apps/new').mkdir(parents=True);(repo/'apps/new/a.ts').write_text('server data')
     invoke(cli,'resume','--checkpoint',checkpoint)
     assert state(cli)['phase']=='PLANNING' and state(cli)['recovery_replans'][-1]['reasons']
@@ -44,7 +56,7 @@ def test_removed_planned_rule_refreshes_without_replanning(cli,repo,tmp_path,run
             (repo/'Makefile').write_text('lint-imports:\n\ttrue\n')
             for args in [('add','Makefile'),('-c','user.name=t','-c','user.email=t@t','commit','-qm','rule')]:
                 subprocess.run(['git',*args],cwd=repo,check=True,capture_output=True)
-        ruled(cli,tmp_path,repo)
+        ruled_from_seed(cli,tmp_path,repo)
     run_state('tracked-rule' if tracked else 'ruled',setup);checkpoint=pause(cli,tmp_path)
     (repo/'Makefile').unlink()
     import al_gate_currency as Currency
@@ -68,7 +80,7 @@ def test_removed_planned_rule_refreshes_without_replanning(cli,repo,tmp_path,run
 
 @pytest.mark.parametrize('artifact',['manifest'])
 def test_corrupt_recovery_artifact_refuses_without_state_write(cli,repo,tmp_path,state_file,artifact,run_state):
-    run_state('ruled',lambda:ruled(cli,tmp_path,repo));checkpoint=pause(cli,tmp_path);s=state(cli)
+    ruled(cli,repo,tmp_path,run_state);checkpoint=pause(cli,tmp_path);s=state(cli)
     ref=s['gate_manifests'][-1] if artifact=='manifest' else s['checkpoints'][-1]
     Path(ref['stored_path']).write_bytes(b'corrupt artifact')
     (repo/'Makefile').write_text('changed rule\n');before=state_file().read_bytes()
@@ -76,36 +88,91 @@ def test_corrupt_recovery_artifact_refuses_without_state_write(cli,repo,tmp_path
 
 
 def test_manifest_corrupt_metadata_is_not_ordinary_rule_drift(cli,repo,tmp_path,state_file,run_state):
-    run_state('ruled',lambda:ruled(cli,tmp_path,repo));checkpoint=pause(cli,tmp_path);s=state(cli)
+    ruled(cli,repo,tmp_path,run_state);checkpoint=pause(cli,tmp_path);s=state(cli)
     data=A.read_json(s['gate_manifests'][-1]);data['rules'][0]['sha256']='not-a-hash'
     s['gate_manifests'][-1]=A.snapshot_bytes(s['session_id'],json.dumps(data).encode(),'gate-manifest','corrupt metadata')
     state_file().write_text(json.dumps(s));(repo/'Makefile').write_text('changed\n');before=state_file().read_bytes()
     invoke(cli,'resume','--checkpoint',checkpoint,ok=False);assert state_file().read_bytes()==before
 
 
-@pytest.mark.parametrize('defect',['log','prerequisite','execution'])
-def test_candidate_gate_requires_full_ledger_and_execution_identity(cli,repo,tmp_path,state_file,defect,run_state):
-    run_state('gated',lambda:gated(cli,tmp_path,repo));s=state(cli)
-    entry=next(e for e in reversed(s['evidence']['entries']) if e['area']=='gate-candidate-loc')
-    original=copy.deepcopy(entry)
+def _candidate_row(s):
+    return next(e for e in reversed(s['evidence']['entries']) if e['area']=='gate-candidate-loc')
+
+
+def _refusal(result):
+    code,out,err=result;return str(code)+out+err
+
+
+def test_candidate_gate_log_fault_reruns_and_linked_unsatisfied_review_approves(cli,repo,tmp_path,state_file,run_state):
+    """External-log fault: review refuses, a replacement PASS keeps the historical row, and the run
+    approves through a fresh review whose UNSATISFIED criterion is linked to one blocker that the
+    comparison explicitly fixes."""
+    gated(cli,repo,tmp_path,run_state);s=state(cli)
+    entry=_candidate_row(s);original=copy.deepcopy(entry)
     contract=copy.deepcopy(s['agent_contracts']['verification-result:'+entry['id']])
-    # Typed metadata mutations must be observable through a real review packet after
-    # a replacement PASS; an external-log fault instead follows the recovery path.
-    if defect!='log':
-        invoke(cli,'review-start')
-        s=state(cli)
-        entry=next(e for e in reversed(s['evidence']['entries']) if e['id']==entry['id'])
-        original=copy.deepcopy(entry)
-        contract=copy.deepcopy(s['agent_contracts']['verification-result:'+entry['id']])
-    if defect=='log':Path(entry['log']).write_text('altered log')
-    elif defect=='prerequisite':entry['needs']=['not-verified'];state_file().write_text(json.dumps(s))
-    else:entry['gate_stage']='base';state_file().write_text(json.dumps(s))
+    Path(entry['log']).write_text('altered log')
     before=state_file().read_bytes()
-    if defect=='log':
-        gaps=G.candidate_gaps(state(cli));assert gaps
-        invoke(cli,'review-start',ok=False)
-        assert state_file().read_bytes()==before
-    else:
+    assert G.candidate_gaps(state(cli))
+    invoke(cli,'review-start',ok=False)
+    assert state_file().read_bytes()==before
+    invoke(cli,'gates','run','--stage','candidate','--id','loc')
+    current=state(cli);run=next(r for r in reversed(current['gate_runs']) if r['gate']=='loc' and r['stage']=='candidate')
+    replacement=next(e for e in current['evidence']['entries'] if e['id']==run['evidence'])
+    assert replacement['id']!=entry['id'] and replacement['status']=='PASS'
+    assert next(e for e in current['evidence']['entries'] if e['id']==entry['id'])==original
+    assert current['agent_contracts']['verification-result:'+entry['id']]==contract
+    # An UNSATISFIED criterion linked to a same-report blocker is accepted as one blocker, and an
+    # explicit comparison fix clears it.
+    invoke(cli,'review-start');invoke(cli,'review-packet','--stage','fresh')
+    finding={'id':'F-unsat','source':'AC-01','severity':'BLOCKING','description':'Criterion requires explicit comparison fix.'}
+    data=report_data(cli,'fresh','linked',findings=[finding]);data['criteria'][0]['status']='UNSATISFIED';data['blocking']=1
+    file=tmp_path/'fresh.json';file.write_text(json.dumps(data));invoke(cli,'review-fresh','--file',str(file))
+    resolution={'id':'F-unsat','source':'AC-01','status':'fixed','rationale':'Verified explicit correction.',
+                'locations':['svc/app.py:1'],'evidence':[state(cli)['evidence']['entries'][-1]['id']]}
+    compare=comparison(cli,tmp_path,'linked-compare',[resolution]);invoke(cli,'review-result','--file',str(compare))
+    invoke(cli,'phase','FINAL_VERIFICATION');invoke(cli,'approved');assert state(cli)['status']=='APPROVED'
+
+
+def test_review_needs_full_ledger_identity_and_fresh_reports_carry_no_resolutions(cli,repo,tmp_path,state_file,run_state):
+    """One gated run, every refusal without a state write and each followed by its accepted control."""
+    gated(cli,repo,tmp_path,run_state)
+    # Unmet evidence needs refuse before the command executes.
+    marker=tmp_path/'unmet-needs-executed'
+    before=state_file().read_bytes()
+    code,out,err=cli('evidence','run','--area','unmet-needs','--scope','svc',
+                     '--needs','missing-prerequisite','--',sys.executable,'-c',
+                     'from pathlib import Path; Path('+repr(str(marker))+').write_text("ran")')
+    assert code==15 and 'missing-prerequisite' in str(out)+str(err)
+    assert not marker.exists() and state_file().read_bytes()==before
+    # A replacement PASS (--no-cache records a new row) does not authenticate a corrupted historical row.
+    st=state(cli);old_id=_candidate_row(st)['id'];typed=copy.deepcopy(st['agent_contracts']['verification-result:'+old_id])
+    invoke(cli,'gates','run','--stage','candidate','--id','loc','--no-cache')
+    current=state(cli);run=next(r for r in reversed(current['gate_runs']) if r['gate']=='loc' and r['stage']=='candidate')
+    newest=next(e for e in current['evidence']['entries'] if e['id']==run['evidence'])
+    assert newest['id']!=old_id and newest['status']=='PASS'
+    newest_row=copy.deepcopy(newest)
+    invoke(cli,'review-start')
+    pristine=state_file().read_bytes()
+    current=state(cli);next(e for e in current['evidence']['entries'] if e['id']==old_id)['needs']=['not-verified']
+    state_file().write_text(json.dumps(current))
+    corrupted=copy.deepcopy(next(e for e in state(cli)['evidence']['entries'] if e['id']==old_id))
+    before=state_file().read_bytes()
+    assert '/payload' in _refusal(invoke(cli,'review-packet','--stage','fresh',ok=False)) and state_file().read_bytes()==before
+    invoke(cli,'approved',ok=False)
+    assert state_file().read_bytes()==before
+    current=state(cli)
+    assert next(e for e in current['evidence']['entries'] if e['id']==old_id)==corrupted
+    assert current['agent_contracts']['verification-result:'+old_id]==typed
+    assert next(e for e in current['evidence']['entries'] if e['id']==newest_row['id'])==newest_row
+    state_file().write_bytes(pristine)
+    # Typed metadata mutations of the current candidate row are observed through a real review packet.
+    for defect in ('prerequisite','execution'):
+        s=state(cli);entry=_candidate_row(s)
+        contract=copy.deepcopy(s['agent_contracts']['verification-result:'+entry['id']])
+        if defect=='prerequisite':entry['needs']=['not-verified']
+        else:entry['gate_stage']='base'
+        state_file().write_text(json.dumps(s))
+        before=state_file().read_bytes()
         if defect=='prerequisite':
             from al_agent_contracts import ContractError
             with pytest.raises(ContractError) as refused:
@@ -115,85 +182,40 @@ def test_candidate_gate_requires_full_ledger_and_execution_identity(cli,repo,tmp
             assert 'candidate gate loc requires passing evidence' in G.candidate_gaps(state(cli))
         assert state_file().read_bytes()==before
         corrupted=copy.deepcopy(next(e for e in state(cli)['evidence']['entries'] if e['id']==entry['id']))
-        code,out,err=cli('gates','run','--stage','candidate','--id','loc','--no-cache')
-        assert code and 'checks cannot start in this state' in str(code)+out+err
+        assert 'checks cannot start in this state' in _refusal(cli('gates','run','--stage','candidate','--id','loc','--no-cache'))
         assert state_file().read_bytes()==before
-        before_packet=state_file().read_bytes()
-        code,out,err=invoke(cli,'review-packet','--stage','fresh',ok=False)
-        refusal=str(code)+out+err
-        assert ('/payload' in refusal if defect=='prerequisite' else code)
-        assert state_file().read_bytes()==before_packet
+        refusal=_refusal(invoke(cli,'review-packet','--stage','fresh',ok=False))
+        assert defect!='prerequisite' or '/payload' in refusal
+        assert state_file().read_bytes()==before
         invoke(cli,'approved',ok=False)
-        assert state_file().read_bytes()==before_packet
+        assert state_file().read_bytes()==before
         current=state(cli)
         assert next(e for e in current['evidence']['entries'] if e['id']==entry['id'])==corrupted
         assert current['agent_contracts']['verification-result:'+entry['id']]==contract
-        return
-    invoke(cli,'gates','run','--stage','candidate','--id','loc')
-    current=state(cli);run=next(r for r in reversed(current['gate_runs']) if r['gate']=='loc' and r['stage']=='candidate')
-    replacement=next(e for e in current['evidence']['entries'] if e['id']==run['evidence'])
-    assert replacement['id']!=entry['id'] and replacement['status']=='PASS'
-    assert next(e for e in current['evidence']['entries'] if e['id']==entry['id'])==original
-    assert current['agent_contracts']['verification-result:'+entry['id']]==contract
-    finish_review(cli,tmp_path)
-    invoke(cli,'phase','FINAL_VERIFICATION');invoke(cli,'approved');assert state(cli)['status']=='APPROVED'
-
-
-def test_unmet_evidence_needs_refuses_before_execution_and_state_change(cli,repo,tmp_path,state_file,run_state):
-    run_state('gated',lambda:gated(cli,tmp_path,repo))
-    marker=tmp_path/'unmet-needs-executed'
-    before=state_file().read_bytes()
-    code,out,err=cli('evidence','run','--area','unmet-needs','--scope','svc',
-                     '--needs','missing-prerequisite','--',sys.executable,'-c',
-                     'from pathlib import Path; Path('+repr(str(marker))+').write_text("ran")')
-    assert code==15 and 'missing-prerequisite' in str(out)+str(err)
-    assert not marker.exists() and state_file().read_bytes()==before
-
-
-def test_replacement_pass_does_not_authenticate_corrupted_historical_row(cli,repo,tmp_path,state_file,run_state):
-    run_state('gated',lambda:gated(cli,tmp_path,repo));st=state(cli)
-    old=next(e for e in reversed(st['evidence']['entries']) if e['area']=='gate-candidate-loc')
-    old_id=old['id'];typed=copy.deepcopy(st['agent_contracts']['verification-result:'+old_id])
-    invoke(cli,'gates','run','--stage','candidate','--id','loc','--no-cache')
-    current=state(cli);run=next(r for r in reversed(current['gate_runs']) if r['gate']=='loc' and r['stage']=='candidate')
-    newest=next(e for e in current['evidence']['entries'] if e['id']==run['evidence'])
-    assert newest['id']!=old_id and newest['status']=='PASS'
-    newest_row=copy.deepcopy(newest)
-    invoke(cli,'review-start')
-    current=state(cli);historical=next(e for e in current['evidence']['entries'] if e['id']==old_id)
-    historical['needs']=['not-verified']
-    state_file().write_text(json.dumps(current))
-    corrupted=copy.deepcopy(next(e for e in state(cli)['evidence']['entries'] if e['id']==old_id))
-    before=state_file().read_bytes()
-    code,out,err=invoke(cli,'review-packet','--stage','fresh',ok=False)
-    assert '/payload' in str(code)+out+err and state_file().read_bytes()==before
-    invoke(cli,'approved',ok=False)
-    assert state_file().read_bytes()==before
-    current=state(cli)
-    assert next(e for e in current['evidence']['entries'] if e['id']==old_id)==corrupted
-    assert current['agent_contracts']['verification-result:'+old_id]==typed
-    assert next(e for e in current['evidence']['entries'] if e['id']==newest_row['id'])==newest_row
-
-
-@pytest.mark.parametrize('linked',['fixed'])
-def test_unsatisfied_criterion_requires_unfixed_stable_finding(cli, repo, tmp_path, state_file, linked, run_state):
-    run_state("verified");invoke(cli,'review-start');invoke(cli,'review-packet','--stage','fresh')
-    data=report_data(cli,'fresh','unsatisfied');data['criteria'][0]['status']='UNSATISFIED';data['status']='CHANGES_REQUIRED'
-    if linked=='fixed':data['findings']=[{'id':'F-unsat','source':'AC-01','severity':'BLOCKING','description':'Unresolved criterion',
-        'resolution':{'status':'fixed','rationale':'claimed','locations':['svc/app.py:1'],'evidence':[state(cli)['evidence']['entries'][-1]['id']] }}]
-    file=tmp_path/'fresh.json';file.write_text(json.dumps(data));before=state_file().read_bytes()
-    invoke(cli,'review-fresh','--file',str(file),ok=False);assert state_file().read_bytes()==before
-
-
-def test_linked_unsatisfied_fresh_has_one_blocker_and_explicit_compare_fix_approves(cli, repo, tmp_path, run_state):
-    run_state("verified");invoke(cli,'review-start');invoke(cli,'review-packet','--stage','fresh')
-    finding={'id':'F-unsat','source':'AC-01','severity':'BLOCKING','description':'Criterion requires explicit comparison fix.'}
-    data=report_data(cli,'fresh','linked',findings=[finding]);data['criteria'][0]['status']='UNSATISFIED';data['blocking']=1
-    file=tmp_path/'fresh.json';file.write_text(json.dumps(data));invoke(cli,'review-fresh','--file',str(file))
-    resolution={'id':'F-unsat','source':'AC-01','status':'fixed','rationale':'Verified explicit correction.',
-                'locations':['svc/app.py:1'],'evidence':[state(cli)['evidence']['entries'][-1]['id']]}
-    compare=comparison(cli,tmp_path,'linked-compare',[resolution]);invoke(cli,'review-result','--file',str(compare))
-    invoke(cli,'phase','FINAL_VERIFICATION');invoke(cli,'approved');assert state(cli)['status']=='APPROVED'
+        state_file().write_bytes(pristine)
+    # Control: the unmutated ledger has no candidate gap and issues the fresh packet.
+    assert not G.candidate_gaps(state(cli))
+    invoke(cli,'review-packet','--stage','fresh')
+    # A fresh report cannot supply a finding resolution, a prior resolution, or a `fixed` link for an
+    # UNSATISFIED criterion; the unmutated report is accepted.
+    evidence=state(cli)['evidence']['entries'][-1]['id']
+    claimed={'id':'F','source':'AC-01','status':'fixed','rationale':'claim','locations':['svc/app.py:1'],'evidence':['E1']}
+    def unsatisfied_fixed(data):
+        data['criteria'][0]['status']='UNSATISFIED';data['status']='CHANGES_REQUIRED'
+        data['findings']=[{'id':'F-unsat','source':'AC-01','severity':'BLOCKING','description':'Unresolved criterion',
+            'resolution':{'status':'fixed','rationale':'claimed','locations':['svc/app.py:1'],'evidence':[evidence]}}]
+    def finding(data):data['findings']=[{'id':'F','source':'AC-01','severity':'NON_BLOCKING','description':'claim','resolution':None}]
+    def prior(data):data['prior_resolutions']=[claimed]
+    file=tmp_path/'fresh.json'
+    resolution_keys='fresh report cannot contain any resolution keys'
+    for name,mutate,reason in (('unsatisfied',unsatisfied_fixed,resolution_keys),('finding',finding,resolution_keys),
+                               ('prior',prior,"extra=['prior_resolutions']")):
+        data=report_data(cli,'fresh',name);mutate(data);file.write_text(json.dumps(data));before=state_file().read_bytes()
+        refusal=_refusal(invoke(cli,'review-fresh','--file',str(file),ok=False))
+        assert reason in refusal,(name,refusal)
+        assert state_file().read_bytes()==before
+    file.write_text(json.dumps(report_data(cli,'fresh','control')));invoke(cli,'review-fresh','--file',str(file))
+    assert state(cli)['review']['stage']=='fresh-saved'
 
 
 @pytest.mark.parametrize('defect',['new','tampered','occurrence','role','empty'])
@@ -220,49 +242,107 @@ BAD_GIT=["git -cdiff.external='touch marker; :' diff a b",'git --config-env=diff
          'env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.external GIT_CONFIG_VALUE_0=touch git diff',
          'env GIT_DIFF_OPTS=--ext-diff git diff','PAGER=touch git log','env GIT_PAGER=touch sh -c "git log"',
          'env GIT_EXTERNAL_DIFF=touch pnpm exec git diff','git -c unknown.key=value status']
-
-
-@pytest.mark.parametrize('command',BAD_GIT)
-def test_explicit_git_execution_is_denied_by_policies_and_ownership(cli,command,run_state):
-    for policy in ('readonly','shared'):assert al_shell.check(command,policy)
-    run_state('ownership-start',lambda:invoke(cli,'start','--spec','Check Git operands in ownership admission.'))
-    invoke(cli,'ownership','--engineer','svc/app.py','--builder','docs/notes.md','--engineer-commands',command,ok=False)
-
-
-@pytest.mark.parametrize('command',["git -c user.name=test -cuser.email=test@example.invalid status",'git -c color.ui=never --no-pager log',
+INERT_GIT=["git -c user.name=test -cuser.email=test@example.invalid status",'git -c color.ui=never --no-pager log',
          'git -c core.quotePath=false diff',"git log --grep='--ext-diff -c diff.external=touch'",
          "git log --format='--textconv'",'git grep -e --ext-diff','git diff -- --config-env=SECRET',
          'git diff -- --output=file','env NOTE=GIT_EXTERNAL_DIFF git log','git -c log.decorate=short log',
-         "git log --format='%an,%s'","rg 'cp, mv'"])
-def test_inert_git_config_and_option_looking_operands_remain_harmless(cli,command,run_state):
+         "git log --format='%an,%s'","rg 'cp, mv'"]
+
+
+def _ownership_decision(declared):
+    """What `ownership --engineer-commands` decides: the parsed command list and its shared-state hits."""
+    commands=al_parallel.parse_commands(declared)
+    return commands,[raw for raw,_ in al_parallel.shared_state_hits(commands)]
+
+
+def _missing_program(repo,quote):
+    return quote+str(repo/'missing Git program')+quote
+
+
+@pytest.mark.parametrize('command',BAD_GIT)
+def test_explicit_git_execution_is_denied_by_policies_and_ownership(command):
+    for policy in ('readonly','shared'):assert al_shell.check(command,policy)
+    assert _ownership_decision(command)==([command],[command])
+
+
+@pytest.mark.parametrize('command',INERT_GIT)
+def test_inert_git_config_and_option_looking_operands_remain_harmless(command):
     for policy in ('readonly','shared'):assert not al_shell.check(command,policy)
-    run_state('ownership-start',lambda:invoke(cli,'start','--spec','Check Git operands in ownership admission.'))
-    invoke(cli,'ownership','--engineer','svc/app.py','--builder','docs/notes.md','--engineer-commands',command)
+    assert _ownership_decision(command)==([command],[])
 
 
-@pytest.mark.parametrize('field',['finding','prior'])
-def test_fresh_cannot_supply_any_resolution_fields(cli, repo, tmp_path, state_file, field, run_state):
-    run_state("verified");invoke(cli,'review-start');invoke(cli,'review-packet','--stage','fresh')
-    data=report_data(cli,'fresh','prohibited');resolution={'id':'F','source':'AC-01','status':'fixed','rationale':'claim','locations':['svc/app.py:1'],'evidence':['E1']}
-    if field=='prior':data['prior_resolutions']=[resolution]
-    else:data['findings']=[{'id':'F','source':'AC-01','severity':'NON_BLOCKING','description':'claim','resolution':None}]
-    file=tmp_path/'fresh.json';file.write_text(json.dumps(data));before=state_file().read_bytes()
-    invoke(cli,'review-fresh','--file',str(file),ok=False);assert state_file().read_bytes()==before
+@pytest.mark.parametrize('quote',["'",'"'])
+def test_whole_quoted_nonexistent_executable_is_not_unquoted_into_commands(repo,quote):
+    missing=repo/'missing Git program';command=_missing_program(repo,quote)
+    with pytest.raises(FileNotFoundError):subprocess.run([str(missing)],cwd=repo)
+    for policy in ('readonly','shared'):assert al_shell.check(command,policy)
+    assert _ownership_decision(command)==([command],[command])
 
 
-def test_embedded_comparison_fix_cannot_replace_explicit_inherited_clearance(cli,repo,tmp_path,state_file,run_state):
-    resolution=run_state('second_round',lambda:second_round(cli,tmp_path,repo));file=comparison(cli,tmp_path,'embedded')
-    data=json.loads(file.read_text());data['findings']=[{'id':'F-fresh','source':'AC-01','severity':'BLOCKING','description':'Claimed fix','resolution':resolution}]
-    file.write_text(json.dumps(data));before=state_file().read_bytes()
-    invoke(cli,'review-result','--file',str(file),ok=False);assert state_file().read_bytes()==before
+def _ownership_start(cli):
+    invoke(cli,'start','--spec','Check Git operands in ownership admission.')
 
 
-def test_unsatisfied_comparison_cannot_use_a_fixed_finding_as_its_link(cli,repo,tmp_path,state_file,run_state):
-    resolution=run_state('second_round',lambda:second_round(cli,tmp_path,repo));file=comparison(cli,tmp_path,'invalid-link',[resolution])
-    data=json.loads(file.read_text());data['criteria'][0]['status']='UNSATISFIED';data['status']='CHANGES_REQUIRED'
-    data['findings']=[{'id':'F-fresh','source':'AC-01','severity':'BLOCKING','description':'Fixed assertion','resolution':resolution}]
-    file.write_text(json.dumps(data));before=state_file().read_bytes();invoke(cli,'review-result','--file',str(file),ok=False)
-    assert state_file().read_bytes()==before
+def _ownership(cli,commands,ok):
+    code,out,err=invoke(cli,'ownership','--engineer','svc/app.py','--builder','docs/notes.md','--engineer-commands',','.join(commands),ok=ok)
+    s=state(cli);return code,out,err,s['write_ownership'][s.get('phase') or 'UNKNOWN']
+
+
+def test_public_ownership_refuses_each_declared_git_execution(cli,repo,run_state):
+    run_state('ownership-start',lambda:_ownership_start(cli))
+    commands=BAD_GIT+[_missing_program(repo,quote) for quote in ("'",'"')]
+    code,out,err,record=_ownership(cli,commands,ok=False)
+    assert code==5 and 'run this phase SEQUENTIALLY' in err
+    for command in commands:assert 'shared tree state · al-engineer: `'+command+'`' in err,command
+    assert record['commands']['al-engineer']==commands and record['conflicts']==[]
+    assert [hit[0] for hit in record['shared_state']['al-engineer']]==commands
+
+
+def test_public_ownership_admits_inert_git_operands_without_splitting_quoted_commas(cli,run_state):
+    run_state('ownership-start',lambda:_ownership_start(cli))
+    code,out,err,record=_ownership(cli,INERT_GIT,ok=True)
+    assert 'parallel execution allowed' in out
+    assert record['commands']['al-engineer']==INERT_GIT and record['shared_state']=={}
+
+
+def _compare_issued(cli,repo,tmp_path,run_state):
+    """Round two of a review whose fresh blocker was left unresolved, with the comparison packet issued."""
+    return derived_state(run_state,'b6-compare-issued','verified',lambda:compare_issued_after_begin(cli,tmp_path,repo))
+
+
+def test_comparison_fix_must_be_explicit_and_receipts_keep_their_stage(cli,repo,tmp_path,state_file,run_state):
+    resolution=_compare_issued(cli,repo,tmp_path,run_state)
+    # An old fresh report's resolution is material, never comparison clearance.
+    s=state(cli);item=s['review_history'][0];fresh=A.read_json(item['fresh'])
+    fresh['findings'][0]['resolution']=resolution;item['fresh']=A.snapshot_bytes(s['session_id'],json.dumps(fresh).encode(),'architect-fresh','legacy')
+    data={'schema_version':1,'fresh_sha256':item['fresh']['sha256'],'comparison_sha256':item['comparison']['sha256'],
+          'validated_fixes':[{'stage':'fresh','kind':'finding','id':'F-fresh','source':'AC-01','resolution':resolution}]}
+    item['resolution_validation']=A.snapshot_bytes(s['session_id'],json.dumps(data).encode(),'review-resolution-validation','legacy')
+    assert H.findings(s)[0].get('resolution',{}).get('status')!='fixed'
+    assert A.read_json(item['fresh'])['findings'][0]['resolution']['status']=='fixed'
+    # Neither an embedded fix nor a fixed finding used as an UNSATISFIED link clears the inherited blocker.
+    def embedded():
+        data=report_data(cli,'compare','embedded')
+        data['findings']=[{'id':'F-fresh','source':'AC-01','severity':'BLOCKING','description':'Claimed fix','resolution':resolution}]
+        return data
+    def invalid_link():
+        data=report_data(cli,'compare','invalid-link',prior_resolutions=[resolution])
+        data['criteria'][0]['status']='UNSATISFIED';data['status']='CHANGES_REQUIRED'
+        data['findings']=[{'id':'F-fresh','source':'AC-01','severity':'BLOCKING','description':'Fixed assertion','resolution':resolution}]
+        return data
+    file=tmp_path/'compare-report.json'
+    for build,reason in ((embedded,'unresolved prior blocking finding F-fresh requires explicit comparison prior resolution'),
+                         (invalid_link,'UNSATISFIED criterion requires linked blocking finding: AC-01')):
+        file.write_text(json.dumps(build()));before=state_file().read_bytes()
+        refusal=_refusal(invoke(cli,'review-result','--file',str(file),ok=False))
+        assert reason in refusal,(build.__name__,refusal[:300]);assert state_file().read_bytes()==before
+    # Control: the explicit prior resolution is accepted; its receipt's stage cannot be forged.
+    file.write_text(json.dumps(report_data(cli,'compare','fixed',prior_resolutions=[resolution])))
+    invoke(cli,'review-result','--file',str(file))
+    s=state(cli);assert s['findings']['blocking']==0
+    item=s['review_history'][-1];data=A.read_json(item['resolution_validation']);data['stage']='fresh'
+    item['resolution_validation']=A.snapshot_bytes(s['session_id'],json.dumps(data).encode(),'review-resolution-validation','forged')
+    with pytest.raises(SystemExit):H.findings(s)
 
 
 def test_repeated_finding_id_cannot_change_source_identity():
@@ -272,33 +352,8 @@ def test_repeated_finding_id_cannot_change_source_identity():
 
 @pytest.mark.parametrize('disposition',['unresolved','deferred','disputed'])
 def test_comparison_disposition_never_clears_inherited_blocker(cli,repo,tmp_path,state_file,disposition,run_state):
-    resolution=run_state('second_round',lambda:second_round(cli,tmp_path,repo));resolution['status']=disposition
-    file=comparison(cli,tmp_path,'disposition',[resolution]);data=json.loads(file.read_text());data['status']='CHANGES_REQUIRED';file.write_text(json.dumps(data))
+    resolution=_compare_issued(cli,repo,tmp_path,run_state);resolution['status']=disposition
+    data=report_data(cli,'compare','disposition',prior_resolutions=[resolution]);data['status']='CHANGES_REQUIRED'
+    file=tmp_path/'compare-report.json';file.write_text(json.dumps(data))
     invoke(cli,'review-result','--file',str(file));assert state(cli)['findings']['blocking']==1
     before=state_file().read_bytes();invoke(cli,'phase','FINAL_VERIFICATION',ok=False);assert state_file().read_bytes()==before
-
-
-def test_old_fresh_stage_receipt_is_material_not_comparison_clearance(cli,repo,tmp_path,run_state):
-    resolution=run_state('second_round',lambda:second_round(cli,tmp_path,repo));s=state(cli);item=s['review_history'][0];fresh=A.read_json(item['fresh'])
-    fresh['findings'][0]['resolution']=resolution;item['fresh']=A.snapshot_bytes(s['session_id'],json.dumps(fresh).encode(),'architect-fresh','legacy')
-    data={'schema_version':1,'fresh_sha256':item['fresh']['sha256'],'comparison_sha256':item['comparison']['sha256'],
-          'validated_fixes':[{'stage':'fresh','kind':'finding','id':'F-fresh','source':'AC-01','resolution':resolution}]}
-    item['resolution_validation']=A.snapshot_bytes(s['session_id'],json.dumps(data).encode(),'review-resolution-validation','legacy')
-    assert H.findings(s)[0].get('resolution',{}).get('status')!='fixed'
-    assert A.read_json(item['fresh'])['findings'][0]['resolution']['status']=='fixed'
-
-
-def test_forged_current_receipt_stage_is_rejected(cli,repo,tmp_path,run_state):
-    resolution=run_state('second_round',lambda:second_round(cli,tmp_path,repo));file=comparison(cli,tmp_path,'fixed',[resolution]);invoke(cli,'review-result','--file',str(file))
-    s=state(cli);item=s['review_history'][-1];data=A.read_json(item['resolution_validation']);data['stage']='fresh'
-    item['resolution_validation']=A.snapshot_bytes(s['session_id'],json.dumps(data).encode(),'review-resolution-validation','forged')
-    with pytest.raises(SystemExit):H.findings(s)
-
-
-@pytest.mark.parametrize('quote',["'",'"'])
-def test_whole_quoted_nonexistent_executable_is_not_unquoted_into_commands(cli,repo,quote):
-    missing=repo/'missing Git program';command=quote+str(missing)+quote
-    with pytest.raises(FileNotFoundError):subprocess.run([str(missing)],cwd=repo)
-    for policy in ('readonly','shared'):assert al_shell.check(command,policy)
-    invoke(cli,'start','--spec','Reject a nonexistent quoted executable instead of unquoting it.')
-    invoke(cli,'ownership','--engineer','svc/app.py','--builder','docs/notes.md','--engineer-commands',command,ok=False)
