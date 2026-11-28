@@ -3919,8 +3919,8 @@
   "isolation_closure": {
     "version": 1,
     "scope": "complete-source-except-obligations-v1",
-    "members": 2293,
-    "digest": "21085194dfd6f71086a1af099de5b1d4ffcfb3ec181960135d12697e5f441a10"
+    "members": 2294,
+    "digest": "218efc8dc48e9d77b0fcdf3bdabdb36a316c5a7f6d87841152664308055f7b5e"
   },
   "acceptance": [
     "installer:al/tests/test_runtime_service_performance.py::*",
