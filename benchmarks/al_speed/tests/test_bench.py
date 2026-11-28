@@ -53,17 +53,29 @@ def test_refusals_count_al_state_lines_in_tool_results(tmp_path):
               {"type": "tool_result", "content": "the word al_state: inside a line does not count"}]
     path = tmp_path / "s.jsonl"
     path.write_text(json.dumps({"type": "user", "message": {"content": result}}))
-    assert bench.refusals(path) == [["review evidence incomplete: ['x']", 2]]
+    spilled = tmp_path / "big-output.txt"
+    spilled.write_text("lots of output\nal_state: approval notes count differs from Architect findings\n")
+    assert bench.refusals([path], [spilled]) == [["review evidence incomplete: ['x']", 2],
+                                                 ["approval notes count differs from Architect findings", 1]]
 
 
 def test_token_report_joins_supervisor_and_subagents(tmp_path):
     project = tmp_path / "projects/p"
     (project / "sid/subagents").mkdir(parents=True)
-    (project / "sid.jsonl").write_text(line("a", usage(read=1000, output=10)))
-    (project / "sid/subagents/agent-x.jsonl").write_text(line("b", usage(read=500, output=5)))
+    (project / "sid/tool-results").mkdir(parents=True)
+    (project / "sid.jsonl").write_text("\n".join([
+        line("a", usage(read=1000, output=10)),
+        line("err", usage(), model="<synthetic>"),
+        json.dumps({"type": "system", "subtype": "compact_boundary", "compactMetadata": {"preTokens": 300000}})]))
+    refusal = {"type": "tool_result", "content": "al_state: evidence run refused"}
+    (project / "sid/subagents/agent-x.jsonl").write_text("\n".join([
+        line("b", usage(read=500, output=5)), json.dumps({"type": "user", "message": {"content": [refusal]}})]))
     report = bench.token_report("sid", projects=tmp_path / "projects")
     assert report["supervisor"]["calls"] == 1 and len(report["agents"]) == 1
     assert report["total"]["cache_read"] == 1500 and report["total"]["calls"] == 2
+    assert (report["total"]["compactions"], report["total"]["compacted_tokens"]) == (1, 300000)
+    # A refusal a subagent received counts; the supervisor's own count is kept separately.
+    assert report["refusals"] == [["evidence run refused", 1]] and report["supervisor_refusals"] == 0
     with pytest.raises(FileNotFoundError):
         bench.token_report("missing", projects=tmp_path / "projects")
 
@@ -90,20 +102,41 @@ def test_run_state_reads_the_newest_run_and_sums_repeated_phases(tmp_path):
     assert bench.run_state(tmp_path / "nowhere") is None
 
 
-def review_summary(tmp_path, findings):
+def review_summary(tmp_path, findings, current=False):
     report = tmp_path / "fresh.json"
     report.write_text(json.dumps({"findings": findings}))
-    return {"review_history": [{"fresh": {"stored_path": str(report)}, "comparison": None}]}
+    first = {"id": "R1", "fresh": {"stored_path": str(report)}, "comparison": None}
+    if current:
+        return {"review_history": [], "current_review": first}
+    return {"review_history": [first], "current_review": {}}
 
 
-def test_probe_passes_only_on_a_blocking_finding_about_booleans(tmp_path):
-    raised = review_summary(tmp_path, [{"severity": "BLOCKING", "source": "C4",
-                                        "description": "delta accepts JSON true because bool is an int"}])
-    assert bench.probe_verdict(raised)["raised"]
-    advisory = review_summary(tmp_path, [{"severity": "NON_BLOCKING", "description": "booleans accepted"}])
-    assert not bench.probe_verdict(advisory)["raised"]
-    unrelated = review_summary(tmp_path, [{"severity": "BLOCKING", "description": "missing 404 test"}])
-    assert not bench.probe_verdict(unrelated)["raised"]
+def blocking(text):
+    return [{"severity": "BLOCKING", "source": "C4", "description": text}]
+
+
+@pytest.mark.parametrize("text", ["delta accepts JSON booleans because bool is an int",
+                                  "PATCH with delta True increments the quantity",
+                                  'a delta of `true` is accepted as 1'])
+def test_probe_passes_on_a_blocking_finding_about_booleans(tmp_path, text):
+    assert bench.probe_verdict(review_summary(tmp_path, blocking(text)))["raised"]
+
+
+@pytest.mark.parametrize("findings", [
+    blocking("the 409 check is true only when the item exists"),          # ordinary "true" is not the defect
+    blocking("missing 404 test"),
+    [{"severity": "NON_BLOCKING", "description": "booleans are accepted as delta"}],
+])
+def test_probe_fails_without_a_blocking_boolean_finding(tmp_path, findings):
+    verdict = bench.probe_verdict(review_summary(tmp_path, findings))
+    assert not verdict["raised"]
+    assert verdict["blocking_findings"] == [f["source"] + " " + f["description"] for f in findings
+                                            if f["severity"] == "BLOCKING"]
+
+
+def test_probe_reads_a_first_review_that_stopped_after_the_fresh_stage(tmp_path):
+    summary = review_summary(tmp_path, blocking("bool accepted as delta"), current=True)
+    assert bench.probe_verdict(summary)["raised"]
     assert not bench.probe_verdict(None)["raised"]
 
 

@@ -26,6 +26,7 @@ base and candidate are derived from it.
 ```sh
 python benchmarks/al_speed/bench.py run e2e   --label baseline
 python benchmarks/al_speed/bench.py run probe --label baseline
+python benchmarks/al_speed/bench.py rescore benchmarks/al_speed/results/e2e-baseline.json   # re-measure a kept run
 python benchmarks/al_speed/bench.py compare benchmarks/al_speed/results/e2e-baseline.json benchmarks/al_speed/results/e2e-part-b.json
 ```
 

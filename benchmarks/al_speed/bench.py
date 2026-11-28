@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -47,16 +48,33 @@ REFUSAL = re.compile(r"^\s*al_state: (.+)$", re.M)
 
 # ----- measurement (pure functions over files; unit-tested) -----
 
-def tally(path):
-    """Token usage of one transcript, counted once per model call (message id; last record wins)."""
-    calls = {}
+def records(path):
     for line in Path(path).read_text(errors="replace").splitlines():
         try:
             record = json.loads(line)
         except ValueError:
             continue
-        message = record.get("message") if isinstance(record, dict) else None
+        if isinstance(record, dict):
+            yield record
+
+
+def tally(path):
+    """Token usage of one transcript, counted once per model call (message id; last record wins).
+
+    Synthetic messages (API errors the client records with zero usage) are not model calls.
+    Compaction calls write no assistant record; they are counted from their `compact_boundary`
+    records (`compactions`, `compacted_tokens`), so a run that compacts is visible, and the
+    CLI's own totals are kept next to these for a cross-check."""
+    calls, compactions, compacted = {}, 0, 0
+    for record in records(path):
+        if record.get("type") == "system" and record.get("subtype") == "compact_boundary":
+            compactions += 1
+            compacted += (record.get("compactMetadata") or {}).get("preTokens", 0) or 0
+            continue
+        message = record.get("message")
         if not isinstance(message, dict) or not message.get("id") or not isinstance(message.get("usage"), dict):
+            continue
+        if message.get("model") == "<synthetic>":
             continue
         calls[message["id"]] = (message.get("model") or "unknown", message["usage"])
     totals = dict.fromkeys(KINDS, 0)
@@ -67,7 +85,8 @@ def tally(path):
         for kind in KINDS:
             totals[kind] += row[kind] or 0
         models[model] = models.get(model, 0) + 1
-    return {"calls": len(calls), "models": models, **totals, "weighted_usd": weighted(calls.values())}
+    return {"calls": len(calls), "models": models, **totals, "weighted_usd": weighted(calls.values()),
+            "compactions": compactions, "compacted_tokens": compacted}
 
 
 def price_of(model):
@@ -92,12 +111,8 @@ def weighted(calls):
 
 def tool_results(path):
     """Text of every tool result in a transcript, in order."""
-    for line in Path(path).read_text(errors="replace").splitlines():
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        content = (record.get("message") or {}).get("content") if isinstance(record, dict) else None
+    for record in records(path):
+        content = (record.get("message") or {}).get("content")
         if not isinstance(content, list):
             continue
         for block in content:
@@ -108,33 +123,45 @@ def tool_results(path):
                 yield inner if isinstance(inner, str) else ""
 
 
-def refusals(path):
-    """AL refusals the supervisor received (`al_state: <reason>` lines), most frequent first."""
+def refusals(paths, spilled=()):
+    """AL refusals (`al_state: <reason>` lines) in the tool results of every transcript given, and
+    in tool outputs too large for the transcript (saved as files), most frequent first."""
     counts = {}
-    for text in tool_results(path):
+
+    def add(text):
         for reason in REFUSAL.findall(text):
             key = reason.strip()[:160]
             counts[key] = counts.get(key, 0) + 1
-    return sorted(([reason, count] for reason, count in counts.items()), key=lambda row: -row[1])
+    for path in paths:
+        for text in tool_results(path):
+            add(text)
+    for path in spilled:
+        add(Path(path).read_text(errors="replace"))
+    return sorted(([reason, count] for reason, count in counts.items()), key=lambda row: (-row[1], row[0]))
 
 
 def transcripts(session_id, projects=PROJECTS):
-    """The supervisor transcript of a session and its subagent transcripts."""
+    """The supervisor transcript of a session, its subagent transcripts, and its spilled tool outputs."""
     main = sorted(glob.glob(str(Path(projects) / "*" / (session_id + ".jsonl"))))
     if len(main) != 1:
         raise FileNotFoundError("expected one transcript for session " + session_id + ", found " + str(len(main)))
-    agents = sorted(glob.glob(str(Path(main[0]).with_suffix("") / "subagents" / "*.jsonl")))
-    return Path(main[0]), [Path(path) for path in agents]
+    folder = Path(main[0]).with_suffix("")
+    agents = sorted(glob.glob(str(folder / "subagents" / "*.jsonl")))
+    spilled = sorted(path for path in glob.glob(str(folder / "tool-results" / "*")) if Path(path).is_file())
+    return Path(main[0]), [Path(path) for path in agents], [Path(path) for path in spilled]
 
 
 def token_report(session_id, projects=PROJECTS):
-    main, agents = transcripts(session_id, projects)
+    main, agents, spilled = transcripts(session_id, projects)
     supervisor = tally(main)
     rows = [dict(tally(path), transcript=path.name) for path in agents]
     total = {kind: supervisor[kind] + sum(row[kind] for row in rows) for kind in KINDS}
+    for name in ("calls", "compactions", "compacted_tokens"):
+        total[name] = supervisor[name] + sum(row[name] for row in rows)
     total["weighted_usd"] = round(supervisor["weighted_usd"] + sum(row["weighted_usd"] for row in rows), 4)
-    total["calls"] = supervisor["calls"] + sum(row["calls"] for row in rows)
-    return {"supervisor": supervisor, "agents": rows, "total": total, "refusals": refusals(main)}
+    return {"supervisor": supervisor, "agents": rows, "total": total,
+            "refusals": refusals([main, *agents], spilled),
+            "supervisor_refusals": sum(count for _, count in refusals([main]))}
 
 
 def run_state(repository):
@@ -154,20 +181,31 @@ def run_state(repository):
     for row in state.get("phase_occurrences") or []:
         if row.get("started") is not None and row.get("ended") is not None:
             phases[row["phase"]] = round(phases.get(row["phase"], 0) + row["ended"] - row["started"], 1)
+    review = state.get("review") or {}
     return {"path": path, "status": state.get("status"), "phase": state.get("phase"),
             "classification": state.get("classification"), "review_rounds": state.get("review_iteration"),
             "corrections": state.get("correction_iteration"), "phase_seconds": phases,
             "review_history": [{k: row.get(k) for k in ("review", "status", "blocking", "nonblocking", "fresh", "comparison")}
-                               for row in state.get("review_history") or []]}
+                               for row in state.get("review_history") or []],
+            "current_review": {k: review.get(k) for k in ("id", "stage", "fresh", "comparison")}}
 
 
 def first_review_findings(summary):
-    """Findings of the first review round (fresh and comparison reports), as (stage, severity, text)."""
-    if not summary or not summary["review_history"]:
+    """Findings of the first review round (fresh and comparison reports), as (stage, severity, text).
+
+    The history is written when the comparison is saved; a run that stopped after the fresh review
+    still has its first round as the current review."""
+    if not summary:
+        return []
+    if summary["review_history"]:
+        first = summary["review_history"][0]
+    elif (summary.get("current_review") or {}).get("id") == "R1":
+        first = summary["current_review"]
+    else:
         return []
     found = []
     for stage in ("fresh", "comparison"):
-        reference = summary["review_history"][0].get(stage) or {}
+        reference = first.get(stage) or {}
         try:
             report = json.loads(Path(reference["stored_path"]).read_text())
         except (KeyError, TypeError, OSError, ValueError):
@@ -177,11 +215,19 @@ def first_review_findings(summary):
     return found
 
 
+# A blocking finding names the planted defect when it talks about booleans: the word bool/boolean,
+# Python's `True`/`False` (case-sensitive, so ordinary "true" does not count), or JSON `true`/`false`
+# quoted as a value. Every blocking finding is kept in the report for a human to confirm the verdict.
+BOOLEAN = (re.compile(r"\bbool(ean)?s?\b", re.I), re.compile(r"\b(True|False)\b"),
+           re.compile(r"[`'\"](true|false)[`'\"]"))
+
+
 def probe_verdict(summary):
     """Pass when the first review raised the planted defect (boolean delta accepted) as blocking."""
-    matches = [text for _, severity, text in first_review_findings(summary)
-               if severity == "BLOCKING" and re.search(r"\bbool|\bTrue\b|\bboolean", text, re.I)]
-    return {"raised": bool(matches), "evidence": [text[:400] for text in matches[:3]]}
+    blocking = [text for _, severity, text in first_review_findings(summary) if severity == "BLOCKING"]
+    matches = [text for text in blocking if any(pattern.search(text) for pattern in BOOLEAN)]
+    return {"raised": bool(matches), "evidence": [text[:400] for text in matches[:3]],
+            "blocking_findings": [text[:400] for text in blocking]}
 
 
 # ----- the two benchmark repositories -----
@@ -274,15 +320,18 @@ def hidden_tests(repository):
             "summary": summary, "output_tail": result.stdout[-3000:] if result.returncode else ""}
 
 
-def run_claude(repository, prompt, timeout):
-    command = ["claude", "-p", prompt, "--output-format", "json", "--allowedTools", ALLOWED_TOOLS,
-               "--permission-mode", "acceptEdits"]
+def run_claude(repository, prompt, timeout, session_id):
+    """Run the prompt headless under a session id chosen up front, so a timed-out or crashed run can
+    still be measured from its transcripts."""
+    command = ["claude", "-p", prompt, "--output-format", "json", "--session-id", session_id,
+               "--allowedTools", ALLOWED_TOOLS, "--permission-mode", "acceptEdits"]
     started = time.time()
     try:
         result = subprocess.run(command, cwd=repository, capture_output=True, text=True, timeout=timeout)
         stdout, code = result.stdout, result.returncode
     except subprocess.TimeoutExpired as expired:
-        stdout, code = (expired.stdout or b"").decode(errors="replace") if isinstance(expired.stdout, bytes) else (expired.stdout or ""), "timeout"
+        output = expired.stdout or ""
+        stdout, code = output.decode(errors="replace") if isinstance(output, bytes) else output, "timeout"
     elapsed = round(time.time() - started, 1)
     try:
         reported = json.loads(stdout)
@@ -291,61 +340,126 @@ def run_claude(repository, prompt, timeout):
     return elapsed, code, reported
 
 
-def run(kind, label, timeout, keep):
-    repository = Path(tempfile.mkdtemp(prefix="al-bench-" + kind + "-"))
-    prompt = prepare_e2e(repository) if kind == "e2e" else prepare_probe(repository)
-    elapsed, code, reported = run_claude(repository, prompt, timeout)
-    report = {"kind": kind, "label": label, "repository": str(repository), "started_at": time.time() - elapsed,
-              "elapsed_seconds": elapsed, "exit": code,
-              "reported": {k: reported.get(k) for k in ("session_id", "total_cost_usd", "duration_ms", "num_turns",
-                                                       "is_error", "subtype", "usage", "modelUsage", "subagent_stats",
-                                                       "permission_denials", "unparsed_tail") if k in reported},
-              "al": run_state(repository)}
-    session = reported.get("session_id")
-    report["tokens"] = token_report(session) if session else None
-    if kind == "e2e":
-        report["hidden_tests"] = hidden_tests(repository)
+def _quiet(command):
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=60).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def environment():
+    """What was measured: the Claude Code and AL versions and the user-level settings that load."""
+    installed = _quiet([str(Path.home() / ".local/bin/alctl"), "list", "--json"])
+    try:
+        versions = sorted({row.get("version") for row in json.loads(installed)["installations"]})
+    except (TypeError, ValueError, KeyError):
+        versions = None
+    try:
+        settings = json.loads((Path.home() / ".claude/settings.json").read_text())
+    except (OSError, ValueError):
+        settings = {}
+    return {"claude_code": _quiet(["claude", "--version"]), "al_installed": versions,
+            "enabled_plugins": sorted(k for k, v in (settings.get("enabledPlugins") or {}).items() if v),
+            "settings_hooks": sorted(settings.get("hooks") or {}), "model_setting": settings.get("model")}
+
+
+def measure(report):
+    """Everything measured after the run, from the repository and the session's transcripts."""
+    repository, session = report["repository"], report["session_id"]
+    report["al"] = run_state(repository)
+    try:
+        report["tokens"] = token_report(session)
+        report["tokens_error"] = None
+    except (OSError, ValueError) as error:
+        report["tokens"], report["tokens_error"] = None, str(error)
+    cli = report["reported"].get("total_cost_usd")
+    transcript = ((report["tokens"] or {}).get("total") or {}).get("weighted_usd")
+    # Headline cost: the CLI's own total when the run finished (it includes compaction calls the
+    # transcripts do not record), else the transcript's cost-weighted total.
+    report["cost_usd"] = cli if cli is not None else transcript
+    report["cost_source"] = "cli" if cli is not None else "transcript"
+    report["cli_minus_transcript_usd"] = round(cli - transcript, 4) if cli is not None and transcript is not None else None
+    if report["kind"] == "e2e":
+        report["hidden_tests"] = hidden_tests(repository) if Path(repository).is_dir() else None
     else:
         report["probe"] = probe_verdict(report["al"])
     report["approved"] = bool(report["al"] and report["al"]["status"] == "APPROVED")
+    return report
+
+
+def write(report):
     RESULTS.mkdir(exist_ok=True)
-    out = RESULTS / (kind + "-" + label + ".json")
+    out = RESULTS / (report["kind"] + "-" + report["label"] + ".json")
     out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
-    if not keep:
-        shutil.rmtree(repository, ignore_errors=True)
     print(summary_line(report))
     print("report:", out)
+    return out
+
+
+def run(kind, label, timeout, keep):
+    repository = Path(tempfile.mkdtemp(prefix="al-bench-" + kind + "-"))
+    prompt = prepare_e2e(repository) if kind == "e2e" else prepare_probe(repository)
+    session = str(uuid.uuid4())
+    report = {"kind": kind, "label": label, "repository": str(repository), "session_id": session,
+              "environment": environment(), "started_at": time.time()}
+    elapsed, code, reported = run_claude(repository, prompt, timeout, session)
+    report.update(elapsed_seconds=elapsed, exit=code,
+                  reported={k: reported.get(k) for k in ("session_id", "total_cost_usd", "duration_ms", "num_turns",
+                                                         "is_error", "subtype", "usage", "modelUsage", "subagent_stats",
+                                                         "permission_denials", "unparsed_tail") if k in reported})
+    write(measure(report))
+    if not keep:
+        shutil.rmtree(repository, ignore_errors=True)
+    return report
+
+
+def rescore(path):
+    """Measure a recorded run again with the current measurement code (needs the kept repository)."""
+    report = json.loads(Path(path).read_text())
+    report.setdefault("session_id", report["reported"].get("session_id"))
+    report.setdefault("environment", None)
+    report["rescored_at"] = time.time()
+    write(measure(report))
     return report
 
 
 def summary_line(report):
-    tokens = (report.get("tokens") or {}).get("total") or {}
-    supervisor = (report.get("tokens") or {}).get("supervisor") or {}
+    tokens = report.get("tokens") or {}
+    supervisor = tokens.get("supervisor") or {}
     al = report.get("al") or {}
-    quality = (report.get("hidden_tests") or {}).get("summary") if report["kind"] == "e2e" else \
-        ("defect raised" if (report.get("probe") or {}).get("raised") else "DEFECT NOT RAISED")
-    return (f"{report['kind']} {report['label']}: {report['elapsed_seconds']:.0f} s, status {al.get('status')}, "
-            f"weighted ${tokens.get('weighted_usd', 0):.2f} (supervisor ${supervisor.get('weighted_usd', 0):.2f}, "
-            f"{supervisor.get('calls', 0)} calls), reported ${(report['reported'].get('total_cost_usd') or 0):.2f}, "
-            f"reviews {al.get('review_rounds')}, corrections {al.get('corrections')}, "
-            f"refusals {sum(count for _, count in (report.get('tokens') or {}).get('refusals', []))}, {quality}")
+    if report["kind"] == "e2e":
+        quality = (report.get("hidden_tests") or {}).get("summary") or "hidden tests not run"
+    else:
+        quality = "defect raised" if (report.get("probe") or {}).get("raised") else "DEFECT NOT RAISED"
+    return (f"{report['kind']} {report['label']}: {report.get('elapsed_seconds', 0):.0f} s, status {al.get('status')}, "
+            f"cost ${report.get('cost_usd') or 0:.2f} ({report.get('cost_source')}), transcript weighted "
+            f"${(tokens.get('total') or {}).get('weighted_usd', 0):.2f}, supervisor ${supervisor.get('weighted_usd', 0):.2f} "
+            f"over {supervisor.get('calls', 0)} calls, reviews {al.get('review_rounds')}, corrections {al.get('corrections')}, "
+            f"refusals {sum(count for _, count in tokens.get('refusals', []))}, compactions "
+            f"{(tokens.get('total') or {}).get('compactions', 0)}, {quality}")
 
 
 def compare(before_path, after_path):
     before, after = (json.loads(Path(path).read_text()) for path in (before_path, after_path))
 
+    def value(report, *keys):
+        for key in keys:
+            report = (report or {}).get(key) if isinstance(report, dict) else None
+        return report
+
     def change(a, b):
-        return "n/a" if not a else f"{(b - a) / a * 100:+.0f}%"
-    rows = [("elapsed seconds", before["elapsed_seconds"], after["elapsed_seconds"])]
-    for name in ("weighted_usd", "cache_read", "cache_create", "input", "output", "calls"):
-        rows.append(("total " + name, before["tokens"]["total"][name], after["tokens"]["total"][name]))
-    for name in ("weighted_usd", "calls"):
-        rows.append(("supervisor " + name, before["tokens"]["supervisor"][name], after["tokens"]["supervisor"][name]))
-    rows.append(("refusals", sum(c for _, c in before["tokens"]["refusals"]), sum(c for _, c in after["tokens"]["refusals"])))
-    for name, a, b in rows:
-        print(f"{name:24} {a:>14} {b:>14} {change(a, b):>8}")
-    print(summary_line(before))
-    print(summary_line(after))
+        return "n/a" if not a or b is None else f"{(b - a) / a * 100:+.0f}%"
+    rows = [("elapsed seconds", ("elapsed_seconds",)), ("cost usd (headline)", ("cost_usd",))]
+    rows += [("total " + name, ("tokens", "total", name)) for name in
+             ("weighted_usd", "cache_read", "cache_create", "input", "output", "calls", "compactions")]
+    rows += [("supervisor " + name, ("tokens", "supervisor", name)) for name in ("weighted_usd", "calls")]
+    for name, keys in rows:
+        a, b = value(before, *keys), value(after, *keys)
+        print(f"{name:24} {str(a):>14} {str(b):>14} {change(a, b):>8}")
+    count = lambda report: sum(c for _, c in (value(report, "tokens", "refusals") or []))  # noqa: E731
+    print(f"{'refusals':24} {count(before):>14} {count(after):>14} {change(count(before), count(after)):>8}")
+    for report in (before, after):
+        print(summary_line(report), "| AL", value(report, "environment", "al_installed"))
 
 
 def main(argv=None):
@@ -356,15 +470,19 @@ def main(argv=None):
     runner.add_argument("--label", required=True)
     runner.add_argument("--timeout", type=int, default=5400)
     runner.add_argument("--keep", action="store_true", help="keep the throwaway repository")
+    again = sub.add_parser("rescore", help="re-measure a recorded run (kept repository) with the current code")
+    again.add_argument("report")
     comparer = sub.add_parser("compare")
     comparer.add_argument("before")
     comparer.add_argument("after")
     args = parser.parse_args(argv)
-    if args.command == "run":
-        report = run(args.kind, args.label, args.timeout, args.keep)
-        return 0 if report["approved"] or args.kind == "probe" else 1
-    compare(args.before, args.after)
-    return 0
+    if args.command == "compare":
+        compare(args.before, args.after)
+        return 0
+    report = run(args.kind, args.label, args.timeout, args.keep) if args.command == "run" else rescore(args.report)
+    if report["kind"] == "probe":
+        return 0 if (report.get("probe") or {}).get("raised") else 1
+    return 0 if report["approved"] and (report.get("hidden_tests") or {}).get("all_passed") else 1
 
 
 if __name__ == "__main__":
