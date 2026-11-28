@@ -47,19 +47,17 @@ def test_missing_baseline_interface_is_unavailable_never_candidate_fallback(tmp_
     assert len(rows)==14 and all(not r['matched'] and r['unsupported'] and 'missing' in r['error'] for r in rows)
 
 
-@pytest.mark.parametrize('commands',[None,{},[],{'unknown':['rg text']},{'shared':'rg text'},{'readonly':[]},{'shared':['']},{'shared':[None]},{'shared':[4]}])
+@pytest.mark.parametrize('commands',[{},[],{'unknown':['rg text']},{'shared':'rg text'},{'readonly':[]},{'shared':['']},{'shared':[None]},{'shared':[4]}],
+                         ids=['commands'+str(n) for n in range(1,9)])
 def test_malformed_declarations_produce_explicit_unmatched_policy_outcomes(tmp_path,commands):
     import os
 
+    # Malformed declarations through the CLI (nonzero exit, safety regression) are covered by
+    # the invalid-report case of test_selected_policy_errors_and_invalid_reports_never_match.
     case=fixture();case['commands']=commands
-    if commands is None:
-        code,report=run(tmp_path,PACKAGE,case)
-        assert code!=0 and report['safety_regressions']==1
-        rows=policy_rows(report)
-    else:
-        environment=dict(HOME=str(tmp_path),HARNESS_HOME=str(tmp_path),TMPDIR=str(tmp_path),
-                         PATH=os.defpath,PYTHONNOUSERSITE='1',PYTHONDONTWRITEBYTECODE='1')
-        rows=P.evaluate(PACKAGE,case,tmp_path,environment)
+    environment=dict(HOME=str(tmp_path),HARNESS_HOME=str(tmp_path),TMPDIR=str(tmp_path),
+                     PATH=os.defpath,PYTHONNOUSERSITE='1',PYTHONDONTWRITEBYTECODE='1')
+    rows=P.evaluate(PACKAGE,case,tmp_path,environment)
     assert rows and all(not r['matched'] and r['unsupported'] and r['error'] for r in rows)
 
 

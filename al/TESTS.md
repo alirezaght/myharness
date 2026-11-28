@@ -26,7 +26,7 @@ whole file after epic #29 on a loaded 8-worker machine (`>300` = stopped at the 
 | 7 | `codex:tests/test_rework_recovery.py` | 46 | 768 | 16.7 | >300 | Each test builds an admitted STANDARD run into FINALIZATION with a red repro (about 10 s), then exhausts rework credits through more runtime commands. |
 | 8 | `claude:tests/test_rework_recovery.py` | 46 | 749 | 16.3 | >300 | Byte-identical copy of #7 run a second time on the Claude host. |
 | 9 | `codex:tests/test_runtime_batch12_replay.py` | 22 | 729 | 33.1 | >300 | Replays the guard policies against real baseline and candidate checkouts, executing every declared check, per test. |
-| 10 | `claude:tests/test_runtime_batch6.py` | 64 | 715 | 11.2 | >300 | Host copy of #6 (the file differs slightly between hosts). |
+| 10 | `claude:tests/test_runtime_batch6.py` | 64 | 715 | 11.2 | >300 | Host copy of #6 (the file differs slightly between hosts). Removed in the #36 duplicate-coverage audit: its shared-script behaviour is covered by the Codex copy and its native-hook check by `test_readonly_guard.py`. |
 | 11 | `installer:al/tests/test_runtime_run.py` | 15 | 666 | 44.4 | >300 | `launched` per test plus public-run dispatch through the real launcher child. |
 | 12 | `installer:al/tests/test_runtime_pin.py` | 18 | 653 | 36.3 | >300 | Prepares several real runtime pins per test (full materialization with metadata capture, about 5 s each). |
 | 13 | `installer:al/tests/test_activity_workflow.py` | 29 | 626 | 21.6 | 182 | Bootstraps a launcher and drives activity/retirement flows through launcher subprocesses. |

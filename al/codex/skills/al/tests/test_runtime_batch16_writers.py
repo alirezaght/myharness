@@ -50,8 +50,9 @@ def test_component_boundary_and_nonexistent_path_do_not_grant_directory_coverage
     final_proof_refuses(cli,state_file,'replanning')
 
 
-@pytest.mark.parametrize('change',['rule','path','unit'])
-@pytest.mark.parametrize('phase',['IMPLEMENTATION','FINALIZATION'])
+# FINALIZATION shares the phase-retention path with IMPLEMENTATION; one FINALIZATION case covers it.
+@pytest.mark.parametrize('phase,change',[pytest.param(phase,change,id=phase+'-'+change)
+    for phase,change in [('IMPLEMENTATION','rule'),('IMPLEMENTATION','path'),('IMPLEMENTATION','unit'),('FINALIZATION','unit')]])
 def test_legitimate_extension_keeps_phase_and_admits_writer_before_new_base(cli,repo,tmp_path,state_file,change,phase):
     setup(cli,repo,tmp_path)
     if phase=='FINALIZATION':invoke(cli,'phase','FINALIZATION')
@@ -90,7 +91,7 @@ def test_legitimate_extension_keeps_phase_and_admits_writer_before_new_base(cli,
         assert evidence['status']=='FAIL' and evidence['gate_stage']=='base'
 
 
-@pytest.mark.parametrize('phase',['IMPLEMENTATION','FINALIZATION'])
+@pytest.mark.parametrize('phase',['IMPLEMENTATION'])
 def test_current_manifest_cannot_request_replacement_privilege_or_replan_active_writer(cli,repo,tmp_path,state_file,phase):
     m=setup(cli,repo,tmp_path)
     if phase=='FINALIZATION':invoke(cli,'phase','FINALIZATION')

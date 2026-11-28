@@ -18,9 +18,10 @@ BAD=[
 ]
 
 
-# Representative end-to-end shapes; test_schema_rejects_malformed_fields covers every BAD shape.
+# One representative end-to-end shape proves the parse error is caught and finalized;
+# test_schema_rejects_malformed_fields covers every BAD shape.
 @pytest.mark.parametrize('stage',['base','candidate'])
-@pytest.mark.parametrize('path,value',[((),None),(('pipeline',),'missing'),(('id',),'9'),(('status',),'missing')])
+@pytest.mark.parametrize('path,value',[((),None)])
 def test_malformed_shapes_finalize_infra_with_intact_raw_log(cli,repo,tmp_path,monkeypatch,stage,path,value, run_state):
     data=body(run_state('started',lambda:start(cli,repo)))
     if not path:data=value
@@ -37,7 +38,7 @@ def test_malformed_shapes_finalize_infra_with_intact_raw_log(cli,repo,tmp_path,m
 
 
 @pytest.mark.parametrize('stage',['base','candidate'])
-@pytest.mark.parametrize('raw',[b'not json',b'\xff\xfe\x80',b'{'])
+@pytest.mark.parametrize('raw',[b'\xff\xfe\x80'])
 def test_invalid_encoding_and_json_finalize_infra(cli,repo,tmp_path,monkeypatch,stage,raw, run_state):
     run_state('started',lambda:start(cli,repo));stub(tmp_path,monkeypatch,raw)
     manifest(cli,tmp_path,['glab','api','projects/42/jobs/9'],category='ci',remote=True)
@@ -45,14 +46,20 @@ def test_invalid_encoding_and_json_finalize_infra(cli,repo,tmp_path,monkeypatch,
     assert entry['exit']==126 and raw in log
 
 
-@pytest.mark.parametrize('stage',['base','candidate'])
-@pytest.mark.parametrize('change,expected',[
+CHANGES=[
  ({},'PASS'),({'status':'failed'},'FAIL'),({'status':'canceled'},'INFRA'),({'status':'pending'},'INFRA'),({'status':'manual'},'INFRA'),({'status':'running'},'INFRA'),
  ({'name':'other'},'INFRA'),({'commit':{'id':'wrong'}},'INFRA'),
  ({'pipeline':{'id':11,'project_id':43}},'INFRA'),
  ({'pipeline':{'id':11}},'PASS'),({'pipeline':{'id':11,'project_id':None}},'PASS'),
  ({'pipeline':{'id':11,'project_id':'42'}},'INFRA'),({'web_url':'https://example.invalid/job'},'PASS'),
-])
+]
+
+
+# Every provenance/status branch runs at the candidate stage; the stage-independent branches
+# need no base copy, so the base stage keeps only PASS and the pre-existing FAIL orchestration.
+@pytest.mark.parametrize('stage,change,expected',
+    [pytest.param('candidate',change,expected,id='change%d-%s-candidate'%(i,expected)) for i,(change,expected) in enumerate(CHANGES)]+
+    [pytest.param('base',change,expected,id='change%d-%s-base'%(i,expected)) for i,(change,expected) in enumerate(CHANGES[:2])])
 def test_valid_remote_success_failure_and_provenance_controls(cli,repo,tmp_path,monkeypatch,stage,change,expected, run_state):
     data=body(run_state('started',lambda:start(cli,repo)));data.update(change);stub(tmp_path,monkeypatch,json.dumps(data).encode())
     manifest(cli,tmp_path,['glab','api','projects/42/jobs/9'],category='ci',remote=True)
@@ -61,7 +68,7 @@ def test_valid_remote_success_failure_and_provenance_controls(cli,repo,tmp_path,
     assert entry['remote_provenance']['pipeline_id']==11 and entry['remote_provenance']['status']==data['status']
 
 
-@pytest.mark.parametrize('stage',['base','candidate'])
+@pytest.mark.parametrize('stage',['candidate'])
 def test_invalid_utf8_inside_otherwise_valid_job_is_not_lossily_accepted(cli,repo,tmp_path,monkeypatch,stage, run_state):
     data=body(run_state('started',lambda:start(cli,repo)));data['web_url']='https://bad'
     raw=json.dumps(data).encode().replace(b'https://bad',b'https://\xff')

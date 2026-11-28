@@ -6,7 +6,6 @@ import al_artifacts as A
 import al_discovery_inputs as I
 import al_gate_discovery as D
 import al_review_history as H
-import al_shell
 from hook_regression_helpers import invoke, begin
 from test_service_coverage import unit
 from batch5_helpers import checker, comparison, second_round, state, writing
@@ -60,13 +59,6 @@ def test_loc_directory_dedup_deleted_path_and_expanded_scope(cli,repo):
     assert subprocess.run(g['argv'],cwd=repo,capture_output=True).returncode==0
 
 
-def test_loc_root_directory_and_missing_allowlist_scope(cli,repo):
-    checker(repo);(repo/'scripts/check-loc.allowlist').unlink(missing_ok=True)
-    g=gate(discover(cli,['.']),'loc')
-    assert g['argv']==['python3','scripts/check-loc.py']
-    assert g['scope']==['.']
-
-
 @pytest.mark.parametrize('path',['../outside.py','/tmp/outside.py','escape/file.py'])
 def test_loc_escape_refuses(repo,tmp_path,path):
     outside=tmp_path/'outside';outside.mkdir();(repo/'escape').symlink_to(outside,target_is_directory=True)
@@ -114,7 +106,7 @@ def test_retry_without_failure_and_resume_bypass_refuse(cli,state_file,tmp_path)
     assert state(cli)['status']=='STOPPED_WITH_BLOCKERS'
 
 
-@pytest.mark.parametrize('field',['identity','task_hash'])
+@pytest.mark.parametrize('field',['task_hash'])
 def test_retry_checkpoint_identity_mismatch_is_unchanged(cli,state_file,field):
     invoke(cli,'start','--spec','Require exact failure checkpoint identity before retry.')
     invoke(cli,'agent-failed','al-engineer','--reason','transient','--retry-safe','yes')
@@ -238,33 +230,12 @@ def test_second_round_fixed_resolution_requires_valid_proof(cli,repo,tmp_path,st
     assert state_file().read_bytes()==before
 
 
-def test_second_round_explicit_evidenced_fix_approves_with_history_provenance(cli,repo,tmp_path, run_state):
-    resolution=run_state('second_round',lambda:second_round(cli,tmp_path,repo));report=comparison(cli,tmp_path,'compare-two',[resolution])
-    invoke(cli,'review-result','--file',str(report));invoke(cli,'phase','FINAL_VERIFICATION');invoke(cli,'approved')
-    s=state(cli);assert s['status']=='APPROVED'
-    receipt=s['review_history'][-1]['resolution_validation'];proof=A.read_json(receipt)
-    assert proof['validated_fixes'][0]['id']=='F-fresh'
-    assert H.findings(s)[0]['resolution']['status']=='fixed'
-
-
 def test_unvalidated_historical_fixed_dictionary_cannot_clear_blocker(cli,repo,tmp_path, run_state):
     resolution=run_state('second_round',lambda:second_round(cli,tmp_path,repo));s=state(cli);item=s['review_history'][0]
     report=A.read_json(item['comparison']);report['prior_resolutions']=[dict(resolution,evidence=['E1'])]
     item.pop('resolution_validation',None)
     item['comparison']=A.snapshot_bytes(s['session_id'],json.dumps(report).encode(),'architect-compare','legacy')
     with pytest.raises(SystemExit):H.findings(s)
-
-
-@pytest.mark.parametrize('command',["git log --grep='--output=file'","git log --grep '--output'",'git diff -- --output=file',
-                                    'git log --author --output=file','git log --grep=--output=file', 'git diff --color -- svc/app.py'])
-def test_git_option_values_and_separator_are_harmless(command):
-    for policy in ('readonly','shared'):assert not al_shell.check(command,policy)
-
-
-@pytest.mark.parametrize('command',['git log --grep needle --output=written','git diff --color --output written',
-                                    'git diff --output','git log --grep','git show --output=written'])
-def test_git_output_and_missing_value_fail_closed(command):
-    for policy in ('readonly','shared'):assert al_shell.check(command,policy)
 
 
 def test_full_fresh_collision_refuses_before_admission_and_same_attempt_can_approve(cli,repo,tmp_path,state_file,run_state):

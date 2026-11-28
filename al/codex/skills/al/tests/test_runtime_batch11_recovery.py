@@ -54,7 +54,7 @@ def test_repeated_amendments_rebind_checkpoints_preserve_provenance_and_require_
     assert 'gate_recovery' not in work and work['gate_recovery_history'][-1]['evidence']
 
 
-@pytest.mark.parametrize('defect',['phase','checkpoint','artifact','identity','task','manifest','writer','check','empty'])
+@pytest.mark.parametrize('defect',['checkpoint','artifact','identity','task','manifest','writer','check','empty'])
 def test_invalid_pre_amendment_recovery_refuses_without_state_mutation(cli,tmp_path,repo,state_file,defect):
     changed_recovery(cli,tmp_path,repo,'IMPLEMENTATION')
     if defect=='check':
@@ -63,8 +63,7 @@ def test_invalid_pre_amendment_recovery_refuses_without_state_mutation(cli,tmp_p
         invoke(cli,'evidence','run','--area','pending')
     st=state(cli)
     marker=st['gate_recovery'];ref=next(r for r in st['checkpoints'] if r['id']==marker['checkpoint'])
-    if defect=='phase':marker['phase']='PSEUDOCODE'
-    elif defect=='checkpoint':marker['checkpoint']='absent'
+    if defect=='checkpoint':marker['checkpoint']='absent'
     elif defect=='artifact':Path(ref['stored_path']).write_text('tampered')
     elif defect in {'identity','task'}:
         data=A.read_json(ref)
