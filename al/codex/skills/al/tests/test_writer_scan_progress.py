@@ -11,6 +11,34 @@ import al_scope as scope
 import al_task_attribution as attribution
 
 
+@pytest.fixture(autouse=True)
+def no_quiet_window(monkeypatch):
+    """These tests check rendering and throttling; the quiet window has its own test below."""
+    import al_writer_progress as progress
+    monkeypatch.setattr(progress, "_QUIET", 0.0)
+
+
+def test_a_fast_command_prints_no_stage_lines_but_a_slow_one_reports_from_then_on(monkeypatch):
+    import al_writer_progress as progress
+    monkeypatch.setattr(progress, "_QUIET", 1.0)
+    stream = io.StringIO()
+    clock = iter([10.0, 10.2, 10.5, 10.9, 20.0, 20.0, 20.1, 21.5])
+    monkeypatch.setattr(progress.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(progress.sys, "stderr", stream)
+    with progress.writer_progress():                       # started 10.0
+        progress.report("preflight", force=True)           # 10.2: quiet
+        progress.report("inventory-current", count=3)      # 10.5: quiet
+        progress.report("inventory-base", count=1)         # 10.9: quiet
+    assert stream.getvalue() == ""
+    with progress.writer_progress():                       # started 20.0
+        progress.report("preflight")                       # 20.0: quiet
+        progress.report("inventory-current", count=7)      # 20.1: quiet
+        progress.report("inventory-current", count=9)      # 21.5: past the window, the current stage prints
+    lines = stream.getvalue().splitlines()
+    assert len(lines) == 1
+    assert "reading current repository inputs · 9 items processed · 1.5s elapsed" in lines[0]
+
+
 def test_disabled_progress_is_silent_and_does_not_read_clock(monkeypatch, capsys):
     import al_writer_progress as progress
 

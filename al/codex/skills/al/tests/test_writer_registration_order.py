@@ -7,6 +7,14 @@ import al_store as S
 import al_writers as W
 
 
+@pytest.fixture(autouse=True)
+def stage_lines_from_the_start(monkeypatch):
+    """These tests observe which stages a command runs through its progress lines (#184 quiet window)."""
+    import al_writer_progress
+    monkeypatch.setattr(al_writer_progress, "_QUIET", 0.0)
+
+
+
 def arguments(**changes):
     values = dict(action='start', id='writer', role='al-engineer', files='svc/app.py',
                   commands_file=None, degraded=False, reason='', task=None, agent=None)

@@ -23,6 +23,14 @@ import al_task_attribution as attribution
 import al_transitions as transitions
 
 
+@pytest.fixture(autouse=True)
+def stage_lines_from_the_start(monkeypatch):
+    """These tests observe which stages a command runs through its progress lines (#184 quiet window)."""
+    import al_writer_progress
+    monkeypatch.setattr(al_writer_progress, "_QUIET", 0.0)
+
+
+
 @pytest.mark.parametrize('phase', ['PLANNING', 'IMPLEMENTATION', 'REWORK'])
 def test_illegal_rework_phase_refuses_before_full_assessment(monkeypatch, phase):
     import al_new_origin as origin
