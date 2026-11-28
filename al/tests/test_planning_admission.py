@@ -120,36 +120,40 @@ def refused_report(report, mutation):
     return report
 
 
-# The `planning report` decision, read-only, against the genuine issued state in one child process:
-# the checks `cmd_report` makes on the report before saving anything (no invocation stamp or
-# discovery supplement is supplied, so those steps are no-ops): the strict model-JSON parse, the
-# template's fixed identity fields (restored when omitted, refused when changed), then the report
-# validation. Authoring readiness needs the protected launcher; the public refusal above covers it.
+# The `planning report` decision, read-only, against the genuine issued state in one child process.
+# "report" makes the checks `cmd_report` makes on the report before saving anything (no invocation
+# stamp or discovery supplement is supplied, so those steps are no-ops): the strict model-JSON parse,
+# the template's fixed identity fields (restored when omitted, refused when changed), then the report
+# validation. "validate" runs the report validation alone, as the rebind and inherited-lineage paths
+# call it, so its own binding and authorship checks are proven too. Authoring readiness needs the
+# protected launcher; the public refusal in the test covers it.
 DECIDE = """
 import json, sys
 sys.path[:0] = [sys.argv[1], sys.argv[2]]
 import al_planning, al_planning_template as Template, al_proof_json
 state_path, reports = sys.argv[3], json.loads(sys.stdin.read())
 for raw in reports:
-    before = open(state_path, "rb").read()
-    st = json.loads(before)
-    try:
-        current, contents, attempt = al_planning.packet(st, current_source=False)
-        report = al_proof_json.loads(raw.encode())
-        if isinstance(report, dict):
-            revision = al_planning.revision_lineage(st, contents)
-            Template.restore_fixed(report, Template.template(current["packet"], contents, lineage=revision),
-                                   Template.restored(revision))
-        al_planning.validate_report(st, report, current, contents, attempt, None)
-    except SystemExit as refusal:
-        decision = "refused: " + str(refusal.code)
-    else:
-        decision = "accepted"
-    print(json.dumps([decision, open(state_path, "rb").read() == before]))
+    for mode in ("report", "validate"):
+        before = open(state_path, "rb").read()
+        st = json.loads(before)
+        try:
+            current, contents, attempt = al_planning.packet(st, current_source=False)
+            report = al_proof_json.loads(raw.encode())
+            if mode == "report" and isinstance(report, dict):
+                revision = al_planning.revision_lineage(st, contents)
+                Template.restore_fixed(report, Template.template(current["packet"], contents, lineage=revision),
+                                       Template.restored(revision))
+            al_planning.validate_report(st, report, current, contents, attempt, None)
+        except SystemExit as refusal:
+            decision = "refused: " + str(refusal.code)
+        else:
+            decision = "accepted"
+        print(json.dumps([mode, decision, open(state_path, "rb").read() == before]))
 """
 
 
 def report_decisions(launched, reports):
+    """Per report, the ["report", ...] and ["validate", ...] decisions with state-unchanged flags."""
     source, _, repo, _, env = launched
     scripts = source / "codex/skills/al/scripts"
     child = subprocess.run(
@@ -159,8 +163,8 @@ def report_decisions(launched, reports):
     )
     assert child.returncode == 0, (child.stdout[-2000:], child.stderr[-2000:])
     decisions = [json.loads(line) for line in child.stdout.splitlines() if line.startswith("[")]
-    assert len(decisions) == len(reports), (child.stdout[-2000:], child.stderr[-2000:])
-    return decisions
+    assert len(decisions) == 2 * len(reports), (child.stdout[-2000:], child.stderr[-2000:])
+    return [decisions[index:index + 2] for index in range(0, len(decisions), 2)]
 
 
 def test_report_refusals_preserve_pending_state(launched):
@@ -168,17 +172,18 @@ def test_report_refusals_preserve_pending_state(launched):
     before = state_path(launched).read_bytes()
     assert json.loads(before)["proof_admission"]["status"] == "pending"
     # One public refusal through the launcher (a check only the report validation makes); then every
-    # refusal through that validation, and last the unmutated report, which it accepts, so a broken
-    # harness cannot pass.
+    # refusal through the report decision and through the validation alone, and last the unmutated
+    # report, which both accept, so a broken harness cannot pass.
     result = save_report(launched, "codex", refused_report(report, "blocked"))
     assert result.returncode != 0
     assert state_path(launched).read_bytes() == before
     decisions = report_decisions(
         launched, [refused_report(report, mutation) for mutation in REFUSALS] + [report]
     )
-    for mutation, (decision, unchanged) in zip(REFUSALS, decisions):
-        assert decision.startswith("refused") and unchanged, (mutation, decision, unchanged)
-    assert decisions[-1] == ["accepted", True], decisions[-1]
+    for mutation, pair in zip(REFUSALS, decisions):
+        for mode, decision, unchanged in pair:
+            assert decision.startswith("refused") and unchanged, (mutation, mode, decision, unchanged)
+    assert decisions[-1] == [["report", "accepted", True], ["validate", "accepted", True]], decisions[-1]
 
 
 def test_source_changed_packet_is_not_reused_and_old_report_cannot_bind_new_packet(launched):
@@ -304,6 +309,7 @@ def test_duplicate_or_nonfinite_model_json_is_rejected_without_state_write(launc
         '{"value":NaN}': "nonfinite proof JSON",
     }
     decisions = report_decisions(launched, [*malformed, report])
-    for (bad_json, reason), (decision, unchanged) in zip(malformed.items(), decisions):
-        assert decision.startswith("refused") and reason in decision and unchanged, (bad_json, decision)
-    assert decisions[-1] == ["accepted", True], decisions[-1]
+    for (bad_json, reason), pair in zip(malformed.items(), decisions):
+        for mode, decision, unchanged in pair:
+            assert decision.startswith("refused") and reason in decision and unchanged, (bad_json, mode, decision)
+    assert decisions[-1] == [["report", "accepted", True], ["validate", "accepted", True]], decisions[-1]
