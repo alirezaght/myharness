@@ -128,7 +128,7 @@ def cmd_packet(a,sid):
     st=al_store.load(sid); r=st.get('review')
     if not r or st['phase']!='REVIEW': refuse('review not started')
     if r['candidate']['fingerprint']!=S.capture_candidate(st)['fingerprint']: refuse('review candidate changed')
-    if a.stage=='compare' and r['stage'] not in {'comparison','comparison-saved'}: refuse('comparison unavailable until independent fresh report saved and compare started')
+    if a.stage=='compare' and r['stage'] not in {'comparison','comparison-saved'}: refuse('comparison unavailable until independent fresh report saved and compare started'+stage_hint(r))
     binding,new=B.issue(st,sid,a.stage,getattr(a,'replace_unavailable_attempt',False))
     if not new:
         ref=r['packets'][a.stage];raw=A.read(ref);data=json.loads(raw)
@@ -186,11 +186,29 @@ def validate_report(st,report,stage):
     if stage=='fresh':fresh_history_compatible(st,report['findings'])
     return counts
 
+NEXT={'fresh':'`review-packet --stage fresh`, then `review-fresh --file REPORT`',
+      'fresh-saved':'`review-compare-start --plan PLAN`',
+      'comparison':'`review-packet --stage compare`, then `review-result --file REPORT`',
+      'comparison-saved':'the review result is saved; continue with the approval or the correction it requires'}
+
+
+def stage_hint(r):
+    """Where the review is and the command that comes next (#184), for every out-of-order refusal."""
+    if not r:return ' (no review started; next: `review-start`)'
+    return ' (review '+str(r.get('id'))+' is at stage '+str(r.get('stage'))+'; next: '+NEXT.get(r.get('stage'),'`next`')+')'
+
+
 def cmd_report(a,sid):
     st=al_store.load(sid); r=st.get('review')
     stage='fresh' if a.cmd=='review-fresh' else 'compare'
     if not a.file: refuse('count-only review results cannot approve; provide structured --file')
-    if not r or st['phase']!='REVIEW' or r['stage']!=('fresh' if stage=='fresh' else 'comparison'): refuse('report is not allowed at this review stage')
+    if r and st['phase']=='REVIEW' and a.file and r.get('fresh' if stage=='fresh' else 'comparison'):
+        # Resubmitting the exact report that was saved is a no-op, not a refusal (#184).
+        saved=r['fresh' if stage=='fresh' else 'comparison']
+        if Path(a.file).read_bytes()==A.read(saved):
+            print('AL · '+('fresh' if stage=='fresh' else 'comparison')+' report already saved (identical resubmission)'+stage_hint(r))
+            return
+    if not r or st['phase']!='REVIEW' or r['stage']!=('fresh' if stage=='fresh' else 'comparison'): refuse('report is not allowed at this review stage'+stage_hint(r))
     if r['candidate']['fingerprint']!=S.capture_candidate(st)['fingerprint']: refuse('candidate changed during review')
     raw=Path(a.file).read_bytes()
     if Behavior.enabled(st):
@@ -219,7 +237,7 @@ def cmd_report(a,sid):
 
 def cmd_compare(a,sid):
     st=al_store.load(sid); r=st.get('review')
-    if not r or r['stage']!='fresh-saved': refuse('save independent fresh review first')
+    if not r or r['stage']!='fresh-saved': refuse('save independent fresh review first'+stage_hint(r))
     if r['candidate']['fingerprint']!=S.capture_candidate(st)['fingerprint']: refuse('candidate changed')
     A.read(r['fresh'])
     Behavior.validate_review_lineage(st,r,A.read_json(r['packets']['fresh']))
