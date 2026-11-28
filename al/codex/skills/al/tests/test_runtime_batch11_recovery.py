@@ -54,7 +54,14 @@ def test_repeated_amendments_rebind_checkpoints_preserve_provenance_and_require_
     assert 'gate_recovery' not in work and work['gate_recovery_history'][-1]['evidence']
 
 
-@pytest.mark.parametrize('defect',['checkpoint','artifact','identity','task','manifest','writer','check','empty'])
+# Each defect is refused by its own guard, not by a later crash or an unrelated check.
+REFUSALS={'checkpoint':'gate recovery checkpoint missing','artifact':'immutable artifact was altered: checkpoint',
+          'identity':'gate recovery checkpoint identity/phase mismatch','task':'gate recovery checkpoint identity/phase mismatch',
+          'manifest':'superseded recovery manifest missing','writer':'reconcile operations before recovery amendment',
+          'check':'reconcile operations before recovery amendment','empty':'gate recovery does not match retained phase'}
+
+
+@pytest.mark.parametrize('defect',list(REFUSALS))
 def test_invalid_pre_amendment_recovery_refuses_without_state_mutation(cli,tmp_path,repo,state_file,defect):
     changed_recovery(cli,tmp_path,repo,'IMPLEMENTATION')
     if defect=='check':
@@ -77,4 +84,5 @@ def test_invalid_pre_amendment_recovery_refuses_without_state_mutation(cli,tmp_p
         st['evidence']['entries'][-1].update(status='RUNNING')
     else:st['gate_recovery']={}
     state_file().write_text(json.dumps(st));before=state_file().read_bytes()
-    amend(cli,tmp_path,ok=False);assert state_file().read_bytes()==before
+    code,out,err=amend(cli,tmp_path,ok=False);assert REFUSALS[defect] in str(code)+out+err
+    assert state_file().read_bytes()==before

@@ -41,7 +41,7 @@
   ],
   "isolation_review": {
     "version": 1,
-    "reason": "Existing function-isolated repositories/runtimes and disposable installer homes; file groups preserve module/session fixture semantics. Worker envelope isolates HOME, native homes, runtime/distribution/harness state and temporary directories. Changed/unclassified files serialize; source, fixture and full outcome accounting remain mandatory. Phase 4 review: changed fixtures retain per-test repositories and per-worker homes/pins; local servers use unique loopback ports, native clients are synthetic or explicitly opt-in, and the existing reviewed template chunk boundaries are preserved. Recovery/integration review: current helpers keep source creation and commits before proof issuance, then use real public discovery/admission in per-test repositories. Supersession and acceptance tests use isolated runtime artifacts. Setup uses per-test disposable checkouts/caches and owned, reaped process groups; local wheel setup has no registry dependency. Output and routing tests restore function-scoped monkeypatches and own no services. New nodes keep whole-file grouping. Platform-specific native session/model adapters remain distinct. No cross-platform equivalence or test omission is introduced. AR2301 maintenance review: protected planning exports use per-test managed origins/repositories and fully reaped foreground proof children; nested read-set tests run only inside isolated validator processes. Activity/setup/Git grammar tests are data-only with no services. New file groups remain whole; no cross-platform equivalence or node omission is added. Harness maintenance tests use disposable databases, source trees and owned process groups; no application provider credentials are used. Final recovery regression review: fixture identity is configured only in disposable repositories; planning tests discover gates before requesting admission, explicitly pending fixtures use the raw public command, and refused current-coverage cases retain byte-for-byte state assertions. Ordinary module hashing owns no processes. Existing file-group isolation remains unchanged. Both runtime conftest updates configure Git author identity only in the disposable seed repository; fixture scope, per-test Git copies, per-process pins and owned-child behavior are unchanged. Reviewed file/fixture fingerprints are refreshed for the same groups, including the explicitly listed additional files. No unreviewed file is promoted and no test is omitted. Implementation-continuity review: existing per-file subprocess groups retain unchanged conftests and function-scoped repositories, private homes, sockets and owned process cleanup. Successor and epoch recovery tests use disposable managed origins, synthetic credentials and settled children; newly added files remain conservatively serialized. Existing file/fixture approvals are retained unchanged. Only the complete source closure is refreshed; no node classification, equivalence, selection or outcome requirement is relaxed. Per-file continuity and successor tests are now explicitly reviewed: their repositories, SQLite databases, socket pairs, synthetic credentials, managed registries and launchers belong to disposable function/session fixtures under each worker home. Foreground commands have bounded waits; intentional children use identity-bound cleanup/finally. No real provider, private user state, fixed listening port or shared mutable source is used. Existing execution fixture changes only declare typed business choices and genuine spec classification; documentation tests read the linked detailed guide. All node selection and outcome reconciliation remain unchanged. Final race correction retains fixture-private shared/exclusive lock files and settled owned processes; no action lock spans provider/network calls. Policy regressions now distinguish allowed implementation from refused proof, review and approval, with the same private repositories and no new shared resources. Literal Linux/macOS CI jobs preserve conventional adapter discovery. Existing reviewed file groups are refreshed without changing node selection. Operator-update split review (2026-11-26): only the five invariant-focused operator modules and their projection consumer are independently reviewed for concurrent execution, including unchanged common fixture/setup/process helpers and private per-worker resources. Preserve all unrelated stale test/conftest fingerprints. Owned-group settlement does not claim exhaustive escaped-descendant observation. Direct metadata validation review (2026-11-26): the same20node file keeps genuine private enrollment and seven native metadata cases plus all lock races; eight direct filesystem-validator cases use pre-damage passing controls and preserve historical/record bytes. No new shared resources or fake launcher context. The separate PR102 root-test delta affects no dependencies of these six AL groups. Only this test binding and current complete-source observation are renewed; all other entries remain unchanged. Runtime-pin source-template review (2026-11-26): exact default/runtime-pin exclusion policies share the existing genuine verified first construction and independent ordinary per-case copies. The unchanged runtime-pin subjects and eleven tiny-source helper cases use private temporary roots and restored patches, with no pin-result or authority cache. Independent delta review renews only these two groups and the six unchanged operator/projection consumers for the new conftest fingerprint; all other existing bindings remain unchanged and stale. Source-root metadata and conservative directory-triggered invalidation limits remain explicit.",
+    "reason": "Existing function-isolated repositories/runtimes and disposable installer homes; file groups preserve module/session fixture semantics. Worker envelope isolates HOME, native homes, runtime/distribution/harness state and temporary directories. Changed/unclassified files serialize; source, fixture and full outcome accounting remain mandatory. Phase 4 review: changed fixtures retain per-test repositories and per-worker homes/pins; local servers use unique loopback ports, native clients are synthetic or explicitly opt-in, and the existing reviewed template chunk boundaries are preserved. Recovery/integration review: current helpers keep source creation and commits before proof issuance, then use real public discovery/admission in per-test repositories. Supersession and acceptance tests use isolated runtime artifacts. Setup uses per-test disposable checkouts/caches and owned, reaped process groups; local wheel setup has no registry dependency. Output and routing tests restore function-scoped monkeypatches and own no services. New nodes keep whole-file grouping. Platform-specific native session/model adapters remain distinct. No cross-platform equivalence or test omission is introduced. AR2301 maintenance review: protected planning exports use per-test managed origins/repositories and fully reaped foreground proof children; nested read-set tests run only inside isolated validator processes. Activity/setup/Git grammar tests are data-only with no services. New file groups remain whole; no cross-platform equivalence or node omission is added. Harness maintenance tests use disposable databases, source trees and owned process groups; no application provider credentials are used. Final recovery regression review: fixture identity is configured only in disposable repositories; planning tests discover gates before requesting admission, explicitly pending fixtures use the raw public command, and refused current-coverage cases retain byte-for-byte state assertions. Ordinary module hashing owns no processes. Existing file-group isolation remains unchanged. Both runtime conftest updates configure Git author identity only in the disposable seed repository; fixture scope, per-test Git copies, per-process pins and owned-child behavior are unchanged. Reviewed file/fixture fingerprints are refreshed for the same groups, including the explicitly listed additional files. No unreviewed file is promoted and no test is omitted. Implementation-continuity review: existing per-file subprocess groups retain unchanged conftests and function-scoped repositories, private homes, sockets and owned process cleanup. Successor and epoch recovery tests use disposable managed origins, synthetic credentials and settled children; newly added files remain conservatively serialized. Existing file/fixture approvals are retained unchanged. Only the complete source closure is refreshed; no node classification, equivalence, selection or outcome requirement is relaxed. Per-file continuity and successor tests are now explicitly reviewed: their repositories, SQLite databases, socket pairs, synthetic credentials, managed registries and launchers belong to disposable function/session fixtures under each worker home. Foreground commands have bounded waits; intentional children use identity-bound cleanup/finally. No real provider, private user state, fixed listening port or shared mutable source is used. Existing execution fixture changes only declare typed business choices and genuine spec classification; documentation tests read the linked detailed guide. All node selection and outcome reconciliation remain unchanged. Final race correction retains fixture-private shared/exclusive lock files and settled owned processes; no action lock spans provider/network calls. Policy regressions now distinguish allowed implementation from refused proof, review and approval, with the same private repositories and no new shared resources. Literal Linux/macOS CI jobs preserve conventional adapter discovery. Existing reviewed file groups are refreshed without changing node selection. Operator-update split review (2026-11-26): only the five invariant-focused operator modules and their projection consumer are independently reviewed for concurrent execution, including unchanged common fixture/setup/process helpers and private per-worker resources. Preserve all unrelated stale test/conftest fingerprints. Owned-group settlement does not claim exhaustive escaped-descendant observation. Direct metadata validation review (2026-11-26): the same20node file keeps genuine private enrollment and seven native metadata cases plus all lock races; eight direct filesystem-validator cases use pre-damage passing controls and preserve historical/record bytes. No new shared resources or fake launcher context. The separate PR102 root-test delta affects no dependencies of these six AL groups. Only this test binding and current complete-source observation are renewed; all other entries remain unchanged. Runtime-pin source-template review (2026-11-26): exact default/runtime-pin exclusion policies share the existing genuine verified first construction and independent ordinary per-case copies. The unchanged runtime-pin subjects and eleven tiny-source helper cases use private temporary roots and restored patches, with no pin-result or authority cache. Independent delta review renews only these two groups and the six unchanged operator/projection consumers for the new conftest fingerprint; all other existing bindings remain unchanged and stale. Source-root metadata and conservative directory-triggered invalidation limits remain explicit. Issue #36 re-review: every stale per-file entry was re-reviewed against the diff from its reviewed bytes to the current file, together with the conftest deltas (run_state templates and the fixed run-state repository live under each child's own basetemp; the analysis index is per test; the installer source template uses the child's private TMPDIR; the registry guard only reads the account registry) and the changed shared helpers. Installer tests that import checkout modules in a -I child now pass -B so no bytecode is written into the shared checkout. test_runtime_successor.py, test_runtime_successor_lineage.py and test_runtime_successor_isolation.py are removed and stay serialized: the successor quiescence census they exercise scans every same-user process and refuses when a concurrent child's process exits mid-scan. Entries for deleted files are removed. No equivalence, selection or outcome requirement is relaxed. Rebase onto #179-#181: the only changed reviewed file, claude test_readonly_guard.py, adds a classified-never-executed hook input and an in-process monkeypatched guard failure; it stays isolated. The batch12 replay hang guard now exceeds al_replay's own 120 s child bound.",
     "additional_reviewed_files": {
       "installer": [
         "al/tests/test_activity_operations.py",
@@ -188,1088 +188,1039 @@
     "additional_reason": "These focused implementation tests use per-test tmp_path copies/private owned-process directories and restored function monkeypatches. Actual worker/session/index/home/log/signal/descendant isolation was exercised through E336/E337/E342; both platform observation contracts through E347/E348. They retain complete file groups and every autouse fixture. Full-source closure and fixture-source validation remain mandatory; missing/drifted proof serializes. test_git_memo.py, test_decision_window.py (both platforms) and installer test_workspace_activity_capture.py use only the per-test repository copy, tmp_path and restored monkeypatches (2026-10-23). Isolation review 2026-10-23 of the Phase 3 test files added since the original review (launcher-era runtime/editorial/planning/publication/activity/readiness/receipt suites): each uses tmp_path repositories, homes, installer state and owned child processes (launched/repo fixtures, disposable alctl installs); no fixed host paths, ports, shared registries or foreign-process signalling (only self-directed signals). test_artifact_consumers.py, test_review_state.py and test_baseline_exceptions.py (both platforms) use only per-test repository copies, tmp_path and restored monkeypatches (2026-10-23). Claude test_model_slots.py uses only the per-test repository copy and runtime (2026-10-23). Issue #16 review (2026-11-24): installer test_verify_changed.py builds synthetic trees under tmp_path and runs the release runner with managed storage under the worker HARNESS_HOME and a tmp_path tempdir; codex test_launcher_templates.py prepares pins only under tmp_path with a tmp_path template directory. Neither uses ports, fixed host paths or shared registries. The installer conftest copy_al_source now clones a private per-process template made by the same reviewed materialization; every caller still receives its own fresh tree under its tmp_path, the template is never handed out and is removed at exit. Launcher pins under the runner are copied per session from a run-private template directory and re-verified; only installer fixture fingerprints whose test fingerprints are current are refreshed."
   },
   "isolated_files": {
-    "claude:tests/test_ci_conventional.py": {
-      "test": "10f051db66bf7d3505be153a5e96923a633add736853c3524005a6c6df0e3994",
-      "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
-        "mode": 420
-      }
-    },
-    "claude:tests/test_ci_pytest_profile.py": {
-      "test": "566d6821de7cc3b3baf498a7f2e4f068c938a9dbdb7ce80a2542b0b8f23a0d97",
-      "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
-        "mode": 420
-      }
-    },
     "claude:tests/test_core_hardening.py": {
-      "test": "41627ea036544a507ada4066f22ddc62b7779cc29233027c008a8970aee7b297",
+      "test": "e1c39e2d8a40a3d382182d40816866e29ec725427f37b7ae29d12c29719e9aab",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
-        "mode": 420
-      }
-    },
-    "claude:tests/test_distribution_registry.py": {
-      "test": "2b86b017dda8d3265c36e0ad503315924f9d96095102a62b4a8293225f83867d",
-      "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_docs.py": {
-      "test": "b4b162be95643d623b71bc24ecd1a8a50edef368e211a01ace4a2ac16123c76d",
+      "test": "b9b73c286acdc2a0065b924bdf50d849d4ea8ccc237bacd1e50cb0e87a14e5fe",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
-        "mode": 420
-      }
-    },
-    "claude:tests/test_evidence_integrity.py": {
-      "test": "0bb389b4b7e915041e70d406964006bb40516a6d08e4f3cdcdac09c4b5e00e40",
-      "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_hook_batch5.py": {
-      "test": "ff9e57c704ee9205704c211d76367348a9e090a187a2c142bc9b825310022e11",
+      "test": "f5b75ae9fb4c35ee0d17b2e6993427516116dc78ddef204b1c371bb7fc857132",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_hook_batch6.py": {
-      "test": "0dfeb3a3cda00fc5bc93e1ef715f4c4e094cb039a251016897dd80a8881cd622",
+      "test": "95632ada585380b0850fb15421d75aa0d83a23d5f9660c49daba6376251104a2",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_hook_batch7.py": {
-      "test": "39c7c1dcd4be4bb4040d7186f7bd65b75541747bf920d1bc74e803480680b07b",
+      "test": "62927791074ec0800aa427435cc75e2c75c436b54d96dfba1c04114bb8655891",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_hook_batch8.py": {
-      "test": "8f35774fa5ddd654ce9a3864420bbe3c52ff73193f57180dc679e7856059550a",
+      "test": "5be5ac0018933759d2d84f3bd757f3a2d1b0a11a94f22c3ce912e386dfeec4df",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_hook_regressions.py": {
-      "test": "99f5be40b7bfca98ddaa34a3b010ae50c0e2b42ad61fb05751f885bf6999177d",
+      "test": "8c4d82945c178095129730180d6dec826e455cb78c569f9029bc61c81a0b5fa7",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_inspection.py": {
-      "test": "4309946f84c3b9e51bf6103f02ab84dceabf19188893b53e3d2fbdd4d60cd6b7",
+      "test": "7572f8054c65bcd43c2b79fc19020f9fc996ca821d892890d24b165c18d811de",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_model_slots.py": {
-      "test": "061f1b3047ba9f52819c81a68597e5c5ef0dacb09a4e084aa179ba8614866b8e",
+      "test": "3168a87f5eba20ef3b166f81383c14fe04be38f2d110fb5ef60439c59d66b427",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_readonly_guard.py": {
-      "test": "b962f18f2a8550d3ed2a85dfc463aa019ed188403a6fcb521286dbe26e53a37e",
+      "test": "86b3b349ea213002c007728dd0d7337a259c4c1d7ef6ecb6aa0f4bbc334aa902",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
-        "mode": 420
-      }
-    },
-    "claude:tests/test_remote_gates.py": {
-      "test": "0a640ee5f2d044c344bad8d734fcafc059e03190944c06ec0ab568c1fc323e05",
-      "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_repo_adapters.py": {
-      "test": "06059e48c2d350afa3496a6ef515f7bd528de1096e8d7213ce273a48e685729c",
+      "test": "8addf2ca117604422668b5e01488e68729c68c30813fe00cb6599333cd4d78a7",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_resources.py": {
       "test": "fa1ffabeb8bc4f117f7f2e5d829f969899f91859fea4c7776769d9eee967c2d4",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_rework.py": {
-      "test": "192a3291e75f11d7af932494766edc5ab140769e57b58e7a49d7958038b17fd7",
+      "test": "bf035ffbdee4586fa56abd87ade7abfb80818f0ab8728aca91417366f8dd3861",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
-        "mode": 420
-      }
-    },
-    "claude:tests/test_runtime_batch11_distribution.py": {
-      "test": "eca5bac9d4263da0f37fc9d5d9e9809648bda4dfd32b5f32673ceb9f52eaa47a",
-      "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_runtime_batch12_native.py": {
       "test": "4bb48b5e5f7296d787dd377760f133678346d2242b0e357dd732f540b7c136fe",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_runtime_batch14_native.py": {
       "test": "ec9c39364f5936be84b253c4f93f547ab6f2b7c15dddfcc6cd9f5888c513c832",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_runtime_batch14_policy.py": {
-      "test": "2e819159e5f817a9c70416793122338825f435295957124a1a3e2e53d98dfaaa",
+      "test": "c4f91619050956e16a6d897d8d9fbc4e644b3ce16e9c215fdeaaf14424d512be",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_runtime_batch15_native.py": {
       "test": "00b1e63f285f6b13dc639d0473e5a8dc923f9fd65a93cdb9abd05ce6fda2a6c2",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_runtime_batch15_shell.py": {
       "test": "86f46219c379ae05ac95c4bef36089b3de9d09ff64f52bb3b77e32c904e23252",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_runtime_batch16_native.py": {
       "test": "7f40edc8ed78bda5ee6f8a5a8316e4e7e19fac05182f4e8f52c3be91415b84e5",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_runtime_batch16_shell.py": {
       "test": "edef31c7a379f71db550d57229e6a80b04d21ab8e550c52c4a4d307158ede4f0",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_runtime_batch17_native.py": {
       "test": "970608e0cf7e9f052884d002794cd179e0f7ee5a8fa41d560530b197daef28ce",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_runtime_batch17_shell.py": {
       "test": "e7f82cbd9702f45a495f6fab6e935b19bae54f167d2d9ff40c2f30ea94bd1080",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_runtime_batch7_native.py": {
       "test": "a07b8d98b282fbd4980baaa939512497d4038400e6f0c50cfead781f53cf9122",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_runtime_batch8_native.py": {
       "test": "8781c0661af52955a0c2ee8b3d95c0493f0dd6b5b9ea3e341a7e03e4275a798b",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_runtime_batch9_native.py": {
       "test": "3e702389c057172450a9fad5ff3f41cb01fa136c23b3957cf0e7d2bf666d31ba",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_service_coverage.py": {
-      "test": "71eb8cbf94322562be2f0dd1e4ebc1ec9cabccd299712c38775f926cfaa4093b",
+      "test": "c7ea700c61defa0d515276cbc97bfe2377ae529d63bc693f368a01e7f3bc0370",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
-        "mode": 420
-      }
-    },
-    "claude:tests/test_service_coverage_admission.py": {
-      "test": "07a492097b5a413cdd65ca16704a094a5e0e603df8e8c61f2096f9adb4324dcb",
-      "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_task_attribution.py": {
-      "test": "cc700c95128b6b9b84519183397575ed4cf4feb2723825c16600fd1449e6a149",
+      "test": "1ba94a682c9a802dff1d3dfa077662c7923c04ddc4d446be8751aea386db55db",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_workspace_source.py": {
       "test": "42f1f63406226cb6007d83ad2d5b769c737bf249ca0731c27b20e7d0f24f1052",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "codex:tests/test_analysis_cache.py": {
-      "test": "627ac009cb31296962fba82b9846cde509874928fc327cd1fe8c46d2a84a1752",
+      "test": "c62a06d20d3b29eeb814d801c6214777aa673ce8df393716a2025c33d1bf9109",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_artifact_consumers.py": {
-      "test": "c9589c574d3d8ec42bf85ce09ce41243f4b5903f8b0d40ce6690c9a26d333d9f",
+      "test": "464a1228bded136ab566715682de5712df14daf6ded3574abc0fe1343eceeff4",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_assessments_recovery.py": {
-      "test": "94428c7476e75cc294a9b62ae9bca2339be11da5e0f99412923df8caacb60347",
+      "test": "f46883edd5f3bf1f0c46410d5ca2330831803e403722944f1c1151a39fffeb6e",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_baseline_exceptions.py": {
-      "test": "44ebb171c47f14f3e0f244d8bcd4cb8a26f48a965587196d885e3a15256ac1a0",
+      "test": "ab91dddb4f15d7e257c1a0a18129ae461dbfeeff1f065bf8843c4658118588ad",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_checkout_objects.py": {
       "test": "eec8f128aa0f62fed846e545b3b839a869302b517ca3dc7429c4c1f951a741aa",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_ci_conventional.py": {
-      "test": "10f051db66bf7d3505be153a5e96923a633add736853c3524005a6c6df0e3994",
+      "test": "0272cda73b77201d3163695a0cfa8409350a2030cbec23c012ff7e969ba8bc22",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_ci_environment_actions.py": {
-      "test": "4c136d27078a842fa94920d3ae50db3e6dd9e7708b92159975c5ff054d514d18",
+      "test": "3dc721c07cadba52fe3c29edb361ccbb68133d4ba338d34cc12d96c17e4dd475",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_ci_pytest_profile.py": {
-      "test": "566d6821de7cc3b3baf498a7f2e4f068c938a9dbdb7ce80a2542b0b8f23a0d97",
+      "test": "6d1db0db1e49984aee2e0b0a7b161002910e30ec383179605e2c89f444966d5d",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_consistency.py": {
-      "test": "96dbc2eefc80df9af21884893df3baa84ac27698e40097adff97f4c565e72170",
+      "test": "fd9e5ff0b859692defeb5d7472d599cc9a384d13d27b04f50c73e9d03f116556",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_core_hardening.py": {
-      "test": "8e7cb3b580def9d96837b2d70c4f1ed8dc917d71a5614f2e35c13b0cd994a4b3",
+      "test": "b9ba4e816323b6967ef8c8041334ad6de52d84def762925d1766858d08e1a28e",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_decision_window.py": {
       "test": "dd193122b9d28ab1f6ae12bddcd4f64cca092adf88019886eaae50d3d2e04b28",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_distribution_registry.py": {
       "test": "2b86b017dda8d3265c36e0ad503315924f9d96095102a62b4a8293225f83867d",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_docs.py": {
-      "test": "c02b7a9ddb1238eb85b8facc43a7dd5b5f40831ae607190cf79f87e31efc43af",
+      "test": "f660f29b254c453cf755a08137f29e036f503d63f5520771ccf939ef2e8de5da",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_escape_seeds.py": {
       "test": "fcb60c9f951128e6c4a17dd9557c92ad135169a1437e441ce8565ca5ff3bbba6",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_evidence_cancellation.py": {
       "test": "8edb74e8ffd182b551adda460c1c647bbad1ab2817416d92635e839a92a293d2",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_evidence_concurrency.py": {
       "test": "3ddc48f7e15b82659d3124df52510028f6b1d8cff8eca40da66deeb58bd430df",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_evidence_execution.py": {
-      "test": "6c0a190a94b1642132973a4ef5cf021fe3aad1574606879dcddf2c6b96cd0d2d",
+      "test": "7d4163c48cff6b83a06b3a93029bd3b62c63a3da2e123b9715e8a435f07db46d",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_evidence_integrity.py": {
-      "test": "5044bd28892354a55e8354ef7eaad92fce92d92ad2ede1e439d16968450c5316",
+      "test": "e074ed1f7770508da2ccc9ee8599163f00f4ed5c8adb0c53ac8f9c0e2237cbdb",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_evidence_scopes.py": {
       "test": "38d91ee2bc5105bfef7f3633cecd5f1a27f821b42ab2857c36c68d8b0981ea8d",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_execution_blockers.py": {
       "test": "99040f05a27367d5c5f95e22130064dca3b3b09ec52e1817f169630e9c3f9a2e",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_execution_decisions.py": {
-      "test": "bcea33b76247ba6dac711f97ec6ab01ce5f68994462c3022eafd168b58ea8e7c",
+      "test": "029112d5d89c7a23edc96a2b21c7ea9cbc858a5d3768e60c7821d62436d1b38d",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_execution_events.py": {
-      "test": "88917fb98fda9e277c29bf26614e1dbfb23cbf13b857e5741fd7e245f3509587",
+      "test": "25235de8081fcb68c2e0299c1415771f9df37c8c75426670c4ff8fdb4d50cb22",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_execution_receipts.py": {
-      "test": "b92cdb23d6f7fde571990f7b0a1e93484d91087cfa622c564e17e2d84d666328",
+      "test": "29fb9b2a4542672a77c2ad635d9417e7b8b740a01c9161680b292f6327224d7f",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_fixture_observation.py": {
       "test": "f75352fe072cad7be14524a0351d466739e545824ad001c9f74d4861ab4c857b",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_gate_resume.py": {
-      "test": "2433a13c5f8db83cbb39d2163693054d7799aeb6301931a32125dc83356fde56",
+      "test": "986177fbacf05b2b054db6674c0d93760feab51c6f84f29164c8746174c2f714",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_gate_reuse.py": {
-      "test": "e3a3554171d4bca442aef60f99eaf58a6ee9fb4f584d4e07d22c8db2f181fdc5",
+      "test": "71eaca60b0c85404a42cda7514705be95cb6450b4b2fdbaf30a71b472f0f2bc5",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_git_memo.py": {
-      "test": "675f762fe67359f744192b747cf56b7a82a09244ab5b18ef4e6bbd45a94c4e4b",
+      "test": "e0e60e45740044b8e4c8c6578b1793676996a51f62ee9ad11955e4fdf6c43e23",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_git_observation.py": {
       "test": "32c29b18927cd66e4b1e13899a3c2bdaac90f11929d4b6723c88095f99c50355",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_gitlink_capabilities.py": {
-      "test": "1fe830de05972207192a576d807121d9f369987c31f88d66e417946bfbd695e5",
+      "test": "14628264c2ea5daa1817fe93edafe42f9616eac81f0491130269e8da6814da6b",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_gitlink_isolation.py": {
-      "test": "6d9e1f6c31d086a84a420849d6f75c9534d9751d1d4331637670094e92cd105a",
+      "test": "f042a49ce491723b60f826ba8715db34b04c678f48b04f2c38f046d6e9c3a78b",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_gitlink_review.py": {
-      "test": "b648791f56eb38503c1d439850d77c5a9e8ecd4d4262e230699ef8eab0cc6bb8",
+      "test": "d5f5e05a6fe75088e49b01b146ff81b03eabab4f20e0fde9462864db909b3d7e",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_gitlinks.py": {
       "test": "7d3807540b3a6d4c4158de969965307c6f31c7aa26067fdeee35db34239a2520",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_hook_batch5.py": {
-      "test": "ff4832d091cb21f735179418fc42851af4a37a1e2c16a0997a245b3f5c847b12",
+      "test": "6028853226a99875d1caf5f5f5a179ae87495ef7ec718935b087e76550d4265f",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_hook_batch6.py": {
-      "test": "c20d0623dd9da49a951fb7bc2ff58ad971b3930069a3bd3ce78cc88b705de5b8",
+      "test": "a6a7244ecb6182f9c72b57a64f18acb417f31cad59a2bcb5d45aeedfa561c221",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_hook_batch7.py": {
-      "test": "39c7c1dcd4be4bb4040d7186f7bd65b75541747bf920d1bc74e803480680b07b",
+      "test": "62927791074ec0800aa427435cc75e2c75c436b54d96dfba1c04114bb8655891",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_hook_batch8.py": {
-      "test": "8f35774fa5ddd654ce9a3864420bbe3c52ff73193f57180dc679e7856059550a",
+      "test": "5be5ac0018933759d2d84f3bd757f3a2d1b0a11a94f22c3ce912e386dfeec4df",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_hook_regressions.py": {
-      "test": "df5da1db91e988344bfcfb1b23c843cf2df163b328935db0597007e34d65461d",
+      "test": "709b9bd7ac881d892d448446d17146ae4c31b3ef7b7bccfb9e032aa78b95d2da",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_inspection.py": {
-      "test": "13cdb9f690e4715d2509e30db7725af4520c0f448cbbcd2c712df4708707a06a",
+      "test": "457032726a73d94029594acba7988aa17c269455e857ca692e675ccf003ce2ea",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_models.py": {
-      "test": "e494c03ed5d32d68b522ae8860a8e8714ff9c75b9d375cc5a51b369111fb8c13",
+      "test": "894d3c3941b7893ddb93e1ef1448ba74c180aaef5dc31059b04cbe1b7d494c06",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_parity.py": {
-      "test": "6038ac531e7d40be88d040b74301db1ef32a330285625604e860035940b2d327",
+      "test": "dbe8f12d3ab8b4ba45d09e605b966f77b073975e35355741dbda421da72e3f1f",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_planning_template.py": {
-      "test": "ab0eb1ff2d67ad54f8b83528fcdcc5f38edc43977f2c78b1ac5e88f46590d4c5",
+      "test": "9957c9c53fc51f5b4c96bec0efe39d343ef8bac2d709043e7a53d84ae75b2f79",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_remote_gates.py": {
       "test": "5afe3457ee6d2d47debd94ac4efb8089f9a4ac2389615a845749fdb55c29cc40",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_replay_paths.py": {
       "test": "c24e2ef4428b91c75fea19a542e9342b947fb0fa254cdcd4533d52057ddacf4d",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_replay_scenarios.py": {
       "test": "b13f43f367625209514c84bb57ee5146b43bdb7a3dbb3c11ffb49973ae8316ba",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_repo_adapters.py": {
-      "test": "06059e48c2d350afa3496a6ef515f7bd528de1096e8d7213ce273a48e685729c",
+      "test": "8a41044ff563f3c9d57a2e4617632b2bf0ae4916a1b751de9489ff7faf58481a",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_resources.py": {
       "test": "fa1ffabeb8bc4f117f7f2e5d829f969899f91859fea4c7776769d9eee967c2d4",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_review_state.py": {
-      "test": "a835c5aa39d351d9c94650cbbdb2b1fcd2b674bdd2c85b6bc4fcc298d7d9044d",
+      "test": "a2e8671dfbc261ebe9e27bcf77fd363f373b8f7e30ea312758abb27fd34e80e4",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_rework.py": {
-      "test": "cacefa8c7c3b0cbd6c446c61bf1bd13fc7eb5b74582f4bc32d923009c547dc93",
+      "test": "1a2a11424d819a7eded3ac217c9723efab70fcaf94736ebaa46ff048679ea669",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch10_ci.py": {
-      "test": "1d57ae6281df072e1f9b939c516ded11b23da3dc1939b5e14488f1e9a73a4a1e",
+      "test": "3c1f13592361c17801677cbe131ef2262ccc5c4a0c4a24b6c0123b941292d8be",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch11_distribution.py": {
       "test": "eca5bac9d4263da0f37fc9d5d9e9809648bda4dfd32b5f32673ceb9f52eaa47a",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch11_recovery.py": {
-      "test": "ebb03d1d4f3dd16d6f63507f106a28a655116ed1d9d3b15fe72de726163e8451",
+      "test": "baf11ed9225fe951917ed6ba7c593d411f4cb45967ba3b347c784d73f00af7d0",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch11_shell.py": {
       "test": "84a4bd16f71096fe9ea829817d62e6629551809b91d0129f8206b124aab658a6",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch12_replay.py": {
-      "test": "d9e62e0df084f3336974466db208d23c66f05755758d039c863368fa90df7349",
+      "test": "8048bd7889e08acf65520f6d8b76145b7647c17fc52765dfedbd91f8ce059dca",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch12_scripts.py": {
       "test": "0b22ea69cca70c5a09b18818399459852d3c2a8c7d5a2fe720e492d28f513287",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch13_checkout.py": {
-      "test": "3ce9fbd385c8d2b2694a8db9618779f598bfa9a07e22985108df374bc0a3a46b",
+      "test": "81f47d476535113922b53934035bd2ab362eba81b253f4a298cfc0f4911200f4",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch13_remote.py": {
-      "test": "76ffd88b25d036eb779cdb3b360b97e18f23b6b185f9cd8bbfa570740776c806",
+      "test": "52128fb8d52c6f7a0bae93ee6d30b745ba8655aa186b218fba1e5ff7bb4df45f",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch14_cancel.py": {
-      "test": "d175266ee2aca20739578697643fe938574b8d6fb92a9571af3b6b7a9b7d56f4",
+      "test": "aba29e69ba8ebc9f250d2752451a29dffbe64a47e492c936383bdec169e3d3bf",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch14_commit_race.py": {
-      "test": "a1777710ac3abb7907bed67464c08b6b298f421652e842b1e0acefb4f01d4511",
+      "test": "7949592b43816d050b0872fef93bdda0663f9da5f92f445dba886b718e048a1c",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch14_consumers.py": {
-      "test": "83cefafddf521049157d871f6f8093c966d8b038d1e3167cec56c5f3f536104f",
+      "test": "99fdbe89c54cef3b094047de87f139a94fc41496148070d68ae7d1df3cc0f5f5",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch14_context.py": {
-      "test": "fd70a934e98e35d493161fef57fd37184887706057a9b48c8b129215f5d5f81e",
+      "test": "97d6d38e652781c272988f4bcc3c435da879c401481d39429b65fd5d2e9c1dfc",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch14_policy.py": {
-      "test": "2e819159e5f817a9c70416793122338825f435295957124a1a3e2e53d98dfaaa",
+      "test": "c4f91619050956e16a6d897d8d9fbc4e644b3ce16e9c215fdeaaf14424d512be",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch15_recovery.py": {
-      "test": "1f23d09c03acdcd0bec19f079c442b70c306c5eda96311206655cc12d921685d",
+      "test": "2477694d20c98a10a42144ed734bbade80ef19cc03eebeef9a33d9431b66c783",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch15_replay.py": {
       "test": "7fe054eb023712a09c26cf9e354c3cf20454577ab6bdfa1e6b57068a431fc59b",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch15_shell.py": {
       "test": "86f46219c379ae05ac95c4bef36089b3de9d09ff64f52bb3b77e32c904e23252",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch16_shell.py": {
       "test": "edef31c7a379f71db550d57229e6a80b04d21ab8e550c52c4a4d307158ede4f0",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch16_writers.py": {
-      "test": "31838fcfab1de53d3a49685372813916be4e05cf1eb7858a24cc8b3e033670c9",
+      "test": "3aca546e8831fe304a33c80d72c35938b8ae0434e2ddf3f9e3e9b6e6b7a8d783",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch17_shell.py": {
       "test": "e7f82cbd9702f45a495f6fab6e935b19bae54f167d2d9ff40c2f30ea94bd1080",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch4.py": {
-      "test": "ac2d7bd94eea9f4f34c50d2fabfe3cb85f36c1d0b557caaf30d00977cc6f252c",
+      "test": "b76a67e12cad48de7038b0fc0c9e2bc2d2569257e62bbd77538a1b4c1a68a2d9",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch5.py": {
-      "test": "60a15b6f220e0b2b2046c36a3ee55620cca24277e3372bb884b34c79be7420fc",
+      "test": "334ebcb7010e32513931a8607b7604ef04b320df2eba343d6092d7e35ddba9ee",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch6.py": {
-      "test": "b4784bde83bd31a0e3923a12a521cf6666938315852d37770779f02c56d9fd50",
+      "test": "bba478aef7b019ec71a872bc40fd4e4828d06bc1f686faa35b7dc377064c3563",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch6_recovery.py": {
-      "test": "c33dbeb91bc598204c7c2b92da3c7af82dde3c5d3e0209603a47ccdb9a2fd6eb",
+      "test": "065b75979606faddaaf88ea120d03f7fe144b15cc14b589341989872446e2d18",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch7.py": {
-      "test": "df3f80b0412fd75a98530a63900ecb6625b3630d853b2f64d73c0f2bbd9360d0",
+      "test": "de04ce02a4c639d450f098555039ad884491ad28ec1c3f3ba8bb20f919131ee0",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch7_inventory.py": {
-      "test": "e7c4d8f71a08ad076488606d07bc1190c357df5fa73a8380d6ea42c0a753c7e8",
+      "test": "bc5b889c7ba67076088d606eb5a7b7043c9baedf44b82e528ff47a51d1e364ea",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch7_shell.py": {
       "test": "7d2c1e5861e8c71071e1d879d005a71e1cd3206068c15114586023f1feef49f4",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch8_ci.py": {
-      "test": "c0886ccaf03a0f35866ae4ae21459cc1c04ebcb5f38332031fe4413ff7ceb402",
+      "test": "5fe81f175e33960a0a81c8ca36637012f1831394780856c46d67142a3bd36de7",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch8_context.py": {
       "test": "921fa2edb042e4dd15ef1a334709098349dad04e473a8487299bd1b1eb131d67",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch8_shell.py": {
       "test": "068ed11b347536a92aae703911fc4ef607bc2ecdc6c0827fe6c050735d4c411c",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch9_ci.py": {
-      "test": "a79eb7d939bfc042d75d89db0b36c73828b9379025c361b9a82b156c4e007e6d",
+      "test": "68927cf768e44d5af0709a5e34957233b632552d2ecff5262b402bec6debcf6b",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch9_rollout.py": {
       "test": "802888bf2d2dcfc3fa30635391201548f863d77c5427f200029ec9d9b28b5196",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_runtime_batch9_shell.py": {
       "test": "f7c10414a0e686d16442fc4f83fdc843b37684f52b8b066833843f31a8596c85",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_scope_performance.py": {
       "test": "b6138c8f11f5c664498f69cd0c085ccb8602c10ef531b79c1c8c0eba67979dff",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_service_coverage.py": {
-      "test": "71eb8cbf94322562be2f0dd1e4ebc1ec9cabccd299712c38775f926cfaa4093b",
+      "test": "c7ea700c61defa0d515276cbc97bfe2377ae529d63bc693f368a01e7f3bc0370",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_service_coverage_admission.py": {
-      "test": "07a492097b5a413cdd65ca16704a094a5e0e603df8e8c61f2096f9adb4324dcb",
+      "test": "a85a4ad245a333018e80791a1bc5014d20bd4e499f37ca20411f4ba73d582a43",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_session.py": {
-      "test": "0654257f21f979e9b4cef498d49dbe8edc6908ff04cf2f33c824fe79eaac6046",
+      "test": "ce6bce820f899b8c353be7103da1701ad11c6d8861bee745c6e4b1c8615d8953",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_state_machine.py": {
-      "test": "ed830b7c0270410005f4ce99361993fc2489d965631c39eddce9b46799223d8b",
+      "test": "2b896684190c4b889898e0562029532d46962be004119613dc5b293731102833",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_task_attribution.py": {
-      "test": "cc700c95128b6b9b84519183397575ed4cf4feb2723825c16600fd1449e6a149",
+      "test": "1ba94a682c9a802dff1d3dfa077662c7923c04ddc4d446be8751aea386db55db",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_unverified_policy.py": {
-      "test": "b7a65d03ad18e92a26b60c94887b7f3e2d750df4c875579421e8c675147dd848",
+      "test": "254bc0e56c8045af37b18baf90358a7842768eea3cfff62fe1e566e491dd0a5a",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_verification_prepare.py": {
-      "test": "de97830c2138a65c6498cfa740c2448725666fe48ae25b143a7b5fe62ff7660a",
+      "test": "554a9316037f1d567957f54162bb95b14b1d36b3018ef80a3bfffcaed8c8db68",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_workflow_routing.py": {
       "test": "b82231e390997b5db6a75757450b2f93e66a10a53cf8a3732b877a0eccd2b3de",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_workspace_source.py": {
       "test": "f0228a9ab2d54a9c5d2d781951e10a5e2b79c1f78629a0efaab70c785711a0d6",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "installer:al/tests/test_activity_operations.py": {
       "test": "d72d2cdc2cb4e6e3cb8a59066e20c1d1d6041da7ef5b24c9126acbfabad36e3e",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_activity_orphans.py": {
       "test": "6c7d565b52f96a0a7fb144545e3555c68c625140c33d69739ad70ae7756a5a69",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_activity_pid_reuse.py": {
       "test": "776c208fc265694dd47efce85b0f0dd2519f04d070853e0ff7b0e15007da6dcf",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_activity_pilot.py": {
       "test": "c5e858798ce8f6886e892e1b2f3e943053e9a617d903a46ef1a773e7a3151982",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_activity_retirement.py": {
-      "test": "ed7938fb0c9b5f2639177824e6e6537e9d357ce45bfdcdebbffa8c7eae4c15e6",
+      "test": "8208001420460489e2ef0dd131e121085be1896a86541be7b2520ac9d2a90078",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_activity_workflow.py": {
-      "test": "167d629564e96fc6e4c40bd12df94a5c587bbc8385811704f558a55bdeb3ef0f",
+      "test": "007fc40bf612efb19afe11a710160a1ead4de1966b0c15f22b33a057f591f1fc",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_behavior_observations.py": {
       "test": "9e7e39b8c16d826bf7adc6e1e4742b0c1fe8f167f4b20f63d9f1ffb28f402c7d",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_benchmark_verify.py": {
-      "test": "08e746832d8e24468d37076abf2d8e4297394cf2f5c5de062f885405e69aa1b0",
+      "test": "0c78cda212c4d14e0ff126480b88e071ea5711430abe027b6c18a578ca4287c7",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_bootstrap.py": {
-      "test": "b793956852265fa777f1a24ee7171cce5e7a7d858bfd2901e3e9df5db9a7bf76",
+      "test": "a949dd9fbccd2e80bf1dc84a3deac0b33e8bdda85d75373fd7d123036784027a",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_cli_e2e.py": {
       "test": "429096198c46f19f60121d77010c8a75f8a7857878c4fd8384e969f9eb25482e",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_config.py": {
       "test": "8f39606d8ea1ad5d115f24269364689af2b31cc6b934b2deda2c6fa747123651",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_doctor.py": {
       "test": "1c0ffe1c0694572360f2235847acdd10f97a899e6d5b480b1f8e398661d0f2dd",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_editorial_execution_receipts.py": {
-      "test": "a16232efa4263c81158fb36385c32c7d802abd0b3da48619d3d59b8fd8442902",
+      "test": "78236b4e18a12a3b2daf5b43d686a25c4d0905d9a471f2d81b04bcf96e43a6f7",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_engine_isolation.py": {
-      "test": "afed399173307eae6ee4d409df95a9135956c95a085e648400254cb87430b95e",
+      "test": "84bde6938c87d0784415275bd1317b3957b2b035dcb007fc521ca1b575ec6c03",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_interpreter_execution.py": {
-      "test": "0d8316518ad6863232515707a83ae30c7610e8cc8f5ca14ad089653b48c965e7",
+      "test": "80402cf0c945ad257f82dd2d9f85357ef590ca70bec9b80bd0230a723356b80e",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_issuer_provenance.py": {
       "test": "281288e88835b54db1977ad03242738c084ddb9714083c6851695dee4cdc6da7",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_issuing_runtime.py": {
       "test": "b1abe28d82d851d5f617cb13c123c984cbda5317ab2af52af79fe20c96291a48",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_manifest.py": {
-      "test": "38cd359cdc8c69f9f0ae84a2abfc35b21f8d8c668df50d3264d9d014c8796e45",
+      "test": "f9384080ff827d313cfa757a6a23898754ee5147ea0f525e387713bd29e8c2cc",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_pinned_terminal.py": {
       "test": "f27e449ded9c61239ca96070a7814ecad8a80e4db057e60ad5113cffbe4ca14e",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_planning_admission.py": {
-      "test": "f79617da3207ef2f437670616bbf3c076a71242cb29301121085d26af9304cc5",
+      "test": "ce4619bc8d75e0d87a51a9bf9a5a48d123267892a7710a208d350cb0bee295d7",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_policy.py": {
       "test": "ab2f4f5b29e8f819062942b6975984b029fed7186c4c98a8102969c3d350adfa",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_policy_protocol.py": {
       "test": "15ad0ff4aa4d9de2738d13c9ec417adf5bc3d0b75851946fa87c370c20b35205",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_proof_initialization.py": {
-      "test": "15fb6c28ec07b5c6472413e966897bb4f88aedffa24d021dfdf2a1ea2714b67d",
+      "test": "4004149caf61ccbdf1c32c6b7a5d0f026669eb2d78d25b438d0942c346566ac0",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_publication_readiness.py": {
       "test": "a3924bd741083757c8f8b098f48080836f26e5b985ed21e29e701ab5259b9a36",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_pytest_profile_runtime.py": {
-      "test": "cf4d8c20f95e0deac80e27478dccdec6f44668c4569e0ea8e1640cb0fa7f9bea",
+      "test": "8b66b6680bbc387e4fa4cc18ce875379aefdbb1df0f359343b937b78a94bf3b7",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_readiness_process.py": {
       "test": "f451de28caf5a4e81775e87e034d0fad488c9bb5c31e8b5ac58829300e12c5c9",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_readiness_reservation.py": {
-      "test": "cd07c1e0b30346a1c0e763129ab864ab3078a7c64f76d725a332df8432cdd37e",
+      "test": "36bb664050590746f6ec8840b211fe643875a3c0875284840c859db20d5b2243",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_recovery_guidance.py": {
       "test": "2fab0606b50d455b20b2930e72977f0ff5dbc68ca0964e228707e92b487ef023",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_release.py": {
-      "test": "1c3fa8d05fd8905e36382309dff4e96f0cd7f5180d57c5f528251b79d9b7d5e3",
+      "test": "5a230b92774a527e9db69f2d43e57cc887bb804af31d981cab6f1f4f7c759cf6",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_review_behavior_proof.py": {
       "test": "ebc0f160b1594be0139e2167e2a455a15d559341f7c5dc5e002a0155375e2df3",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
@@ -1281,415 +1232,387 @@
       }
     },
     "installer:al/tests/test_runtime_run.py": {
-      "test": "ddb04359f53376921d1c1074febc86aac54bdebf6acbe9454a088c1e5b967350",
+      "test": "e66136486f6b139cdf1834ed75868e64c12b0edb3a5f68992535e58189b03684",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_runtime_run_native.py": {
       "test": "70431520edeed13b7e48ab724342719aba49b2b6452f573c33a86a23ea7fc0da",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_task_editorial_revision.py": {
       "test": "859e0308406fb8fd012c914417076beff46de0d39bddc9a03f2c7646ae810805",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_terminal_environment.py": {
-      "test": "2f37a501a8a0fdf88ba3f605ffb71db8db1023717870fc975df62cb0f8855c44",
+      "test": "579f3a120134f39501ddf310162459e6d977d2adb6f2b4a29e2775b07738b7c9",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_terminal_queries.py": {
       "test": "ad25b7e0c23145e6ebd8e455728844714a2ed4e08a975e700b60648f521be372",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_transactions.py": {
       "test": "caf8f4a244d18a9e98bbce7a245555229572a1809313df5e125f9745349faa96",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_validator_origin.py": {
-      "test": "ef417d2f3b5df820957fd91da840cc60e0effc24338e2add3c1ea68ebc3d296a",
+      "test": "79ca0b5571fcb2513a66dd807c5b5242007930240a98a4e2b56bf3f75eda924f",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_verification_grouping.py": {
-      "test": "81a7f85dbe7241b41c6185e6986b43c5ba4bd9ea6a6880ac424a8174a14d99f6",
+      "test": "b17930cbd56ba3acd66985b82960cbc39e605900041b1c6b36493de1bfda40db",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_verification_lifecycle.py": {
       "test": "0d3f0b3f1b40dec7fa6b8e43be5240f6f82b65b5caa4d09d8972eacd63a5e5d5",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_verification_plan.py": {
-      "test": "1a6d17bc3869112554346dbfaa1f34b43bb327312c6c5505ab5bf977e446ad25",
+      "test": "3b57a4147e7c8c6fee55d3c894bab885a166d670186092bf575d1cb10e10c32e",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_verification_preflight.py": {
-      "test": "90a7d8e3bbdf75533e4bfe5d49ba34fbc3dc0ffbdb09bfd20122466ec1638d3e",
+      "test": "0fd27f16ed9c0c0af1ede0f79855590ecc6108b718133bdff57d1bf8306201ad",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_verification_process.py": {
-      "test": "1d08dc8febec9422b0524fe0533a30e6e6401763c76f2acd68d5623f89020d90",
+      "test": "2234975cd83d9eb7ed9a75ec2d2f95df96b783e2ce693132b875fb57dcebe6ca",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_verification_runner.py": {
-      "test": "4ff3cd600d564ddf42dadb98e2f839e38dbc08ba2823fef40b2213886cab4d5a",
+      "test": "175ec65bf6010ecf1372f712f7369db92e20b2cbf67e20b79d604bdce2f7fdfa",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_workspace_activity.py": {
       "test": "6cd778bfe727a3c5524d8e421401bc323c44c60533a737108db5573c8c5d0739",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_workspace_activity_capture.py": {
-      "test": "709ecc35b37de43b00c3931e1d9fb399e6b4493161e99b210661cebbf789f84b",
+      "test": "be9c50ab3eda9dfceaee08630a5447967b1d60abcfc8bf28ff5d21796895e033",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_workspace_boundaries.py": {
       "test": "694e953eb228f52a8f5aab085ab718ae940b3ac45baf8ae464b05803b81ece19",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_workspace_cli.py": {
-      "test": "b4539c323e8e7f6ba5b13a4871cf0f0a76f3a451ae5a6c45172ba33ab7cbf8b7",
+      "test": "d3a7a88b70b161c6b30304cb7cf4c3147112ad0fd3d12df4805c846db3b7523f",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_workspace_entrypoint.py": {
       "test": "9ffbbcc099bd76f8ec5dadb118bd078c939356e2368f89544b161875690e4727",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_workspace_harness.py": {
-      "test": "cb031e82ddf29d768201de48213a9015757c0e13d252c59d86176e1cb8547ff4",
+      "test": "08bcb755c67807295b255cb7ef3ee25b6f93d66be981b86a57742d2e67518e31",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_workspace_journey.py": {
       "test": "17ee8646b87c420ef87d920b31379b3a6266d8e9afcc69be7bbdca66b1225230",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_workspace_payload.py": {
       "test": "fc7a89fe9ba47bda3ef07fdd9a11290872a3d5c39eb0132fe8ffdb2ead5a4538",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_workspace_plan.py": {
       "test": "2256a286ba3ff82e946811f423d878db73230fcc71c84fee20000ae486d54392",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_workspace_process.py": {
       "test": "42a8c37d879bd95a91338631b3b1da562da6595e2d69a7b0d549cc781d35efb7",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_workspace_provenance.py": {
       "test": "3e2260386ec8a1b94385efad7f097b3f1c4d03dae0ed1f46b3ef910abbff2ca0",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_workspace_scope.py": {
       "test": "28aad42658163bc05e3c15524f3c13decec45e35eaa82dd4135958d8b363bca7",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "codex:tests/test_al_usability.py": {
-      "test": "c0ac1c666e1632b9178bc707c970a68070acc420bd8bfb6a45c79342faa958a6",
+      "test": "35494bdfbe42abac5391074735617ae73c9b8a5ccabe8f6f54a57a94a36bbf36",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_failure_recovery.py": {
       "test": "a2dadcbe97cefc96aec7c0cb0d7a85893cb3c94e9e5ebbca78af06aac4ebada3",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_execution_corrections.py": {
-      "test": "e0b7e99d0c04bcdbe5a858d7357a71d400f6947fa850913879196e96be937234",
+      "test": "f111ab0de82e80cec90c6424d53384ba46dd563b1dad98b936866b7111174eff",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_review_rules.py": {
       "test": "7b30205ba7c3b80b0875d44692c11119f06080f582870a2f58aeb457bc214b01",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
-        "mode": 420
-      }
-    },
-    "claude:tests/test_al_usability.py": {
-      "test": "c0ac1c666e1632b9178bc707c970a68070acc420bd8bfb6a45c79342faa958a6",
-      "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "installer:al/tests/test_runtime_existing.py": {
       "test": "981dfc117f29db7c81809568ab570d8ab7c1f103b15a8bd5cb9bbd9260709f93",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "codex:tests/test_acceptance_states.py": {
-      "test": "3bc44dea315413fb5c6d8df233755563d23fcbe05b96311e56eba4fc45b0f170",
+      "test": "d015e54fbcbaf0e57c0585bffd603b25db518ec65a4184602475021406e80f78",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_check_setup.py": {
-      "test": "7653673d570c2cdf4653ac4f830bbb5b51e9fd4307c4daae554bbbf4aec28e68",
+      "test": "3de2813b63cad417de71cfd87baf1e3cb813825d6aad3295a7e2e3e1cf990f3b",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_ci_relevance.py": {
-      "test": "052eb47ed78fda7726d51eee7b9551c5eda8d6a4e0846508d88e11dc96fd7879",
+      "test": "fc8e84883dd59d7c0d4e163579ad68f4cb300a6a889ac3198dc56a0146d7ee7d",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_evidence_supersession.py": {
       "test": "10796df51ac66b68aaf721fcc01a9828f09d377af87cebde381a4354326a84d3",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_output_contracts.py": {
-      "test": "7b18ec94fdb3f3f5feb14dd3fae5900a0921e24c4b09023663a5428f33465669",
+      "test": "253cc27c679e7034c9f61e93a7b61590f68815632bff6c81c8644c015139741e",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_repository_membership.py": {
-      "test": "8a71f5b42d1f7ad78743074aa4a1728025b6404be5dbcfe9678935f1d6b67459",
+      "test": "b67766e6f795d2168b02cd630830e046ac7f3fc3e88db16ec7d826bb831c452f",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_review_contract.py": {
-      "test": "13ed22aabfa939079d33c83df52adc09917436c8dc0a753827046c5f953e56a1",
+      "test": "4b39d51856698a3e88775651e05ade88f013e143f7ab5ff5cacfa2b7eacb60b5",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_rework_recovery.py": {
-      "test": "c6efc3654a56b7704a399a208133fef45813e351a1415628ce93447136ccf137",
+      "test": "608946b8146223c49a4f5fc340ed978af519d95e0fea059b9194598ccfbca212",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_rework_recovery_integration.py": {
-      "test": "fa5601a3e150c1b26352febf98460d03ae8ecddfeea235bb07d7b1627aec60c5",
+      "test": "6d34d8d7229dd5e4ab0f0683ed0af96116f762402a41cdbdd83304658840509b",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_risk_routing.py": {
       "test": "5eb758f209e7ed255b3b9b089992c9c39f033342701b4b47ac07c75735cbb9b8",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "claude:tests/test_evidence_supersession.py": {
       "test": "10796df51ac66b68aaf721fcc01a9828f09d377af87cebde381a4354326a84d3",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_output_contracts.py": {
-      "test": "449060eaa1018f32362f12a174f5fe2fc26bf44879f1960e325153281364a39a",
+      "test": "c96d31d19da41194a0f25576c7df300e26b2a42eabe34270dc83739e8e362459",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_rework_recovery.py": {
-      "test": "c6efc3654a56b7704a399a208133fef45813e351a1415628ce93447136ccf137",
+      "test": "608946b8146223c49a4f5fc340ed978af519d95e0fea059b9194598ccfbca212",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "claude:tests/test_rework_recovery_integration.py": {
-      "test": "fa5601a3e150c1b26352febf98460d03ae8ecddfeea235bb07d7b1627aec60c5",
+      "test": "6d34d8d7229dd5e4ab0f0683ed0af96116f762402a41cdbdd83304658840509b",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "installer:al/tests/test_rework_recovery_pin.py": {
       "test": "ca89489460e463a7f2a52c4aeba79229dcf84db24d126b1af9f67d5df75cf76f",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_activity_setup.py": {
       "test": "d5ccb93ae27efbf27745db355a0f6c1c9af66d47f6dd24e9044707707a44c30b",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_planning_source.py": {
       "test": "1026ab324639c747835f84ac15b71314952a49edc4da54c4b42f5e0a8b720eb7",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_terminal_git_grammar.py": {
-      "test": "bb4ca0a546a017046e05d3a4a29f5bba9297bf44de41de861371ebb98835e687",
+      "test": "d5869adc98f4b143275dfb65058538e77084beefed8dc6bfa307557b5c4c6ba9",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
-        "mode": 420
-      }
-    },
-    "installer:al/tests/test_runtime_successor.py": {
-      "test": "c1b55039095414b31d70db92bfc7fd36ce3ca0e0fccdc00b912e49b750867285",
-      "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "installer:al/tests/test_runtime_successor_channel.py": {
-      "test": "b3be75338f48cfc4fa410fe038c5cb051fbb473aa9b3b39b952f6d99300af7c6",
+      "test": "4d7ca68d318ee0f0da5e6194fd63687bd4cd445a8c0ba327d1a2e8b5c09c969f",
       "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
-        "mode": 420
-      }
-    },
-    "installer:al/tests/test_runtime_successor_isolation.py": {
-      "test": "375070a1086bb790ab122999ca43cb55faa8684e789729ceca88cb1b7b5816a5",
-      "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
-        "mode": 420
-      }
-    },
-    "installer:al/tests/test_runtime_successor_lineage.py": {
-      "test": "d139bc646c521bdc136ae5da022c9a332f2c0b95393715944270bb445690cca0",
-      "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "codex:tests/test_implementation_continuity.py": {
-      "test": "12743105d36ad3cf8fc34522ed80a4404997d318aa398b1e0513815f14ffc7c0",
+      "test": "40151ef0d2440770717a817acf7cb4fde5dbcb09b917c44d5cbabfdcbfa0b473",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_implementation_outputs.py": {
       "test": "74b244b48e5eb0019b5b1134c6db6b823da4afc3f320a8de4c043001e2b55267",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "codex:tests/test_rework_implementation_continuity.py": {
-      "test": "638b7a71c471644c1ca6d7d4a81c6aa5e94fcbfc6a25ad29a0cb552c0ebfbef5",
+      "test": "49c2cc32a87b3774c83a31b561c0949d5690698a42fe94b3a112cc9ef6b0c47c",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
     "claude:tests/test_rework_implementation_continuity.py": {
-      "test": "638b7a71c471644c1ca6d7d4a81c6aa5e94fcbfc6a25ad29a0cb552c0ebfbef5",
+      "test": "49c2cc32a87b3774c83a31b561c0949d5690698a42fe94b3a112cc9ef6b0c47c",
       "fixtures": {
-        "sha256": "c0eb56a75e46d9509074f5034837fc4d85b9ccda7cca4e88527b4edc2d661dfb",
+        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
       }
     },
     "installer:al/tests/test_verify_changed.py": {
-      "test": "f113effb733ad44c0b77e75d4f510f44b473ae4233c78437d9afa0e245fd35f0",
+      "test": "e5efe44b6ad89bf3552a1719c885595c9dc02a39a39a2984d3a249584550a350",
       "fixtures": {
-        "sha256": "f2311428bd2464d13fcf33f76a821bf16475b38d4e40d5e8a9e50fe4891ac09d",
+        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
         "mode": 420
       }
     },
     "codex:tests/test_launcher_templates.py": {
       "test": "316172713a7c462e580d886e19be4fd0aef69482f92c8a89959c60b0175f96da",
       "fixtures": {
-        "sha256": "0c596d2d4be941eaa308b0ce4258c004366ff850da076d679f4cda6338a9ed95",
+        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
       }
     },
@@ -4024,8 +3947,8 @@
   "isolation_closure": {
     "version": 1,
     "scope": "complete-source-except-obligations-v1",
-    "members": 2276,
-    "digest": "11824887bfd8ff2b37bf0e7a7648474e146bbb44b5d4421607860dbb89fc097d"
+    "members": 2293,
+    "digest": "21085194dfd6f71086a1af099de5b1d4ffcfb3ec181960135d12697e5f441a10"
   },
   "acceptance": [
     "installer:al/tests/test_runtime_service_performance.py::*",

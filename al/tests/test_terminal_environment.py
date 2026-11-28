@@ -158,6 +158,7 @@ for args, kwargs in [
         [
             sys.executable,
             "-I",
+            "-B",
             "-c",
             driver,
             str(Path(__file__).resolve().parents[2]),
