@@ -146,6 +146,10 @@ def combined_view(db_path, task_id, specs, *, root=None):
     with open_state(db_path) as controller:
         found = _find(controller, task_id)
         sync_error = None if found is None else _sync(controller, found.id)
+        if found is not None:
+            from harness.dashboard.execution_view import refresh_task_execution
+
+            refresh_task_execution(controller, found.id)
         with _snapshot(controller.conn):
             data = compose_view(controller, task_id, specs, sync_error)
             if root is not None:

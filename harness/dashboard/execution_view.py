@@ -14,12 +14,32 @@ from harness.execution_store import get_execution, latest_execution
 from harness.reliability.revision import reliability_revision
 
 
+def refresh_task_execution(controller, task_id):
+    """Before a read snapshot: bring the latest in-session execution up to its AL run (#177).
+
+    An in-session execution has no worker, so the dashboard's own reads follow the run; a
+    failure is presentation only and never blocks the page."""
+    from harness.execution_in_session import refresh_in_session
+
+    latest = latest_execution(controller.conn, task_id)
+    if latest is None:
+        return None
+    try:
+        return refresh_in_session(controller, latest["id"])
+    except sqlite3.Error as error:
+        return f"in-session refresh failed: {error}"
+
+
 def task_execution(controller, task_id):
     latest = latest_execution(controller.conn, task_id)
     if latest is None:
         return None
     view = execution_view(controller.conn, latest["id"])
-    if not latest["native_id"] and view["startup"]["state"] == "proven-not-started":
+    if (
+        view["mode"] != "in-session"
+        and not latest["native_id"]
+        and view["startup"]["state"] == "proven-not-started"
+    ):
         from harness.execution_handoff import read_handoff
         from harness.launch_readiness import readiness
 
@@ -57,7 +77,11 @@ def read_execution(
             return event_page(controller.conn, execution_id, after, limit)
         if action == "logs":
             return read_log(controller.conn, execution_id, log_id)
-        return execution_view(controller.conn, execution_id)
+        from harness.execution_in_session import refresh_in_session
+
+        diagnostic = refresh_in_session(controller, execution_id)
+        view = execution_view(controller.conn, execution_id)
+        return view | ({"refresh_error": diagnostic} if diagnostic else {})
 
 
 def execution_action(db_path, body, action):

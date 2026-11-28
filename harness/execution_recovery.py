@@ -24,6 +24,13 @@ def reconnect_execution(
     if saved["status"] in TERMINAL:
         return execution_view(conn, execution_id)
     require_execution_authority(controller, execution_id)
+    from harness.execution_in_session import IN_SESSION, execution_mode, refresh_in_session
+
+    if execution_mode(saved, strict=False) == IN_SESSION:
+        # Refresh follows the AL run the conversation drives; no native worker is started.
+        diagnostic = refresh_in_session(controller, execution_id)
+        view = execution_view(conn, execution_id)
+        return view | ({"refresh_error": diagnostic} if diagnostic else {})
     try:
         launch_worker(
             conn,
@@ -64,6 +71,9 @@ def resume_execution(
     )
     if saved["status"] in TERMINAL:
         return execution_view(conn, execution_id)
+    from harness.execution_in_session import refuse_native
+
+    refuse_native(saved, "native resume")
     require_execution_authority(controller, execution_id, operation="resume")
     if not saved["native_id"]:
         raise ExecutionConflict("native identity unknown; reconcile uncertain spawn before retry")
@@ -119,6 +129,9 @@ def reconcile_execution(
     )
     if saved["status"] in TERMINAL:
         return execution_view(conn, execution_id)
+    from harness.execution_in_session import refuse_native
+
+    refuse_native(saved, "native host reconciliation")
     require_execution_authority(controller, execution_id)
     with worker_lock(saved), transaction(conn):
         saved = require_active_epoch(
