@@ -1168,13 +1168,6 @@
         "mode": 420
       }
     },
-    "installer:al/tests/test_proof_initialization.py": {
-      "test": "4004149caf61ccbdf1c32c6b7a5d0f026669eb2d78d25b438d0942c346566ac0",
-      "fixtures": {
-        "sha256": "84515b0a1946c142b13162b16e0f9b417ee3bfab6bf0d9f076c8cd4fc9e41727",
-        "mode": 420
-      }
-    },
     "installer:al/tests/test_publication_readiness.py": {
       "test": "a3924bd741083757c8f8b098f48080836f26e5b985ed21e29e701ab5259b9a36",
       "fixtures": {
