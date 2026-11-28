@@ -82,13 +82,19 @@ COMPOSITION={
     'baseline-unavailable':({'candidate':(True,False),'baseline':(False,True)},True,False,False,'unavailable'),
     'candidate-fails':({'candidate':(False,False)},False,None,True,'unavailable'),
     'candidate-unavailable':({'candidate':(False,True),'baseline':(True,False)},True,False,True,'available'),
+    # Most shipped fixtures (reference/replay/) declare actions only; main must replay them too.
+    'action-only-fixture':({'candidate':(True,False)},False,None,False,'unavailable'),
 }
+ACTION_ONLY={'action-only-fixture'}
 
 
 @pytest.mark.parametrize('scenario',COMPOSITION)
 def test_report_composes_each_selected_package_result_and_exit(tmp_path,monkeypatch,capsys,scenario):
     results,with_baseline,expected_failure,regression,comparison=COMPOSITION[scenario]
     case=fixture()
+    if scenario in ACTION_ONLY:
+        del case['commands']
+        assert case['actions']
     if expected_failure is not None:case['expected_baseline_failure']=expected_failure
     calls=[]
 
