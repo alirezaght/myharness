@@ -1,5 +1,6 @@
 """Disposable managed-launcher preparation shared by runtime pin tests."""
 
+import copy
 import json
 import os
 from pathlib import Path
@@ -109,6 +110,55 @@ def launched(tmp_path_factory):
             raise AssertionError("launcher copy is not byte-identical to its template")
     source, home, repo = base / "source/al", base / "home", base / "repo"
     return source, home, repo, home / "bin/alctl", _environment(home)
+
+
+# Named post-build states of `launched`, built once per process with real public commands (#182).
+_STATES = {}
+
+
+def launched_state(launched, name, build):
+    """Start the test from the named state `build(launched)` leaves, built once per process.
+
+    The first request runs `build` (real launcher commands only) on the pristine `launched` copy and
+    records the whole tree, the environment changes and `build`'s plain-data result; every later request
+    replaces the pristine copy with a private copy of that record at the same absolute path, verified
+    byte-identical (paths, bytes, permission bits, symlink targets). It must be the test's first
+    action: a test that touched `launched` before asking is refused, as is a non-plain result or a
+    name already recorded by a different build."""
+    from al.tests.tree_templates import tree_digest
+    from al.tests.update_templates import _plain
+
+    base = launched[2].parent
+    if tree_digest(base) != _LAUNCHED["digest"]:
+        raise AssertionError("launched_state must be the first action on a pristine launched copy")
+    env = launched[4]
+    if name not in _STATES:
+        before = dict(env)
+        value = build(launched)
+        _plain(value)
+        template = base.parent / ("launched-state-" + name)
+        if template.exists():
+            raise AssertionError("launched state template path already exists: " + str(template))
+        shutil.copytree(base, template, symlinks=True)
+        # Only what the build changed in the environment is replayed (never per-test variables).
+        changed = {key: item for key, item in env.items() if before.get(key) != item}
+        _STATES[name] = (
+            template, tree_digest(base), changed, set(before) - set(env), copy.deepcopy(value), build.__code__
+        )
+        if tree_digest(template) != _STATES[name][1]:
+            raise AssertionError("launched state template differs from the build it recorded")
+        return value
+    template, digest, changed, removed, value, code = _STATES[name]
+    if code is not build.__code__:
+        raise AssertionError("launched state " + name + " was recorded by a different build")
+    shutil.rmtree(base)
+    shutil.copytree(template, base, symlinks=True)
+    if tree_digest(base) != digest:
+        raise AssertionError("launched state copy is not byte-identical to its template")
+    env.update(changed)
+    for key in removed:
+        env.pop(key, None)
+    return copy.deepcopy(value)
 
 
 def public_run(launched, platform, *arguments, env=None):

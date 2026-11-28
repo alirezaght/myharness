@@ -3,21 +3,28 @@
 import copy
 import json
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
 from al.tests.planning_helpers import prepare, report_for, save_report
-from al.tests.runtime_run_helpers import launched, public_run
+from al.tests.runtime_run_helpers import launched, launched_state, public_run
 
 
 def state_path(launched, platform="codex"):
     return launched[2] / ("." + platform) / "al-runtime/pin-flow.json"
 
 
+def prepared(launched):
+    """The genuine issued planning packet (real launcher commands), built once per process (#182)."""
+    return launched_state(launched, "planning-packet", prepare)
+
+
 # Platform-agnostic flow: the shared scripts are byte-identical across platforms (parity test).
 @pytest.mark.parametrize("platform", ["codex"])
 def test_actual_packet_report_materialization_and_separate_admission(launched, platform):
-    packet, report = prepare(launched, platform)
+    packet, report = prepared(launched)
     saved = save_report(launched, platform, report)
     assert saved.returncode == 0, (saved.stdout[-3000:], saved.stderr[-3000:])
     refs = json.loads(saved.stdout)
@@ -70,23 +77,22 @@ def test_actual_packet_report_materialization_and_separate_admission(launched, p
     assert json.loads(state_path(launched, platform).read_bytes())["writers"]["no-gates"]["state"] == "ACTIVE"
 
 
-@pytest.mark.parametrize(
-    "mutation",
-    [
-        "foreign-run",
-        "wrong-model",
-        "forged-role",
-        "self-reference",
-        "missing-scenario",
-        "missing-failure",
-        "unknown-consumer",
-        "missing-criterion",
-        "blocked",
-        "unknown-field",
-    ],
+REFUSALS = (
+    "foreign-run",
+    "wrong-model",
+    "forged-role",
+    "self-reference",
+    "missing-scenario",
+    "missing-failure",
+    "unknown-consumer",
+    "missing-criterion",
+    "blocked",
+    "unknown-field",
 )
-def test_report_refusals_preserve_pending_state(launched, mutation):
-    _, report = prepare(launched)
+
+
+def refused_report(report, mutation):
+    report = copy.deepcopy(report)
     if mutation == "foreign-run":
         report["binding"]["run_id"] = "00000000"
     elif mutation == "wrong-model":
@@ -111,15 +117,65 @@ def test_report_refusals_preserve_pending_state(launched, mutation):
         report["specification"]["status"] = "SPEC_BLOCKED"
     else:
         report["claim_approved"] = True
+    return report
+
+
+# The `planning report` decision, read-only, against the genuine issued state in one child process:
+# the strict model-JSON parse, then the report validation the command runs before saving anything.
+DECIDE = """
+import json, sys
+sys.path[:0] = [sys.argv[1], sys.argv[2]]
+import al_planning, al_proof_json
+state_path, reports = sys.argv[3], json.loads(sys.stdin.read())
+for raw in reports:
+    before = open(state_path, "rb").read()
+    st = json.loads(before)
+    try:
+        current, contents, attempt = al_planning.packet(st, current_source=False)
+        report = al_proof_json.loads(raw.encode())
+        al_planning.validate_report(st, report, current, contents, attempt, None)
+    except SystemExit as refusal:
+        decision = "refused: " + str(refusal.code)
+    else:
+        decision = "accepted"
+    print(json.dumps([decision, open(state_path, "rb").read() == before]))
+"""
+
+
+def report_decisions(launched, reports):
+    source, _, repo, _, env = launched
+    scripts = source / "codex/skills/al/scripts"
+    child = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", DECIDE, str(scripts), str(source), str(state_path(launched))],
+        cwd=repo, env=env, capture_output=True, text=True, timeout=120,
+        input=json.dumps([value if isinstance(value, str) else json.dumps(value) for value in reports]),
+    )
+    assert child.returncode == 0, (child.stdout[-2000:], child.stderr[-2000:])
+    decisions = [json.loads(line) for line in child.stdout.splitlines() if line.startswith("[")]
+    assert len(decisions) == len(reports), (child.stdout[-2000:], child.stderr[-2000:])
+    return decisions
+
+
+def test_report_refusals_preserve_pending_state(launched):
+    _, report = prepared(launched)
     before = state_path(launched).read_bytes()
-    result = save_report(launched, "codex", report)
+    assert json.loads(before)["proof_admission"]["status"] == "pending"
+    # One public refusal through the launcher (a check only the report validation makes); then every
+    # refusal through that validation, and last the unmutated report, which it accepts, so a broken
+    # harness cannot pass.
+    result = save_report(launched, "codex", refused_report(report, "blocked"))
     assert result.returncode != 0
     assert state_path(launched).read_bytes() == before
-    assert json.loads(before)["proof_admission"]["status"] == "pending"
+    decisions = report_decisions(
+        launched, [refused_report(report, mutation) for mutation in REFUSALS] + [report]
+    )
+    for mutation, (decision, unchanged) in zip(REFUSALS, decisions):
+        assert decision.startswith("refused") and unchanged, (mutation, decision, unchanged)
+    assert decisions[-1] == ["accepted", True], decisions[-1]
 
 
 def test_source_changed_packet_is_not_reused_and_old_report_cannot_bind_new_packet(launched):
-    packet, report = prepare(launched)
+    packet, report = prepared(launched)
     (launched[2] / "external-change.txt").write_text("changed during planning\n")
     retained = save_report(launched, "codex", report)
     assert retained.returncode == 0, (retained.stdout[-2000:], retained.stderr[-2000:])
@@ -148,7 +204,7 @@ def test_source_changed_packet_is_not_reused_and_old_report_cannot_bind_new_pack
 
 
 def test_saved_report_is_immutable_and_substantive_amendment_returns_pending(launched):
-    _, report = prepare(launched)
+    _, report = prepared(launched)
     saved = save_report(launched, "codex", report)
     assert saved.returncode == 0, (saved.stdout[-2000:], saved.stderr[-2000:])
     before = state_path(launched).read_bytes()
@@ -184,7 +240,7 @@ def test_saved_report_is_immutable_and_substantive_amendment_returns_pending(lau
 
 
 def test_unavailable_unsaved_attempt_requires_recorded_replacement(launched):
-    packet, report = prepare(launched)
+    packet, report = prepared(launched)
     old = packet["content"]["attempt"]
     marked = public_run(
         launched,
@@ -219,7 +275,7 @@ def test_unavailable_unsaved_attempt_requires_recorded_replacement(launched):
 
 
 def test_supplied_materialization_cannot_change_scenario_content(launched):
-    _, report = prepare(launched)
+    _, report = prepared(launched)
     saved = save_report(launched, "codex", report)
     assert saved.returncode == 0, (saved.stdout[-2000:], saved.stderr[-2000:])
     ref = json.loads(saved.stdout)["materialized_obligations"]
@@ -234,12 +290,13 @@ def test_supplied_materialization_cannot_change_scenario_content(launched):
     assert state_path(launched).read_bytes() == before
 
 
-@pytest.mark.parametrize("bad_json", ['{"schema_version":1,"schema_version":1}', '{"value":NaN}'])
-def test_duplicate_or_nonfinite_model_json_is_rejected_without_state_write(launched, bad_json):
-    prepare(launched)
-    path = launched[2].parent / "malformed-model-response.json"
-    path.write_text(bad_json)
-    before = state_path(launched).read_bytes()
-    result = public_run(launched, "codex", "planning", "report", "--file", str(path))
-    assert result.returncode != 0
-    assert state_path(launched).read_bytes() == before
+def test_duplicate_or_nonfinite_model_json_is_rejected_without_state_write(launched):
+    _, report = prepared(launched)
+    malformed = {
+        '{"schema_version":1,"schema_version":1}': "duplicate proof JSON key: schema_version",
+        '{"value":NaN}': "nonfinite proof JSON",
+    }
+    decisions = report_decisions(launched, [*malformed, report])
+    for (bad_json, reason), (decision, unchanged) in zip(malformed.items(), decisions):
+        assert decision.startswith("refused") and reason in decision and unchanged, (bad_json, decision)
+    assert decisions[-1] == ["accepted", True], decisions[-1]

@@ -97,6 +97,14 @@ records a template; every later request restores a private copy. Isolation is pr
 The installer suite's `launched` fixture (`al/tests/runtime_run_helpers.py`) uses the same scheme:
 the source copy and launcher bootstrap (7-12 s) run once per process at one fixed path, and each
 test gets a copy verified byte-identical (`al/tests/tree_templates.py`) to what the bootstrap left.
+`launched_state(launched, name, build)` extends it to a later state (#182): the first request runs
+`build` with real launcher commands and records the tree, the environment changes and `build`'s
+plain-data result; later requests restore a byte-identical copy at the same path. It must be the
+test's first action and a name belongs to one build. `test_planning_admission.py` starts from the
+issued planning packet and `test_review_behavior_proof.py` from the ready-for-review run; their
+report refusals go through the command's own read-only decision (`al_planning.validate_report`,
+`al_review.validate_report`) in one child process against the genuine issued state, next to one
+public refusal through the launcher and an unmutated report the decision must accept.
 
 The managed-successor files (`test_runtime_successor.py`, `test_runtime_successor_lineage.py`) do
 the same one level further (#182, `al/tests/successor_states.py`): the genuine `registered` state
