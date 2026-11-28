@@ -988,3 +988,24 @@ def test_deleted_manifestless_source_keeps_semantic_plan_without_candidate_pass(
     unchanged=state_file().read_bytes()
     invoke(cli,'approved',ok=False)
     assert state_file().read_bytes()==unchanged
+
+
+def test_missing_observations_refusal_hands_over_templates_for_exactly_those_scenarios(cli,repo,tmp_path,state_file,run_state):
+    """#184: the refusal names a file of ready-to-fill templates for the missing scenarios and the
+    single command that records them; it changes no state, and unfilled templates are refused."""
+    import re
+    docs_verifying(cli,repo,tmp_path,run_state)
+    cli=cli.raw
+    before=state_file().read_bytes()
+    code,out,err=invoke(cli,'review-start',ok=False)
+    text=str(code)+out+err
+    missing=sorted(set(re.findall(r"missing current behavior scenario: ([\w./-]+/[\w.-]+)",text)))
+    found=re.search(r"template\(s\) for exactly these scenarios: (\S+) .*`behavior observe --file (\S+)`",text)
+    assert missing and found and found.group(1)==found.group(2)
+    from pathlib import Path
+    templates=json.loads(Path(found.group(1)).read_text())
+    assert sorted(t['obligation_id']+'/'+t['scenario_id'] for t in templates)==missing
+    assert all(t['kind']=='behavior-observation-v1' for t in templates)
+    assert state_file().read_bytes()==before
+    refused=invoke(cli,'behavior','observe','--file',found.group(1),ok=False)
+    assert 'FILL:' in str(refused) and state_file().read_bytes()==before

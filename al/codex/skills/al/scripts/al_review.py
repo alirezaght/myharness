@@ -94,9 +94,29 @@ def _admitted_inputs(st):
     return work,missing,candidate
 
 
+def observation_todo(st,missing):
+    """For missing behavior observations, the ready-to-fill templates and the one command that
+    records them (#184). Written outside the run's state, so the refusal changes nothing; when
+    the templates cannot be built the refusal stays as it was."""
+    if not any(str(m).startswith('missing current behavior scenario') for m in missing):return ''
+    try:
+        import tempfile
+        import al_behavior_observations as Observations
+        import al_planning_template as Template
+        templates=Template.observation_templates(st,Observations.behavior_packet(st))
+        if not templates:return ''
+        handle,path=tempfile.mkstemp(prefix='al-'+st['session_id']+'-observations-',suffix='.json')
+        with open(handle,'w') as out:json.dump(templates,out,indent=2,sort_keys=True)
+    except (OSError,ValueError,KeyError,TypeError,SystemExit):
+        return ''
+    return ('. '+str(len(templates))+' ready-to-fill observation template(s) for exactly these scenarios: '+path+
+            ' (replace every FILL: value from the passing runs: evidence ids, assertion locations, what each run showed), '
+            'then record them all at once with `behavior observe --file '+path+'`')
+
+
 def cmd_review_start(a,sid):
     st,missing,candidate=_admitted_inputs(al_store.load(sid))
-    if missing: refuse('review evidence incomplete: '+str(missing))
+    if missing: refuse('review evidence incomplete: '+str(missing)+observation_todo(st,missing))
     st['review_iteration']+=1
     import al_review_delta as Delta
     previous=st.get('review')
