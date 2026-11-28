@@ -1462,13 +1462,6 @@
         "mode": 420
       }
     },
-    "codex:tests/test_rework_recovery.py": {
-      "test": "608946b8146223c49a4f5fc340ed978af519d95e0fea059b9194598ccfbca212",
-      "fixtures": {
-        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
-        "mode": 420
-      }
-    },
     "codex:tests/test_rework_recovery_integration.py": {
       "test": "6d34d8d7229dd5e4ab0f0683ed0af96116f762402a41cdbdd83304658840509b",
       "fixtures": {
@@ -1492,13 +1485,6 @@
     },
     "claude:tests/test_output_contracts.py": {
       "test": "c96d31d19da41194a0f25576c7df300e26b2a42eabe34270dc83739e8e362459",
-      "fixtures": {
-        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
-        "mode": 420
-      }
-    },
-    "claude:tests/test_rework_recovery.py": {
-      "test": "608946b8146223c49a4f5fc340ed978af519d95e0fea059b9194598ccfbca212",
       "fixtures": {
         "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420

@@ -225,6 +225,12 @@ hide in a single-run file. A file that names a host only as fixture data for a s
 copy of a shared script or resource as a change to both, so `verify_changed.py` still selects the
 single-run tests when only the Claude copy is named.
 
+A file whose subject is only partly host-specific is split instead (#182): `test_rework_recovery.py`
+keeps, in both suites, the two acceptance journeys and the Architect model-policy cases (the
+recovery attempt resolves through each host's `al_models`), and its host-neutral rules run once in
+the Codex-only `test_rework_recovery_rules.py`. Both import their request builders from
+`rework_recovery_helpers.py`, so the single-run guard never follows an `al_models` import.
+
 ## 6. No test touches the real AL registry (#37)
 
 Tests keep AL state under their own temporary roots. The autouse fixtures of
