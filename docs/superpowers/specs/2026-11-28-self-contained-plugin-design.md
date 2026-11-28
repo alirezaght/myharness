@@ -1,6 +1,7 @@
 # Self-contained myharness plugin: Harness → AL in the same session
 
-Status: design, awaiting owner approval (2026-11-28).
+Status: design, awaiting owner approval (2026-11-28). Owner decisions: approach 1 (plugin carries
+everything); AL runs in the same session; in-session is the default everywhere.
 
 ## Intent and why
 
@@ -124,7 +125,14 @@ AL's role readiness output and in `myharness` status.
 (`launch=False`), initializes the AL run from the sealed task package through `alctl`, records the
 execution as in-session, and prints the exact AL session/run to continue. The Harness skill then
 tells the current agent to run `/myharness:al` on that exact run. The dashboard keeps reading the AL
-run state from the repository. The native-child mode remains for hosts where it works.
+run state from the repository.
+
+**Default (owner's decision, 2026-11-28): in-session everywhere.** In a plugin session the
+in-session handoff is the default on every host, including local machines where a native child
+could start. The dashboard's Approve & Implement reserves the execution in-session and shows
+"continue in your conversation"; the Harness skill makes the agent pick up the reserved run (for
+example through `harness execution status`) and start `/myharness:al` on it. The native-child mode
+remains available only by an explicit choice (`--native`).
 
 **D5. The Architect's read-only guard survives.** Because plugin agents ignore frontmatter hooks,
 the guard moves to the plugin's `hooks/hooks.json` as a `PreToolUse` Bash hook that applies the same
@@ -136,7 +144,8 @@ reliably identify the calling agent, the plugin must not ship the Architect role
 sessions use the plugin's (scoped) skill and roles; a bare `/al` keeps resolving to the user's own
 skill. `myharness` status reports which AL and which roles a session will use.
 
-**D7. Cloud is documented, then verified.** The README states that cloud sessions need the plugin
+**D7. Cloud is documented, then verified (release gate).** The owner did not run a cloud check
+before the build, so the first real cloud-session check is the final gate before release. The README states that cloud sessions need the plugin
 added through the claude.ai account, and the release check includes one real cloud-session smoke
 test (plugin loads, roles listed, `alctl --version` and `harness --help` run).
 
