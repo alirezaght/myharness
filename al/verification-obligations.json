@@ -1196,13 +1196,6 @@
         "mode": 420
       }
     },
-    "installer:al/tests/test_planning_admission.py": {
-      "test": "f79617da3207ef2f437670616bbf3c076a71242cb29301121085d26af9304cc5",
-      "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
-        "mode": 420
-      }
-    },
     "installer:al/tests/test_policy.py": {
       "test": "ab2f4f5b29e8f819062942b6975984b029fed7186c4c98a8102969c3d350adfa",
       "fixtures": {
@@ -1261,13 +1254,6 @@
     },
     "installer:al/tests/test_release.py": {
       "test": "1c3fa8d05fd8905e36382309dff4e96f0cd7f5180d57c5f528251b79d9b7d5e3",
-      "fixtures": {
-        "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
-        "mode": 420
-      }
-    },
-    "installer:al/tests/test_review_behavior_proof.py": {
-      "test": "ebc0f160b1594be0139e2167e2a455a15d559341f7c5dc5e002a0155375e2df3",
       "fixtures": {
         "sha256": "2062ab4aab3c44881f0bfc3a83190ed084db365bf687dce36f852b0e5f5d33c8",
         "mode": 420
