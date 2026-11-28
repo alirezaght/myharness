@@ -98,6 +98,13 @@ The installer suite's `launched` fixture (`al/tests/runtime_run_helpers.py`) use
 the source copy and launcher bootstrap (7-12 s) run once per process at one fixed path, and each
 test gets a copy verified byte-identical (`al/tests/tree_templates.py`) to what the bootstrap left.
 
+The managed-successor files (`test_runtime_successor.py`, `test_runtime_successor_lineage.py`) do
+the same one level further (#182, `al/tests/successor_states.py`): the genuine `registered` state
+(approved execution, protected initialization, classification) and, for the tests that start after
+it, the first genuine successor preparation are built once per process at fixed paths; each test
+gets both owned trees (`launched` and the Harness home/database) restored byte-identical, with a
+new database connection, controller and environment.
+
 Converted: every test whose first action was `start_implementation(cli, tmp_path)`,
 `test_rework.started(cli, tmp_path)` or `hook_regression_helpers.begin(cli, tmp_path, repo)` with
 default arguments (`test_rework`, `test_rework_recovery`, `test_rework_implementation_continuity`,

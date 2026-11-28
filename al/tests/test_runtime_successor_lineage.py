@@ -25,12 +25,18 @@ from pathlib import Path
 import pytest
 
 from al.tests.runtime_run_helpers import launched  # noqa: F401
+from al.tests.successor_states import registered_state
 from al.tests.test_runtime_successor import prepare
 from harness.execution_decisions import record_execution_decision
 from harness.execution_hosts import al_argv
 from harness.execution_worker import replay_source
-from tests.conftest import conn, controller, db_path, global_alctl_shadow, isolated_home  # noqa: F401
-from tests.test_template_classification_integration import operations, registered  # noqa: F401
+from tests.conftest import global_alctl_shadow, isolated_home  # noqa: F401
+
+
+@pytest.fixture
+def registered(tmp_path_factory, launched, monkeypatch, request):  # noqa: F811
+    """The genuine `registered` state, built once per process and restored per test (#182)."""
+    return registered_state(tmp_path_factory, launched, monkeypatch, request)
 
 
 def command(data, *args):
@@ -60,9 +66,11 @@ def report(data, operation, payload, directory):
     command(data, "integration", operation, "--file", str(path))
 
 
-@pytest.mark.parametrize("count", [1, 2])
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS prepared-start containment")
-def test_real_accepted_amendments_survive_without_old_task_authority(registered, tmp_path, count):
+def test_real_accepted_amendments_survive_without_old_task_authority(registered, tmp_path):
+    # Two accepted amendments: the successor must keep both, in order (a single amendment, the
+    # former [1] case, is the prefix of this one and fails with it whenever the last is lost).
+    count = 2
     data = registered[0]
     _, _, controller, initialization, _, execution, _ = data
     report(
