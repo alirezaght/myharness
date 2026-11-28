@@ -18,7 +18,9 @@ def test_body_only_edit_keeps_rules_current_but_invalidates_candidate_evidence(c
     assert L.entry_verdict(state(cli),entry)[0]=='STALE'
     assert 'packages/shared/src/common.py' not in {r['path'] for r in m['rules']}
     before=state_file().read_bytes();p=tmp_path/'current.json';p.write_text(json.dumps(m))
-    invoke(cli,'gates','plan','--file',str(p),ok=False);assert state_file().read_bytes()==before
+    code,out,err=invoke(cli,'gates','plan','--file',str(p),ok=False)
+    assert 'current obligations do not permit replacement planning' in str(code)+out+err
+    assert state_file().read_bytes()==before
     invoke(cli,'phase','VERIFICATION')
 
 

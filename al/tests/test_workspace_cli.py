@@ -181,6 +181,7 @@ def _owned_probe(tmp_path, program, *arguments):
             [
                 os.sys.executable,
                 "-I",
+                "-B",
                 "-c",
                 program,
                 str(Path(__file__).resolve().parents[2]),
@@ -256,7 +257,7 @@ def test_held_coordination_still_excludes_a_second_process(tmp_path):
     state = tmp_path / "state"
     probe = tmp_path / "probe.py"
     probe.write_text(PROBE)
-    argv = [os.sys.executable, "-I", str(probe), str(Path(__file__).resolve().parents[2]), str(state)]
+    argv = [os.sys.executable, "-I", "-B", str(probe), str(Path(__file__).resolve().parents[2]), str(state)]
     with coordination(state):
         with pytest.raises(subprocess.TimeoutExpired):
             subprocess.run(argv, capture_output=True, text=True, timeout=3)

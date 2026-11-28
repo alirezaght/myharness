@@ -85,10 +85,12 @@ def test_new_manifest_needs_base_obligations_at_review_and_approval(cli, repo, t
     # independently recheck its base obligations, even if an earlier review passed.
     st=json.loads(state_file().read_text());st['phase']='VERIFICATION';state_file().write_text(json.dumps(st))
     gate_plan(cli,tmp_path,repo,required=True,failure=False)
-    invoke(cli,'gates','run','--stage','candidate','--id','loc')
-    invoke(cli,'review-start',ok=False)
+    # Every candidate gate passes, so only the new manifest's base obligations remain.
+    invoke(cli,'gates','run','--stage','candidate')
+    missing='base gate loc requires passing evidence'
+    code,out,err=invoke(cli,'review-start',ok=False);assert missing in str(code)+out+err
     st=json.loads(state_file().read_text());st['phase']='FINAL_VERIFICATION';state_file().write_text(json.dumps(st))
-    invoke(cli,'approved',ok=False)
+    code,out,err=invoke(cli,'approved',ok=False);assert missing in str(code)+out+err
 
 
 def test_wrappers_normalize_paths_and_refuse_unknown_options():
