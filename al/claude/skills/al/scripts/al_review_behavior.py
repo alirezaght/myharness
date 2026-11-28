@@ -118,7 +118,8 @@ def authoring_guidance():
                 'Each: status EVIDENCED|NOT_APPLICABLE,reason; EVIDENCED: nonempty artifacts refs.',
      'ui': 'applicable,reason; if true: '
            'browser,viewport,functional_checks,alignment_observations,ux_observations,artifacts refs; '
-           'all nonempty.',
+           'all nonempty. If the host cannot attach or drive a browser: status UNVERIFIED with '
+           'host_limitation (the exact host error) and attempted; reported, never passed.',
      'invariants': 'Only current authority IDs; empty registry => [].',
      'counterexamples': 'found|blocked: unresolved ordinary BLOCKING finding on selected-obligation '
                         'criterion + CHANGES_REQUIRED; cannot approve.',

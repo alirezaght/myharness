@@ -413,7 +413,23 @@
             "viewport": {},
             "functional_checks": {},
             "alignment_observations": {},
-            "ux_observations": {}
+            "ux_observations": {},
+            "status": {
+              "enum": [
+                "EVIDENCED",
+                "UNVERIFIED"
+              ]
+            },
+            "host_limitation": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            },
+            "attempted": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S"
+            }
           },
           "allOf": [
             {
@@ -421,6 +437,16 @@
                 "properties": {
                   "applicable": {
                     "const": true
+                  }
+                },
+                "not": {
+                  "required": [
+                    "status"
+                  ],
+                  "properties": {
+                    "status": {
+                      "const": "UNVERIFIED"
+                    }
                   }
                 }
               },
@@ -500,6 +526,29 @@
                         {}
                       ]
                     }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "UNVERIFIED"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "host_limitation",
+                  "attempted"
+                ],
+                "properties": {
+                  "applicable": {
+                    "const": true
                   }
                 }
               }

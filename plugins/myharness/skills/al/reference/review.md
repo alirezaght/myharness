@@ -95,7 +95,10 @@ Comparison `assessments` requires both `rollout` and `ui`, each with boolean
 array of complete references. Applicable UI requires nonempty `browser`,
 `viewport`, `functional_checks`, `alignment_observations`, `ux_observations`
 and a nonempty `artifacts` array whose referenced contents are nonempty.
-Describe actual browser observations and simulation limits honestly.
+Describe actual browser observations and simulation limits honestly. When the host cannot attach
+or drive a browser, set the UI assessment `status` to `UNVERIFIED` with `host_limitation` (the
+host's exact error) and `attempted` (what was tried); browser, viewport, checks and artifacts are
+then optional. It is reported, never passed, and does not block approval by itself (#64).
 
 Reports are JSON artifacts submitted through `review-fresh --file` and
 `review-result --file`. Required report fields: schema version, review ID, stage,
