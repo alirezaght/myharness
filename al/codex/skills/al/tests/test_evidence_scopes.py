@@ -128,6 +128,11 @@ def test_a_writer_may_plan_evidence_for_files_it_will_create_but_running_needs_t
     run_state("implemented")
     assert cli("writer", "start", "--id", "eng", "--role", "al-engineer",
                "--files", "inventory/app.py,tests")[0] == 0
+    body = repo.parent / "handoff-body.md"
+    body.write_text("Implement the inventory module.\n")
+    unregistered, *_ = cli("writer", "handoff", "--id", "eng", "--body-file", str(body))
+    assert isinstance(unregistered, str) and "handoff requires registered evidence areas" in unregistered
+    assert "`evidence plan --area <name> --tier broad --scope inventory/app.py,tests -- <test command>`" in unregistered
     refused, *_ = cli("evidence", "plan", "--area", "typo", "--scope", "inventry", "--", *ok_cmd("1 passed"))
     assert isinstance(refused, str) and "inventry matches nothing" in refused and "--files" in refused
     planned = cli("evidence", "plan", "--area", "unit", "--scope", "inventory,tests/test_app.py",
