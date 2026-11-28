@@ -107,7 +107,8 @@ def observation_todo(st,missing):
         if not templates:return ''
         handle,path=tempfile.mkstemp(prefix='al-'+st['session_id']+'-observations-',suffix='.json')
         with open(handle,'w') as out:json.dump(templates,out,indent=2,sort_keys=True)
-    except (OSError,ValueError,KeyError,TypeError,SystemExit):
+    except (Exception,SystemExit):
+        # A diagnostic never replaces the refusal it accompanies.
         return ''
     return ('. '+str(len(templates))+' ready-to-fill observation template(s) for exactly these scenarios: '+path+
             ' (replace every FILL: value from the passing runs: evidence ids, assertion locations, what each run showed), '
@@ -225,7 +226,9 @@ def cmd_report(a,sid):
     if r and st['phase']=='REVIEW' and a.file and r.get('fresh' if stage=='fresh' else 'comparison'):
         # Resubmitting the exact report that was saved is a no-op, not a refusal (#184).
         saved=r['fresh' if stage=='fresh' else 'comparison']
-        if Path(a.file).read_bytes()==A.read(saved):
+        try:same=Path(a.file).read_bytes()==A.read(saved)
+        except OSError:same=False
+        if same and r['candidate']['fingerprint']==S.capture_candidate(st)['fingerprint']:
             print('AL · '+('fresh' if stage=='fresh' else 'comparison')+' report already saved (identical resubmission)'+stage_hint(r))
             return
     if not r or st['phase']!='REVIEW' or r['stage']!=('fresh' if stage=='fresh' else 'comparison'): refuse('report is not allowed at this review stage'+stage_hint(r))

@@ -146,5 +146,8 @@ def test_a_writer_may_plan_evidence_for_files_it_will_create_but_running_needs_t
     (repo / "tests").mkdir(exist_ok=True)
     (repo / "tests/test_app.py").write_text("def test_x():\n    pass\n")
     assert cli("writer", "finish", "--id", "eng", "--outcome", "success")[0] == 0
+    # Only an active writer's declared files may be missing: once it finished, nobody will create them.
+    finished, *_ = cli("evidence", "plan", "--area", "late", "--scope", "tests/test_later.py", "--", *ok_cmd("1 passed"))
+    assert isinstance(finished, str) and "tests/test_later.py matches nothing" in finished
     assert cli("evidence", "run", "--area", "unit")[0] == 0
     assert [e["status"] for e in entries(state_file) if e["area"] == "unit"] == ["PASS"]

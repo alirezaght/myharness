@@ -238,9 +238,13 @@ def restored_pin(setup, restored_service):
 
 
 def _timeless(result):
-    # Progress lines carry wall-clock elapsed times, which differ between any two runs.
+    # Progress stage lines are timing diagnostics: their elapsed times differ between any two runs,
+    # and since #184 a command prints them only after its first second, so whether they appear at
+    # all depends on timing too. Every other stderr line (refusals, results) must be identical.
     code, out, err = result
-    return code, out, re.sub(rb"\d+\.\ds elapsed", b"Ns elapsed", err)
+    stage = re.compile("AL · .+ · ".encode() + rb"\d+\.\ds elapsed")
+    kept = [line for line in err.split(b"\n") if not stage.fullmatch(line)]
+    return code, out, b"\n".join(kept)
 
 
 @pytest.mark.parametrize("path", ["service", "in-process"])

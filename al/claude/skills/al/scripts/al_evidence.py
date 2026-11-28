@@ -427,7 +427,8 @@ def _require_scope(scope, sources=(), cwd=".", creatable=None):
 
     `creatable` (planning only) is the files the run's active writers declared: a path among them,
     or a directory that holds or lies inside one, may not exist yet, because the writer is about to
-    create it. Running the check still requires every path to exist (the run-time check is unchanged),
+    create it. Inside a declared directory any path is accepted at plan time (the writer may create
+    any file there), so a typo there is first caught when the check runs. Running the check still requires every path to exist (the run-time check is unchanged),
     and any other missing path, such as a typo, is still refused here."""
     try:
         if creatable is None:
