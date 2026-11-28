@@ -49,7 +49,7 @@ def started_without_observations(st):
     review=st.get('review') or {}
     if not review.get('behavior_gaps_at_start'):return []
     return ['review '+str(review.get('id'))+' started without behavior observations '+str(review['behavior_gaps_at_start'])
-            +'; record them (`behavior observe`) and start a new review (`review-start`)']
+            +'; record them (`behavior observe`) and start a new review (`review-start`, allowed once this review is complete and every observation is recorded)']
 
 
 @S.decision
@@ -144,11 +144,11 @@ def cmd_review_start(a,sid):
     st['review']={'id':'R'+str(st['review_iteration']),'stage':'fresh','candidate':candidate,'task_hash':al_task.task_hash(st),'packets':{},'correction_consumed':False,
                   'mode':mode,'plan_basis':Delta.plan_basis(st),'snapshot':Delta.snapshot(st,sid,candidate),'started_at':time.time()}
     if detail:st['review']['delta']=Delta.record(sid,detail)
+    elif previous and getattr(a,'mode',None)!='full':st['review']['full_reasons']=reasons
     if review_only(st) and unobserved:
         st['review']['behavior_gaps_at_start']=unobserved
         print('AL · review-start · reviewing without behavior observations for '+str(len(unobserved))+' scenario(s); '
               'the reviewer judges them from the change itself (the packet lists them); approval needs them recorded and a new review')
-    elif previous and getattr(a,'mode',None)!='full':st['review']['full_reasons']=reasons
     Behavior.initialize(st,st['review'])
     st['findings']=dict(NO_FINDINGS); st['review_status']='checking'
     al_store.set_phase(st,'REVIEW'); al_store.save(sid,st); print(render_line(st))

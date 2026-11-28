@@ -1054,3 +1054,31 @@ def test_a_review_only_run_reviews_without_observations_but_cannot_approve_on_th
     # can never approve, even with nothing else missing.
     blocked=[g for g in al_review.approval_gaps(reviewing) if 'started without behavior observations' in g]
     assert len(blocked)==1 and 'start a new review' in blocked[0]
+
+
+def test_a_review_begun_without_observations_never_approves_and_reopens_only_once_they_exist(monkeypatch):
+    """Decisions behind #190, on the run state alone: the approval blocker is fixed by the review
+    that began with gaps (recording observations later does not lift it); a new review may start
+    from that review only once it is complete and every observation exists; and only that case
+    widens where review-start is allowed."""
+    import al_behavior_observations as Observations
+    import al_review
+    import al_transitions as T
+    gaps=['missing current behavior scenario: p/q']
+    done={'id':'R1','stage':'comparison-saved','behavior_gaps_at_start':gaps}
+    st={'phase':'REVIEW','status':'RUNNING','writers':{},'evidence':{'entries':[],'plan':{}},'review':dict(done)}
+    monkeypatch.setattr(Observations,'behavior_gaps',lambda state:[])  # every observation recorded since
+    blocked=al_review.started_without_observations(st)
+    assert len(blocked)==1 and 'R1' in blocked[0]
+    assert al_review.started_without_observations({'review':{'id':'R2','stage':'fresh'}})==[]
+    assert T.observed_rereview(st)
+    assert not T.observed_rereview({**st,'review':dict(done,stage='fresh')})              # review unfinished
+    assert not T.observed_rereview({**st,'review':{'id':'R1','stage':'comparison-saved'}})  # began observed
+    monkeypatch.setattr(Observations,'behavior_gaps',lambda state:gaps)
+    assert not T.observed_rereview(st)                                                       # still missing
+    monkeypatch.setattr(T,'observed_rereview',lambda state:True)
+    assert T._transition_preflight(st,'review-start','REVIEW',False)=='REVIEW'
+    assert T._transition_preflight({**st,'phase':'FINAL_VERIFICATION'},'review-start','REVIEW',False)=='FINAL_VERIFICATION'
+    monkeypatch.setattr(T,'observed_rereview',lambda state:False)
+    with pytest.raises(SystemExit,match='review-start is not allowed from REVIEW'):
+        T._transition_preflight(st,'review-start','REVIEW',False)
