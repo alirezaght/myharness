@@ -56,14 +56,25 @@ def start_task(db_path, body, specs=None):
     if not Path(db_path).is_file():
         return 404, {"error": "execution database not found"}
     try:
+        from harness.execution_in_session import IN_SESSION, default_mode, start_in_session
+
         with open_state(db_path) as controller:
-            result = start_execution(
-                controller,
-                data["task"],
-                host=data["host"],
-                specs=specs,
-                expected_approval_binding=binding,
-            )
+            if default_mode() == IN_SESSION:
+                result = start_in_session(
+                    controller,
+                    data["task"],
+                    host=data["host"],
+                    specs=specs,
+                    expected_approval_binding=binding,
+                )
+            else:
+                result = start_execution(
+                    controller,
+                    data["task"],
+                    host=data["host"],
+                    specs=specs,
+                    expected_approval_binding=binding,
+                )
         return 200, result
     except LookupError as error:
         return 404, {"error": str(error)}

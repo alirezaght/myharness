@@ -39,7 +39,11 @@ that this host can launch that role. Do not infer capability from a background o
 foreground label, invent an environment flag, or start a test writer to find out.
 
 For Claude Code, inspect the advertised `Agent` tool and its selected
-`subagent_type` availability. Preserve the role definition's model/effort pair
+`subagent_type` availability. A role the pinned policy names `al-<role>` is available as either
+the bare name or the plugin-scoped `myharness:al-<role>` (the myharness plugin ships the roles as
+plugin agents); dispatch whichever form the host advertises, preferring the bare name when both
+exist outside a plugin session and the scoped name inside one. Neither form advertised means the
+role is unavailable. Preserve the role definition's model/effort pair
 (Fable for Architect/Designer, Opus for Engineer, Sonnet for Builder, subject to
 the existing recorded fallback policy). AL role definitions do not expose `Agent`
 as a role tool; a background fork or subagent without usable named-role dispatch
