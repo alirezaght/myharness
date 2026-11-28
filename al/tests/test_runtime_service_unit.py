@@ -269,7 +269,8 @@ def test_snapshot_operation_requires_current_proof_despite_advertised_status(wat
     located = (worktree.root, worktree.git_dir, worktree.common_dir)
     service.location = lambda repository: located if repository == worktree.root else None
     assert service.status()["worktrees"] == [
-        {"root": worktree.root, "watcher": "fsevents", "snapshot": tree}]
+        {"root": worktree.root, "watcher": "fsevents", "snapshot": tree,
+         "cookie_timeout_seconds": R.COOKIE_TIMEOUT, "cookie_latency_seconds": None, "cookie_misses": 0}]
     synchronized = []
 
     def sync():
@@ -754,3 +755,93 @@ def test_uncertain_monitor_settlement_retains_ownership_and_refuses_proof(cookie
         assert p.worktree.current() is None and p.worktree.changes(p.baseline['token']) is None
     finally:
         monkeypatch.setattr(p.child, 'wait', real_wait)
+
+
+def test_cookie_wait_adapts_to_measured_latency_within_bounds():
+    """#167: the wait follows recent measured latency, bounded, and recovers for a silent watcher."""
+    import time
+    from types import SimpleNamespace
+    from al.installer import runtime_service as R
+
+    worktree = R.Worktree(SimpleNamespace(), '/repo', '/repo/.git', '/repo/.git')
+    now = time.monotonic()
+    assert worktree.cookie_timeout() == R.COOKIE_TIMEOUT  # nothing measured yet
+    worktree.cookie_latencies[:] = [(now, 0.2), (now, 0.4)]
+    assert worktree.cookie_timeout() == R.COOKIE_TIMEOUT  # fast delivery keeps the base wait
+    worktree.cookie_latencies[:] = [(now, 0.4), (now, 3.0)]
+    assert worktree.cookie_timeout() == pytest.approx(R.COOKIE_LATENCY_MARGIN * 3.0)
+    worktree.cookie_latencies[:] = [(now, 60.0)]
+    assert worktree.cookie_timeout() == R.COOKIE_TIMEOUT_MAX
+    assert worktree.cookie_status() == {'cookie_timeout_seconds': R.COOKIE_TIMEOUT_MAX,
+                                        'cookie_latency_seconds': 60.0, 'cookie_misses': 0}
+    # Old samples expire: a load spike long ago does not slow requests now.
+    worktree.cookie_latencies[:] = [(now - R.COOKIE_LATENCY_AGE - 1, 9.0)]
+    assert worktree.cookie_timeout() == R.COOKIE_TIMEOUT
+    # A watcher that went silent (consecutive misses, no late delivery) falls back to the base wait.
+    worktree.cookie_latencies[:] = [(now, 5.0)]
+    worktree.silent_misses = R.COOKIE_SILENT_MISSES
+    assert worktree.cookie_timeout() == R.COOKIE_TIMEOUT
+    # A restarted watcher starts without inherited latency evidence.
+    worktree.silent_misses = 0
+    worktree.late_cookies['al-service-cookie.1.1'] = now
+    worktree.invalidate()
+    assert worktree.cookie_latencies == [] and worktree.late_cookies == {} and worktree.cookie_timeout() == R.COOKIE_TIMEOUT
+
+
+def test_late_cookie_bookkeeping_is_bounded_and_measured_once():
+    """#167: late cookies are remembered within a bound, and each late event is measured once."""
+    import time
+    from types import SimpleNamespace
+    from al.installer import runtime_service as R
+
+    worktree = R.Worktree(SimpleNamespace(), '/repo', '/repo/.git', '/repo/.git')
+    worktree.ready = True
+    names = [f'al-service-cookie.9.{i}' for i in range(R.LATE_COOKIES + 5)]
+    for name in names:
+        worktree.remember_late(name, time.monotonic() - 3.0)
+    assert list(worktree.late_cookies) == names[-R.LATE_COOKIES:]  # oldest forgotten first
+    record = b'E' + os.fsencode(os.path.join('/repo/.git', names[-1])) + b'\0'
+    worktree.receive(record)
+    worktree.receive(record)  # the same late event delivered twice
+    assert len(worktree.cookie_latencies) == 1 and worktree.cookie_latencies[0][1] >= 3.0
+    assert names[-1] not in worktree.late_cookies
+    # Only the most recent window of samples is kept.
+    for name in names[:R.LATE_COOKIES - 1]:
+        if name in worktree.late_cookies:
+            worktree.receive(b'E' + os.fsencode(os.path.join('/repo/.git', name)) + b'\0')
+    assert len(worktree.cookie_latencies) <= R.COOKIE_LATENCY_WINDOW
+
+
+def test_late_cookie_is_measured_and_a_slow_live_watcher_proves_currentness_again(cookie_protocol):
+    """#167: a cookie delivered after the wait is measured (never certifies); the next wait covers it."""
+    import threading
+    import time
+
+    p = cookie_protocol
+    worktree, R = p.worktree, p.R
+    measured = len(worktree.cookie_latencies)  # the fixture's own prompt cookie
+    p.mode['hold'] = True
+    assert worktree.sync() is False  # the base wait expires: no proof
+    assert worktree.cookie_misses == 1
+    assert os.read(p.notice_read, 4096).decode().strip() == p.created[-1]
+    time.sleep(0.5)
+    p.mode['hold'] = False
+    p.command({'op': 'release', 'app': str(p.app)})
+    # The late event arrives now; it is measured but certifies nothing.
+    p.receive_until(lambda: len(worktree.cookie_latencies) > measured)
+    late = worktree.cookie_latencies[-1][1]
+    assert late >= R.COOKIE_TIMEOUT
+    assert worktree.cookie_timeout() == pytest.approx(min(R.COOKIE_TIMEOUT_MAX, R.COOKIE_LATENCY_MARGIN * late))
+    # A cookie now delivered later than the old fixed wait still proves the watcher current.
+    p.mode['hold'] = True
+    delay = R.COOKIE_TIMEOUT + 0.5
+    releaser = threading.Timer(delay, lambda: (p.mode.update(hold=False),
+                                               p.command({'op': 'release', 'app': str(p.app)})))
+    releaser.start()
+    started = time.monotonic()
+    try:
+        assert worktree.sync() is True
+    finally:
+        releaser.cancel()
+    assert time.monotonic() - started >= delay - 0.1
+    assert worktree.cookie_misses == 1

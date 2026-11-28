@@ -42,6 +42,18 @@ from .runtime_service_client import PROTOCOL, namespace
 WIRE = namespace()
 TAIL_MARKER = 'import al_runtime_resources'
 COOKIE_TIMEOUT = 2.0
+# The cookie wait adapts to measured delivery latency (#167): FSEvents can deliver events seconds
+# late under load. A missed cookie's late event is still measured; the wait becomes
+# COOKIE_LATENCY_MARGIN x the largest recent latency, never below COOKIE_TIMEOUT nor above
+# COOKIE_TIMEOUT_MAX, so a slow but live watcher proves currentness again instead of missing forever.
+COOKIE_TIMEOUT_MAX = 10.0
+COOKIE_LATENCY_MARGIN = 1.5
+COOKIE_LATENCY_WINDOW = 8
+COOKIE_LATENCY_AGE = 60.0
+# A watcher that stops delivering altogether is not "slow": after this many consecutive misses with
+# no late delivery, the wait drops back to COOKIE_TIMEOUT so requests fall back quickly.
+COOKIE_SILENT_MISSES = 3
+LATE_COOKIES = 16
 # Completion-spaced fallback; native pin events still trigger immediate full verification.
 PIN_VERIFY_INTERVAL = 5.0
 WATCH_RETRY = 1.0
@@ -163,6 +175,11 @@ class Worktree:
         self.last_event = 0.0
         self.cookies = {}
         self.counter = 0
+        self.cookie_sent = {}
+        self.late_cookies = {}
+        self.cookie_latencies = []
+        self.cookie_misses = 0
+        self.silent_misses = 0
         self.helper = None
         self.watch_failed = False
         self.retry_after = 0.0
@@ -180,6 +197,11 @@ class Worktree:
         self.generation += 1
         self.buffer = b''
         self.cookies.clear()
+        # A restarted watcher earns its own latency evidence (#167).
+        self.cookie_sent.clear()
+        self.late_cookies.clear()
+        self.cookie_latencies = []
+        self.silent_misses = 0
 
     def start(self, watch_source):
         import al_service_cache
@@ -240,6 +262,10 @@ class Worktree:
             log('watcher ended for ' + self.root)
             self.stop()
             return
+        self.receive(data)
+
+    def receive(self, data):
+        """Apply complete watcher records from `data`; keep a partial tail for the next read."""
         self.buffer += data
         *records, self.buffer = self.buffer.split(b'\0')
         import al_service_cache
@@ -263,6 +289,14 @@ class Worktree:
                 name = os.path.basename(path)
                 if name.startswith(al_service_cache.COOKIE) and os.path.dirname(path) == self.git_dir:
                     self.cookies.pop(name, None)
+                    # Measure delivery latency, also for a cookie that already missed its wait; a
+                    # late cookie never certifies anything, it only informs the next wait (#167).
+                    sent = self.cookie_sent.pop(name, None) or self.late_cookies.pop(name, None)
+                    if sent is not None:
+                        now = time.monotonic()
+                        self.cookie_latencies.append((now, now - sent))
+                        del self.cookie_latencies[:-COOKIE_LATENCY_WINDOW]
+                        self.silent_misses = 0
                 elif al_service_cache.relevant(path, self.root, self.git_dirs):
                     self.changed()
                     self.note(path)
@@ -316,12 +350,20 @@ class Worktree:
         except OSError:
             return False
         self.cookies[name] = True
-        deadline = time.monotonic() + COOKIE_TIMEOUT
+        self.cookie_sent[name] = time.monotonic()
+        waited = self.cookie_timeout()
+        deadline = time.monotonic() + waited
         try:
             while name in self.cookies and self.process is not None:
                 left = deadline - time.monotonic()
                 if left <= 0:
-                    log('watcher missed a cookie for ' + self.root)
+                    self.cookie_misses += 1
+                    self.silent_misses += 1
+                    sent = self.cookie_sent.pop(name, None)
+                    if sent is not None:
+                        self.remember_late(name, sent)
+                    log('watcher missed a cookie for ' + self.root + ' after '
+                        + format(waited, '.1f') + ' s')
                     # Latency is not a dead monitor: discard proof without restarting its stream.
                     self.tree = self.tree_generation = None
                     self.generation += 1
@@ -335,11 +377,35 @@ class Worktree:
                     self.readable()
         finally:
             self.cookies.pop(name, None)
+            self.cookie_sent.pop(name, None)
             try:
                 os.unlink(path)
             except OSError:
                 pass
         return self.process is not None and not self.watch_failed and self.ready
+
+    def remember_late(self, name, sent):
+        """Keep a missed cookie's send time (bounded) so its late event can still be measured."""
+        self.late_cookies[name] = sent
+        while len(self.late_cookies) > LATE_COOKIES:
+            self.late_cookies.pop(next(iter(self.late_cookies)))
+
+    def recent_latencies(self):
+        horizon = time.monotonic() - COOKIE_LATENCY_AGE
+        return [latency for at, latency in self.cookie_latencies if at >= horizon]
+
+    def cookie_timeout(self):
+        """Seconds to wait for a cookie: adapted to recent measured latency, bounded (#167)."""
+        recent = self.recent_latencies()
+        if not recent or self.silent_misses >= COOKIE_SILENT_MISSES:
+            return COOKIE_TIMEOUT
+        return min(COOKIE_TIMEOUT_MAX, max(COOKIE_TIMEOUT, COOKIE_LATENCY_MARGIN * max(recent)))
+
+    def cookie_status(self):
+        latest = self.cookie_latencies[-1][1] if self.cookie_latencies else None
+        return {'cookie_timeout_seconds': round(self.cookie_timeout(), 3),
+                'cookie_latency_seconds': None if latest is None else round(latest, 3),
+                'cookie_misses': self.cookie_misses}
 
     def current(self):
         """The snapshot tree proven current now, or None."""
@@ -800,7 +866,8 @@ class Service:
             'pin_ready': self.pin_ready and not self.stopping,
             'commands_served': self.served, 'running_commands': len(self.children), 'stopping': self.stopping,
             'worktrees': [{'root': w.root, 'watcher': w.backend if w.process is not None else 'none',
-                           'snapshot': w.tree if w.tree is not None and w.tree_generation == w.generation else None}
+                           'snapshot': w.tree if w.tree is not None and w.tree_generation == w.generation else None,
+                           **w.cookie_status()}
                           for w in self.worktrees.values()],
             'fact_store_packs': len(self.packs),
         }
