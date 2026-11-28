@@ -69,7 +69,7 @@
       "seconds": 52.7
     },
     "claude:tests/test_rework_recovery.py": {
-      "tests": 46,
+      "tests": 4,
       "seconds": 748.9
     },
     "claude:tests/test_rework_recovery_integration.py": {
@@ -337,12 +337,16 @@
       "seconds": 46.6
     },
     "codex:tests/test_rework_recovery.py": {
-      "tests": 46,
+      "tests": 4,
       "seconds": 768.3
     },
     "codex:tests/test_rework_recovery_integration.py": {
       "tests": 5,
       "seconds": 176.4
+    },
+    "codex:tests/test_rework_recovery_rules.py": {
+      "tests": 29,
+      "seconds": 71.0
     },
     "codex:tests/test_risk_routing.py": {
       "tests": 2,
@@ -361,7 +365,7 @@
       "seconds": 133.9
     },
     "codex:tests/test_runtime_batch12_replay.py": {
-      "tests": 22,
+      "tests": 28,
       "seconds": 729.0
     },
     "codex:tests/test_runtime_batch13_checkout.py": {
@@ -409,7 +413,7 @@
       "seconds": 351.5
     },
     "codex:tests/test_runtime_batch6.py": {
-      "tests": 64,
+      "tests": 53,
       "seconds": 770.6
     },
     "codex:tests/test_runtime_batch6_recovery.py": {
@@ -513,7 +517,7 @@
       "seconds": 20.1
     },
     "installer:al/tests/test_documentation_update.py": {
-      "tests": 39,
+      "tests": 9,
       "seconds": 952.9
     },
     "installer:al/tests/test_editorial_execution_receipts.py": {
@@ -590,7 +594,7 @@
       "seconds": 553.4
     },
     "installer:al/tests/test_reviewed_runtime_update.py": {
-      "tests": 93,
+      "tests": 43,
       "seconds": 5942.4
     },
     "installer:al/tests/test_rework_recovery_pin.py": {
