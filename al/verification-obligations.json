@@ -867,13 +867,6 @@
         "mode": 420
       }
     },
-    "codex:tests/test_runtime_batch6.py": {
-      "test": "bba478aef7b019ec71a872bc40fd4e4828d06bc1f686faa35b7dc377064c3563",
-      "fixtures": {
-        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
-        "mode": 420
-      }
-    },
     "codex:tests/test_runtime_batch6_recovery.py": {
       "test": "065b75979606faddaaf88ea120d03f7fe144b15cc14b589341989872446e2d18",
       "fixtures": {

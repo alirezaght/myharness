@@ -205,6 +205,15 @@ has. Per file:
 | runtime_batch14_consumers, 14_context, 16_writers | body-only edits, changed obligations, active operations, corrupt markers, CI context history, writer admission coverage |
 | runtime_batch15_recovery | stopping commands on finished runs; stop/resume and retry occurrences; terminalization |
 
+`test_runtime_batch6.py` (#182) builds its ruled, gated and second-round runs on the prebuilt
+`verified` state (`tests/batch6_states.py::derived_state`, recorded once per process). Refusals
+that leave the state unchanged share one run, each naming its rule and followed by an accepted
+unmutated control (ledger identity, unmet needs, the corrupted historical row, fresh-report
+resolution keys; embedded and invalid-link comparison fixes); the log-fault journey also carries
+the linked UNSATISFIED fresh review to approval. Git cases check `al_shell.check` and the ownership
+decision (`al_parallel.parse_commands`, `shared_state_hits`) per command; one public `ownership`
+call refuses every denied command, naming each, and one admits the inert list unsplit.
+
 ## 5. Host-neutral tests run once
 
 `al/codex/skills/al/tests/single-run.json` lists 120 test files that exercise only shared
