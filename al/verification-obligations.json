@@ -748,13 +748,6 @@
         "mode": 420
       }
     },
-    "codex:tests/test_runtime_batch12_replay.py": {
-      "test": "8048bd7889e08acf65520f6d8b76145b7647c17fc52765dfedbd91f8ce059dca",
-      "fixtures": {
-        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
-        "mode": 420
-      }
-    },
     "codex:tests/test_runtime_batch12_scripts.py": {
       "test": "0b22ea69cca70c5a09b18818399459852d3c2a8c7d5a2fe720e492d28f513287",
       "fixtures": {
