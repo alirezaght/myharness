@@ -445,7 +445,7 @@
       "seconds": 79.5
     },
     "codex:tests/test_service_coverage_admission.py": {
-      "tests": 52,
+      "tests": 44,
       "seconds": 251.8
     },
     "codex:tests/test_state_machine.py": {
@@ -562,7 +562,7 @@
       "seconds": 503.0
     },
     "installer:al/tests/test_planning_admission.py": {
-      "tests": 17,
+      "tests": 7,
       "seconds": 1246.9
     },
     "installer:al/tests/test_planning_source.py": {
@@ -586,7 +586,7 @@
       "seconds": 502.8
     },
     "installer:al/tests/test_review_behavior_proof.py": {
-      "tests": 4,
+      "tests": 2,
       "seconds": 553.4
     },
     "installer:al/tests/test_reviewed_runtime_update.py": {
@@ -634,7 +634,7 @@
       "seconds": 91.8
     },
     "installer:al/tests/test_runtime_successor_lineage.py": {
-      "tests": 4,
+      "tests": 3,
       "seconds": 120.8
     },
     "installer:al/tests/test_storage_lifecycle.py": {
