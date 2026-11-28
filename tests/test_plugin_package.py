@@ -1,0 +1,341 @@
+"""The self-contained myharness plugin is generated, runs AL from its own copy, keeps guards (#177).
+
+The generated parts are compared with the source tree they come from; the `alctl` wrapper is run
+from a copy of the plugin outside any Git repository (as Claude Code installs it) in a throwaway
+HOME; the Architect role guard is run as Claude Code runs a PreToolUse hook.
+"""
+
+import difflib
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+PLUGIN = ROOT / "plugins/myharness"
+BUILD = ROOT / "scripts/build_plugin.py"
+AL = ROOT / "al"
+GUARD = PLUGIN / "scripts/role_guard.py"
+SOURCE_GUARD = AL / "claude/skills/al/scripts/al_readonly_guard.py"
+
+
+def load_build():
+    spec = importlib.util.spec_from_file_location("build_plugin_under_test", BUILD)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def closure():
+    sys.path.insert(0, str(AL))
+    try:
+        from installer.validator_origin import closure_paths
+    finally:
+        sys.path.remove(str(AL))
+    return closure_paths(AL)
+
+
+def plugin_version():
+    return json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())["version"]
+
+
+@pytest.fixture
+def plugin_copy(tmp_path):
+    """The plugin as Claude Code installs it: only the plugin directory, outside any repository."""
+    target = tmp_path / "cache/myharness"
+    shutil.copytree(PLUGIN, target, symlinks=True)
+    return target
+
+
+# --- build reproducibility -------------------------------------------------------------------
+
+
+def test_committed_plugin_is_what_the_build_generates():
+    result = subprocess.run(
+        [sys.executable, str(BUILD), "--check"], capture_output=True, text=True, timeout=300
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "plugin up to date (version " + plugin_version() + ")" in result.stdout
+
+
+def test_hand_edits_to_generated_files_are_detected_and_rebuilt(plugin_copy, monkeypatch):
+    build = load_build()
+    monkeypatch.setattr(build, "PLUGIN", plugin_copy)
+    version = plugin_version()
+    assert build.differences(version) == []
+    skill = plugin_copy / "skills/al/SKILL.md"
+    skill.write_text(skill.read_text().replace("${CLAUDE_PLUGIN_ROOT}/scripts/alctl", "alctl"))
+    (plugin_copy / "agents/al-scout.md").unlink()
+    (plugin_copy / "vendor/al/installer/extra.py").write_text("print('not generated')\n")
+    (plugin_copy / "vendor/al/alctl.py").chmod(0o755)
+    problems = build.differences(version)
+    assert problems == [
+        "missing agents/al-scout.md",
+        "differs skills/al/SKILL.md",
+        "mode differs vendor/al/alctl.py",
+        "unexpected vendor/al/installer/extra.py",
+    ]
+    assert build.differences("9.9.9") == problems + [
+        "version differs .claude-plugin/plugin.json",
+        "version differs .codex-plugin/plugin.json",
+    ]
+    build.write(version)
+    assert build.differences(version) == []
+    assert not (plugin_copy / "vendor/al/installer/extra.py").exists()
+    assert "${CLAUDE_PLUGIN_ROOT}/scripts/alctl" in skill.read_text()
+
+
+# --- generated content -----------------------------------------------------------------------
+
+
+def test_al_skill_uses_the_plugin_launcher_and_scoped_skill_name():
+    source = AL / "claude/skills/al"
+    generated = PLUGIN / "skills/al"
+    expected = sorted(p.relative_to(source).as_posix() for p in closure() if source in p.parents)
+    assert sorted(
+        p.relative_to(generated).as_posix() for p in generated.rglob("*") if p.is_file()
+    ) == (expected)
+    rewritten = 0
+    for name in expected:
+        text = (generated / name).read_text()
+        assert ".local/bin/alctl" not in text and "$HOME/.claude/skills/al" not in text, name
+        original = (source / name).read_text()
+        if text != original:
+            rewritten += 1
+            assert name.endswith(".md"), name  # runtime scripts are copied byte for byte
+    assert rewritten >= 4
+    skill = (generated / "SKILL.md").read_text()
+    assert 'STATE=("${CLAUDE_PLUGIN_ROOT}/scripts/alctl" run --repository' in skill
+    assert "invoke with /myharness:al <task>" in skill
+    workflow = (generated / "reference/workflow.md").read_text()
+    assert "usage: /myharness:al <task specification>" in workflow
+    assert "${CLAUDE_PLUGIN_ROOT}/skills/al/reference/handoffs.md" in workflow
+    assert (generated / "scripts/al_readonly_guard.py").read_bytes() == (SOURCE_GUARD.read_bytes())
+
+
+def test_harness_skill_runs_the_plugin_wrapper():
+    text = (PLUGIN / "skills/harness/SKILL.md").read_text()
+    assert text.startswith("---\nname: harness\n")
+    assert "uv run" not in text and "python -m harness" not in text
+    assert '`${CLAUDE_PLUGIN_ROOT}/scripts/harness start "$ARGUMENTS"`' in text
+    assert "`${CLAUDE_PLUGIN_ROOT}/scripts/harness dashboard <task id>`" in text
+    assert "`${CLAUDE_PLUGIN_ROOT}/scripts/harness -m harness.redesign <id>`" in text
+    assert "`${CLAUDE_PLUGIN_ROOT}/scripts/harness execution status`" in text
+
+
+def test_agents_lose_only_their_hooks_block():
+    sources = sorted((AL / "claude/agents").glob("al-*.md"))
+    assert sorted(p.name for p in (PLUGIN / "agents").iterdir()) == [p.name for p in sources]
+    stripped = 0
+    for source in sources:
+        before = source.read_text().splitlines(keepends=True)
+        after = (PLUGIN / "agents" / source.name).read_text().splitlines(keepends=True)
+        end = before.index("---\n", 1)
+        removed = []
+        matcher = difflib.SequenceMatcher(a=before, b=after, autojunk=False)
+        for tag, i1, i2, _, _ in matcher.get_opcodes():
+            assert tag in ("equal", "delete"), source.name
+            if tag == "delete":
+                assert 0 < i1 and i2 <= end, source.name  # only inside the frontmatter
+                removed.extend(before[i1:i2])
+        assert not any(line.startswith("hooks:") for line in after[: after.index("---\n", 1)])
+        if removed:
+            stripped += 1
+            assert removed[0] == "hooks:\n"
+            assert all(line.startswith(" ") for line in removed[1:]), source.name
+            assert any("al_readonly_guard.py" in line for line in removed)
+    assert stripped == 2  # the Architect and its fallback
+
+
+def test_vendored_al_is_exactly_the_bootstrap_closure():
+    vendor = PLUGIN / "vendor/al"
+    expected = {p.relative_to(AL).as_posix(): p.read_bytes() for p in closure()}
+    present = {
+        p.relative_to(vendor).as_posix(): p.read_bytes() for p in vendor.rglob("*") if p.is_file()
+    }
+    assert set(present) == set(expected)
+    assert present == expected
+
+
+def test_vendored_harness_is_the_package():
+    vendor = PLUGIN / "vendor/harness/harness"
+    for name in ("cli.py", "execution.py", "dashboard/launch.py", "migrations/0001_tasks.sql"):
+        assert (vendor / name).read_bytes() == (ROOT / "harness" / name).read_bytes()
+    assert not list(vendor.rglob("__pycache__"))
+
+
+def test_plugin_ships_no_bin_directory_or_symlinks():
+    assert not (PLUGIN / "bin").exists()
+    assert not [p for p in PLUGIN.rglob("*") if p.is_symlink()]
+    for wrapper in ("alctl", "harness", "role_guard.py"):
+        assert os.access(PLUGIN / "scripts" / wrapper, os.X_OK), wrapper
+
+
+# --- the alctl and harness wrappers ----------------------------------------------------------
+
+
+def run_wrapper(path, *args, home, extra=None, timeout=180):
+    return subprocess.run(
+        [str(path), *args],
+        env=dict(os.environ, HOME=str(home), **(extra or {})),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def test_alctl_wrapper_bootstraps_a_private_launcher_once(plugin_copy, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    wrapper = plugin_copy / "scripts/alctl"
+    version = plugin_version()
+    state = home / ".local/state/myharness-plugin" / version
+    launcher = state / "bin/alctl"
+
+    first = run_wrapper(wrapper, "--version", home=home)
+    assert first.returncode == 0, first.stderr
+    assert first.stdout.strip() == (
+        "alctl (myharness plugin) " + version + "; launcher " + str(launcher)
+    )
+    record = json.loads((state / "bootstrap.json").read_text())
+    stamp = launcher.stat().st_mtime_ns
+
+    again = run_wrapper(wrapper, "--help", home=home)
+    assert again.returncode == 0 and again.stdout.startswith("usage: alctl"), again.stderr
+    assert launcher.stat().st_mtime_ns == stamp  # reused, not bootstrapped again
+    assert json.loads((state / "bootstrap.json").read_text()) == record
+    listed = run_wrapper(wrapper, "list", "--json", home=home)
+    assert json.loads(listed.stdout) == {"installations": [], "legacy": []}
+    # The global launcher and registry are never created.
+    assert not (home / ".local/bin").exists()
+    assert not (home / ".local/state/al-distribution").exists()
+
+    # Other vendored content (a different plugin build) bootstraps again.
+    reference = plugin_copy / "vendor/al/claude/skills/al/reference/routing.md"
+    reference.write_text(reference.read_text() + "\n")
+    ensured = run_wrapper(wrapper, home=home, extra={"MYHARNESS_ALCTL_ENSURE_ONLY": "1"})
+    assert ensured.returncode == 0 and ensured.stdout.strip() == str(launcher), ensured.stderr
+    changed = json.loads((state / "bootstrap.json").read_text())
+    assert changed["vendored_digest"] != record["vendored_digest"]
+
+
+def test_alctl_wrapper_refuses_a_modified_launcher(plugin_copy, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    wrapper = plugin_copy / "scripts/alctl"
+    assert run_wrapper(wrapper, "--version", home=home).returncode == 0
+    launcher = home / ".local/state/myharness-plugin" / plugin_version() / "bin/alctl"
+    launcher.write_text(launcher.read_text() + "# edited\n")
+    result = run_wrapper(wrapper, "--version", home=home)
+    assert result.returncode != 0
+    assert "bootstrap of the plugin's AL failed" in result.stderr
+    assert "modified CLI launcher" in result.stderr
+
+
+def test_harness_wrapper_runs_the_vendored_package(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    result = run_wrapper(PLUGIN / "scripts/harness", "--help", home=home)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("usage: harness")
+    refused = run_wrapper(PLUGIN / "scripts/harness", "-m", "os", home=home)
+    assert refused.returncode == 2
+
+
+@pytest.mark.skipif(
+    not Path("/usr/bin/python3").is_file()
+    or subprocess.run(
+        ["/usr/bin/python3", "-c", "import sys;sys.exit(sys.version_info[:2] >= (3, 13))"]
+    ).returncode,
+    reason="needs a stock Python older than 3.13",
+)
+def test_harness_wrapper_names_the_remedy_without_python_313(tmp_path):
+    result = subprocess.run(
+        ["/usr/bin/python3", str(PLUGIN / "scripts/harness"), "--help"],
+        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 3
+    assert "Harness needs Python 3.13" in result.stderr and "AL still works" in result.stderr
+
+
+# --- the Architect role guard ----------------------------------------------------------------
+
+
+def guard(payload, script=GUARD):
+    raw = payload if isinstance(payload, str) else json.dumps(payload)
+    return subprocess.run(
+        [sys.executable, str(script)], input=raw, capture_output=True, text=True, timeout=60
+    )
+
+
+def bash(command, agent=None, **extra):
+    value = {"hook_event_name": "PreToolUse", "tool_name": "Bash"}
+    value["tool_input"] = {"command": command}
+    if agent is not None:
+        value["agent_type"] = agent
+    value.update(extra)
+    return value
+
+
+ARCHITECTS = (
+    "myharness:al-architect",
+    "al-architect",
+    "myharness:al-architect-fallback",
+    "al-architect-fallback",
+)
+
+
+@pytest.mark.parametrize("agent", ARCHITECTS)
+def test_architect_mutations_are_denied_as_the_readonly_guard_denies(agent):
+    for command in ("rm -rf build", "echo x > notes.txt", "python3 -c 'print(1)'"):
+        result = guard(bash(command, agent))
+        assert result.returncode == 2, (agent, command)
+        decision = json.loads(result.stdout)["hookSpecificOutput"]
+        assert decision["permissionDecision"] == "deny"
+        direct = guard(bash(command, agent), SOURCE_GUARD)
+        assert direct.returncode == 2
+        assert decision == json.loads(direct.stdout)["hookSpecificOutput"]
+        assert result.stderr.strip() == decision["permissionDecisionReason"]
+    for command in ("git status", "rg -n alctl al", "wc -l README.md"):
+        result = guard(bash(command, agent))
+        assert (result.returncode, result.stdout) == (0, ""), (agent, command)
+
+
+def test_other_roles_and_the_main_session_are_not_restricted():
+    for agent in (None, "myharness:al-engineer", "al-builder", "general-purpose"):
+        result = guard(bash("rm -rf build && echo done > log", agent))
+        assert (result.returncode, result.stdout) == (0, ""), agent
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "not json",
+        "",
+        json.dumps(["a list"]),
+        bash("rm -rf build", 7),
+        {"tool_name": "Bash", "tool_input": {"cmd": "rm -rf x"}, "agent_type": "al-architect"},
+        bash("ls", "myharness:al-architect", tool_input="ls"),
+        bash("ls", "al-architect", tool_input={"command": "ls", "run_in_background": True}),
+    ],
+)
+def test_unreadable_or_garbled_architect_input_is_denied(payload):
+    result = guard(payload)
+    assert result.returncode == 2
+    assert json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_guard_fails_closed_without_the_readonly_guard(plugin_copy):
+    (plugin_copy / "skills/al/scripts/al_readonly_guard.py").unlink()
+    result = guard(
+        bash("git status", "myharness:al-architect"), plugin_copy / GUARD.relative_to(PLUGIN)
+    )
+    assert result.returncode == 2 and "guard unavailable" in result.stderr

@@ -1,8 +1,9 @@
 # myharness plugin (Claude and Codex)
 
-One plugin installs Harness and AL and keeps them at the newest release tag of this repository. It
-is a thin bridge: it ships no copy of the Harness or AL skills and agents. It installs and updates them through the
-existing, supported installers, so there is one source of truth and no duplicate registrations.
+In Claude Code the plugin is self-contained. It carries the AL skill, the AL role agents, the Harness skill
+and the AL and Harness source, so a plugin session can go from an approved Harness spec to an AL
+implementation in the same session, with no global install and no second login. In Codex, whose plugins
+cannot ship agents, it keeps installing Harness and AL globally as before.
 
 ## Install
 
@@ -12,6 +13,11 @@ Claude Code (CLI, IDE extensions, desktop app Code tab):
 claude plugin marketplace add alirezaght/myharness
 claude plugin install myharness@myharness
 ```
+
+Cloud sessions (Claude Code on the web) load plugins from your claude.ai account, not from a plugin installed
+locally at user scope: add the `alirezaght/myharness` marketplace and the `myharness` plugin through the
+claude.ai account. The plugin has no `bin/` directory (claude.ai refuses plugins that ship one); its commands
+are reached through `${CLAUDE_PLUGIN_ROOT}/scripts/`.
 
 Codex (desktop app and CLI):
 
@@ -23,31 +29,77 @@ codex plugin add myharness@myharness
 In Codex, review and trust the plugin's SessionStart hook once (`/hooks` in the CLI, or Settings → Hooks in the
 app). Codex binds that trust to the hook's content, and the hook file changes only when the plugin itself changes.
 
-Prerequisites: `git`, [`uv`](https://docs.astral.sh/uv/) and `python3` on `PATH`. The bridge reports anything missing.
+Prerequisites (Claude): `git` and Python 3.11 or later for AL; Python 3.13 or later for Harness. If no
+Python 3.13 is found, the session says so with the remedy, and AL keeps working. Codex additionally needs
+[`uv`](https://docs.astral.sh/uv/) for the global installs.
 
-## What happens
+## What a Claude session gets
 
-When a session starts, resumes or is cleared, the hook shows any pending notices and returns immediately. In Claude
-they appear to you and to the model; in Codex, to the model. At most once an hour it starts a detached worker. The
-worker:
+| Part | Name in the session | Comes from |
+|---|---|---|
+| AL skill | `/myharness:al` | `skills/al` |
+| AL role agents | `myharness:al-architect`, `myharness:al-engineer`, … | `agents/` |
+| Harness skill | `/myharness:harness` | `skills/harness` |
+| `alctl` | `${CLAUDE_PLUGIN_ROOT}/scripts/alctl` | private launcher bootstrapped from `vendor/al` |
+| `harness` | `${CLAUDE_PLUGIN_ROOT}/scripts/harness` | `vendor/harness` on Python 3.13 |
 
-1. reads the newest stable `vMAJOR.MINOR.PATCH` tag (`git ls-remote`) and clones exactly that tag;
-2. installs Harness with `uv tool install --force <checkout>`;
-3. installs AL globally for Claude and Codex (`alctl install --global --source …`, follow policy) on a clean
-   machine, or runs `alctl update --global` for a target that follows releases;
-4. bootstraps `alctl` from the same checkout (`al/alctl.py bootstrap`): on a clean machine before step 3, otherwise
-   only after AL reached that release, so the CLI never moves under a pinned or deferred target;
+When a session starts, resumes or is cleared, the SessionStart hook makes sure the private `alctl` launcher
+exists. The first session of a plugin version bootstraps it offline from the plugin's own AL source (about ten
+seconds) into `~/.local/state/myharness-plugin/<version>/` with its own registry; later sessions reuse it. The
+hook also tells the session whether `harness` can run. The global `~/.local/bin/alctl`, its registry and any
+global AL install are never touched.
+
+Plugin agents ignore an agent's own `hooks:` frontmatter, so the plugin applies AL's read-only Bash guard for
+the Architect roles from `hooks/hooks.json` (`scripts/role_guard.py`): an Architect Bash call is checked by the
+same `al_readonly_guard.py` and denied exactly as it would be; input that cannot be read is denied.
+
+### In-session flow
+
+1. `/myharness:harness <request>` runs Harness planning (interview, design, test plan, review, spec).
+2. Approve & Implement (CLI `harness approve`, or the dashboard) seals the spec. `harness execution start <id>`
+   reserves the execution in the current session and prints the AL session and run to continue.
+3. The same conversation continues that run with `/myharness:al`, using the plugin's role agents and launcher.
+   The native-child mode (a separate `claude` process) runs only when asked for explicitly (`--native`).
+
+## Updates
+
+Claude Code delivers a plugin update only when the plugin's `version` changes; each plugin version is one AL
+release. Auto-update is off by default for marketplaces added from the CLI (on for marketplaces added through
+claude.ai). Turn it on in `/plugin` → Marketplaces → `myharness` → enable auto-update, or update by hand with
+`claude plugin update myharness@myharness`. Updates apply on the next launch or after `/reload-plugins`.
+
+At most once an hour the hook starts a detached worker that reads the newest stable `vMAJOR.MINOR.PATCH` tag
+(`git ls-remote`). In Claude it notes once per release when a newer plugin version exists, and installs
+nothing for that. For existing global installs it then:
+
+1. clones exactly that tag when something has to be installed;
+2. updates Harness with `uv tool install --force <checkout>` when the bridge installed it;
+3. runs `alctl update --global` for a global AL target that follows releases;
+4. bootstraps the global `alctl` from the same checkout once AL reached that release, so the CLI never moves
+   under a pinned or deferred target;
 5. refreshes `~/.claude/skills/harness/SKILL.md` and `~/.codex/skills/harness/SKILL.md` from `harness skill show`
    where they are absent, unedited, or were written by the bridge.
 
-So when a new release tag is pushed, both apps pick it up within an hour of their next session. Harness and
-`alctl` are managed only when absent or provably installed by the bridge (the uv receipt names a bridge checkout;
-the `alctl` launcher still has the digest the bridge recorded). Reinstalling either yourself ends that management.
+On a machine without them, Claude sessions install no global Harness or AL. Codex sessions (and an explicit
+`apply --install-missing`) still install them: Harness with `uv tool install`, `alctl` bootstrapped from the tag,
+and AL with `alctl install --global --source …` (follow policy). Harness and the global `alctl` are managed only
+when absent and installed this way, or provably installed by the bridge (the uv receipt names a bridge
+checkout; the `alctl` launcher still has the digest the bridge recorded). Reinstalling either yourself ends
+that management.
 
 The release source is recorded in `~/.local/state/myharness-bridge/status.json` (default
 `https://github.com/alirezaght/myharness`); only `apply --source <url-or-path>` changes it, never the environment.
 The bridge executes the newest stable tag's `al/alctl.py bootstrap` and installs its Harness package without an
 operator review, so install the plugin only from a source whose tag publishing you control.
+
+## Coexistence with a global install
+
+- Plugin sessions use the plugin's AL: `/myharness:al`, the scoped `myharness:al-*` roles and the private
+  launcher. A bare `/al` keeps running your own global AL skill (`~/.claude/skills/al`), with its roles and
+  `~/.local/bin/alctl`. A user-level agent named `al-architect` keeps its bare name; the plugin's is scoped.
+- Runs keep the runtime they were pinned with. A plugin update never rewrites a run's pin or forces a global
+  update.
+- `myharness` status (below) says which AL and roles a plugin session uses and what a bare `/al` runs.
 
 ## Guards stay in charge
 
@@ -74,20 +126,33 @@ python3 <bridge.py> apply
 
 The log is `~/.local/state/myharness-bridge/bridge.log`.
 
+## Building the plugin
+
+Everything AL and Harness in the plugin is generated from this repository, never edited by hand:
+
+```sh
+python3 scripts/build_plugin.py --version X.Y.Z   # before tagging vX.Y.Z
+python3 scripts/build_plugin.py --check           # exit 1 when the committed plugin is stale
+```
+
+`scripts/build_plugin.py` documents what it copies and the few path rewrites it makes (the global
+`$HOME/.local/bin/alctl` becomes `${CLAUDE_PLUGIN_ROOT}/scripts/alctl`, `uv run harness` becomes
+`${CLAUDE_PLUGIN_ROOT}/scripts/harness`, `/al` becomes `/myharness:al`, and the agents lose only their
+`hooks:` block). Codex reads its skills from `codex-skills/`, a copy of the `myharness` skill, so it never
+loads the Claude-only AL and Harness skills.
+
 ## Host coverage
 
-| Surface | Plugin | Automatic update |
+| Surface | Plugin | AL and Harness |
 |---|---|---|
-| Claude Code CLI, IDE extensions, desktop Code tab | yes | yes (SessionStart hook) |
-| Codex CLI and desktop app | yes | yes, after trusting the hook once |
+| Claude Code CLI, IDE extensions, desktop Code tab | yes | from the plugin |
+| Claude Code on the web (cloud sessions) | yes, when added through the claude.ai account | from the plugin |
+| Codex CLI and desktop app | yes | global install, after trusting the hook once |
 | claude.ai / desktop Chat tab | ignores hooks | no; Harness and AL are Code tools |
 | Codex IDE extension | no plugins | no; install with `alctl` directly |
 
-The plugin's own files rarely change, so marketplace auto-update is optional. To pick up a new plugin version
-automatically, turn on auto-update for the `myharness` marketplace in Claude (`/plugin` → Marketplaces); Codex
-upgrades Git marketplaces at startup.
-
 ## Uninstall
 
-`claude plugin uninstall myharness@myharness` and `codex plugin remove myharness@myharness` remove only the bridge.
-Harness and AL stay installed. Remove them with `uv tool uninstall harness` and the `alctl` commands in `al/INSTALL.md`.
+`claude plugin uninstall myharness@myharness` and `codex plugin remove myharness@myharness` remove the plugin.
+Global Harness and AL installs stay. Remove them with `uv tool uninstall harness` and the `alctl` commands in
+`al/INSTALL.md`. The plugin's private launchers live in `~/.local/state/myharness-plugin/` and can be deleted.

@@ -24,8 +24,9 @@ source-include = ["harness/skills/harness/**", "harness/migrations/*.sql"]
 [tool.ruff]
 target-version = "py313"
 line-length = 100
-# al/ is the vendored AL orchestrator package; it keeps its own style.
-extend-exclude = ["al"]
+# al/ is the vendored AL orchestrator package; it keeps its own style. The plugin's generated copies
+# of AL (scripts/build_plugin.py) keep it too.
+extend-exclude = ["al", "plugins/myharness/vendor", "plugins/myharness/skills/al"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

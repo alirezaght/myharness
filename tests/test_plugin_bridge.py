@@ -1,10 +1,13 @@
 # Embedded fixture scripts keep their natural line lengths.
 # ruff: noqa: E501
-"""The myharness plugin bridge installs and updates through the existing installers only (#70).
+"""The myharness plugin bridge updates existing installs through the existing installers only (#70).
 
 A real local Git source with release tags stands in for GitHub. `uv`, the bootstrapped `alctl` and
 `harness` are recording fakes, so each test observes exactly which installer commands ran, and that no
-command ever bypasses an installer guard.
+command ever bypasses an installer guard. Each test runs the real bridge from a plugin copy whose
+`scripts/alctl` and `scripts/harness` wrappers are recording fakes too: Claude plugin sessions use
+the plugin's own AL and Harness, and the bridge installs nothing globally on a clean machine except
+for Codex or on an explicit `apply --install-missing` (#177).
 """
 
 import importlib.util
@@ -63,6 +66,28 @@ BOOTSTRAP = textwrap.dedent("""\
     target.parent.mkdir(parents=True, exist_ok=True)
     with (home / "calls.jsonl").open("a") as f: f.write('["bootstrap", "' + str(here.parent) + '"]\\n')
     target.write_text((here / "fake_alctl").read_text().replace("PYTHON", sys.executable) + "# " + str(here.parent) + "\\n"); target.chmod(0o755)
+    """)
+
+# The plugin's own wrappers (tests/test_plugin_package.py runs the real ones).
+PLUGIN_ALCTL = textwrap.dedent("""\
+    import json, os, sys
+    from pathlib import Path
+    home = Path(os.environ["HOME"])
+    with (home / "calls.jsonl").open("a") as f: f.write(json.dumps(["plugin-alctl", os.environ.get("MYHARNESS_ALCTL_ENSURE_ONLY", ""), *sys.argv[1:]]) + "\\n")
+    if (home / "plugin-alctl-fails").exists():
+        print("bootstrap refused: launcher drift", file=sys.stderr); sys.exit(1)
+    version = json.loads((Path(__file__).resolve().parent.parent / ".claude-plugin/plugin.json").read_text())["version"]
+    launcher = home / ".local/state/myharness-plugin" / version / "bin/alctl"
+    launcher.parent.mkdir(parents=True, exist_ok=True); launcher.write_text("private launcher\\n")
+    print(launcher)
+    """)
+
+PLUGIN_HARNESS = textwrap.dedent("""\
+    import os, sys
+    from pathlib import Path
+    if (Path(os.environ["HOME"]) / "no-python313").exists():
+        print("myharness: Harness needs Python 3.13 or later and none was found.", file=sys.stderr); sys.exit(3)
+    print("/fake/python3.13")
     """)
 
 UV = textwrap.dedent("""\
@@ -131,6 +156,18 @@ class World:
             ),
         }
         self.state = self.home / ".local/state/myharness-bridge"
+        self.plugin = tmp_path / "plugin"
+        (self.plugin / "scripts").mkdir(parents=True)
+        shutil.copy2(BRIDGE, self.plugin / "scripts/bridge.py")
+        write(self.plugin / "scripts/alctl", PLUGIN_ALCTL, 0o755)
+        write(self.plugin / "scripts/harness", PLUGIN_HARNESS, 0o755)
+        self.plugin_version("0.1.70")
+
+    def plugin_version(self, version):
+        write(
+            self.plugin / ".claude-plugin/plugin.json",
+            json.dumps({"name": "myharness", "version": version}),
+        )
 
     def release(self, tag):
         write(self.source / "VERSION", tag[1:] + "\n")
@@ -146,12 +183,30 @@ class World:
         if args[:1] == ("apply",) and not self.state.joinpath("status.json").exists():
             args = (*args, "--source", str(self.source))
         return subprocess.run(
-            [self.python, str(BRIDGE), *args],
+            [self.python, str(self.plugin / "scripts/bridge.py"), *args],
             env=dict(self.env, **(extra or {})),
             capture_output=True,
             text=True,
             timeout=timeout,
         )
+
+    def checked_recently(self):
+        """A recorded check just now, so a hook starts no background worker."""
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "status.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "notices": [],
+                    "source": str(self.source),
+                    "checked_at": time.time(),
+                }
+            )
+        )
+
+    def install(self):
+        """An existing global install, as a Codex session (or `--install-missing`) creates it."""
+        return self.bridge("apply", "--install-missing")
 
     def calls(self):
         path = self.home / "calls.jsonl"
@@ -192,8 +247,9 @@ def bootstraps(calls):
 QUIET = {"MYHARNESS_BRIDGE_INTERVAL": "99999"}
 
 
-def test_clean_machine_installs_harness_alctl_al_and_skills(world):
-    assert world.bridge("apply").returncode == 0
+@pytest.mark.parametrize("request_", [("--install-missing",), ("--host", "codex")])
+def test_codex_or_explicit_request_installs_harness_alctl_al_and_skills(world, request_):
+    assert world.bridge("apply", *request_).returncode == 0
     calls = world.calls()
     tree = world.tree("v0.1.70")
     assert installs(calls) == [["uv", "tool", "install", "--force", tree]]
@@ -207,10 +263,118 @@ def test_clean_machine_installs_harness_alctl_al_and_skills(world):
     assert (status["harness_tag"], status["alctl_tag"]) == ("v0.1.70", "v0.1.70")
     assert (status["al_version"], status["al_policy"]) == ("0.1.70", "follow")
     assert world.notices("action") == []
+    assert not any("plugin update" in n for n in world.notices())
+
+
+@pytest.mark.parametrize("request_", [(), ("--host", "claude")])
+def test_claude_on_a_clean_machine_installs_nothing_globally(world, request_):
+    (world.bin / "uv").unlink()  # not needed when nothing is installed
+    assert world.bridge("apply", *request_).returncode == 0
+    calls = world.calls()
+    assert not installs(calls) and not bootstraps(calls)
+    assert not [c for c in calls if c[0] == "alctl"]
+    assert not (world.home / ".local/bin").exists()
+    assert not (world.home / ".claude/skills").exists()
+    assert not (world.home / ".codex/skills").exists()
+    assert not (world.state / "src").exists()  # no release checkout either
+    status = world.status()
+    assert status["latest"] == "v0.1.70" and status["al_version"] is None
+    assert "harness_tag" not in status and "alctl_tag" not in status
+    assert world.notices("action") == []
+
+
+def test_a_global_alctl_without_a_global_al_target_gets_no_al_install(world):
+    write(world.home / ".local/bin/alctl", FAKE_ALCTL.replace("PYTHON", sys.executable), 0o755)
+    assert world.bridge("apply", "--host", "claude").returncode == 0
+    assert [c for c in world.calls() if c[0] == "alctl"] == [["alctl", "list", "--json"]]
+    assert not (world.home / "al-target.json").exists()
+    assert world.status()["al_version"] is None and world.notices("action") == []
+    assert world.bridge("apply", "--host", "codex").returncode == 0
+    assert ["alctl", "install", "--global", "--source", str(world.source)] in world.calls()
+
+
+def test_newer_release_is_noted_once_for_the_plugin_and_installs_nothing(world):
+    assert world.bridge("apply", "--host", "claude").returncode == 0
+    assert not any("is available" in n for n in world.notices())
+    world.release("v0.1.71")
+    world.reset_calls()
+    assert world.bridge("apply", "--host", "claude").returncode == 0
+    [text] = [n for n in world.notices() if "is available" in n]
+    assert text.startswith("myharness v0.1.71 is available (this plugin is v0.1.70)")
+    assert "`claude plugin update myharness@myharness`" in text
+    assert "auto-update in /plugin → Marketplaces" in text and "/reload-plugins" in text
+    assert not installs(world.calls()) and not bootstraps(world.calls())
+    assert not [c for c in world.calls() if c[0] == "alctl"]
+    first = json.loads(world.bridge("hook", extra=QUIET).stdout)
+    assert "myharness v0.1.71 is available" in first["systemMessage"]
+    assert "systemMessage" not in json.loads(world.bridge("hook", extra=QUIET).stdout)
+    assert world.bridge("apply", "--host", "claude").returncode == 0
+    assert "systemMessage" not in json.loads(world.bridge("hook", extra=QUIET).stdout)
+    world.release("v0.1.72")
+    assert world.bridge("apply", "--host", "claude").returncode == 0
+    [text] = [n for n in world.notices() if "is available" in n]
+    assert text.startswith("myharness v0.1.72 is available")
+    world.plugin_version("0.1.72")
+    assert world.bridge("apply", "--host", "claude").returncode == 0
+    assert not any("is available" in n for n in world.notices())
+    # Codex upgrades its Git marketplaces itself: no plugin notice there.
+    world.plugin_version("0.1.70")
+    assert world.bridge("apply", "--host", "codex").returncode == 0
+    assert not any("is available" in n for n in world.notices())
+
+
+def test_claude_hook_readies_the_plugin_al_and_reports_harness(world):
+    world.checked_recently()
+    shown = json.loads(world.bridge("hook", extra=QUIET).stdout)
+    assert "systemMessage" not in shown  # all ready: nothing for the user to act on
+    context = shown["hookSpecificOutput"]["additionalContext"]
+    assert "AL 0.1.70 from this plugin: skill /myharness:al, role agents myharness:al-*" in context
+    assert str(world.plugin / "scripts/alctl") in context
+    assert "Harness: run `" + str(world.plugin / "scripts/harness") + "`" in context
+    assert "bare /al" not in context
+    assert world.calls() == [["plugin-alctl", "1"]]
+    launcher = world.home / ".local/state/myharness-plugin/0.1.70/bin/alctl"
+    assert launcher.is_file() and not (world.home / ".local/bin").exists()
+    write(world.home / ".claude/skills/al/SKILL.md", "global AL\n")
+    (world.home / "no-python313").write_text("")
+    (world.home / "plugin-alctl-fails").write_text("")
+    shown = json.loads(world.bridge("hook", extra=QUIET).stdout)
+    assert "AL from this plugin is not ready" in shown["systemMessage"]
+    assert "launcher drift" in shown["systemMessage"]
+    assert "Harness is unavailable in this session" in shown["systemMessage"]
+    assert "Harness needs Python 3.13" in shown["systemMessage"]
+    assert "a bare /al runs that one" in shown["hookSpecificOutput"]["additionalContext"]
+    world.reset_calls()
+    assert world.bridge("hook", "--host", "codex", extra=QUIET).stdout == ""
+    assert world.calls() == []  # Codex sessions keep the global route
+
+
+def test_status_says_which_al_plugin_sessions_and_bare_al_use(world):
+    world.checked_recently()
+    out = world.bridge("status").stdout
+    launcher = world.home / ".local/state/myharness-plugin/0.1.70/bin/alctl"
+    assert "plugin:           0.1.70 (" + str(world.plugin) + ")" in out
+    assert (
+        "AL (plugin):      plugin sessions use /myharness:al, myharness:al-* roles and the "
+        "private launcher " + str(launcher) + " (bootstrapped at next session start)"
+    ) in out
+    assert "bare /al:         no global AL skill" in out
+    assert "harness (plugin): Python /fake/python3.13" in out
+    assert "AL (global):      none recorded" in out
+    world.bridge("hook", extra=QUIET)
+    assert world.install().returncode == 0
+    out = world.bridge("status").stdout
+    assert str(launcher) + " (ready)" in out
+    assert "AL (global):      0.1.70 (follow)" in out
+    write(world.home / ".claude/skills/al/SKILL.md", "global AL\n")
+    out = world.bridge("status").stdout
+    assert (
+        "bare /al:         global AL skill " + str(world.home / ".claude/skills/al/SKILL.md") in out
+    )
 
 
 def test_new_release_moves_al_first_then_its_coordinator(world):
-    assert world.bridge("apply").returncode == 0
+    assert world.install().returncode == 0
     world.release("v0.1.71")
     world.reset_calls()
     assert world.bridge("apply").returncode == 0
@@ -229,7 +393,7 @@ def test_new_release_moves_al_first_then_its_coordinator(world):
 
 
 def test_refused_update_is_reported_and_leaves_the_coordinator_alone(world):
-    assert world.bridge("apply").returncode == 0
+    assert world.install().returncode == 0
     launcher = (world.home / ".local/bin/alctl").read_bytes()
     world.release("v0.1.71")
     (world.home / "refuse").write_text("")
@@ -246,7 +410,8 @@ def test_refused_update_is_reported_and_leaves_the_coordinator_alone(world):
     for _ in range(2):
         shown = json.loads(world.bridge("hook", extra=QUIET).stdout)
         assert "2 potentially resumable runs" in shown["systemMessage"]
-        assert shown["hookSpecificOutput"]["additionalContext"] == shown["systemMessage"]
+        context = shown["hookSpecificOutput"]["additionalContext"]
+        assert context.startswith(shown["systemMessage"] + "\n- AL 0.1.70 from this plugin")
     (world.home / "refuse").unlink()
     assert world.bridge("apply").returncode == 0
     assert world.status()["al_version"] == "0.1.71"
@@ -255,7 +420,7 @@ def test_refused_update_is_reported_and_leaves_the_coordinator_alone(world):
 
 
 def test_pinned_target_keeps_al_and_coordinator_and_names_the_opt_in_once(world):
-    assert world.bridge("apply").returncode == 0
+    assert world.install().returncode == 0
     target = world.home / "al-target.json"
     row = json.loads(target.read_text())
     row["policy"] = "pinned"
@@ -271,13 +436,17 @@ def test_pinned_target_keeps_al_and_coordinator_and_names_the_opt_in_once(world)
     [pinned] = [n for n in world.notices() if "pinned at 0.1.70" in n]
     assert "alctl update --global --policy follow" in pinned
     assert "pinned at 0.1.70" in world.bridge("hook", extra=QUIET).stdout
-    assert "pinned" not in world.bridge("hook", extra=QUIET).stdout
+    assert "pinned" not in json.loads(world.bridge("hook", extra=QUIET).stdout).get(
+        "systemMessage", ""
+    )
     assert world.bridge("apply").returncode == 0
-    assert "pinned" not in world.bridge("hook", extra=QUIET).stdout
+    assert "pinned" not in json.loads(world.bridge("hook", extra=QUIET).stdout).get(
+        "systemMessage", ""
+    )
 
 
 def test_update_without_effect_is_reported_not_claimed(world):
-    assert world.bridge("apply").returncode == 0
+    assert world.install().returncode == 0
     world.release("v0.1.71")
     (world.home / "noop").write_text("")
     world.reset_calls()
@@ -294,6 +463,8 @@ def test_existing_installs_are_left_alone_until_take_over(world):
     write(bin_dir / "alctl", FAKE_ALCTL.replace("PYTHON", sys.executable) + "# dev\n", 0o755)
     # Not on PATH: ownership still comes from the install locations, not from PATH.
     world.env["PATH"] = world.env["PATH"].replace(str(bin_dir) + os.pathsep, "")
+    target = {"target": {"scope": "global", "root": str(world.home)}, "version": "0.1.70"}
+    (world.home / "al-target.json").write_text(json.dumps(dict(target, policy="follow")))
     assert world.bridge("apply").returncode == 0
     calls = world.calls()
     assert not installs(calls) and not bootstraps(calls)
@@ -306,7 +477,7 @@ def test_existing_installs_are_left_alone_until_take_over(world):
 
 
 def test_reinstall_outside_the_bridge_ends_ownership(world):
-    assert world.bridge("apply").returncode == 0
+    assert world.install().returncode == 0
     receipt = world.home / ".local/share/uv/tools/harness/uv-receipt.toml"
     receipt.write_text(
         '[tool]\nrequirements = [{ name = "harness", editable = "/dev/checkout" }]\n'
@@ -323,7 +494,7 @@ def test_reinstall_outside_the_bridge_ends_ownership(world):
 def test_edited_global_skill_is_never_overwritten(world):
     edited = world.home / ".claude/skills/harness/SKILL.md"
     write(edited, "my own edits\n")
-    assert world.bridge("apply").returncode == 0
+    assert world.install().returncode == 0
     assert edited.read_text() == "my own edits\n"
     assert "0.1.70" in (world.home / ".codex/skills/harness/SKILL.md").read_text()
     assert any(str(edited) in n for n in world.notices())
@@ -336,7 +507,7 @@ def test_edited_global_skill_is_never_overwritten(world):
 def test_failures_after_an_install_keep_ownership_and_report(world):
     blocked = world.home / ".claude/skills/harness/SKILL.md"
     blocked.mkdir(parents=True)  # makes the skill write raise
-    assert world.bridge("apply").returncode == 0
+    assert world.install().returncode == 0
     status = world.status()
     assert status["harness_tag"] == "v0.1.70" and status["alctl_tag"] == "v0.1.70"
     blocked.rmdir()
@@ -348,7 +519,7 @@ def test_failures_after_an_install_keep_ownership_and_report(world):
 
 
 def test_unexpected_error_is_reported_and_progress_kept(world):
-    assert world.bridge("apply").returncode == 0
+    assert world.install().returncode == 0
     world.release("v0.1.71")
     target = world.home / "al-target.json"
     target.write_text(
@@ -362,7 +533,7 @@ def test_unexpected_error_is_reported_and_progress_kept(world):
 
 
 def test_hook_never_loses_what_a_worker_saved(world, monkeypatch):
-    assert world.bridge("apply").returncode == 0
+    assert world.install().returncode == 0
     spec = importlib.util.spec_from_file_location("bridge_under_test", BRIDGE)
     bridge = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bridge)
@@ -387,7 +558,7 @@ def test_hook_never_loses_what_a_worker_saved(world, monkeypatch):
 def test_release_selection_ordering_and_retention(world):
     for tag in ("v0.1.9", "v0.1.10", "v1.2.3-rc1", "v1.2", "v01.2.3", "v0.1.070"):
         git(world.source, "tag", "-a", tag, "-m", tag)
-    assert world.bridge("apply").returncode == 0
+    assert world.install().returncode == 0
     assert world.status()["latest"] == "v0.1.70"
     for tag in ("v0.1.71", "v0.1.72"):
         world.release(tag)
@@ -402,7 +573,7 @@ def test_release_selection_ordering_and_retention(world):
 
 
 def test_moved_tag_gets_a_fresh_checkout(world):
-    assert world.bridge("apply").returncode == 0
+    assert world.install().returncode == 0
     first = world.tree("v0.1.70")
     write(world.source / "VERSION", "0.1.70-moved\n")
     git(world.source, "commit", "-qam", "move")
@@ -415,7 +586,7 @@ def test_moved_tag_gets_a_fresh_checkout(world):
 
 
 def test_source_comes_from_the_recorded_state_never_the_environment(world):
-    assert world.bridge("apply").returncode == 0
+    assert world.install().returncode == 0
     elsewhere = world.home / "elsewhere"
     assert world.bridge("apply", extra={"MYHARNESS_SOURCE": str(elsewhere)}).returncode == 0
     assert world.status()["source"] == str(world.source)
@@ -427,7 +598,7 @@ def test_source_comes_from_the_recorded_state_never_the_environment(world):
 
 def test_missing_prerequisite_is_actionable(world):
     (world.bin / "uv").unlink()
-    assert world.bridge("apply").returncode == 1
+    assert world.bridge("apply", "--install-missing").returncode == 1
     assert any("needs uv" in n for n in world.notices("action"))
 
 
@@ -454,10 +625,11 @@ def test_hook_is_fast_rate_limited_and_survives_a_corrupt_status(world):
 
 
 def test_info_notices_show_once_action_notices_every_session(world):
-    assert world.bridge("apply").returncode == 0
+    assert world.install().returncode == 0
     first = json.loads(world.bridge("hook", extra=QUIET).stdout)["systemMessage"]
     assert "AL 0.1.70 installed globally" in first and "Harness updated to v0.1.70" in first
-    assert world.bridge("hook", extra=QUIET).stdout == ""
+    assert "systemMessage" not in json.loads(world.bridge("hook", extra=QUIET).stdout)
+    assert world.bridge("hook", "--host", "codex", extra=QUIET).stdout == ""
 
 
 def python39():
@@ -476,7 +648,7 @@ def python39():
 @pytest.mark.skipif(python39() is None, reason="no Python older than 3.11 available")
 def test_bridge_runs_on_old_stock_python(tmp_path):
     world = World(tmp_path, python=python39())
-    result = world.bridge("apply")
+    result = world.install()
     assert result.returncode == 0, result.stderr
     assert world.status()["harness_tag"] == "v0.1.70"
     assert world.bridge("hook", extra=QUIET).returncode == 0
@@ -489,9 +661,10 @@ def test_manifests_hooks_and_marketplace_agree():
     codex = json.loads((PLUGIN / ".codex-plugin/plugin.json").read_text())
     assert claude["name"] == codex["name"] == "myharness" and claude["version"] == codex["version"]
     assert (PLUGIN / codex["skills"]).is_dir() and (PLUGIN / codex["hooks"]).is_file()
-    for path, host, timeout in (
-        (PLUGIN / "hooks/hooks.json", "claude", "timeout"),
-        (PLUGIN / codex["hooks"], "codex", "timeoutSec"),
+    # The Claude hook bootstraps the private launcher once per version (about ten seconds).
+    for path, host, key, timeout in (
+        (PLUGIN / "hooks/hooks.json", "claude", "timeout", 60),
+        (PLUGIN / codex["hooks"], "codex", "timeoutSec", 15),
     ):
         [entry] = json.loads(path.read_text())["hooks"]["SessionStart"]
         assert entry["matcher"] == "startup|resume|clear"
@@ -499,13 +672,33 @@ def test_manifests_hooks_and_marketplace_agree():
         assert command["command"] == (
             'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/bridge.py" hook --host ' + host
         )
-        assert command[timeout] == 15
+        assert command[key] == timeout
+    # The Architect's read-only guard applies to every Bash call of a Claude plugin session (D5).
+    [guard] = json.loads((PLUGIN / "hooks/hooks.json").read_text())["hooks"]["PreToolUse"]
+    assert guard["matcher"] == "Bash"
+    assert guard["hooks"] == [
+        {
+            "type": "command",
+            "command": 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/role_guard.py"',
+            "timeout": 10,
+        }
+    ]
+    assert "PreToolUse" not in json.loads((PLUGIN / codex["hooks"]).read_text())["hooks"]
     market = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
     [entry] = market["plugins"]
     assert entry["name"] == "myharness" and (ROOT / entry["source"]).resolve() == PLUGIN.resolve()
-    # The plugin carries no copy of the AL or Harness skills or agents: one source of truth.
-    assert sorted(p.name for p in (PLUGIN / "skills").iterdir()) == ["myharness"]
-    assert not (PLUGIN / "agents").exists()
+    # Claude loads the generated AL and Harness skills and the AL roles; Codex only the status skill.
+    assert sorted(p.name for p in (PLUGIN / "skills").iterdir()) == ["al", "harness", "myharness"]
+    assert sorted(p.name for p in (PLUGIN / codex["skills"]).iterdir()) == ["myharness"]
+    assert sorted(p.stem for p in (PLUGIN / "agents").iterdir()) == [
+        "al-architect",
+        "al-architect-fallback",
+        "al-builder",
+        "al-designer",
+        "al-designer-fallback",
+        "al-engineer",
+        "al-scout",
+    ]
 
 
 @pytest.mark.skipif(CLAUDE is None, reason="Claude Code CLI not installed")

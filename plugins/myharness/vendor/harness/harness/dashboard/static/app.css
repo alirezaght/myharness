@@ -1,0 +1,1316 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.5;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  margin: 0 auto;
+  max-width: 72rem;
+  padding: clamp(1rem, 3vw, 2rem);
+  color: CanvasText;
+  background: Canvas;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 1rem;
+  margin-bottom: 1rem;
+}
+
+h1 {
+  font-size: 1.35rem;
+  margin: 0;
+}
+
+h2 {
+  font-size: 1.1rem;
+  margin: 0 0 0.75rem;
+}
+
+h3 {
+  font-size: 1rem;
+  margin: 1.25rem 0 0.5rem;
+}
+
+#live {
+  margin: 0;
+  font-size: 0.875rem;
+  color: GrayText;
+}
+
+#live[data-state="live"] {
+  color: #1b7f3b;
+}
+
+#live[data-state="stale"] {
+  color: #b00020;
+}
+
+#live[data-state="waiting"] {
+  color: #8a5a00;
+}
+
+main {
+  display: grid;
+  grid-template-columns: 16rem minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+#task > section,
+#task > #execution,
+#task > #delivery {
+  min-width: 0;
+  margin: 1rem 0;
+  padding: clamp(0.85rem, 2vw, 1.25rem);
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, CanvasText 2.5%, Canvas);
+  box-shadow: 0 1px 2px color-mix(in srgb, CanvasText 7%, transparent);
+}
+
+#task > h2 {
+  font-size: 1.25rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+#task > .task-metadata dl {
+  grid-template-columns: max-content minmax(0, 1fr);
+  margin: 0.75rem 0 1.25rem;
+  padding: 0.85rem 1rem;
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, currentColor 4%, Canvas);
+}
+
+.task-metadata {
+  margin: 0.75rem 0 1rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: 0.6rem;
+  background: color-mix(in srgb, currentColor 3%, Canvas);
+}
+
+.task-metadata summary {
+  font-weight: 650;
+}
+
+.status-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  border: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.status-summary article {
+  min-width: 0;
+  padding: 0.9rem 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 0.7rem;
+  background: color-mix(in srgb, currentColor 4%, Canvas);
+}
+
+.status-summary h3 {
+  margin: 0 0 0.4rem;
+  font-size: 0.95rem;
+}
+
+.status-summary p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.diagram-provenance {
+  font-weight: 650;
+}
+
+.diagram-proposals {
+  margin-block: 0.75rem;
+  padding: 0.75rem 1rem;
+  border: 1px dashed color-mix(in srgb, #a66300 55%, currentColor);
+  border-inline-start: 0.25rem solid #a66300;
+  border-radius: 0.55rem;
+  background: color-mix(in srgb, #a66300 8%, Canvas);
+}
+
+.diagram-proposals h4 {
+  margin-top: 0;
+}
+
+.diagram-proposals p,
+.diagram-guidance {
+  overflow-wrap: anywhere;
+}
+
+.diagram-guidance {
+  padding: 0.7rem 0.85rem;
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, #2463a6 9%, Canvas);
+}
+
+.execution-action {
+  display: grid;
+  gap: 0.25rem;
+  max-width: 26rem;
+}
+
+.execution-action small {
+  max-width: 42rem;
+  line-height: 1.4;
+  color: color-mix(in srgb, CanvasText 78%, Canvas);
+}
+
+.execution-action-results {
+  width: 100%;
+}
+
+.execution-action-results p,
+.saved-decision-details p {
+  overflow-wrap: anywhere;
+}
+
+.saved-decision-details {
+  margin-block: 0.4rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: 0.5rem;
+}
+
+.saved-decision-details summary,
+.execution-identities-disclosure summary {
+  font-weight: 650;
+}
+
+.execution-identities-disclosure {
+  margin-block: 0.65rem;
+}
+
+button,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-radius: 0.45rem;
+  padding: 0.45rem 0.75rem;
+  background: color-mix(in srgb, currentColor 7%, Canvas);
+  color: CanvasText;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+:focus-visible {
+  outline: 3px solid #286fc2;
+  outline-offset: 3px;
+}
+
+main[data-stale] > :not(nav) {
+  opacity: 0.6;
+}
+
+@media (max-width: 48rem) {
+  main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+nav ul,
+#approvals ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+nav#tasks {
+  min-width: 0;
+  padding: 0.85rem;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, CanvasText 2.5%, Canvas);
+}
+
+nav li,
+#approvals li {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+
+nav p,
+#approvals p,
+#resume p {
+  margin: 0.125rem 0;
+  overflow-wrap: anywhere;
+}
+
+nav a[aria-current] {
+  font-weight: 700;
+}
+
+nav .task-request {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0;
+}
+
+dt {
+  font-weight: 600;
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+code {
+  overflow-wrap: anywhere;
+}
+
+[role="alert"] {
+  color: #b00020;
+}
+
+h4 {
+  font-size: 0.95rem;
+  margin: 1rem 0 0.5rem;
+}
+
+#spec p,
+#history p,
+#decisions p {
+  margin: 0.125rem 0;
+  overflow-wrap: anywhere;
+}
+
+#spec-document {
+  margin-top: 0.75rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 0.375rem;
+  overflow-wrap: anywhere;
+}
+
+#spec-document h4,
+#spec-document h5,
+#spec-document h6 {
+  margin: 1rem 0 0.375rem;
+}
+
+#spec-document h4:first-child {
+  margin-top: 0;
+}
+
+#spec-document ul {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+}
+
+#spec-document li {
+  margin: 0.125rem 0;
+}
+
+#decisions ul,
+#history ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+#decisions li,
+#history li {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+
+#decisions .decision-text {
+  white-space: pre-wrap;
+}
+
+pre.diff {
+  margin: 0.5rem 0 0;
+  padding: 0.5rem;
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 0.375rem;
+}
+
+pre.diff span {
+  display: block;
+}
+
+pre.diff span[data-kind="add"] {
+  background: color-mix(in srgb, #1b7f3b 18%, transparent);
+}
+
+pre.diff span[data-kind="remove"] {
+  background: color-mix(in srgb, #b00020 18%, transparent);
+}
+
+pre.diff span[data-kind="hunk"] {
+  color: GrayText;
+}
+
+summary {
+  cursor: pointer;
+}
+
+#diagrams p {
+  margin: 0.125rem 0;
+  overflow-wrap: anywhere;
+}
+
+#diagrams ul,
+#diagram-history ol {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+}
+
+#diagrams,
+figure.diagram {
+  min-width: 0;
+  max-width: 100%;
+}
+
+#execution,
+#delivery,
+.execution-summary,
+.execution-verification,
+.execution-progress,
+.execution-agents,
+.execution-graph,
+.execution-feed,
+.execution-decisions,
+.execution-logs {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.execution-verification p,
+.execution-verification li {
+  overflow-wrap: anywhere;
+}
+
+#execution {
+  margin: 1.5rem 0;
+  padding: 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, currentColor 3%, Canvas);
+}
+
+#delivery {
+  margin: 1.5rem 0;
+  padding: 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, currentColor 3%, Canvas);
+}
+
+#delivery h3,
+#delivery h4 {
+  margin-top: 0.5rem;
+}
+
+.delivery-summary {
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.35rem 0.9rem;
+}
+
+.delivery-summary dd,
+.delivery-list li,
+.delivery-list p {
+  overflow-wrap: anywhere;
+}
+
+.delivery-list ul {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+
+.delivery-list li {
+  padding: 0.2rem 0;
+}
+
+.delivery-browser,
+.delivery-completion,
+.delivery-browser details,
+.delivery-completion section {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.delivery-browser p,
+.delivery-completion p,
+.delivery-browser li,
+.delivery-completion li,
+.delivery-approval-instructions {
+  overflow-wrap: anywhere;
+}
+
+.delivery-browser details {
+  margin-block: 0.65rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 0.375rem;
+}
+
+.delivery-browser summary:focus-visible,
+#delivery a:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+  border-radius: 0.125rem;
+}
+
+.delivery-status {
+  font-weight: 700;
+}
+
+.delivery-status[data-state="completed"]::before {
+  content: "Completed: ";
+}
+
+.delivery-status[data-state="failed"]::before,
+.delivery-status[data-state="uncertain"]::before,
+.delivery-status[data-state="blocked"]::before {
+  content: "Review required: ";
+}
+
+#delivery a:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+#execution h3,
+#execution h4,
+#execution h5 {
+  margin-top: 0.5rem;
+}
+
+.execution-identities,
+.execution-agent dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.25rem 0.75rem;
+}
+
+.execution-agent-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 0.75rem;
+}
+
+.execution-agent,
+.execution-task-node,
+.execution-blocker {
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 0.375rem;
+  overflow-wrap: anywhere;
+}
+
+.execution-agent[data-status="blocked"],
+.execution-task-node[data-status="blocked"],
+.execution-blocker:not([data-state="resolved"]) {
+  border-inline-start: 0.25rem solid #b56b00;
+}
+
+.execution-agent[data-status="failed"] {
+  border-inline-start: 0.25rem solid #b00020;
+}
+
+.execution-agent[data-status="completed"],
+.execution-task-node[data-status="completed"] {
+  border-inline-start: 0.25rem solid #1b7f3b;
+}
+
+.execution-graph-scroll {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(15rem, 22rem);
+  gap: 0.75rem;
+  max-width: 100%;
+  padding: 0.25rem 0 0.75rem;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+
+.execution-feed ol {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+
+.execution-feed li {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.execution-feed time,
+.execution-feed strong {
+  display: block;
+}
+
+.execution-feed p,
+.execution-blocker p,
+.execution-logs pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.execution-decision-form,
+.execution-reconcile {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.execution-decision-form textarea,
+.execution-reconcile textarea,
+.execution-decision-form select,
+.execution-reconcile select {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.5rem;
+  font: inherit;
+}
+
+.execution-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 0.5rem;
+}
+
+.execution-actions button,
+.execution-decision-form button,
+.execution-reconcile button,
+.execution-logs button {
+  min-height: 2.5rem;
+  padding: 0.35rem 0.75rem;
+}
+
+.execution-status {
+  font-weight: 700;
+}
+
+progress {
+  width: min(100%, 30rem);
+  height: 1rem;
+}
+
+@media (max-width: 48rem) {
+  body {
+    padding: 1rem;
+  }
+
+  .execution-identities,
+  .execution-agent dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .delivery-summary {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.1rem;
+  }
+
+  .delivery-summary dd {
+    margin-bottom: 0.4rem;
+  }
+
+  .execution-identities dd,
+  .execution-agent dd {
+    margin-bottom: 0.4rem;
+  }
+
+  .execution-graph-scroll {
+    grid-auto-columns: minmax(14rem, 82vw);
+  }
+
+  .execution-actions > *,
+  .execution-actions .execution-reconcile {
+    width: 100%;
+  }
+
+  .status-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #task > .task-metadata dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.1rem;
+  }
+
+  #task > .task-metadata dl dd:not(:last-child) {
+    margin-bottom: 0.45rem;
+  }
+
+  .execution-action {
+    max-width: none;
+  }
+
+  nav#tasks ul {
+    max-height: min(14rem, 35vh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-inline-end: 0.4rem;
+  }
+}
+
+figure.diagram {
+  margin: 0.75rem 0;
+}
+
+figure.diagram figcaption {
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+.diagram-canvas {
+  max-width: 100%;
+  overflow: auto;
+  max-height: 80vh;
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 0.375rem;
+}
+
+.diagram-canvas svg {
+  display: block;
+  font-size: 12px;
+}
+
+.diagram-element {
+  cursor: pointer;
+}
+
+.diagram-element rect {
+  fill: Canvas;
+  stroke: currentColor;
+  stroke-width: 1.25;
+}
+
+.diagram-element rect.frame {
+  fill: color-mix(in srgb, currentColor 4%, transparent);
+  stroke-dasharray: none;
+}
+
+.diagram-element.undeclared rect {
+  stroke-dasharray: 4 3;
+}
+
+.diagram-element text {
+  fill: currentColor;
+}
+
+.diagram-element text.label {
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+.diagram-element text.edge-label {
+  text-anchor: middle;
+  font-size: 11px;
+}
+
+.diagram-element text.frame-label {
+  font-weight: 600;
+}
+
+.diagram-element polyline.edge,
+.diagram-element line.lifeline {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.25;
+}
+
+.diagram-element line.lifeline {
+  stroke-dasharray: 5 4;
+}
+
+.diagram-element polyline.hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+}
+
+.diagram-canvas .arrowhead {
+  fill: currentColor;
+}
+
+.diagram-element[aria-pressed="true"] rect,
+.diagram-element[aria-pressed="true"] polyline.edge,
+.diagram-element[aria-pressed="true"] line.lifeline {
+  stroke: Highlight;
+  stroke-width: 3;
+}
+
+.diagram-element[aria-pressed="true"] text {
+  fill: Highlight;
+  font-weight: 700;
+}
+
+.diagram-element:focus {
+  outline: none;
+}
+
+.diagram-element:focus-visible rect,
+.diagram-element:focus-visible polyline.edge {
+  stroke: Highlight;
+  stroke-width: 2;
+  stroke-dasharray: 2 2;
+}
+
+#diagram-selection {
+  margin: 0.75rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 0.375rem;
+}
+
+#diagram-selection h4 {
+  margin: 0 0 0.25rem;
+}
+
+.element-comments h5 {
+  font-size: 0.9rem;
+  margin: 0.75rem 0 0.25rem;
+}
+
+.element-comments ol,
+#comments ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.element-comments li,
+#comments li {
+  padding: 0.375rem 0 0.375rem 0.5rem;
+  border-left: 3px solid color-mix(in srgb, currentColor 25%, transparent);
+  margin-bottom: 0.375rem;
+}
+
+.element-comments p,
+#comments p {
+  margin: 0.125rem 0;
+  overflow-wrap: anywhere;
+}
+
+.comment-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.element-comments li[data-status="open"],
+#comments li[data-status="open"] {
+  border-left-color: #b26a00;
+}
+
+.element-comments li[data-status="addressed"],
+#comments li[data-status="addressed"] {
+  border-left-color: #1f5fbf;
+}
+
+.element-comments li[data-status="resolved"],
+#comments li[data-status="resolved"] {
+  border-left-color: #1b7f3b;
+}
+
+#comment-form {
+  display: grid;
+  gap: 0.25rem;
+  margin-top: 0.5rem;
+  max-width: 40rem;
+}
+
+#comment-form label {
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+
+#comment-form select,
+#comment-form textarea,
+#comment-form button {
+  font: inherit;
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+#comment-form textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+#comment-form select,
+#comment-form button[type="submit"] {
+  justify-self: start;
+}
+
+.comment-status p {
+  margin: 0.25rem 0;
+}
+
+.comment-note {
+  color: GrayText;
+}
+
+.comment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.25rem;
+}
+
+.comment-actions button,
+.compare-controls select,
+#diagram-compare button {
+  font: inherit;
+}
+
+#diagram-compare p {
+  margin: 0.125rem 0;
+  overflow-wrap: anywhere;
+}
+
+#diagram-compare {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.compare-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  margin: 0.25rem 0 0.5rem;
+}
+
+.compare-controls label {
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+
+.compare-pane {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.compare-pane h4 {
+  margin: 0.25rem 0;
+}
+
+.compare-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  list-style: none;
+  margin: 0.25rem 0 0.5rem;
+  padding: 0;
+  font-size: 0.875rem;
+}
+
+.legend-swatch {
+  display: inline-block;
+  width: 1.5rem;
+  height: 0.75rem;
+  margin-right: 0.375rem;
+  vertical-align: middle;
+  border: 3px solid currentColor;
+  box-sizing: border-box;
+}
+
+.legend-swatch.change-added {
+  border-style: solid;
+  border-color: #1b7f3b;
+}
+
+.legend-swatch.change-removed {
+  border-style: dashed;
+  border-color: #b00020;
+}
+
+.legend-swatch.change-changed {
+  border-style: dotted;
+  border-color: #b26a00;
+}
+
+.compare-changes {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+}
+
+.compare-changes li {
+  overflow-wrap: anywhere;
+}
+
+.diagram-element.change-added rect,
+.diagram-element.change-added polyline.edge,
+.diagram-element.change-added line.lifeline {
+  stroke: #1b7f3b;
+  stroke-width: 3;
+}
+
+.diagram-element.change-added rect {
+  fill: color-mix(in srgb, #1b7f3b 12%, Canvas);
+}
+
+.diagram-element.change-removed rect,
+.diagram-element.change-removed polyline.edge,
+.diagram-element.change-removed line.lifeline {
+  stroke: #b00020;
+  stroke-width: 3;
+  stroke-dasharray: 6 3;
+}
+
+.diagram-element.change-removed rect {
+  fill: color-mix(in srgb, #b00020 10%, Canvas);
+}
+
+.diagram-element.change-changed rect,
+.diagram-element.change-changed polyline.edge,
+.diagram-element.change-changed line.lifeline {
+  stroke: #b26a00;
+  stroke-width: 3;
+  stroke-dasharray: 2 2;
+}
+
+.diagram-element.change-changed rect {
+  fill: color-mix(in srgb, #b26a00 12%, Canvas);
+}
+
+@media (max-width: 48rem) {
+  .compare-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #comment-form {
+    max-width: none;
+  }
+
+  #comment-form select,
+  #comment-form button[type="submit"] {
+    justify-self: stretch;
+  }
+}
+
+#approvals section h4 {
+  margin: 0.75rem 0 0.25rem;
+  font-size: 0.95rem;
+}
+
+#approvals-final {
+  min-width: 0;
+}
+
+.approve-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.5rem 0;
+}
+
+#approve-button,
+#approve-result button {
+  font: inherit;
+  max-width: 100%;
+}
+
+#approve-button {
+  font-weight: 600;
+  padding: 0.375rem 0.875rem;
+}
+
+#approve-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+#approve-blockers {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+}
+
+#approvals #approve-blockers li {
+  list-style: disc;
+  padding: 0.125rem 0;
+  border-bottom: 0;
+  overflow-wrap: anywhere;
+}
+
+#approvals #approve-output {
+  margin: 0.5rem 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85rem;
+}
+
+#approvals #approve-output li {
+  border-bottom: 0;
+  padding: 0.125rem 0;
+  overflow-wrap: anywhere;
+}
+
+#approve-preview {
+  margin: 0.5rem 0;
+  min-width: 0;
+}
+
+#approve-preview summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+#approve-preview-document {
+  max-height: 24rem;
+  overflow: auto;
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 0.375rem;
+  overflow-wrap: anywhere;
+}
+
+#approvals #approve-preview-document ul {
+  list-style: disc;
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+}
+
+#approvals #approve-preview-document li {
+  margin: 0.125rem 0;
+  padding: 0;
+  border-bottom: 0;
+}
+
+#approve-result p {
+  margin: 0.25rem 0;
+  overflow-wrap: anywhere;
+}
+
+.execution-current-work {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.85rem;
+  margin: 1rem 0;
+}
+
+.execution-current-work > h4 {
+  grid-column: 1 / -1;
+  margin-bottom: 0;
+}
+
+.execution-current-work > div {
+  min-width: 0;
+  padding: 0.85rem;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 0.65rem;
+  overflow-wrap: anywhere;
+}
+
+.execution-current-work h5 {
+  font-size: 0.95rem;
+  margin: 0 0 0.5rem;
+}
+
+.execution-current-work p {
+  margin: 0.5rem 0;
+}
+
+.execution-work-agent + .execution-work-agent {
+  margin-top: 0.85rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+}
+
+.knowledge-panel {
+  min-width: 0;
+  margin: 1rem 0;
+  padding: 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-radius: 0.65rem;
+}
+
+.knowledge-panel p,
+.knowledge-panel h4,
+.knowledge-panel summary {
+  overflow-wrap: anywhere;
+}
+
+.knowledge-query-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+.knowledge-query-form input {
+  flex: 1 1 16rem;
+  min-width: 0;
+  font: inherit;
+  padding: 0.5rem;
+}
+
+.knowledge-panel button {
+  max-width: 100%;
+  font: inherit;
+}
+
+.knowledge-panel .knowledge-refresh-incomplete {
+  font-weight: 650;
+}
+
+.knowledge-coverage {
+  min-width: 0;
+  margin: 0.5rem 0;
+}
+
+.knowledge-coverage summary {
+  cursor: pointer;
+}
+
+.knowledge-coverage p {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.knowledge-assertion,
+.knowledge-graph {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  margin: 0.75rem 0;
+  padding: 0.75rem;
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 0.5rem;
+}
+
+.knowledge-graph-svg {
+  display: block;
+  min-width: 850px;
+  max-width: none;
+  color: inherit;
+}
+
+.knowledge-graph-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  border-radius: 0.4rem;
+}
+
+.knowledge-arrow {
+  stroke: currentColor;
+  stroke-width: 2;
+  opacity: 0.58;
+}
+
+.knowledge-arrowhead {
+  fill: currentColor;
+}
+
+.knowledge-node {
+  cursor: pointer;
+  outline: none;
+}
+
+.knowledge-node rect {
+  fill: Canvas;
+  stroke: color-mix(in srgb, currentColor 50%, transparent);
+  stroke-width: 1.5;
+}
+
+.knowledge-node:focus rect,
+.knowledge-node:hover rect {
+  stroke: Highlight;
+  stroke-width: 3;
+}
+
+.knowledge-node text {
+  fill: CanvasText;
+  font: 14px system-ui, sans-serif;
+}
+
+.knowledge-node .knowledge-node-state {
+  font-size: 10px;
+  opacity: 0.82;
+}
+
+.knowledge-graph-selection {
+  overflow-wrap: anywhere;
+}
+
+.knowledge-assertion h4,
+.knowledge-graph h4 {
+  margin-top: 0;
+}
+
+.knowledge-observation-full summary {
+  cursor: pointer;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.knowledge-observation-full p {
+  max-width: 100%;
+  margin-bottom: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.knowledge-source-text {
+  max-width: 100%;
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 0.65rem;
+  border-radius: 0.375rem;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.task-hero { border-left: 4px solid #3674c9 !important; }
+.task-hero h3 { margin-top: 0; font-size: 1.2rem; }
+#implementation-start { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+#implementation-start p { flex-basis: 100%; margin-bottom: 0; }
+#implementation-start select, #implementation-start button { padding: .6rem .8rem; max-width: 100%; }
+#task, #tasks li, #task details { min-width: 0; overflow-wrap: anywhere; }
+#task > details { margin: .8rem 0; }
+#tasks a { display: block; }
+#tasks small { color: GrayText; }
