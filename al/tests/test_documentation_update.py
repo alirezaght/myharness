@@ -262,6 +262,22 @@ def test_change_after_preparation_fails_before_apply_and_blocks_retry(pinned, mo
     failed_pending(pinned, req, before)
 
 
+def test_changed_prepared_plan_fails_before_apply_and_blocks_retry(pinned, monkeypatch):
+    """The public update revalidates the prepared plan before apply (not only the live guard)."""
+    w, target, row, runtime, pin, new = pinned
+    req = request(pinned, new)
+    before = protected(runtime, pin)
+    original = O._execute
+
+    def mutate(*args, **kwargs):
+        args[3]['configs']['codex']['raw'] = b'changed prepared configuration'
+        return original(*args, **kwargs)
+    monkeypatch.setattr(O, '_execute', mutate)
+    with pytest.raises(ValueError, match='documentation-only prepared plan changed'):
+        O.run_operation(req, w['state'])
+    failed_pending(pinned, req, before)
+
+
 def test_installed_postimage_change_fails_publication_and_blocks_retry(pinned, monkeypatch):
     w, target, row, runtime, pin, new = pinned
     req = request(pinned, new)
