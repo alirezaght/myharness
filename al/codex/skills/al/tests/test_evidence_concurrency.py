@@ -50,11 +50,17 @@ def test_committing_the_tested_content_keeps_the_evidence(cli, repo):
     assert cli("evidence", "require")[0] == 0
 
 
-def test_a_scope_that_matches_nothing_or_leaves_the_repo_is_refused(cli):
+def test_a_scope_that_matches_nothing_cannot_run_and_one_leaving_the_repo_is_refused(cli):
+    """A path that does not exist yet may be planned (#184: checks are registered before the change
+    creates their files) but the check cannot run until it exists; a path outside the repository
+    is refused outright."""
     cli("start", "--spec", "Verify the candidate task preserves repository state while recording evidence for its implementation.")
-    for bad in ("srcc", "../outside"):
-        code, *_ = cli("evidence", "plan", "--area", "scope-check", "--scope", bad, "--", *ok_cmd("1 passed"))
-        assert isinstance(code, str) and "invalid --scope" in code, bad
+    code, *_ = cli("evidence", "plan", "--area", "scope-check", "--scope", "../outside", "--", *ok_cmd("1 passed"))
+    assert isinstance(code, str) and "invalid --scope" in code and "outside the repository" in code
+    planned = cli("evidence", "plan", "--area", "scope-check", "--scope", "srcc", "--", *ok_cmd("1 passed"))
+    assert planned[0] == 0 and "not present yet" in str(planned) and "srcc" in str(planned)
+    code, *_ = cli("evidence", "run", "--area", "scope-check")
+    assert isinstance(code, str) and "srcc matches nothing" in code
 
 
 def test_timeout_kills_a_command_that_ignores_sigterm(cli, state_file):
