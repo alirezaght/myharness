@@ -1082,3 +1082,55 @@ def test_a_review_begun_without_observations_never_approves_and_reopens_only_onc
     monkeypatch.setattr(T,'observed_rereview',lambda state:False)
     with pytest.raises(SystemExit,match='review-start is not allowed from REVIEW'):
         T._transition_preflight(st,'review-start','REVIEW',False)
+
+
+def test_review_packets_carry_what_reviewers_judge_without_runtime_bookkeeping(cli,repo,tmp_path,run_state):
+    """#184: the review view keeps every obligation, criterion and observed fact, and drops only
+    what the runtime validated before inclusion (observation bindings, revisions, source hashes);
+    the comparison sees notes and verdicts but not the ledger's storage/process bookkeeping, and
+    the isolated fresh stage still sees no notes."""
+    import al_behavior_observations as Observations
+    import al_review_behavior as Review
+    import al_ledger as L
+    from launcher_context import observe_behavior
+    docs_verifying(cli,repo,tmp_path,run_state)
+    raw=cli.raw
+    directory=tmp_path/'behavior';directory.mkdir()
+    observe_behavior(raw,path='docs/policy.json',directory=directory)
+    state=json.loads(raw('show')[1])
+    full=Observations.behavior_packet(state)
+    view=Review.review_view(full)
+    assert view['obligations']['content']['obligations']==full['obligations']['content']['obligations']
+    assert view['obligations']['content']['criteria_registry']==full['obligations']['content']['criteria_registry']
+    assert 'binding' not in view['obligations']['content'] and 'authorship' not in view['obligations']['content']
+    assert len(view['observations'])==len(full['observations'])>=1
+    for kept,source in zip(view['observations'],full['observations']):
+        assert kept['artifact']==source['artifact']   # complete, citable references
+        for field in ('obligation_id','scenario_id','evidence_ids','observed_outcomes','exercised_transitions','starting_state'):
+            assert kept['content'][field]==source['content'][field], field
+        assert 'binding' not in kept['content'] and 'obligation_revision' not in kept['content']
+        assert [{k:v for k,v in r.items() if k!='source_sha256'} for r in source['content']['assertion_locations']]==kept['content']['assertion_locations']
+    assert len(json.dumps(view))<len(json.dumps(full))
+    entries=L.ledger(state)['entries']
+    assert entries and any(k.startswith('storage') for e in entries for k in e)
+    compared=Review.comparison_evidence(state)
+    assert [e['id'] for e in compared['entries']]==[e['id'] for e in entries]
+    bookkeeping=lambda k: k.startswith(('storage','recipe_assignment')) or k in {'cleanup','process','pid','owner_pid','reservation'}
+    for row,entry in zip(compared['entries'],entries):
+        # Every judged field survives (notes included); only the runtime's bookkeeping goes.
+        assert set(row)-{'validity'}=={k for k in entry if not bookkeeping(k)}, sorted(set(entry)^set(row))
+        assert row['validity']['verdict']==L.entry_verdict(state,entry)[0]
+    assert any('note' in row for row in compared['entries'])
+    assert {k:v for k,v in compared.items() if k!='entries'}=={k:v for k,v in L.ledger(state).items() if k!='entries'}
+    # Wired into the real packets: the issued fresh packet carries the view, and the comparison
+    # stage of the packet builder carries the comparison evidence.
+    invoke(raw,'review-start')
+    invoke(raw,'review-packet','--stage','fresh')
+    reviewing=json.loads(raw('show')[1])
+    issued=json.loads(open(reviewing['review']['packets']['fresh']['stored_path']).read())
+    assert issued['behavior']['observations']
+    assert issued['evidence'] and not any('note' in row for row in issued['evidence'])   # fresh stays isolated
+    assert all('binding' not in o['content'] for o in issued['behavior']['observations'])
+    from al_rework_recovery_contract import lineage
+    built=Review.packet(reviewing,{'stage':'compare','rework_recovery_lineage':lineage(reviewing)})
+    assert built['evidence']==Review.comparison_evidence(reviewing)

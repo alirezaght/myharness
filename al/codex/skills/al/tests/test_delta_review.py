@@ -108,7 +108,10 @@ def test_scripted_correction_loop_uses_a_small_delta_that_still_shows_the_regres
     delta_input = len(_packet_bytes(second, "fresh")) + len(_packet_bytes(second, "compare"))
     _preserve_packet_profile(tmp_path, second, "delta")
     _check_packet_transport(cli, second, state_file, tmp_path, issued)
-    assert full_input >= 3 * delta_input, (full_input, delta_input)
+    # First-round packets are slimmed too since #184 (about 76 KB -> 52 KB here) while the delta
+    # stayed about 25 KB, so the delta's advantage is measured against the smaller full review.
+    assert full_input >= 1.8 * delta_input, (full_input, delta_input)
+    assert delta_input <= 28000, delta_input
 
     for packet in (fresh, compare):
         assert packet["review_mode"] == "delta"

@@ -134,3 +134,64 @@ def test_review_reports_resubmitted_identically_are_noops_and_out_of_order_ones_
     early=cli('review-result','--file',str(different))
     assert early[0]!=0 and 'next: `review-compare-start --plan PLAN`' in str(early)
     assert state(cli)['review']==before
+
+
+def test_review_commands_confirm_and_next_never_suggests_approving_a_review_that_requires_changes(cli, tmp_path, run_state):
+    """#186: after a comparison with blocking findings `next` points to the correction route, never
+    to `approved`. #188: saving a report or starting the comparison is confirmed with the next
+    command, so a silent success is not mistaken for a failure."""
+    from hook_regression_helpers import fresh_review, save_report
+    run_state("verified")
+    fresh_review(cli,tmp_path,"fresh-one")
+    after_fresh=cli('next')
+    assert 'review-compare-start --plan PLAN' in str(after_fresh), after_fresh
+    plan=tmp_path/'approved-plan.md';plan.write_text('Approved plan: verify the required candidate behavior and failure paths.\n')
+    started=invoke(cli,'review-compare-start','--plan',str(plan))
+    assert 'comparison for review R1 started; next: `review-packet --stage compare`' in str(started)
+    invoke(cli,'review-packet','--stage','compare')
+    blocker={'id':'F-1','source':'AC-01','severity':'BLOCKING','description':'A source defect must be corrected.'}
+    saved=invoke(cli,'review-result','--file',str(save_report(cli,tmp_path,'compare','compare-one',findings=[blocker])))
+    assert 'comparison review R1 saved (CHANGES_REQUIRED, 1 blocking' in str(saved)
+    assert '`correction`' in str(saved)
+    suggested=str(cli('next'))
+    assert 'requires changes (1 blocking finding(s)): `correction`' in suggested and '`approved`' not in suggested
+
+
+def test_fresh_review_save_is_confirmed_and_a_clean_review_suggests_approval(cli, tmp_path, run_state):
+    from hook_regression_helpers import finish_review, invoke as run
+    run_state("verified")
+    run(cli,'review-start')
+    run(cli,'review-packet','--stage','fresh')
+    from hook_regression_helpers import save_report
+    confirmed=run(cli,'review-fresh','--file',str(save_report(cli,tmp_path,'fresh','fresh-clean')))
+    assert 'fresh review R1 saved; next: `review-compare-start --plan PLAN`' in str(confirmed)
+    plan=tmp_path/'approved-plan.md';plan.write_text('Approved plan: verify the required candidate behavior and failure paths.\n')
+    run(cli,'review-compare-start','--plan',str(plan))
+    run(cli,'review-packet','--stage','compare')
+    run(cli,'review-result','--file',str(save_report(cli,tmp_path,'compare','compare-clean')))
+    assert 'next: `approved`' in str(cli('next'))
+
+
+@pytest.mark.parametrize("state,expected,never", [
+    ({'findings': {'blocking': 2}, 'review_status': 'CHANGES_REQUIRED', 'writers': {'w': {}}},
+     'requires changes (2 blocking finding(s)): `correction`', ('`approved`', '`stopped')),
+    ({'findings': {'blocking': 1}, 'review_status': 'CHANGES_REQUIRED', 'writers': {}},
+     '`stopped --reason TEXT`', ('`approved`',)),
+    ({'findings': {'blocking': 1}, 'review_status': 'CHANGES_REQUIRED', 'writers': {}, 'correction_iteration': 6},
+     'correction budget is spent: `stopped --reason TEXT`', ('`correction`', '`approved`')),
+    ({'findings': {'blocking': 0}, 'review_status': 'CHANGES_REQUIRED', 'writers': {'w': {}}},
+     '`notes-triage --file TRIAGE`', ('`correction`', '`approved`')),
+    ({'findings': {'blocking': 0, 'nonblocking': 2}, 'review_status': 'APPROVED', 'writers': {'w': {}}},
+     '`approved`', ('`correction`',)),
+    ({'findings': {'blocking': 0}, 'review_status': 'APPROVED', 'writers': {},
+      'review_extra': {'behavior_gaps_at_start': ['missing current behavior scenario: p/q']}},
+     '`behavior observe`', ('`approved`',)),
+])
+def test_review_next_names_the_command_the_runtime_will_accept(state, expected, never):
+    """#186: the suggestion after a saved comparison matches what correction/approval accept."""
+    import al_review
+    st = {'phase': 'REVIEW', 'max_correction_iterations': 6, 'correction_iteration': 0, **state,
+          'review': {'id': 'R1', 'stage': 'comparison-saved', **state.get('review_extra', {})}}
+    suggestion = al_review.review_next(st)
+    assert expected in suggestion, suggestion
+    assert not any(word in suggestion for word in never), suggestion

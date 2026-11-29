@@ -108,6 +108,55 @@ def factual_evidence(st):
     ]
 
 
+# What the evidence ledger keeps for the runtime alone: storage, process and cleanup bookkeeping.
+# The comparison sees every other field of every entry (notes, reconciliations, interruptions,
+# scope changes, invalidations ...) plus each verdict with its reason (#184).
+RUNTIME_BOOKKEEPING = {"cleanup", "process", "pid", "owner_pid", "reservation"}
+RUNTIME_BOOKKEEPING_PREFIXES = ("storage", "recipe_assignment")
+
+
+def comparison_evidence(st):
+    import al_ledger as L
+
+    ledger = L.ledger(st)
+    out = {key: value for key, value in ledger.items() if key != "entries"}
+    rows = []
+    for entry in ledger["entries"]:
+        verdict, why = L.entry_verdict(st, entry)
+        row = {key: value for key, value in entry.items()
+               if key not in RUNTIME_BOOKKEEPING and not key.startswith(RUNTIME_BOOKKEEPING_PREFIXES)}
+        row["validity"] = {"verdict": verdict, **({"reason": why} if why else {})}
+        rows.append(row)
+    out["entries"] = rows
+    return out
+
+
+def review_view(behavior):
+    """The behavior section as a reviewer reads it (#184): the same obligations, criteria and
+    observed facts, without what the runtime already checked before including them. Each
+    observation's binding (candidate, run, authority) and obligation revision were validated
+    against this run (`validate_observation`), and an assertion location's source hash against
+    the file. Artifact references stay complete, so a reviewer can cite them as they are."""
+    out = dict(behavior)
+    obligations = dict(behavior["obligations"])
+    if isinstance(obligations.get("content"), dict):
+        obligations["content"] = {k: v for k, v in obligations["content"].items() if k not in {"authorship", "binding"}}
+    out["obligations"] = obligations
+    rows = []
+    for observation in behavior.get("observations", []):
+        content = {k: v for k, v in observation["content"].items()
+                   if k not in {"binding", "obligation_revision", "schema_version", "kind"}}
+        if isinstance(content.get("assertion_locations"), list):
+            content["assertion_locations"] = [
+                {k: v for k, v in row.items() if k != "source_sha256"} if isinstance(row, dict) else row
+                for row in content["assertion_locations"]]
+        rows.append({"artifact": observation["artifact"], "content": content})
+    out["observations"] = rows
+    out["runtime_validated"] = ("each observation's binding, obligation revision and source hashes were validated "
+                                "against this run before inclusion; full artifacts are at their stored paths")
+    return out
+
+
 def authoring_guidance():
     return {'locations': 'Existing repo-relative bare file or file:line>0; no ranges. Non-code: '
                   '{artifact,explanation}.',
@@ -143,9 +192,11 @@ def packet(st, data):
         document_hash=document_binding(st)["hash"],
         task_hash=document_binding(st)["hash"],
         verification_authority=review["verification_authority"],
-        behavior=O.behavior_packet(st),
+        behavior=review_view(O.behavior_packet(st)),
         report_authoring_guidance=authoring_guidance(),
     )
+    if data["stage"] == "compare":
+        data["evidence"] = comparison_evidence(st)
     if data["stage"] == "fresh":
         # Never expose notes, arbitrary ledger metadata, implementation plans or
         # earlier findings to the independently invoked fresh reviewer.

@@ -435,9 +435,16 @@ def _next_without_blocker(st):
         return "`writer finish --id <id> --outcome success --evidence auto`"
     if phase in WRITING or phase in {"PLANNING", "PSEUDOCODE", "VERIFICATION"}:
         return "`verify`"
-    if phase == "FINAL_VERIFICATION" or (phase == "REVIEW" and (st.get("review") or {}).get("stage") == "comparison-saved"):
+    if phase == "REVIEW":
+        return _next_in_review(st)
+    if phase == "FINAL_VERIFICATION":
         return "`approved`"
     return "`recovery next`"
+
+
+def _next_in_review(st):
+    import al_review
+    return al_review.review_next(st)
 
 
 def cmd_next(a, sid):
