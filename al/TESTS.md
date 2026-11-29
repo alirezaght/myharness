@@ -135,7 +135,11 @@ proves every trigger, its exact reason and the fast path through `al_rework.vali
 The end-to-end journeys that stay public: the SMALL, STANDARD and COMPLEX routes of
 `test_state_machine.py` and `test_runtime_batch6.py::test_changed_rules_replan_then_complete_fresh_approval`,
 the acceptance tier (`acceptance` in `al/verification-obligations.json`), and the key refusals in
-`test_core_hardening.py` and `test_hook_regressions.py`.
+`test_core_hardening.py` and `test_hook_regressions.py`. The step driver (#184, #195) keeps one
+public journey per route in `test_step_driver.py` (light and full, from `step --start` to APPROVED,
+with fixture agent results); its rules (writer plan and result contracts, the next action after a
+review, the inbox binding, the read-only inbox form) are proved on the decision functions, and
+the shared `step-light-writer` state starts the result, refusal and question cases.
 
 `test_reviewed_runtime_update.py` (#182; supersedes its count in the fixture-repair section): the
 genuine old install and its enrollment are built once per process as two same-path stages

@@ -347,9 +347,15 @@ def test_architect_mutations_are_denied_as_the_readonly_guard_denies(agent):
         assert direct.returncode == 2
         assert decision == json.loads(direct.stdout)["hookSpecificOutput"]
         assert result.stderr.strip() == decision["permissionDecisionReason"]
-    for command in ("git status", "rg -n alctl al", "wc -l README.md"):
-        result = guard(bash(command, agent))
-        assert (result.returncode, result.stdout) == (0, ""), (agent, command)
+    for command in ("git status", "git grep -n alctl -- al", "git log --oneline -3"):
+        result = guard(bash(command, agent, cwd=str(ROOT)))
+        # Admitted git is rewritten (updatedInput) to run without planted programs (#202).
+        output = json.loads(result.stdout)["hookSpecificOutput"]
+        assert result.returncode == 0 and "permissionDecision" not in output, (agent, command)
+        assert "core.fsmonitor=false" in output["updatedInput"]["command"], (agent, command)
+    # Reading files is the Read, Grep and Glob tools' job: shell readers are refused (#202).
+    for command in ("rg -n alctl al", "wc -l README.md"):
+        assert guard(bash(command, agent)).returncode == 2, (agent, command)
 
 
 def test_other_roles_and_the_main_session_are_not_restricted():
@@ -411,3 +417,23 @@ def test_an_injected_readonly_guard_exception_denies_architect_calls(plugin_copy
     assert "RuntimeError" in result.stderr
     # Other agents never reach the read-only guard.
     assert guard(bash("git status", "al-builder"), copied).returncode == 0
+
+
+def test_the_plugin_guard_admits_only_exact_al_commands_from_the_private_launcher(tmp_path):
+    # The plugin's Architect guard carries AL's allowlist and its exact AL grammar (#195).
+    import os
+    home, repo = "/nonexistent-plugin-home", str(tmp_path)
+    launcher = home + "/.local/state/myharness-plugin/0.1.87/bin/alctl"
+    run = launcher + " run --repository " + repo + " --platform claude --existing-run -- "
+    put = run + "inbox put --attempt " + "ab" * 12 + " --role al-architect <<'AL_RESULT'\n{}\nAL_RESULT"
+    env = dict(os.environ, HOME=home, CLAUDE_PROJECT_DIR=repo)
+
+    def decide(command):
+        return subprocess.run([sys.executable, str(GUARD)], input=json.dumps(bash(command, "myharness:al-architect")),
+                              capture_output=True, text=True, timeout=60, env=env).returncode
+    assert decide(put) == 0 and decide(run + "progress --note done --role al-architect") == 0
+    for command in (put.replace("--existing-run -- inbox", "--existing-run approved -- inbox"),
+                    put.replace("--existing-run", "--session other --existing-run"),
+                    run.replace(" -- ", " approved -- ") + "progress --note x", run + "ask --blocking --ans Q1 --te y",
+                    put.replace(launcher, "'" + launcher + "'"), "ksh -c 'touch x'", "make"):
+        assert decide(command) == 2, command

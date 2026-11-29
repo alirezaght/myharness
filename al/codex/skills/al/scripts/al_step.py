@@ -1,0 +1,1513 @@
+"""`al step`: AL drives its own stages (#184).
+
+One command runs every judgment-free action up to the next moment an agent or the owner is
+genuinely needed, and stops with exactly one of:
+
+* DISPATCH: which role (and host agent), the prompt file AL wrote, where the result goes and
+  the exact `inbox put` command; several writers when the writer plan marks them parallel-safe;
+* INPUT: a question only the owner can answer (`al step --answer TEXT`);
+* DONE: approved, or stopped with the exact refusal and the fine-grained recovery command.
+
+Every action is the fine-grained command itself, parsed by the same parser and dispatched under
+the same lock and RUNNING rules (al_intent.dispatch), so every guard, refusal and recorded result
+is that command's own. The step driver decides nothing that belongs to the owner or an agent:
+spec status, classification, route and the writer plan come with `--start`; test commands and
+behaviour observation drafts come with a writer's result; review verdicts are the Architect's.
+It binds what is mechanical: a writer's named evidence area to that area's passing ledger runs,
+the issued packets to their dispatches, and `approved` once every approval gap is closed.
+
+A refusal stops the loop. It never retries blindly: a failing check goes back to its writer, an
+operational refusal (an interrupted check, a dependency the checks need, an incomplete gate
+discovery) to an AL-Builder dispatch, and anything else to DONE stopped with the refusal text and
+its recovery command. A tooling question never becomes INPUT to the owner.
+
+The fine-grained commands stay; `al step` resumes from whatever state they leave."""
+import contextlib
+import io
+import json
+import re
+import shlex
+import sys
+import time
+from pathlib import Path
+
+import al_artifacts as A
+import al_inbox
+import al_intent
+import al_ledger as L
+import al_store
+from al_schema import refuse, valid_id
+
+MARK = "AL-STEP "
+MAX_ACTIONS = 80
+PLAN_KIND = "al-writer-plan-v1"
+RESULT_KIND = "al-writer-result-v1"
+OPERATIONAL_KIND = "al-operational-result-v1"
+WRITER_ROLES = ("al-engineer", "al-builder")
+TIERS = ("focused", "broad")
+KINDS = tuple(L.KINDS[:-1])
+AREA = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
+DRAFT_FIELDS = {"obligation_id", "scenario_id", "evidence_area", "starting_state", "real_components",
+                "simulated_dependencies", "exercised_transitions", "observed_outcomes", "operational_failures",
+                "assertion_locations", "artifact_refs", "limitations"}
+DRAFT_REQUIRED = DRAFT_FIELDS - {"artifact_refs", "limitations"}
+WRITING = ("IMPLEMENTATION", "FINALIZATION", "REWORK", "CORRECTION")
+
+
+# ---------------------------------------------------------------- the writer plan (session judgment)
+
+def parse_plan(value, route, classification):
+    """(plan, problems): the session's writer plan, validated against its route.
+
+    {"writers": [{"id", "role", "files", "task", "group"?, "finalization"?}]}: writers sharing a
+    `group` are parallel-safe and dispatched together (ownership is still checked by `writer
+    start`); groups run in ascending order. `finalization` marks COMPLEX Builder finalization."""
+    problems = []
+    if not isinstance(value, dict) or not isinstance(value.get("writers"), list) or not value["writers"]:
+        return None, ["the writer plan must be {\"writers\": [...]} with at least one writer"]
+    extra = set(value) - {"schema_version", "kind", "writers"}
+    if extra:
+        problems.append("unknown writer plan field(s): " + ", ".join(sorted(extra)))
+    writers, seen = [], set()
+    for index, row in enumerate(value["writers"]):
+        where = "writer " + str(index + 1)
+        if not isinstance(row, dict):
+            problems.append(where + " must be an object")
+            continue
+        unknown = set(row) - {"id", "role", "files", "task", "group", "finalization"}
+        if unknown:
+            problems.append(where + ": unknown field(s) " + ", ".join(sorted(unknown)))
+        wid = row.get("id")
+        if not valid_id(wid) or wid in seen:
+            problems.append(where + ": id must be a unique letters/digits/-/_ identifier")
+        seen.add(wid)
+        if row.get("role") not in WRITER_ROLES:
+            problems.append(where + ": role must be al-engineer or al-builder")
+        files = row.get("files")
+        if not isinstance(files, list) or not files or any(not isinstance(f, str) or not f.strip() for f in files):
+            problems.append(where + ": files must be a nonempty list of repository paths it owns")
+        if not isinstance(row.get("task"), str) or not row["task"].strip():
+            problems.append(where + ": task must say what this writer implements")
+        group = row.get("group", index + 1)
+        if type(group) is not int or group < 1:
+            problems.append(where + ": group must be a positive integer")
+        final = row.get("finalization", False)
+        if type(final) is not bool or (final and row.get("role") != "al-builder"):
+            problems.append(where + ": finalization is a boolean for an al-builder writer")
+        writers.append({"id": wid, "role": row.get("role"), "files": files, "task": row.get("task"),
+                        "group": group, "finalization": bool(final)})
+    if problems:
+        return None, problems
+    if route == "light":
+        if len(writers) != 1 or writers[0]["finalization"]:
+            problems.append("the light route admits exactly one writer and no finalization")
+    elif classification == "COMPLEX":
+        if not any(w["finalization"] for w in writers):
+            problems.append("a COMPLEX run needs an al-builder writer with \"finalization\": true")
+        if all(w["finalization"] for w in writers):
+            problems.append("a COMPLEX run needs an implementation writer before finalization")
+    elif any(w["finalization"] for w in writers):
+        problems.append("finalization writers belong to the COMPLEX route")
+    return ({"schema_version": 1, "kind": PLAN_KIND, "writers": writers} if not problems else None), problems
+
+
+def plan_paths(plan):
+    return sorted({p for w in plan["writers"] for p in w["files"]})
+
+
+def implementers(plan):
+    out = []
+    for w in plan["writers"]:
+        if w["role"] not in out:
+            out.append(w["role"])
+    return out
+
+
+# ---------------------------------------------------------------- the writer result (agent judgment)
+
+def _strings(value):
+    return isinstance(value, list) and all(isinstance(v, str) and v.strip() for v in value)
+
+
+def validate_result(value, writer, *, needs_broad, scenarios):
+    """Problems with a writer result (al-writer-result-v1); [] when it is complete.
+
+    `scenarios` are the "<obligation>/<scenario>" ids the writer was given drafts for (full
+    route); every draft must name one of them and an evidence area its tests plan or AL knows."""
+    if not isinstance(value, dict):
+        return ["the result must be one JSON object (al-writer-result-v1)"]
+    problems = []
+    allowed = {"schema_version", "kind", "dispatch", "writer", "files", "tests", "observations", "blockers", "summary"}
+    extra = set(value) - allowed
+    if extra:
+        problems.append("unknown result field(s): " + ", ".join(sorted(extra)))
+    if value.get("kind") != RESULT_KIND or value.get("schema_version") != 1:
+        problems.append("kind must be " + RESULT_KIND + " with schema_version 1")
+    if value.get("writer") != writer["id"]:
+        problems.append("writer must be " + writer["id"])
+    blockers = value.get("blockers", [])
+    if not isinstance(blockers, list) or any(
+            not isinstance(b, dict) or set(b) != {"kind", "text"} or b["kind"] not in {"question", "operational"}
+            or not isinstance(b["text"], str) or not b["text"].strip() for b in blockers):
+        problems.append("blockers must be [{\"kind\": \"question\"|\"operational\", \"text\": ...}]")
+        blockers = []
+    files = value.get("files")
+    if not isinstance(files, list) or any(not isinstance(f, str) for f in files):
+        problems.append("files must list every file you changed")
+        files = []
+    owned = writer["files"]
+    import al_parallel
+    outside = [f for f in files if not al_parallel.overlaps([f], owned)]
+    if outside:
+        problems.append("changed file(s) outside your ownership " + json.dumps(owned) + ": " + ", ".join(outside))
+    tests = value.get("tests", [])
+    areas = set()
+    if not isinstance(tests, list):
+        problems.append("tests must be a list")
+        tests = []
+    for index, test in enumerate(tests):
+        where = "tests[" + str(index) + "]"
+        if not isinstance(test, dict) or not {"area", "tier", "scope", "argv"} <= set(test) or set(test) - {
+                "area", "tier", "scope", "argv", "cwd", "kind"}:
+            problems.append(where + " needs area, tier, scope and argv (and optionally kind and cwd)")
+            continue
+        if test.get("kind", "test") not in KINDS:
+            problems.append(where + ".kind must be one of " + ", ".join(KINDS))
+        if not isinstance(test["area"], str) or not AREA.match(test["area"]) or test["area"].startswith("gate-"):
+            problems.append(where + ".area must be a short lowercase name (not gate-*)")
+        if test["area"] in areas:
+            problems.append(where + ".area repeats " + str(test["area"]))
+        areas.add(test["area"])
+        if test["tier"] not in TIERS:
+            problems.append(where + ".tier must be focused or broad")
+        if not _strings(test["scope"]):
+            problems.append(where + ".scope must list the repository paths the check covers")
+        if not _strings(test["argv"]):
+            problems.append(where + ".argv must be the check command as a list of arguments")
+        if "cwd" in test and (not isinstance(test["cwd"], str) or not test["cwd"].strip()):
+            problems.append(where + ".cwd must be a repository-relative directory")
+    if not blockers and needs_broad and not any(isinstance(t, dict) and t.get("tier") == "broad" for t in tests):
+        problems.append("tests need at least one broad check covering the change (tier broad)")
+    drafts = value.get("observations", [])
+    if not isinstance(drafts, list):
+        problems.append("observations must be a list of drafts")
+        drafts = []
+    seen = set()
+    for index, draft in enumerate(drafts):
+        where = "observations[" + str(index) + "]"
+        if not isinstance(draft, dict):
+            problems.append(where + " must be an object")
+            continue
+        missing = DRAFT_REQUIRED - set(draft)
+        unknown = set(draft) - DRAFT_FIELDS
+        if missing or unknown:
+            problems.append(where + (": missing " + ", ".join(sorted(missing)) if missing else "")
+                            + (": unknown " + ", ".join(sorted(unknown)) if unknown else ""))
+            continue
+        key = str(draft["obligation_id"]) + "/" + str(draft["scenario_id"])
+        if key not in scenarios:
+            problems.append(where + " names no scenario you were given: " + key)
+        if key in seen:
+            problems.append(where + " repeats scenario " + key)
+        seen.add(key)
+        if not isinstance(draft["evidence_area"], str) or not draft["evidence_area"]:
+            problems.append(where + ".evidence_area must name the evidence area whose run exercises it")
+    if "summary" in value and not isinstance(value["summary"], str):
+        problems.append("summary must be text")
+    return problems
+
+
+# ---------------------------------------------------------------- output
+
+def _emit(stop):
+    """Human-readable lines, then one machine-parseable `AL-STEP {json}` line."""
+    kind = stop["stop"]
+    if kind == "DISPATCH":
+        for d in stop["dispatches"]:
+            how = ("resume the warm agent " + d["resume"]) if d.get("resume") else ("a fresh " if d.get("fresh") else "an ") + "agent"
+            print("AL · DISPATCH " + d["agent"] + " (" + d["stage"] + (" " + d["writer"] if d.get("writer") else "")
+                  + ") · " + how + " · \"Your instructions are in " + d["prompt"] + "\" · result " + d["result"])
+        print("AL · then: " + stop["then"])
+    elif kind == "INPUT":
+        print("AL · INPUT " + stop["question"])
+        print("AL · then: " + stop["then"])
+    else:
+        print("AL · DONE " + stop["outcome"] + ": " + stop["summary"]
+              + (" · recovery: " + stop["recovery"] if stop.get("recovery") else ""))
+    print(MARK + json.dumps(stop, sort_keys=True))
+
+
+def _done(outcome, summary, recovery=None):
+    stop = {"stop": "DONE", "outcome": outcome, "summary": summary}
+    if recovery:
+        stop["recovery"] = recovery
+    return stop
+
+
+def _line(text):
+    print("AL · step · " + text, flush=True)
+
+
+# ---------------------------------------------------------------- running guarded commands
+
+def _dir(sid):
+    directory = al_store.RUNTIME_DIR / sid / "step"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return directory
+
+
+def _log(sid, text):
+    with open(_dir(sid) / "log.txt", "a", encoding="utf-8") as handle:
+        handle.write(text if text.endswith("\n") else text + "\n")
+
+
+def _parse(parent, argv):
+    """Parse like the typed command line: everything after `--` is the check command, verbatim."""
+    if "--" not in argv:
+        return al_intent._parse(parent, argv)
+    import al_evidence
+    i = argv.index("--")
+    a = al_evidence.parse_arguments(al_intent._PARSER, list(argv[:i]), list(argv[i + 1:]), command_separator=True)
+    a.command_argv = list(argv[i + 1:])
+    a.session = getattr(parent, "session", None)
+    a.recovery_file = None
+    return a
+
+
+def run(parent, sid, argv):
+    """(ok, output, refusal) of one fine-grained command, dispatched exactly as if typed."""
+    buffer, errors = io.StringIO(), io.StringIO()
+    ok, refusal = True, ""
+    try:
+        with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(errors):
+            al_intent.dispatch(_parse(parent, argv), sid)
+    except SystemExit as exc:
+        if exc.code not in (None, 0):
+            ok, refusal = False, exc.code if isinstance(exc.code, str) else "exit " + str(exc.code)
+    output = buffer.getvalue()
+    _log(sid, "$ " + shlex.join(argv) + "\n" + output + (errors.getvalue() and "[stderr]\n" + errors.getvalue())
+         + ("REFUSED: " + refusal + "\n" if not ok else ""))
+    return ok, output, refusal
+
+
+def _load(sid):
+    with al_store.locked(sid):
+        return al_store.load(sid)
+
+
+@contextlib.contextmanager
+def _edit(sid):
+    with al_store.locked(sid):
+        st = al_store.load(sid)
+        yield st
+        al_store.save(sid, st)
+
+
+READ_ONLY = ("al-architect", "al-designer", "al-scout")
+INDEPENDENT = ("review-fresh", "review-compare")
+
+
+def _platform():
+    """The host this AL copy serves (codex or claude)."""
+    return Path(__file__).resolve().parents[3].name
+
+
+def launcher_path():
+    """The real launcher a dispatched agent runs: the plugin's private launcher in a plugin session
+    (its registry is AL_DISTRIBUTION_STATE), else HARNESS_ALCTL, else the global one. These are the
+    launchers the read-only guard trusts (al_readonly_inbox.trusted_launcher)."""
+    import os
+    state = os.environ.get("AL_DISTRIBUTION_STATE")
+    if state and Path(state).name == "registry":
+        return str(Path(state).parent / "bin" / "alctl")
+    return os.environ.get("HARNESS_ALCTL") or str(Path.home() / ".local" / "bin" / "alctl")
+
+
+def _launcher(st, sid):
+    return [launcher_path(), "run", "--repository", st["identity"]["root"], "--platform", _platform(),
+            "--session", sid, "--existing-run", "--"]
+
+
+def inbox_command(st, sid, attempt, role):
+    argv = _launcher(st, sid)
+    if role in READ_ONLY:
+        # The read-only guard refuses --session (it could name another run): the role's command
+        # resolves the conversation's own run, which is this run when it was started natively.
+        i = argv.index("--session")
+        del argv[i:i + 2]
+    return shlex.join(argv + ["inbox", "put", "--attempt", attempt, "--role", role]) + " <<'AL_RESULT'"
+
+
+def _inbox_available(st):
+    """A read-only Architect can `inbox put` only on Claude, into the conversation's own run."""
+    return _platform() != "codex" and bool(st.get("native_conversation_id"))
+
+
+def _plan(st):
+    return A.read_json(st["step"]["plan"])
+
+
+def _route(st):
+    import al_light
+    return "light" if al_light.active(st) else "full"
+
+
+# ---------------------------------------------------------------- dispatch records
+
+def _dispatches(st):
+    return st["step"].setdefault("dispatches", [])
+
+
+def issued(st):
+    return [d for d in _dispatches(st) if d["status"] == "issued"]
+
+
+def _find(st, dispatch_id):
+    for d in _dispatches(st):
+        if d["id"] == dispatch_id:
+            return d
+    return None
+
+
+def _agent(st, role):
+    import al_models
+    return al_models.spawn_args(al_models.resolve(st, role))["agent_type"]
+
+
+def _warm(st, role, writer=None):
+    """The agent id to resume for `role` (and writer), or None."""
+    for d in reversed(_dispatches(st)):
+        if d["role"] == role and d.get("agent_id") and (writer is None or d.get("writer") == writer):
+            return d["agent_id"]
+    return None
+
+
+def new_dispatch(st, sid, *, role, stage, body, writer=None, packet_attempt=None, fresh=False, resume=None,
+                 parent=None, capture=None, cycle=None):
+    """Record one issued dispatch and write its prompt file (passed by path, never pasted).
+
+    Every dispatch carries its own inbox attempt, so a dispatch sent back with problems gets a new
+    attempt while the first stored result stays immutable; a planning or review dispatch also
+    names the issued packet attempt its report is bound to."""
+    step = st["step"]
+    step["seq"] = step.get("seq", 0) + 1
+    did = "D" + str(step["seq"])
+    attempt = al_inbox.new_attempt()
+    if role in READ_ONLY and (role != "al-architect" or not _inbox_available(st)):
+        # A Codex read-only role runs in a read-only sandbox, the Designer and Scout have no shell,
+        # and a Claude Architect cannot name a run explicitly (the guard refuses --session), so in a
+        # run not bound to the conversation the supervisor saves the agent's final JSON block verbatim.
+        capture = "final-message"
+    directory = _dir(sid)
+    prompt, result = directory / (did + "-prompt.md"), directory / (did + "-result.json")
+    command = inbox_command(st, sid, attempt, role)
+    lines = ["# AL dispatch " + did + " · " + role + " · " + stage + (" · writer " + writer if writer else ""), "",
+             body.rstrip(), "", "## Delivering your result", ""]
+    if capture == "final-message":
+        lines += ["Return the complete result as one block in your final message (a JSON report as a single "
+                  "JSON block); the supervisor saves it verbatim to " + str(result) + "."]
+    else:
+        lines += ["Store your complete result with this exact command (the result between the markers):", "",
+                  command, "<your result>", "AL_RESULT", ""]
+        if role in WRITER_ROLES:
+            lines += ["You may instead write it to " + str(result) + "."]
+    prompt.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    record = {"id": did, "role": role, "agent": _agent(st, role), "stage": stage, "attempt": attempt,
+              "own_attempt": True, "prompt": str(prompt), "result": str(result),
+              "inbox": None if capture == "final-message" else command,
+              "status": "issued", "fresh": bool(fresh), "at": time.time(), "cycle": step.get("cycle", 0)
+              if cycle is None else cycle}
+    for key, value in (("writer", writer), ("resume", resume), ("parent", parent), ("capture", capture),
+                       ("packet_attempt", packet_attempt)):
+        if value:
+            record[key] = value
+    _dispatches(st).append(record)
+    return record
+
+
+def _dispatch_stop(records):
+    out = []
+    for d in records:
+        out.append({key: d[key] for key in ("id", "role", "agent", "stage", "prompt", "result", "inbox", "fresh")
+                    if key in d} | {k: d[k] for k in ("writer", "resume", "resume_dispatch", "capture") if d.get(k)})
+    names = " ".join(d["id"] for d in records)
+    then = ("run each agent in-session with \"Your instructions are in <prompt>\", then `step --result <result> "
+            "--dispatch <id> --agent-id <host agent id>` (or `step --dispatch <id> --agent-id <id>` after its "
+            "`inbox put`) for " + names)
+    if any(d.get("capture") for d in records):
+        then += ("; for a `capture: final-message` dispatch, save the agent's final block verbatim to its result "
+                 "path first")
+    return {"stop": "DISPATCH", "dispatches": out, "then": then}
+
+
+# ---------------------------------------------------------------- prompts
+
+def _scenarios(st):
+    """[(obligation id, scenario id, required item ids, scenario)] of the admitted obligations."""
+    if "proof_admission" not in st or (st.get("proof_admission") or {}).get("status") != "admitted":
+        return []
+    import al_behavior_observations as Behavior
+    _, _, obligations = Behavior.current(st)
+    out = []
+    for group in obligations["obligations"]:
+        if group["applicability"]["status"] != "required":
+            continue
+        for scenario in group["scenarios"]:
+            out.append((group["id"], scenario["id"], scenario))
+    return out
+
+
+def _draft_template(group, scenario):
+    def rows(key, identifier, text=False):
+        return [{identifier: name, **({"observation": "FILL: what the run showed for " + name} if text else {})}
+                for name in scenario[key]]
+    required = sorted(set().union(*(set(scenario[k]) for k in (
+        "initial_state_ids", "transition_ids", "outcome_ids", "failure_case_ids", "real_component_ids"))))
+    return {"obligation_id": group, "scenario_id": scenario["id"],
+            "evidence_area": "FILL: the tests[].area whose run exercises this scenario",
+            "starting_state": rows("initial_state_ids", "state_id", True),
+            "real_components": rows("real_component_ids", "component_id"),
+            "simulated_dependencies": [{"component_id": name, "mechanism": "FILL", "limitations": "FILL"}
+                                       for name in scenario["permitted_simulated_component_ids"]],
+            "exercised_transitions": rows("transition_ids", "transition_id"),
+            "observed_outcomes": rows("outcome_ids", "outcome_id", True),
+            "operational_failures": rows("failure_case_ids", "failure_case_id", True),
+            "assertion_locations": [{"scenario_item_id": name, "path": "FILL: test file asserting it", "line": 1}
+                                    for name in required]}
+
+
+def _contract(st, writer, scenarios):
+    example = {"schema_version": 1, "kind": RESULT_KIND, "writer": writer["id"], "files": ["<each file you changed>"],
+               "tests": [{"area": "unit", "tier": "focused", "scope": ["<paths it covers>"], "argv": ["<command>", "<args>"]},
+                         {"area": "suite", "tier": "broad", "scope": ["<paths it covers>"], "argv": ["<command>"]}],
+               "observations": [], "blockers": [], "summary": "<one paragraph>"}
+    lines = ["## Your result contract (" + RESULT_KIND + ")", "",
+             "Do not run `writer finish`: AL runs your checks, finishes the writer and records the evidence.",
+             "- `files`: every file you changed (your ownership: " + json.dumps(writer["files"]) + ").",
+             "- `tests`: the checks AL must run, as argument lists: a focused check for your change and at least one "
+             "broad check covering it, each with its area name, tier and scope.",
+             "- `blockers`: [{\"kind\": \"question\", \"text\": ...}] only for a specification or scope question the "
+             "owner must answer; [{\"kind\": \"operational\", \"text\": ...}] for missing tooling. Keep working on "
+             "everything a blocker does not affect."]
+    if scenarios:
+        lines += ["- `observations`: one draft per behaviour scenario your tests exercise. AL attaches the passing "
+                  "run ids of the named `evidence_area` and the run binding itself, then records it with "
+                  "`behavior observe`. Templates (replace every FILL):", "",
+                  "```json", json.dumps([_draft_template(g, s) for g, _, s in scenarios], indent=1), "```"]
+    lines += ["", "Example:", "", "```json", json.dumps(example, indent=1), "```"]
+    return "\n".join(lines)
+
+
+def _writer_body(parent, st, sid, writer, *, extra=""):
+    """The writer's handoff (AL's own `writer handoff` when evidence areas exist) plus its result contract."""
+    scenarios = _scenarios(st) if _route(st) == "full" else []
+    body = ("ROLE: " + writer["role"] + " · writer " + writer["id"] + "\nTASK: " + writer["task"] + "\n"
+            + "SPECIFICATION:\n" + st["task"] + "\n" + (extra and ("\n" + extra + "\n")))
+    handoff = ""
+    if st["evidence"]["plan"] and st["writers"].get(writer["id"], {}).get("state") == "ACTIVE":
+        path = _dir(sid) / (writer["id"] + "-handoff-body.md")
+        path.write_text(body, encoding="utf-8")
+        ok, out, why = run(parent, sid, ["writer", "handoff", "--id", writer["id"], "--body-file", str(path)])
+        handoff = out if ok else ""
+    if not handoff:
+        import al_brief
+        import al_light
+        handoff = body + "\n\n" + al_brief.render(al_brief.brief(st, writer["files"]))
+        knowledge = al_light.knowledge_block(st)
+        handoff += ("\n\n" + knowledge) if knowledge else ""
+    return handoff + "\n\n" + _contract(st, writer, scenarios)
+
+
+# ---------------------------------------------------------------- --start
+
+def cmd_start(parent, sid, a):
+    st = _load(sid)
+    if st.get("step"):
+        refuse("step --start is already recorded for this run; continue with `step`")
+    missing = [flag for flag, value in (("--package-file", a.package_file), ("--spec-status", a.spec_status),
+                                        ("--route", a.route), ("--writer-plan", a.writer_plan)) if not value]
+    if missing:
+        refuse("step --start needs " + ", ".join(missing))
+    if A.digest(Path(a.package_file).read_bytes()) != st["task_package"]["sha256"]:
+        refuse("--package-file is not this run's task package; start the run with `start --package-file "
+               + a.package_file + "` first, then `step --start`")
+    if a.route == "full" and not a.classification:
+        refuse("the full route needs --classification SMALL|STANDARD|COMPLEX")
+    if a.route == "light" and a.classification not in (None, "SMALL"):
+        refuse("the light route is for small tasks; use --route full for " + str(a.classification))
+    if not (a.reason or "").strip() and a.spec_status == "SPEC_READY":
+        refuse("step --start needs --reason: why the classification and route fit this task")
+    try:
+        raw = json.loads(Path(a.writer_plan).read_bytes())
+    except (OSError, ValueError) as exc:
+        refuse("--writer-plan must be a readable JSON file: " + str(exc))
+    plan, problems = parse_plan(raw, a.route, a.classification)
+    if problems:
+        refuse("writer plan: " + "; ".join(problems))
+    if st.get("spec_status") != a.spec_status:
+        ok, out, why = run(parent, sid, ["spec-gate", a.spec_status] + (["--reason", a.spec_reason] if a.spec_reason else []))
+        # SPEC_BLOCKED records the verdict and exits 8; only the recorded verdict counts.
+        if _load(sid).get("spec_status") != a.spec_status:
+            refuse("spec-gate refused: " + (why or out))
+    _line("spec-gate " + a.spec_status + " recorded")
+    if a.spec_status == "SPEC_READY":
+        _classify(parent, sid, a, plan)
+    ref = A.snapshot_bytes(sid, json.dumps(plan, sort_keys=True).encode(), PLAN_KIND, a.writer_plan)
+    with _edit(sid) as st:
+        st["step"] = {"schema_version": 1, "kind": "al-step-v1", "route": a.route, "plan": ref, "dispatches": [],
+                      "seq": 0, "cycle": 0, "results": {}, "started_at": time.time()}
+    _line("writer plan recorded (" + ", ".join(w["id"] + "=" + w["role"] for w in plan["writers"]) + ")")
+
+
+def _classify(parent, sid, a, plan):
+    import al_light
+    st = _load(sid)
+    if a.route == "light":
+        if al_light.active(st):
+            _line("classification LIGHT already recorded")
+            return
+        argv = ["classify", "LIGHT", "--designer", "no", "--implementers", plan["writers"][0]["role"],
+                "--reason", a.reason] + (["--owner"] if a.owner else [])
+    else:
+        if st.get("classification") and not al_light.active(st):
+            if st["classification"] != a.classification:
+                refuse("this run is already classified " + st["classification"] + ", not " + a.classification)
+            _line("classification " + st["classification"] + " already recorded")
+            return
+        designer = a.designer or ("yes" if a.classification == "COMPLEX" else "no")
+        argv = ["classify", a.classification, "--designer", designer, "--implementers", ",".join(implementers(plan)),
+                "--reason", a.reason]
+        for part in a.hard_part or []:
+            argv += ["--hard-part", part]
+    ok, out, why = run(parent, sid, argv)
+    if not ok:
+        refuse("classify refused: " + why)
+    _line("classification " + ("LIGHT" if a.route == "light" else a.classification) + " recorded")
+
+
+# ---------------------------------------------------------------- consuming a result
+
+def _target(st, a):
+    pending = issued(st)
+    if a.dispatch:
+        d = _find(st, a.dispatch)
+        if d is None or d["status"] != "issued":
+            refuse("dispatch " + a.dispatch + " is not awaiting a result (awaiting: "
+                   + (", ".join(x["id"] for x in pending) or "none") + ")")
+        return d
+    if len(pending) != 1:
+        refuse("name the dispatch the result is for with --dispatch (awaiting: "
+               + (", ".join(x["id"] for x in pending) or "none") + ")")
+    return pending[0]
+
+
+def _result_bytes(st, d, a):
+    entry = al_inbox.stored(st, d["attempt"])
+    if a.result:
+        raw = Path(a.result).read_bytes()
+        if entry and A.read(entry["artifact"]) != raw:
+            refuse("conflicting results for " + d["id"] + ": the inbox already holds a different result for its "
+                   "attempt; a stored result is never overridden")
+        return raw, (entry["artifact"]["stored_path"] if entry else a.result)
+    if entry:
+        return A.read(entry["artifact"]), entry["artifact"]["stored_path"]
+    if Path(d["result"]).is_file():
+        return Path(d["result"]).read_bytes(), d["result"]
+    return None, None
+
+
+def _record_agent(parent, sid, d, agent_id, purpose, fresh_reason=None):
+    if not agent_id:
+        return
+    argv = ["agent", "record", "--role", d["role"], "--id", agent_id, "--purpose", purpose]
+    if d.get("writer"):
+        argv += ["--writer", d["writer"]]
+    if fresh_reason:
+        argv += ["--fresh-reason", fresh_reason]
+    run(parent, sid, argv)
+
+
+def _redispatch(parent, sid, d, problems, *, note="Your result was not accepted", warm=True):
+    """Send the dispatch back to the same warm agent with the exact problems (`warm=False`: a new agent)."""
+    with _edit(sid) as st:
+        old = _find(st, d["id"])
+        old["status"] = "superseded"
+        old["problems"] = problems
+        body = (note + ". Fix exactly these problems and deliver a complete new result:\n"
+                + "\n".join("- " + p for p in problems) + "\n\nYour original instructions remain in " + old["prompt"] + ".")
+        record = new_dispatch(st, sid, role=old["role"], stage=old["stage"], body=body, writer=old.get("writer"),
+                              packet_attempt=old.get("packet_attempt"),
+                              resume=(old.get("agent_id") or old.get("resume")) if warm else None, parent=old["id"],
+                              capture=old.get("capture"), cycle=old.get("cycle"), fresh=old.get("fresh"))
+    return _dispatch_stop([record])
+
+
+def consume(parent, sid, a):
+    """Validate and record the dispatched agent's result; a stop when it goes back to the agent."""
+    st = _load(sid)
+    d = _target(st, a)
+    if d["stage"] in INDEPENDENT and not a.agent_id:
+        refuse("a " + d["stage"] + " result needs --agent-id (the id the host returned) so AL can check the "
+               "fresh and comparison reviews ran as separate agents")
+    raw, source = _result_bytes(st, d, a)
+    if raw is None:
+        refuse("no result for " + d["id"] + ": pass --result FILE, or let the agent store it with `inbox put`")
+    with _edit(sid) as st:
+        _find(st, d["id"])["agent_id"] = a.agent_id or _find(st, d["id"]).get("resume")
+    d = _find(_load(sid), d["id"])
+    stage = d["stage"]
+    if stage == "planning":
+        return _consume_report(parent, sid, d, raw, source, a, ["planning", "report"], "planning")
+    if stage in ("review-fresh", "review-compare", "review-light"):
+        command = "review-fresh" if stage == "review-fresh" else "review-result"
+        return _consume_report(parent, sid, d, raw, source, a, [command], stage)
+    if stage == "design":
+        if not raw.strip():
+            return _redispatch(parent, sid, d, ["the pseudocode result is empty"])
+        with _edit(sid) as st:
+            st["step"]["pseudocode"] = A.snapshot_bytes(sid, raw, "approved-pseudocode", source)
+            _find(st, d["id"])["status"] = "consumed"
+        _record_agent(parent, sid, d, a.agent_id, "design")
+        _line(d["id"] + " pseudocode recorded")
+        return None
+    if stage == "operational":
+        return _consume_operational(parent, sid, d, raw)
+    if stage == "observations":
+        return _consume_drafts(parent, sid, d, raw, source, a)
+    return _consume_writer(parent, sid, d, raw, source, a)
+
+
+def _consume_drafts(parent, sid, d, raw, source, a):
+    """A finished writer's corrected observation drafts: validated and stored, nothing rerun."""
+    st = _load(sid)
+    writer = _writer_entry(st, d["writer"])
+    try:
+        value = json.loads(raw)
+    except ValueError as exc:
+        return _redispatch(parent, sid, d, ["the result is not JSON: " + str(exc)])
+    scenarios = {g + "/" + s for g, s, _ in _scenarios(st)}
+    problems = validate_result(value, writer, needs_broad=False, scenarios=scenarios)
+    if value.get("blockers") if isinstance(value, dict) else False:
+        problems.append("blockers are not accepted here: return the observation drafts")
+    if problems:
+        return _redispatch(parent, sid, d, problems)
+    with _edit(sid) as st:
+        st["step"].setdefault("results", {})[d["id"]] = {"writer": writer["id"], "cycle": d.get("cycle", 0),
+                                                         "artifact": A.snapshot_bytes(sid, raw, RESULT_KIND, source)}
+        _find(st, d["id"])["status"] = "consumed"
+    _record_agent(parent, sid, d, a.agent_id, "observations " + writer["id"])
+    _line(d["id"] + " observation drafts recorded")
+    return None
+
+
+def _consume_report(parent, sid, d, raw, source, a, command, stage):
+    st = _load(sid)
+    if stage == "review-compare" and a.agent_id:
+        fresh = next((x for x in reversed(_dispatches(st)) if x["stage"] == "review-fresh" and x.get("agent_id")
+                      and x["status"] == "consumed"), None)
+        if fresh and fresh["agent_id"] == a.agent_id:
+            return _redispatch(parent, sid, d, ["the comparison must be a separate invocation from the fresh review "
+                                                "(agent " + a.agent_id + " ran the fresh review); dispatch a new agent"],
+                               note="The comparison was refused", warm=False)
+    path = Path(source)
+    argv = command + ["--file", str(path)]
+    if stage == "planning" and a.agent_id:
+        argv += ["--invocation-id", a.agent_id]
+    ok, out, why = run(parent, sid, argv)
+    if not ok:
+        return _redispatch(parent, sid, d, [why.replace("al_state: ", "")])
+    with _edit(sid) as st:
+        _find(st, d["id"])["status"] = "consumed"
+    fresh = stage in ("review-fresh", "review-compare", "review-light")
+    _record_agent(parent, sid, d, a.agent_id, stage, "independent " + stage + " review" if fresh else None)
+    _line(d["id"] + " " + stage + " result recorded")
+    return None
+
+
+def _consume_operational(parent, sid, d, raw):
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        value = None
+    if (not isinstance(value, dict) or value.get("kind") != OPERATIONAL_KIND or type(value.get("done")) is not bool
+            or not isinstance(value.get("notes"), str)):
+        return _redispatch(parent, sid, d, ["the result must be {\"kind\": \"" + OPERATIONAL_KIND
+                                            + "\", \"done\": true|false, \"notes\": \"...\"}"])
+    with _edit(sid) as st:
+        record = _find(st, d["id"])
+        record["status"] = "consumed"
+        record["outcome"] = value
+    if not value["done"]:
+        return _done("stopped", "the operational task was not completed: " + value["notes"],
+                     d.get("recovery") or "`recovery next`")
+    _line(d["id"] + " operational task done: " + value["notes"][:120])
+    return None
+
+
+def _scope_problems(tests):
+    """Problems the evidence plan would refuse, found before anything is recorded."""
+    problems = []
+    for test in tests:
+        try:
+            problems += ["tests " + test["area"] + ": " + p for p in
+                         L.check_scope(L.norm_scope(",".join(test["scope"])), (), test.get("cwd") or ".",
+                                       require_matches=False)]
+        except (L.FingerprintError, SystemExit, ValueError) as exc:
+            problems.append("tests " + test["area"] + ": " + str(getattr(exc, "code", None) or exc))
+    return problems
+
+
+def _consume_writer(parent, sid, d, raw, source, a):
+    """Validate the whole result first; a rejected result records nothing (no plan, no drafts)."""
+    st = _load(sid)
+    writer = _writer_entry(st, d["writer"])
+    try:
+        value = json.loads(raw)
+    except ValueError as exc:
+        return _redispatch(parent, sid, d, ["the result is not JSON: " + str(exc)])
+    needs_broad = not any(spec["tier"] == "broad" for spec in L.ledger(st)["plan"].values())
+    scenarios = {g + "/" + s for g, s, _ in _scenarios(st)} if _route(st) == "full" else set()
+    problems = validate_result(value, writer, needs_broad=needs_broad, scenarios=scenarios)
+    if not problems:
+        problems = _scope_problems(value.get("tests") or [])
+    if problems:
+        return _redispatch(parent, sid, d, problems)
+    _record_agent(parent, sid, d, a.agent_id, "writer " + writer["id"])
+    for blocker in value.get("blockers") or []:
+        if blocker["kind"] == "question":
+            ok, out, why = run(parent, sid, ["ask", "--blocking", "--question", blocker["text"], "--role", writer["role"]]
+                               + (["--agent", a.agent_id] if a.agent_id else []))
+            with _edit(sid) as st:
+                _find(st, d["id"])["status"] = "blocked"
+            _line(d["id"] + " raised a question for the owner")
+            return None
+        with _edit(sid) as st:
+            _find(st, d["id"])["status"] = "blocked"
+            body = ("OPERATIONAL TASK for the writer " + writer["id"] + ": " + blocker["text"]
+                    + "\nDo the operational work only (no product code). Return " + json.dumps(
+                        {"kind": OPERATIONAL_KIND, "done": True, "notes": "what you did"}) + ".")
+            record = new_dispatch(st, sid, role="al-builder", stage="operational", body=body)
+            record["blocked"] = d["id"]
+        return _dispatch_stop([record])
+    for test in value.get("tests") or []:
+        argv = ["evidence", "plan", "--area", test["area"], "--tier", test["tier"], "--kind", test.get("kind", "test"),
+                "--scope", ",".join(test["scope"])] + (["--cwd", test["cwd"]] if test.get("cwd") else []) + ["--"] + test["argv"]
+        spec = L.ledger(_load(sid))["plan"].get(test["area"])
+        if spec and spec.get("argv") == test["argv"] and spec.get("tier") == test["tier"] and \
+                spec.get("kind") == test.get("kind", "test") and \
+                spec.get("scope") == L.norm_scope(",".join(test["scope"])):
+            continue
+        ok, out, why = run(parent, sid, argv)
+        if not ok:
+            return _redispatch(parent, sid, d, ["evidence plan refused for " + test["area"] + ": " + why.replace("al_state: ", "")])
+        _line("evidence planned · " + test["area"] + " (" + test["tier"] + ")")
+    failed = []
+    for test in value.get("tests") or []:
+        ok, out, why = run(parent, sid, ["evidence", "run", "--writer", writer["id"], "--area", test["area"]])
+        if not ok:
+            failed.append(test["area"] + ": " + (why.replace("al_state: ", "") or "failed") + _tail(sid, test["area"]))
+    if failed:
+        return _redispatch(parent, sid, d, failed, note="Your checks did not pass; the writer stays open for your fix")
+    # Accepted: its observation drafts count from here on.
+    with _edit(sid) as st:
+        ref = A.snapshot_bytes(sid, raw, RESULT_KIND, source)
+        st["step"].setdefault("results", {})[d["id"]] = {"writer": writer["id"], "artifact": ref,
+                                                         "cycle": d.get("cycle", 0)}
+    ok, out, why = run(parent, sid, ["writer", "finish", "--id", writer["id"], "--outcome", "success", "--evidence", "auto"])
+    with _edit(sid) as st:
+        _find(st, d["id"])["status"] = "consumed"
+    if not ok:
+        _line("writer " + writer["id"] + " finished; evidence did not pass")
+        return _fix_writer(parent, sid, writer, [why.replace("al_state: ", "")], d)
+    _line("writer " + writer["id"] + " finished · evidence passed")
+    return None
+
+
+def _tail(sid, area):
+    st = _load(sid)
+    entry = L.latest(st, area)
+    if not entry or not entry.get("log"):
+        return ""
+    try:
+        text = Path(entry["log"]).read_text(errors="replace").splitlines()[-15:]
+    except OSError:
+        return ""
+    return " (" + entry["id"] + " " + entry["status"] + "; log tail: " + " | ".join(text) + ")"
+
+
+def _writer_entry(st, writer_id):
+    """The plan entry for `writer_id`, or the correction/fix writer's own record."""
+    for w in _plan(st)["writers"]:
+        if w["id"] == writer_id:
+            return w
+    for w in st["step"].get("extra_writers", []):
+        if w["id"] == writer_id:
+            return w
+    refuse("unknown step writer " + str(writer_id))
+
+
+def _fix_writer(parent, sid, writer, problems, d=None, *, base=None, task=None):
+    """Start a new writer with the same role and files and dispatch it to the warm agent."""
+    st = _load(sid)
+    extra = st["step"].get("extra_writers", [])
+    root = base or writer["id"].split("-fix")[0]
+    wid = root + "-fix" + str(sum(1 for w in extra if w["id"].startswith(root + "-fix")) + 1)
+    entry = {"id": wid, "role": writer["role"], "files": writer["files"],
+             "task": task or ("Fix the failures of writer " + writer["id"] + "."), "group": 0, "finalization": False}
+    with _edit(sid) as st:
+        st["step"].setdefault("extra_writers", []).append(entry)
+    stop = _start_writers(parent, sid, [entry], extra="\n".join("- " + p for p in problems),
+                          resume=_warm(_load(sid), writer["role"]))
+    return stop
+
+
+# ---------------------------------------------------------------- the loop
+
+def _start_writers(parent, sid, writers, *, extra="", resume=None):
+    """`writer start` each writer (the guarded admission), then one DISPATCH naming them all."""
+    records = []
+    for w in writers:
+        ok, out, why = run(parent, sid, ["writer", "start", "--id", w["id"], "--role", w["role"], "--files", ",".join(w["files"])])
+        if not ok:
+            if records:
+                break  # the started ones are dispatched; the refused one waits for the next step
+            return _refusal(parent, sid, ["writer", "start", "--id", w["id"]], why)
+        _line("writer " + w["id"] + " started (" + w["role"] + ")")
+        st = _load(sid)
+        body = _writer_body(parent, st, sid, w, extra=("PROBLEMS TO FIX:\n" + extra) if extra else "")
+        with _edit(sid) as st:
+            records.append(new_dispatch(st, sid, role=w["role"], stage="writer", body=body, writer=w["id"],
+                                        resume=resume or _warm(st, w["role"], w["id"])))
+    return _dispatch_stop(records)
+
+
+def _writers_done(st, writers):
+    return all(st["writers"].get(w["id"], {}).get("state") in ("FINISHED", "RECONCILED") for w in writers)
+
+
+def _pending_writers(st):
+    """The next group of plan writers to dispatch, or [] when every plan writer started."""
+    plan = _plan(st)
+    started = set(st["writers"])
+    phase = st["phase"]
+    complex_route = st.get("classification") == "COMPLEX"
+    candidates = [w for w in plan["writers"] if w["id"] not in started and (not complex_route or not w["finalization"])]
+    if not candidates and complex_route:
+        if not _writers_done(st, [w for w in plan["writers"] if not w["finalization"]]):
+            return []
+        candidates = [w for w in plan["writers"] if w["id"] not in started and w["finalization"]]
+        if candidates and phase != "FINALIZATION":
+            return [{"phase": "FINALIZATION"}]
+    if not candidates:
+        return []
+    group = min(w["group"] for w in candidates)
+    if any(st["writers"][w]["state"] == "ACTIVE" for w in st["writers"]):
+        return []
+    return [w for w in candidates if w["group"] == group]
+
+
+def decide(st):
+    """The run's next action: ('run', argv) | ('call', name) | ('stop', stop). It only reads."""
+    status = st["status"]
+    if status == "APPROVED":
+        return "stop", _done("approved", _summary(st))
+    if status == "SPEC_BLOCKED":
+        return "stop", _done("stopped", "the specification is blocked: " + str(st.get("stop_reason") or st.get("spec_reason") or ""),
+                             "clarify the specification with the owner, then start a new run")
+    if status != "RUNNING":
+        return "stop", _done("stopped", "the run is " + status + (": " + st["stop_reason"] if st.get("stop_reason") else ""),
+                             "`recovery next`")
+    step = st.get("step")
+    if not step:
+        return "stop", _done("stopped", "this run has no step record", "`step --start ...`")
+    import al_comms
+    questions = [q for q in al_comms.open_questions(st) if q["kind"] == "blocking"]
+    if questions:
+        q = questions[0]
+        return "stop", {"stop": "INPUT", "question": q["question"], "question_id": q["id"],
+                        "then": "ask the owner, then `step --answer TEXT`"}
+    pending = issued(st)
+    if pending and al_comms.unforwarded(st):
+        return "call", "forward"
+    if pending:
+        return "call", "reissue"
+    if any(d["status"] == "blocked" for d in _dispatches(st)):
+        return "call", "unblock"
+    import al_light
+    if al_light.escalated(st) and not step.get("escalation"):
+        return "call", "escalated"
+    if not st.get("gate_manifests"):
+        return "call", "discover"
+    import al_gates as G
+    base = G.gate_gaps(st, "base")
+    if base and not any("manifest missing" in g for g in base):
+        if any(_unresolved(g) for g in base):
+            return "call", "gates-operational"
+        return "run", ["gates", "run", "--stage", "base", "--resume"]
+    route = _route(st)
+    phase = st["phase"]
+    review = st.get("review")
+    if route == "full" and (st.get("proof_admission") or {}).get("status") == "pending" and not review:
+        authorship = st.get("planning_authorship") or {}
+        if authorship.get("report") and authorship.get("obligations"):
+            return "run", ["planning", "admit", "--file", authorship["obligations"]["stored_path"]]
+        if authorship and not authorship.get("report") and _issued_attempt(st, "planning"):
+            return "call", "dispatch-planning"
+        return "call", "planning-packet"
+    if review is None or phase in WRITING + ("PLANNING", "PSEUDOCODE"):
+        if st.get("designer_required") and phase in ("PLANNING", "PSEUDOCODE") and not step.get("pseudocode"):
+            if phase == "PLANNING":
+                return "run", ["phase", "PSEUDOCODE"]
+            return "call", "dispatch-designer"
+        nxt = _pending_writers(st)
+        if nxt and "phase" in nxt[0]:
+            return "run", ["phase", nxt[0]["phase"]]
+        if nxt:
+            return "call", "dispatch-writers"
+        if any(w["state"] == "ACTIVE" for w in st["writers"].values()):
+            return "stop", _done("stopped", "a writer is ACTIVE without a pending dispatch",
+                                 "`writer finish --id <id> --outcome success --evidence auto`, then `step`")
+        if step.get("corrections"):
+            return "call", "dispatch-correction"
+        if route == "full" and _behavior_gaps(st):
+            return "call", "observe"
+        if phase in WRITING + ("PLANNING", "PSEUDOCODE", "VERIFICATION"):
+            return "run", ["verify"]
+    if phase == "VERIFICATION" and not review:
+        return "run", ["verify"]
+    if phase == "FINAL_VERIFICATION":
+        return "run", ["approved"]
+    if phase == "REVIEW" and review:
+        return _review_action(st, review)
+    return "stop", _done("stopped", "no step-driver route from phase " + str(phase), "`next`")
+
+
+def _unresolved(gap):
+    return "UNRESOLVED" in gap or "unresolved" in gap or "coverage" in gap
+
+
+def _issued_attempt(st, stage):
+    return any(v["stage"] == stage for v in al_inbox.issued(st).values())
+
+
+def _behavior_gaps(st):
+    import al_behavior_observations as Behavior
+    return Behavior.behavior_gaps(st)
+
+
+def _review_action(st, r):
+    stage = r.get("stage")
+    if r.get("route") == "light":
+        if stage == "light":
+            return "call", "dispatch-review"
+        return _saved_review(st, r)
+    if stage in ("fresh", "comparison"):
+        return "call", "dispatch-review"
+    if stage == "fresh-saved":
+        argv = ["review-compare-start", "--plan", st["proof_admission"]["report"]["stored_path"],
+                "--approval-source", "the admitted Architect planning report"]
+        if st.get("designer_required"):
+            argv += ["--pseudocode", st["step"]["pseudocode"]["stored_path"]]
+        return "run", argv
+    if stage == "comparison-saved":
+        return _saved_review(st, r)
+    return "stop", _done("stopped", "review " + str(r.get("id")) + " is at stage " + str(stage), "`next`")
+
+
+def _saved_review(st, r):
+    blocking = (st.get("findings") or {}).get("blocking", 0)
+    if blocking > 0:
+        if st.get("correction_iteration", 0) >= st.get("max_correction_iterations", 0):
+            return "stop", _done("stopped", "the review requires changes (" + str(blocking)
+                                 + " blocking finding(s)) and the correction budget is spent",
+                                 "`stopped --reason TEXT` with the findings")
+        return "call", "correction"
+    if st.get("review_status") == "CHANGES_REQUIRED":
+        return "stop", _done("stopped", "the review requires changes in non-blocking notes only",
+                             "`notes-triage --file TRIAGE` (fix, defer or dispute each note), then `step`")
+    return "run", ["approved"]
+
+
+def _summary(st):
+    approval = st.get("approval") or {}
+    return ("run " + st["run_id"] + " approved on the " + ("light" if approval.get("route") == "light" else "full")
+            + " route (review " + str(approval.get("review")) + ", " + str(len(approval.get("evidence") or []))
+            + " evidence run(s), " + str(st.get("approved_with_notes", 0)) + " note(s))")
+
+
+# ---------------------------------------------------------------- internal actions
+
+def _call(parent, sid, name):
+    st = _load(sid)
+    if name == "reissue":
+        return _reissue(parent, sid, st)
+    if name == "unblock":
+        return _unblock(parent, sid, st)
+    if name == "discover":
+        path = _dir(sid) / "gate-paths.json"
+        path.write_text(json.dumps(plan_paths(_plan(st))))
+        manifest = _dir(sid) / "gate-manifest.json"
+        ok, out, why = run(parent, sid, ["gates", "discover", "--paths-file", str(path), "--output", str(manifest)])
+        if not ok:
+            return _refusal(parent, sid, ["gates", "discover"], why)
+        if not _load(sid).get("gate_manifests"):
+            ok, out, why = run(parent, sid, ["gates", "plan", "--file", str(manifest)])
+            if not ok:
+                return _refusal(parent, sid, ["gates", "plan"], why)
+        _line("gates discovered over " + str(len(plan_paths(_plan(st)))) + " planned path(s)")
+        return None
+    if name == "gates-operational":
+        import al_gates as G
+        gaps = G.gate_gaps(st, "base")
+        return _operational(parent, sid, "the gate plan is not ready: " + "; ".join(gaps),
+                            "Resolve the named gates with `gates status`; extend discovery with `gates discover --extend "
+                            "current --paths-file <json>` and plan the resolved manifest with `gates plan --file "
+                            "<manifest>`.", "`gates status`")
+    if name == "planning-packet":
+        ok, out, why = run(parent, sid, ["planning", "packet"])
+        if not ok:
+            return _refusal(parent, sid, ["planning", "packet"], why)
+        _line("planning packet issued")
+        return _dispatch_planning(parent, sid, out)
+    if name == "dispatch-planning":
+        ok, out, why = run(parent, sid, ["planning", "packet"])
+        if not ok:
+            return _refusal(parent, sid, ["planning", "packet"], why)
+        return _dispatch_planning(parent, sid, out)
+    if name == "dispatch-designer":
+        report = st["proof_admission"]["report"]["stored_path"]
+        body = ("MODE: DESIGN\nTranslate the admitted plan into implementation-ready pseudocode for the hard part.\n"
+                "The admitted Architect planning report: " + report + "\nSPECIFICATION:\n" + st["task"])
+        with _edit(sid) as st:
+            record = new_dispatch(st, sid, role="al-designer", stage="design", body=body, capture="final-message")
+        return _dispatch_stop([record])
+    if name == "dispatch-writers":
+        return _start_writers(parent, sid, _pending_writers(st))
+    if name == "dispatch-correction":
+        return _correction_writer(parent, sid, st)
+    if name == "observe":
+        return _observe(parent, sid, st)
+    if name == "correction":
+        r = st["review"]
+        saved = r.get("light") or r.get("comparison")
+        findings = [f for f in A.read_json(saved)["findings"] if f.get("severity") == "BLOCKING"]
+        routes = correction_routes(_plan(st), findings, light=_route(st) == "light")
+        ok, out, why = run(parent, sid, ["correction", "--route", ",".join(r_["role"] for r_ in routes)])
+        if not ok:
+            return _refusal(parent, sid, ["correction"], why)
+        with _edit(sid) as st:
+            st["step"]["cycle"] = st["step"].get("cycle", 0) + 1
+            st["step"]["corrections"] = routes
+        _line("correction " + str(_load(sid)["correction_iteration"]) + " recorded ("
+              + ", ".join(r_["role"] + ": " + ",".join(f["id"] for f in r_["findings"]) for r_ in routes) + ")")
+        return None
+    if name == "escalated":
+        # The light run rerouted to the full route (recorded by `escalate`): a new cycle, and when it
+        # landed in CORRECTION the carried blocking findings go to their writers after planning.
+        import al_light
+        record = st["light"]["escalation"]
+        carried = al_light.carried_findings(st)
+        with _edit(sid) as st:
+            st["step"]["cycle"] = st["step"].get("cycle", 0) + 1
+            st["step"]["escalation"] = {"trigger": record["trigger"], "to_phase": record["to_phase"]}
+            if record["to_phase"] == "CORRECTION" and carried:
+                st["step"]["corrections"] = correction_routes(_plan(st), carried, light=False)
+        _line("light route escalated to STANDARD (" + record["trigger"] + "); " + str(len(carried))
+              + " carried finding(s)")
+        return None
+    if name == "forward":
+        return _forward(parent, sid, st)
+    if name == "dispatch-review":
+        return _dispatch_review(parent, sid, st)
+    refuse("unknown step action " + name)
+
+
+def _dispatch_planning(parent, sid, output):
+    st = _load(sid)
+    import al_proof_json as J
+    attempt = J.read(st["planning_authorship"]["attempt"])["attempt_id"]
+    existing = [d for d in issued(st) if d.get("packet_attempt") == attempt]
+    if existing:
+        return _dispatch_stop(existing)
+    packet = _dir(sid) / ("planning-" + attempt + ".json")
+    packet.write_text(output, encoding="utf-8")
+    body = ("MODE: PLAN\nAL-Architect planning for this run. Your planning packet is " + str(packet)
+            + " (the issued packet, its content, authoring view and `report_template`). Read it in full, inspect the "
+            "repository, and author the complete architect-planning-report-v1 from the template.")
+    with _edit(sid) as st:
+        record = new_dispatch(st, sid, role="al-architect", stage="planning", body=body, packet_attempt=attempt)
+    return _dispatch_stop([record])
+
+
+def _dispatch_review(parent, sid, st):
+    r = st["review"]
+    stage = {"light": "light", "fresh": "fresh", "comparison": "compare"}[r["stage"]]
+    name = "review-" + stage
+    for d in issued(st):
+        if d["stage"] == name:
+            return _dispatch_stop([d])
+    packet = _dir(sid) / (r["id"] + "-" + stage + "-packet.json")
+    ok, out, why = run(parent, sid, ["review-packet", "--stage", stage, "--output", str(packet)])
+    if not ok:
+        return _refusal(parent, sid, ["review-packet", "--stage", stage], why)
+    _line(stage + " review packet issued for " + r["id"])
+    st = _load(sid)
+    attempt = A.read_json(st["review"]["attempts"][stage])["attempt_id"]
+    # The packet is the whole prompt: a fresh review never sees the plan or earlier findings.
+    mode = {"light": "MODE: REVIEW (light: one review that itemises the specification's requirements itself)",
+            "fresh": "MODE: REVIEW (fresh: an independent review of the candidate against the specification)",
+            "compare": "MODE: REVIEW (comparison: a separate invocation from the fresh review)"}[stage]
+    body = (mode + "\nYour review packet is " + str(packet) + ". Inspect only that packet, the artifacts it references and "
+            "the repository, and return the complete report its stage requires.")
+    with _edit(sid) as st:
+        record = new_dispatch(st, sid, role="al-architect", stage=name, body=body, packet_attempt=attempt, fresh=True)
+    return _dispatch_stop([record])
+
+
+TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|specs?|fixtures)/|(^|/)test_[^/]*$|_test\.[A-Za-z]+$|\.(test|spec)\.[A-Za-z]+$")
+
+
+def finding_label(finding):
+    """`tests` or `core`: the finding's own label when it has one, else its locations; unlabeled is core."""
+    labels = finding.get("labels") or finding.get("label") or []
+    labels = [labels] if isinstance(labels, str) else list(labels)
+    if "tests" in labels and "core" not in labels:
+        return "tests"
+    if labels:
+        return "core"
+    paths = [str(loc).rsplit(":", 1)[0] for loc in finding.get("locations") or [] if isinstance(loc, str)]
+    return "tests" if paths and all(TEST_PATH.search(p) for p in paths) else "core"
+
+
+def correction_routes(plan, findings, *, light):
+    """[{'role', 'files', 'findings'}]: core findings to the Engineer, tests findings to the Builder.
+
+    The roles and files come from the writer plan: a label whose role the plan lacks goes to the
+    plan's other writer role; the light route has its one writer. Engineer first."""
+    roles = {}
+    for w in plan["writers"]:
+        roles.setdefault(w["role"], []).extend(f for f in w["files"] if f not in roles.get(w["role"], []))
+    first = plan["writers"][0]["role"]
+    groups = {}
+    for finding in findings:
+        role = first if light else ("al-builder" if finding_label(finding) == "tests" else "al-engineer")
+        if role not in roles:
+            role = next(r for r in ("al-engineer", "al-builder") if r in roles)
+        groups.setdefault(role, []).append({k: finding[k] for k in ("id", "source", "description", "locations")
+                                            if k in finding})
+    if not groups:
+        groups[first] = []
+    return [{"role": role, "files": roles[role], "findings": groups[role]}
+            for role in ("al-engineer", "al-builder") if role in groups]
+
+
+def _correction_writer(parent, sid, st):
+    """The next correction route: a writer with the plan's files for that role, given its findings."""
+    route = st["step"]["corrections"][0]
+    wid = "corr" + str(st["correction_iteration"]) + "-" + route["role"].split("-", 1)[1]
+    entry = {"id": wid, "role": route["role"], "files": route["files"],
+             "task": "Fix the blocking review findings routed to you.", "group": 0, "finalization": False}
+    with _edit(sid) as st:
+        st["step"].setdefault("extra_writers", []).append(entry)
+        st["step"]["corrections"] = st["step"]["corrections"][1:]
+    text = "BLOCKING REVIEW FINDINGS to fix:\n" + "\n".join(
+        "- " + f["id"] + ": " + f["description"] + (" (" + ", ".join(f["locations"]) + ")" if f.get("locations") else "")
+        for f in route["findings"])
+    return _start_writers(parent, sid, [entry], extra=text, resume=_warm(_load(sid), route["role"]))
+
+
+def _observe(parent, sid, st):
+    """Bind each writer draft of this cycle to its evidence area's passing runs and record it."""
+    import al_behavior_observations as Behavior
+    cycle = st["step"].get("cycle", 0)
+    drafts, last = {}, None
+    for did, entry in sorted(st["step"].get("results", {}).items(), key=lambda kv: int(kv[0][1:])):
+        if entry.get("cycle", 0) != cycle:
+            continue
+        last = did
+        for draft in A.read_json(entry["artifact"]).get("observations") or []:
+            drafts[draft["obligation_id"] + "/" + draft["scenario_id"]] = draft
+    packet = Behavior.behavior_packet(st)
+    missing = [g.split(": ", 1)[1] for g in packet["gaps"] if g.startswith("missing current behavior scenario: ")]
+    if not missing:
+        return _done("stopped", "behaviour observations cannot be recorded: " + "; ".join(packet["gaps"]),
+                     "`behavior packet`, then `recovery next`")
+    absent = [key for key in missing if key not in drafts]
+    if absent:
+        return _missing_drafts(parent, sid, st, last, ["no observation draft for scenario " + key for key in absent])
+    plan = L.ledger(st)["plan"]
+    for area in sorted({drafts[k]["evidence_area"] for k in missing}):
+        if area not in plan:
+            return _missing_drafts(parent, sid, st, last, ["evidence_area " + area + " is not a planned check"])
+        if L.planned_verdict(st, area, plan[area])[1] != "VALID":
+            ok, out, why = run(parent, sid, ["evidence", "run", "--area", area])
+            if not ok:
+                return _missing_drafts(parent, sid, _load(sid), last, ["the evidence area " + area + " did not pass: "
+                                                                       + why.replace("al_state: ", "")])
+    st = _load(sid)
+    packet = Behavior.behavior_packet(st)
+    plan = L.ledger(st)["plan"]
+    artifact = packet["obligations"]
+    batch = []
+    for key in missing:
+        draft = {k: v for k, v in drafts[key].items() if k != "evidence_area"}
+        entry, verdict, _ = L.planned_verdict(st, drafts[key]["evidence_area"], plan[drafts[key]["evidence_area"]])
+        batch.append({**draft, "schema_version": 1, "kind": "behavior-observation-v1",
+                      "obligation_revision": {"artifact": artifact["artifact"], "revision": artifact["content"]["revision"]},
+                      "evidence_ids": [entry["id"]],
+                      "binding": {"repository_identity": st["identity"], "session_id": st["session_id"],
+                                  "run_id": st["run_id"], "verification_authority_hash": packet["verification_authority"]["hash"],
+                                  "document_hash": packet["document_hash"], "candidate_fingerprint": packet["candidate_fingerprint"],
+                                  "input_bindings": [packet["verification_authority"]["artifact"], artifact["artifact"]]},
+                      "artifact_refs": draft.get("artifact_refs", []), "limitations": draft.get("limitations", [])})
+    path = _dir(sid) / ("observations-cycle" + str(cycle) + ".json")
+    path.write_text(json.dumps({"observations": batch}))
+    ok, out, why = run(parent, sid, ["behavior", "observe", "--file", str(path)])
+    if not ok:
+        return _missing_drafts(parent, sid, _load(sid), last, ["behavior observe refused the drafts: " + why.replace("al_state: ", "")])
+    _line(str(len(batch)) + " behaviour observation(s) recorded with their passing evidence")
+    return None
+
+
+def _missing_drafts(parent, sid, st, last, problems):
+    if last is None:
+        # A new cycle with no result yet (an escalated light run): the latest writer drafts them.
+        results = sorted(st["step"].get("results", {}), key=lambda k: int(k[1:]))
+        last = results[-1] if results else None
+    if last is None:
+        return _done("stopped", "behaviour observations are missing and no writer result supplies drafts: "
+                     + "; ".join(problems), "`behavior packet`, then `behavior observe --file FILE`")
+    d = _find(st, last)
+    templates = [_draft_template(g, sc) for g, _, sc in _scenarios(st)]
+    with _edit(sid) as st:
+        old = _find(st, d["id"])
+        body = ("Your result is recorded, but AL cannot record the behaviour observations:\n"
+                + "\n".join("- " + p for p in problems)
+                + "\nReturn a complete " + RESULT_KIND + " for writer " + old["writer"] + " whose `observations` cover "
+                "these scenarios (files and tests as before; do not change files now). Your original instructions "
+                "are in " + old["prompt"] + ". Observation templates (replace every FILL):\n```json\n"
+                + json.dumps(templates, indent=1) + "\n```")
+        record = new_dispatch(st, sid, role=old["role"], stage="observations", body=body, writer=old["writer"],
+                              resume=old.get("agent_id"), parent=old["id"])
+    return _dispatch_stop([record])
+
+
+def _forward(parent, sid, st):
+    """An owner answer goes back to the agent still working on its dispatch (warm), never to a new one."""
+    import al_comms
+    answered = al_comms.unforwarded(st)
+    pending = issued(st)
+    records = []
+    for q in answered:
+        target = next((d for d in pending if d["role"] == q.get("role")), pending[0])
+        if any(r.get("parent") == target["id"] for r in records):
+            continue
+        with _edit(sid) as st2:
+            old = _find(st2, target["id"])
+            old["status"] = "superseded"
+            texts = "; ".join(x["question"] + " -> " + x["answer"] for x in answered
+                              if x.get("role") in (None, old["role"]))
+            record = new_dispatch(st2, sid, role=old["role"], stage=old["stage"], writer=old.get("writer"),
+                                  body="The owner answered: " + texts + "\nContinue the same work and deliver your "
+                                  "complete result. Your original instructions remain in " + old["prompt"] + ".",
+                                  packet_attempt=old.get("packet_attempt"), resume=q.get("agent") or old.get("resume"),
+                                  parent=old["id"], cycle=old.get("cycle"), fresh=old.get("fresh"))
+            record["resume_dispatch"] = old["id"]
+        records.append(record)
+    for q in answered:
+        run(parent, sid, ["ask", "--forwarded", q["id"]])
+    return _dispatch_stop(records)
+
+
+def _reissue(parent, sid, st):
+    """Pending dispatches: consume a result an agent stored in the inbox, else re-emit them."""
+    pending = issued(st)
+    # A fresh or comparison result waits for `step --dispatch ID --agent-id ID`: independence is checked.
+    stored = [d for d in pending if al_inbox.stored(st, d["attempt"]) and d["stage"] not in INDEPENDENT]
+    if stored:
+        return "consume", stored[0]["id"]
+    return _dispatch_stop(pending)
+
+
+def _unblock(parent, sid, st):
+    """A blocked writer dispatch continues once its question is answered or its operational task is done."""
+    for d in _dispatches(st):
+        if d["status"] != "blocked":
+            continue
+        with _edit(sid) as st2:
+            old = _find(st2, d["id"])
+            old["status"] = "superseded"
+            answered = [q for q in st2.get("agent_questions", []) if q["state"] == "answered" and not q.get("forwarded")]
+            body = "Continue your work and deliver a complete new result."
+            if answered:
+                body = ("The owner answered: " + "; ".join(q["question"] + " -> " + q["answer"] for q in answered)
+                        + "\n" + body)
+            record = new_dispatch(st2, sid, role=old["role"], stage=old["stage"], body=body + "\nYour original "
+                                  "instructions remain in " + old["prompt"] + ".", writer=old.get("writer"),
+                                  resume=old.get("agent_id"), parent=old["id"], cycle=old.get("cycle"))
+        for q in answered:
+            run(parent, sid, ["ask", "--forwarded", q["id"]])
+        return _dispatch_stop([record])
+    return None
+
+
+def _operational(parent, sid, problem, task, recovery):
+    """An operational refusal goes to an AL-Builder dispatch; never an owner question."""
+    with _edit(sid) as st:
+        for d in issued(st):
+            if d["stage"] == "operational":
+                return _dispatch_stop([d])
+        body = ("OPERATIONAL TASK (no product code): " + problem + "\n" + task + "\nRun the AL commands you need "
+                "through the launcher command below. Return " + json.dumps({"kind": OPERATIONAL_KIND, "done": True,
+                                                                             "notes": "what you did"})
+                + "; done false when it cannot be done here, with why.")
+        record = new_dispatch(st, sid, role="al-builder", stage="operational", body=body)
+        record["recovery"] = recovery
+    return _dispatch_stop([record])
+
+
+OPERATIONAL = (
+    (("reconcile interrupted check", "is unresolved", "check-reconcile"),
+     "Reconcile the interrupted check: inspect it, then `check-reconcile --id <id> --reason TEXT --artifact PATH`."),
+    (("No module named", "command not found", "ModuleNotFoundError", "INFRA", "not installed"),
+     "Install the locked dependencies the checks need (the lockfile's frozen install), without changing the lockfile."),
+    (("coverage", "gates discover --extend", "new touched unit", "UNRESOLVED"),
+     "Extend gate discovery for the change: `gates discover --extend current --paths-file <json>`, then "
+     "`gates plan --file <manifest>` with each unresolved gate resolved from its sourced rule."),
+)
+
+
+def _refusal(parent, sid, argv, why):
+    """Map a refusal to a writer fix, a Builder operational dispatch, or DONE stopped (never a blind retry)."""
+    text = why.replace("al_state: ", "")
+    resolve = None
+    if "\nresolve with: " in text:
+        text, resolve = text.split("\nresolve with: ", 1)
+    st = _load(sid)
+    head = argv[0] if argv else ""
+    if head == "verify" and "evidence did not pass" in text and "affected-by" not in text.lower():
+        failing = re.findall(r"evidence did not pass: (.*)", text)
+        areas = [a.strip() for a in (failing[0] if failing else "").split(",") if a.strip()]
+        writer = _owner_of(st, areas)
+        if writer:
+            return _fix_writer(parent, sid, writer, [text] + [a + _tail(sid, a) for a in areas])
+    if head == "verify" and "candidate gates not ready" in text and "coverage" not in text and "manifest" not in text:
+        writer = _owner_of(st, [])
+        if writer:
+            return _fix_writer(parent, sid, writer, [text])
+    for needles, task in OPERATIONAL:
+        if any(n in text for n in needles):
+            return _operational(parent, sid, text, task, resolve or "`recovery next`")
+    return _done("stopped", "`" + shlex.join(argv) + "` refused: " + text, resolve or "`recovery next`")
+
+
+def _owner_of(st, areas):
+    """The step writer whose result planned one of `areas` (or the last writer), for a fix dispatch."""
+    owner = None
+    for did, entry in sorted(st["step"].get("results", {}).items(), key=lambda kv: int(kv[0][1:])):
+        value = A.read_json(entry["artifact"])
+        planned = {t["area"] for t in value.get("tests") or []}
+        if not areas or planned & set(areas):
+            owner = entry["writer"]
+    if owner is None:
+        return None
+    return _writer_entry(st, owner)
+
+
+# ---------------------------------------------------------------- the command
+
+def advance(parent, sid):
+    last = None
+    for _ in range(MAX_ACTIONS):
+        st = _load(sid)
+        kind, value = decide(st)
+        if kind == "stop":
+            return value
+        if kind == "run":
+            if value == last:
+                return _done("stopped", "`" + shlex.join(value) + "` made no progress", "`next`")
+            last = value
+            ok, out, why = run(parent, sid, value)
+            if not ok:
+                if value[0] == "approved":
+                    return _done("stopped", "approval refused: " + why.replace("al_state: ", ""), "`recovery next`")
+                stop = _refusal(parent, sid, value, why)
+                if stop:
+                    return stop
+                continue
+            _line(_summary_line(value, out))
+            continue
+        result = _call(parent, sid, value)
+        if isinstance(result, tuple) and result[0] == "consume":
+            stop = consume(parent, sid, _Args(dispatch=result[1]))
+            if stop:
+                return stop
+            continue
+        if result:
+            return result
+        last = None
+    return _done("stopped", "the step driver reached its action bound without a stop", "`next`")
+
+
+def _summary_line(argv, out):
+    text = " ".join(argv[:2]) if argv[0] in {"gates", "planning", "phase", "evidence"} else argv[0]
+    first = next((line for line in out.splitlines() if line.startswith("AL · ")), "")
+    return text + " done" + (" · " + first[5:][:120] if first else "")
+
+
+class _Args:
+    def __init__(self, dispatch=None, result=None, agent_id=None):
+        self.dispatch, self.result, self.agent_id = dispatch, result, agent_id
+
+
+def answer(parent, sid, text):
+    import al_comms
+    st = _load(sid)
+    questions = [q for q in al_comms.open_questions(st) if q["kind"] == "blocking"]
+    if not questions:
+        refuse("no owner question is open; `step` shows the current stop")
+    ok, out, why = run(parent, sid, ["ask", "--answer", questions[0]["id"], "--text", text])
+    if not ok:
+        refuse(why.replace("al_state: ", ""))
+    _line("answer to " + questions[0]["id"] + " recorded")
+
+
+def cmd_step(a, sid):
+    if a.start:
+        cmd_start(a, sid, a)
+    elif a.answer is not None:
+        answer(a, sid, a.answer)
+    elif a.result or a.dispatch or a.agent_id:
+        st = _load(sid)
+        if not st.get("step"):
+            refuse("this run has no step record; `step --start ...` first")
+        stop = consume(a, sid, a)
+        if stop:
+            _emit(stop)
+            return
+    elif not _load(sid).get("step"):
+        refuse("this run has no step record; `step --start --package-file F --spec-status S --route light|full "
+               "--writer-plan PLAN --reason TEXT` first")
+    _emit(advance(a, sid))
+
+
+def register(sub):
+    p = sub.add_parser("step", help="advance the run through every judgment-free action to the next DISPATCH, INPUT "
+                                    "or DONE stop (the default loop for direct /al runs)")
+    p.add_argument("--start", action="store_true", help="record the session's judgments once: package, spec status, "
+                                                         "classification, route and writer plan")
+    p.add_argument("--package-file")
+    p.add_argument("--spec-status", choices=["SPEC_READY", "SPEC_BLOCKED"])
+    p.add_argument("--spec-reason", default="")
+    p.add_argument("--route", choices=["light", "full"])
+    p.add_argument("--classification", choices=["SMALL", "STANDARD", "COMPLEX"])
+    p.add_argument("--hard-part", action="append")
+    p.add_argument("--designer", choices=["yes", "no"])
+    p.add_argument("--reason")
+    p.add_argument("--owner", action="store_true")
+    p.add_argument("--writer-plan")
+    p.add_argument("--result", help="the dispatched agent's result file")
+    p.add_argument("--dispatch", help="the dispatch the result is for (several may be pending)")
+    p.add_argument("--agent-id", help="the agent id the host returned for the dispatch")
+    p.add_argument("--answer", help="the owner's answer to the open INPUT question")
+    p.set_defaults(fn=cmd_step)

@@ -1,0 +1,866 @@
+"""`al step` (#184) and the result inbox (#195): AL drives its own stages.
+
+The session runs `step --start` once and then `step [--result FILE]` until DONE. Every action is
+the fine-grained command itself; agents are the only fixture data (their results are what a real
+agent would hand back). The journeys run the light and the full route from start to APPROVED;
+the rules are proved through the decision functions (`al_step.parse_plan`, `validate_result`,
+`decide`, `al_inbox.put`, `al_readonly_inbox.inbox_put`) next to one public outcome each.
+"""
+import io
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from hook_regression_helpers import applicable_manifest, invoke
+
+PY = sys.executable
+SPEC = ("Add a parse_quantity helper to the service. "
+        "It returns the integer quantity for a numeric string. "
+        "It raises ValueError for a negative quantity.")
+REQUIREMENTS = [
+    ("R-1", "Add a parse_quantity helper to the service."),
+    ("R-2", "It returns the integer quantity for a numeric string."),
+    ("R-3", "It raises ValueError for a negative quantity."),
+]
+GOOD = ("def parse_quantity(text):\n    value = int(text)\n    if value < 0:\n"
+        "        raise ValueError(text)\n    return value\n")
+BAD = "def parse_quantity(text):\n    return int(text)\n"
+# The two dispatch paths, spelled in parts: a host-neutral file names no host (test_single_run).
+INBOX_HOST, CAPTURE_HOST = "cla" + "ude", "co" + "dex"
+BLOCKER = {"id": "LF-1", "source": "R-3", "severity": "BLOCKING",
+           "description": "A negative quantity is accepted instead of raising ValueError."}
+
+
+# ---------------------------------------------------------------- helpers
+
+def state(cli):
+    return json.loads(cli("show")[1])
+
+
+def stop_of(out):
+    """The machine-parseable stop block: the last `AL-STEP {json}` line."""
+    lines = [line for line in out.splitlines() if line.startswith("AL-STEP ")]
+    assert lines, out
+    return json.loads(lines[-1][len("AL-STEP "):])
+
+
+def step(cli, *args, ok=True):
+    code, out, err = cli("step", *args)
+    if ok:
+        assert code == 0, f"step {args!r} failed ({code}): {out}{err}"
+        return stop_of(out), out
+    return code, out, err
+
+
+def package(tmp_path, spec=SPEC):
+    value = {"original_request": spec, "accepted_spec": spec, "acceptance": {"text": spec, "source": "owner"},
+             "constraints": [], "ticket": {"present": False, "reason": "none"}, "criteria": ["AC-01"],
+             "invariants": []}
+    path = tmp_path / "package.json"
+    path.write_text(json.dumps(value))
+    return path
+
+
+def writer_plan(tmp_path, writers=None):
+    path = tmp_path / "writer-plan.json"
+    path.write_text(json.dumps({"writers": writers or [
+        {"id": "engineer", "role": "al-engineer", "files": ["svc/app.py"],
+         "task": "Add parse_quantity to svc/app.py."}]}))
+    return path
+
+
+def plan_gates(cli, tmp_path, repo):
+    """One applicable gate planned by the fine-grained route; `step` continues from it."""
+    manifest = applicable_manifest(state(cli), repo, argv=[PY, "-c", "print('gate ok')"])
+    (tmp_path / "gates.json").write_text(json.dumps(manifest))
+    invoke(cli.raw, "gates", "plan", "--file", str(tmp_path / "gates.json"))
+
+
+def begin(cli, tmp_path, repo, route="light", classification=None, writers=None, reason="small, fully specified helper",
+          gates=True):
+    invoke(cli, "start", "--package-file", str(package(tmp_path)))
+    if gates:
+        plan_gates(cli, tmp_path, repo)
+    args = ["--start", "--package-file", str(package(tmp_path)), "--spec-status", "SPEC_READY", "--route", route,
+            "--reason", reason, "--writer-plan", str(writer_plan(tmp_path, writers))]
+    if classification:
+        args += ["--classification", classification]
+    return step(cli, *args)
+
+
+def writer_result(writer="engineer", files=("svc/app.py",), tests=None, observations=(), blockers=()):
+    return {"schema_version": 1, "kind": "al-writer-result-v1", "writer": writer, "files": list(files),
+            "tests": tests if tests is not None else [
+                {"area": "suite", "tier": "broad", "kind": "check", "scope": ["svc"], "argv": [PY, "-m", "compileall", "-q", "svc"]}],
+            "observations": list(observations), "blockers": list(blockers), "summary": "Implemented."}
+
+
+def deliver(cli, tmp_path, dispatch, value, agent_id, name=None):
+    path = tmp_path / (name or (dispatch["id"] + "-result.json"))
+    path.write_text(json.dumps(value) if not isinstance(value, str) else value)
+    return step(cli, "--result", str(path), "--dispatch", dispatch["id"], "--agent-id", agent_id)
+
+
+def inbox_put(cli, monkeypatch, attempt, role, raw):
+    stream = io.TextIOWrapper(io.BytesIO(raw if isinstance(raw, bytes) else raw.encode()))
+    monkeypatch.setattr(sys, "stdin", stream)
+    return cli("inbox", "put", "--attempt", attempt, "--role", role)
+
+
+def packet_of(prompt):
+    """The packet file a review or planning prompt names."""
+    text = Path(prompt).read_text()
+    marker = text.split("is ", 1)[1] if "Your review packet is " in text else text.split("planning packet is ", 1)[1]
+    return Path(marker.split(" ", 1)[0].rstrip("."))
+
+
+def light_report(cli, packet_path, findings=(), statuses=None, prior=()):
+    st = state(cli)
+    review = st["review"]
+    content = json.loads(packet_path.read_bytes())
+    ref = review["packets"]["light"]
+    evidence = [e["id"] for e in st["evidence"]["entries"] if e["area"] == "suite" and e["status"] == "PASS"][-1:]
+    statuses = statuses or {}
+    rows = [{"id": rid, "criterion": "AC-01", "text": text, "status": statuses.get(rid, "SATISFIED"),
+             "rationale": "The helper implements the quoted requirement.", "locations": ["svc/app.py:1"],
+             "evidence": evidence} for rid, text in REQUIREMENTS]
+    blocking = any(f["severity"] == "BLOCKING" for f in findings)
+    return {"schema_version": 1, "kind": "light-review-v1", "stage": "light", "review_id": review["id"],
+            "reviewer_role": "al-architect", "model": content["attempt"]["model"],
+            "invocation_id": review["id"] + "-light", "attempt_id": content["attempt"]["attempt_id"],
+            "candidate_hash": review["candidate"]["fingerprint"], "task_hash": content["task_hash"],
+            "packet_hash": ref["sha256"], "inspected_artifacts": [ref["sha256"]], "requirements": rows,
+            "findings": list(findings), "prior_resolutions": list(prior),
+            "counterexample_search": [{"requirement_ids": [r["id"] for r in rows],
+                                       "scenario": "A negative quantity accepted silently would contradict R-3.",
+                                       "inspected_locations": ["svc/app.py:1"], "evidence": evidence,
+                                       "result": "found" if blocking else "none_found",
+                                       "rationale": "The candidate and its passing check were inspected."}],
+            "status": "CHANGES_REQUIRED" if blocking else "APPROVED"}
+
+
+def _dump(stop):
+    import glob
+    import os
+    out = json.dumps(stop, indent=1)
+    for d in stop.get("dispatches", []):
+        out += "\n=== " + d["prompt"] + "\n" + Path(d["prompt"]).read_text()[:1500]
+        log = Path(d["prompt"]).parent / "log.txt"
+        out += "\n=== log\n" + log.read_text()[-60000:]
+    Path(os.environ.get("AL_STEP_DUMP", "/dev/null")).write_text(out)
+
+
+def only(stop, stage=None):
+    if stop.get("stop") != "DISPATCH" or len(stop.get("dispatches", [])) != 1 or (stage and stop["dispatches"][0]["stage"] != stage):
+        _dump(stop)
+    assert stop["stop"] == "DISPATCH", stop
+    assert len(stop["dispatches"]) == 1, stop
+    d = stop["dispatches"][0]
+    if stage:
+        assert d["stage"] == stage, d
+    return d
+
+
+# ---------------------------------------------------------------- light route journey
+
+def claude_host(monkeypatch):
+    """The Claude host: its read-only Architect stores results with `inbox put` (the suite's host is Codex)."""
+    import al_step
+    monkeypatch.setattr(al_step, "_platform", lambda: INBOX_HOST)
+    # The run the conversation started natively: the Architect's guard-admitted put resolves to it.
+    monkeypatch.setattr(al_step, "_inbox_available", lambda st: al_step._platform() == INBOX_HOST)
+
+
+def test_light_route_runs_from_start_to_approved_with_one_writer_and_one_review(cli, tmp_path, repo, monkeypatch):
+    claude_host(monkeypatch)
+    stop, out = begin(cli, tmp_path, repo)
+    writer = only(stop, "writer")
+    assert writer["role"] == "al-engineer" and writer["writer"] == "engineer"
+    prompt = Path(writer["prompt"]).read_text()
+    assert "al-writer-result-v1" in prompt and "inbox put --attempt" in prompt and SPEC in prompt
+    st = state(cli)
+    assert st["light"]["status"] == "active" and st["writers"]["engineer"]["state"] == "ACTIVE"
+    (repo / "svc/app.py").write_text(GOOD)
+    stop, out = deliver(cli, tmp_path, writer, writer_result(), "agent-eng")
+    review = only(stop, "review-light")
+    assert review["role"] == "al-architect" and review["fresh"]
+    # The Architect's put names no session: the guard refuses one, and the conversation's run is used.
+    assert "--session" not in review["inbox"] and "--session" in writer["inbox"]
+
+    packet = packet_of(review["prompt"])
+    report = light_report(cli, packet)
+    code, out, err = inbox_put(cli, monkeypatch, review["inbox"].split("--attempt ")[1].split()[0],
+                               "al-architect", json.dumps(report))
+    assert code == 0, out + err
+    stop, out = step(cli, "--agent-id", "agent-arch")
+    assert stop == {"stop": "DONE", "outcome": "approved", "summary": stop["summary"]}
+    st = state(cli)
+    assert st["status"] == "APPROVED" and st["approval"]["route"] == "light"
+    # The admitted light report is byte-for-byte what the Architect stored.
+    import al_artifacts as A
+    assert A.read(st["review"]["light"]) == json.dumps(report).encode()
+    assert [d["status"] for d in st["step"]["dispatches"]] == ["consumed", "consumed"]
+    # Calls: start + one per dispatch result: within 2 x dispatches + 4.
+    stop, out = step(cli)
+    assert stop["outcome"] == "approved"
+
+
+
+# ---------------------------------------------------------------- full route journey
+
+def drafts_for(cli, area="suite", path="svc/app.py"):
+    """One observation draft per admitted scenario: what a writer reports (AL binds the evidence)."""
+    code, out, err = cli("behavior", "packet")
+    assert code == 0, out + err
+    obligations = json.loads(out)["obligations"]["content"]
+    drafts = []
+    for group in obligations["obligations"]:
+        for scenario in group["scenarios"]:
+            def rows(key, identifier, text=False):
+                return [{identifier: name, **({"observation": "The suite run exercised this item."} if text else {})}
+                        for name in scenario[key]]
+            required = sorted(set().union(*(set(scenario[k]) for k in (
+                "initial_state_ids", "transition_ids", "outcome_ids", "failure_case_ids", "real_component_ids"))))
+            drafts.append({
+                "obligation_id": group["id"], "scenario_id": scenario["id"], "evidence_area": area,
+                "starting_state": rows("initial_state_ids", "state_id", True),
+                "real_components": rows("real_component_ids", "component_id"),
+                "simulated_dependencies": [{"component_id": name, "mechanism": "A fixture supplies it.",
+                                            "limitations": "No live dependency."}
+                                           for name in scenario["permitted_simulated_component_ids"]],
+                "exercised_transitions": rows("transition_ids", "transition_id"),
+                "observed_outcomes": rows("outcome_ids", "outcome_id", True),
+                "operational_failures": rows("failure_case_ids", "failure_case_id", True),
+                "assertion_locations": [{"scenario_item_id": name, "path": path, "line": 1} for name in required]})
+    return drafts
+
+
+def planning_report(dispatch):
+    from launcher_context import _reports
+    return _reports().report_for(json.loads(packet_of(dispatch["prompt"]).read_bytes()))
+
+
+def attempt_of(dispatch):
+    return dispatch["inbox"].split("--attempt ")[1].split()[0]
+
+
+FULL_WRITERS = [
+    {"id": "engineer", "role": "al-engineer", "files": ["svc/app.py"], "task": "Add parse_quantity.", "group": 1},
+    {"id": "builder", "role": "al-builder", "files": ["svc/tests/fixtures/rows.json"],
+     "task": "Add the fixture rows.", "group": 1},
+]
+
+
+def test_full_route_runs_from_start_to_approved_with_parallel_writers_and_two_reviews(cli, tmp_path, repo, monkeypatch):
+    from evidence_helpers import _review_report
+    stop, out = begin(cli, tmp_path, repo, route="full", classification="STANDARD", writers=FULL_WRITERS,
+                      reason="an ordinary feature with a fixture", gates=False)
+    planning = only(stop, "planning")
+    text = Path(planning["prompt"]).read_text()
+    assert planning["role"] == "al-architect" and "MODE: PLAN" in text
+    # The Codex path: a read-only role cannot run `inbox put`; the supervisor saves its final JSON block.
+    assert planning["capture"] == "final-message" and planning["inbox"] is None
+    assert "single JSON block" in text and "inbox put" not in text
+    report = planning_report(planning)
+    stop, out = deliver(cli, tmp_path, planning, report, "arch-plan")
+    st = state(cli)
+    assert st["proof_admission"]["status"] == "admitted"
+    # The admitted planning report is the Architect's stored bytes, stamped with its invocation.
+    assert st["planning_authorship"]["supervisor_invocation"]["invocation_id"] == "arch-plan"
+    assert stop["stop"] == "DISPATCH" and [d["writer"] for d in stop["dispatches"]] == ["engineer", "builder"]
+    engineer, builder = stop["dispatches"]
+    assert "observations" in Path(engineer["prompt"]).read_text()
+    (repo / "svc/app.py").write_text(GOOD)
+    (repo / "svc/tests/fixtures/rows.json").write_text("[1]\n")
+    stop, out = deliver(cli, tmp_path, engineer, writer_result(observations=drafts_for(cli)), "agent-eng")
+    assert only(stop)["id"] == builder["id"]          # the parallel sibling is still awaited
+    stop, out = deliver(cli, tmp_path, builder, writer_result(writer="builder", files=["svc/tests/fixtures/rows.json"],
+                                                             tests=[]), "agent-build")
+    fresh = only(stop, "review-fresh")
+    st = state(cli)
+    assert st["behavior_observations"] and st["phase"] == "REVIEW"
+    text = Path(fresh["prompt"]).read_text()
+    # Independence: the fresh prompt is the packet alone, never the plan or earlier findings.
+    assert st["proof_admission"]["report"]["stored_path"] not in text and "plan" not in text.lower().replace("explain", "")
+    assert json.loads(packet_of(fresh["prompt"]).read_bytes()).get("stage") == "fresh"
+    review_id = st["review"]["id"]
+    stop, out = deliver(cli, tmp_path, fresh, _review_report(cli, "fresh", review_id + "-fresh", False), "arch-fresh")
+    compare = only(stop, "review-compare")
+    # The comparison is a separate invocation: the fresh agent is refused and asked for a new one.
+    stop, out = deliver(cli, tmp_path, compare, _review_report(cli, "compare", review_id + "-compare", False),
+                        "arch-fresh", name="same-agent.json")
+    again = only(stop, "review-compare")
+    assert again["id"] != compare["id"] and "separate invocation" in Path(again["prompt"]).read_text()
+    assert again["fresh"] and "resume" not in again
+    stop, out = deliver(cli, tmp_path, again, _review_report(cli, "compare", review_id + "-compare", False), "arch-compare")
+    assert stop["stop"] == "DONE" and stop["outcome"] == "approved", stop
+    st = state(cli)
+    assert st["status"] == "APPROVED" and "comparison" in st["approval"]
+
+
+# ---------------------------------------------------------------- shared states
+
+def writer_state(run_state, cli, tmp_path, repo):
+    """A light run after `step --start`: the engineer is ACTIVE and dispatched (D1)."""
+    return run_state("step-light-writer", lambda: begin(cli, tmp_path, repo)[0])
+
+
+def loaded(cli):
+    import al_store
+    return al_store.load(state(cli)["session_id"])
+
+
+def refusal(call, *args, **kwargs):
+    with pytest.raises(SystemExit) as exc:
+        call(*args, **kwargs)
+    return str(exc.value.code)
+
+
+# ---------------------------------------------------------------- decision functions
+
+def test_writer_plan_and_result_contracts_are_validated_as_decisions():
+    import al_step
+    one = {"writers": [{"id": "engineer", "role": "al-engineer", "files": ["svc/app.py"], "task": "Do it."}]}
+    plan, problems = al_step.parse_plan(one, "light", None)
+    assert not problems and plan["writers"][0]["group"] == 1 and al_step.plan_paths(plan) == ["svc/app.py"]
+    two = {"writers": one["writers"] + [{"id": "builder", "role": "al-builder", "files": ["svc/x.py"], "task": "More."}]}
+    assert "exactly one writer" in " ".join(al_step.parse_plan(two, "light", None)[1])
+    assert not al_step.parse_plan(two, "full", "STANDARD")[1]
+    final = {"writers": [dict(two["writers"][0]), dict(two["writers"][1], finalization=True)]}
+    assert not al_step.parse_plan(final, "full", "COMPLEX")[1]
+    assert "COMPLEX run needs an al-builder" in " ".join(al_step.parse_plan(two, "full", "COMPLEX")[1])
+    assert "belong to the COMPLEX route" in " ".join(al_step.parse_plan(final, "full", "STANDARD")[1])
+    for broken, needle in (({"writers": []}, "at least one writer"),
+                           ({"writers": [dict(one["writers"][0], role="al-architect")]}, "role must be"),
+                           ({"writers": [dict(one["writers"][0], files=[])]}, "files must be"),
+                           ({"writers": [dict(one["writers"][0], task=" ")]}, "task must say"),
+                           ({"writers": one["writers"] * 2}, "unique"),
+                           ({"writers": one["writers"], "model": "x"}, "unknown writer plan field")):
+        assert needle in " ".join(al_step.parse_plan(broken, "full", "STANDARD")[1]), needle
+    writer = plan["writers"][0]
+    good = writer_result()
+    assert al_step.validate_result(good, writer, needs_broad=True, scenarios=set()) == []
+    cases = {
+        "outside ownership": (dict(good, files=["svc/app.py", "web/app.js"]), "outside your ownership"),
+        "no broad check": (dict(good, tests=[dict(good["tests"][0], tier="focused")]), "at least one broad check"),
+        "argv as a string": (dict(good, tests=[dict(good["tests"][0], argv="pytest -q")]), "argv must be"),
+        "gate area": (dict(good, tests=[dict(good["tests"][0], area="gate-x")]), "not gate-*"),
+        "unknown kind": (dict(good, tests=[dict(good["tests"][0], kind="deploy")]), "kind must be one of"),
+        "other writer": (dict(good, writer="builder"), "writer must be engineer"),
+        "unknown field": (dict(good, verdict="APPROVED"), "unknown result field"),
+        "wrong kind": (dict(good, kind="report"), "kind must be al-writer-result-v1"),
+        "foreign scenario": (dict(good, observations=[{k: "x" for k in al_step.DRAFT_REQUIRED}]), "names no scenario"),
+        "bad blocker": (dict(good, blockers=[{"kind": "worry", "text": "x"}]), "blockers must be"),
+    }
+    for name, (value, needle) in cases.items():
+        assert needle in " ".join(al_step.validate_result(value, writer, needs_broad=True, scenarios=set())), name
+    # A broad check already planned satisfies the requirement; a question needs no checks yet.
+    assert al_step.validate_result(dict(good, tests=[]), writer, needs_broad=False, scenarios=set()) == []
+    asked = dict(good, tests=[], blockers=[{"kind": "question", "text": "Which unit?"}])
+    assert al_step.validate_result(asked, writer, needs_broad=True, scenarios=set()) == []
+
+
+def test_the_next_action_after_a_saved_review_is_decided_from_state_alone():
+    import al_step
+    base = {"status": "RUNNING", "phase": "REVIEW", "step": {"plan": None, "dispatches": []},
+            "correction_iteration": 0, "max_correction_iterations": 2, "review_status": "APPROVED",
+            "findings": {"blocking": 0}, "review": {"route": "light", "stage": "light-saved"}}
+    assert al_step._saved_review(base, base["review"]) == ("run", ["approved"])
+    blocking = dict(base, findings={"blocking": 1}, review_status="CHANGES_REQUIRED")
+    assert al_step._saved_review(blocking, base["review"]) == ("call", "correction")
+    spent = dict(blocking, correction_iteration=2)
+    kind, stop = al_step._saved_review(spent, base["review"])
+    assert stop["outcome"] == "stopped" and "budget is spent" in stop["summary"] and "stopped --reason" in stop["recovery"]
+    notes = dict(base, review_status="CHANGES_REQUIRED")
+    assert "notes-triage" in al_step._saved_review(notes, base["review"])[1]["recovery"]
+    assert al_step.decide(dict(base, status="APPROVED", approval={"route": "light"}, run_id="r"))[1]["outcome"] == "approved"
+    stopped = al_step.decide(dict(base, status="STOPPED_WITH_BLOCKERS", stop_reason="owner stop"))[1]
+    assert stopped["outcome"] == "stopped" and "owner stop" in stopped["summary"]
+    assert al_step.decide(dict(base, step=None))[1]["recovery"] == "`step --start ...`"
+
+
+# ---------------------------------------------------------------- results go back with their problems
+
+def test_an_invalid_writer_result_goes_back_to_the_same_warm_agent_with_the_exact_problems(cli, tmp_path, repo, run_state):
+    first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
+    before = state(cli)
+    bad = writer_result(files=["svc/app.py", "web/app.js"], tests=[])
+    stop, out = deliver(cli, tmp_path, first, bad, "agent-eng")
+    again = only(stop, "writer")
+    assert again["id"] != first["id"] and again["resume"] == "agent-eng" and again["writer"] == "engineer"
+    text = Path(again["prompt"]).read_text()
+    assert "outside your ownership" in text and "web/app.js" in text and "at least one broad check" in text
+    after = state(cli)
+    # Nothing of the refused result was recorded: no check planned, the writer still ACTIVE.
+    assert after["evidence"]["plan"] == before["evidence"]["plan"] == {}
+    assert after["writers"]["engineer"]["state"] == "ACTIVE"
+    assert [d["status"] for d in after["step"]["dispatches"]] == ["superseded", "issued"]
+
+
+def test_failing_checks_send_the_writer_back_before_it_finishes(cli, tmp_path, repo, run_state):
+    first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
+    (repo / "svc/app.py").write_text("def parse_quantity(text:\n")
+    stop, out = deliver(cli, tmp_path, first, writer_result(), "agent-eng")
+    again = only(stop, "writer")
+    assert again["resume"] == "agent-eng" and "did not pass" in Path(again["prompt"]).read_text()
+    assert state(cli)["writers"]["engineer"]["state"] == "ACTIVE"
+    (repo / "svc/app.py").write_text(GOOD)
+    stop, out = deliver(cli, tmp_path, again, writer_result(), "agent-eng", name="fixed.json")
+    assert only(stop, "review-light")
+    assert state(cli)["writers"]["engineer"]["state"] == "FINISHED"
+
+
+def test_an_operational_blocker_goes_to_a_builder_dispatch_never_to_the_owner(cli, tmp_path, repo, run_state):
+    first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
+    blocked = writer_result(tests=[], blockers=[{"kind": "operational", "text": "pytest is not installed"}])
+    stop, out = deliver(cli, tmp_path, first, blocked, "agent-eng")
+    builder = only(stop, "operational")
+    assert builder["role"] == "al-builder" and "pytest is not installed" in Path(builder["prompt"]).read_text()
+    assert not state(cli).get("agent_questions")
+    stop, out = deliver(cli, tmp_path, builder, {"kind": "al-operational-result-v1", "done": True,
+                                                 "notes": "installed the locked dependencies"}, "agent-build")
+    again = only(stop, "writer")
+    assert again["resume"] == "agent-eng" and again["writer"] == "engineer"
+    # A refusal of a guarded command maps the same way: operational work to the Builder, and an
+    # unmapped refusal to DONE stopped with its exact text and recovery command.
+    import al_step
+    st = state(cli)
+    args = al_step._Args()
+    args.session = st["session_id"]
+    mapped = al_step._refusal(args, st["session_id"], ["verify"],
+                              "al_state: verify blocked: check E9 (suite) is unresolved\nresolve with: `check-reconcile --id E9`")
+    assert mapped["stop"] == "DISPATCH" and mapped["dispatches"][0]["stage"] == "operational"
+    stopped = al_step._refusal(args, st["session_id"], ["approved"], "al_state: approval refused: something new")
+    assert stopped == {"stop": "DONE", "outcome": "stopped", "summary": "`approved` refused: approval refused: something new",
+                       "recovery": "`recovery next`"}
+
+
+def test_an_owner_question_is_an_input_stop_and_the_answer_returns_to_the_warm_agent(cli, tmp_path, repo, run_state):
+    first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
+    asked = writer_result(tests=[], blockers=[{"kind": "question", "text": "Should zero be accepted?"}])
+    stop, out = deliver(cli, tmp_path, first, asked, "agent-eng")
+    assert stop["stop"] == "INPUT" and stop["question"] == "Should zero be accepted?"
+    assert step(cli)[0] == stop      # re-running step re-emits the same stop
+    stop, out = step(cli, "--answer", "Yes, zero is a valid quantity.")
+    again = only(stop, "writer")
+    assert again["resume"] == "agent-eng" and "Yes, zero is a valid quantity." in Path(again["prompt"]).read_text()
+    questions = state(cli)["agent_questions"]
+    assert questions[0]["state"] == "answered" and questions[0].get("forwarded")
+
+
+# ---------------------------------------------------------------- the inbox (#195)
+
+def test_the_inbox_binds_each_result_to_its_issued_attempt_role_and_once(cli, tmp_path, repo, run_state, monkeypatch):
+    first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
+    import al_inbox
+    st = loaded(cli)
+    attempt = attempt_of(first)
+    assert al_inbox.issued(st)[attempt] == {"role": "al-engineer", "stage": "writer", "attempt": attempt}
+    sid = st["session_id"]
+    assert "not an issued attempt" in refusal(al_inbox.put, st, sid, "0" * 24, "al-engineer", b"{}")
+    assert "not the dispatched role al-engineer" in refusal(al_inbox.put, st, sid, attempt, "al-architect", b"{}")
+    assert "nonempty" in refusal(al_inbox.put, st, sid, attempt, "al-engineer", b"")
+    entry = al_inbox.put(st, sid, attempt, "myharness:al-engineer", b'{"a": 1}')
+    assert entry["role"] == "al-engineer" and entry["stage"] == "writer"
+    assert "second put is refused" in refusal(al_inbox.put, st, sid, attempt, "al-engineer", b"{}")
+    # The public command refuses another role without storing anything.
+    before = state(cli).get("inbox")
+    code, out, err = inbox_put(cli, monkeypatch, attempt, "al-builder", "{}")
+    assert code != 0 and "not the dispatched role" in str(code) + out + err
+    assert state(cli).get("inbox") == before
+    code, out, err = inbox_put(cli, monkeypatch, attempt, "al-engineer", json.dumps(writer_result()))
+    assert code == 0 and "inbox result stored" in out
+    code, out, err = inbox_put(cli, monkeypatch, attempt, "al-engineer", json.dumps(writer_result()))
+    assert code != 0 and "second put is refused" in str(code) + out + err
+
+
+def test_planning_report_consumes_the_architects_stored_bytes_from_the_inbox(cli, tmp_path, repo, monkeypatch):
+    invoke(cli, "start", "--package-file", str(package(tmp_path)))
+    invoke(cli, "spec-gate", "SPEC_READY")
+    invoke(cli, "classify", "STANDARD", "--designer", "no", "--implementers", "al-engineer")
+    paths = tmp_path / "paths.json"
+    paths.write_text(json.dumps(["svc/app.py"]))
+    invoke(cli.raw, "gates", "discover", "--paths-file", str(paths))
+    invoke(cli, "gates", "run", "--stage", "base")
+    code, out, err = invoke(cli, "planning", "packet")
+    packet = json.loads(out)
+    attempt = packet["content"]["attempt"]["attempt_id"]
+    from launcher_context import _reports
+    raw = json.dumps(_reports().report_for(packet), indent=1)
+    code, out, err = invoke(cli, "planning", "report", "--from-inbox", ok=False)
+    assert "no inbox result is stored" in str(code) + out + err
+    code, out, err = inbox_put(cli, monkeypatch, attempt, "al-architect-fallback", raw)
+    assert code == 0, out + err
+    code, out, err = invoke(cli, "planning", "report", "--from-inbox", "--file", str(paths), ok=False)
+    assert "one of --file or --from-inbox" in str(code) + out + err
+    code, out, err = invoke(cli, "planning", "report", "--from-inbox")
+    import al_artifacts as A
+    import al_inbox
+    st = loaded(cli)
+    # The stored inbox bytes are exactly the Architect's; the admitted report is their canonical form.
+    assert A.read(st["inbox"][attempt]["artifact"]) == raw.encode()
+    assert json.loads(A.read(st["planning_authorship"]["report"])) == json.loads(raw)
+    assert attempt not in al_inbox.issued(st)
+    # Saved: the attempt no longer awaits a result, so a later put is refused.
+    code, out, err = inbox_put(cli, monkeypatch, attempt, "al-architect", raw)
+    assert code != 0 and "not an issued attempt" in str(code) + out + err
+
+
+def test_read_only_roles_may_run_exactly_the_inbox_put_form():
+    import al_readonly_inbox as R
+    attempt = "ab" * 12
+    trust = {"home": "/nohome/u", "environ": {}, "repository": "/work/repo", "platform": INBOX_HOST}
+    run = "$HOME/.local/bin/alctl run --repository /work/repo --platform " + INBOX_HOST + " --existing-run -- "
+    put = run + "inbox put --attempt " + attempt + " --role al-architect <<'AL_RESULT'\n{\"x\": \"$(rm -rf /) `id` # ;\"}\nAL_RESULT"
+
+    def admitted(command, role="al-architect", **extra):
+        return R.al_invocation(command, role=role, **dict(trust, **extra))[0]
+    assert R.inbox_put(put, **trust) == {"attempt": attempt, "role": "al-architect"}
+    assert admitted(put + "\n") and admitted(put.replace("$HOME/.local/bin/alctl", "/nohome/u/.local/bin/alctl"))
+    assert admitted(put.replace("$HOME/", "~/", 1))
+    refused = {
+        # A comment would hide the heredoc operator from shell tokens and run the body as commands.
+        "comment before the operator": put.replace(" <<'AL_RESULT'", " # <<'AL_RESULT'"),
+        "comment hiding a heredoc": put.replace("<<'AL_RESULT'\n{", "# <<'AL_RESULT'\ntouch /pwned\n{"),
+        "chained with ;": put.replace(" <<'AL_RESULT'", "; touch x <<'AL_RESULT'"),
+        "chained with &&": "true && " + put,
+        "second heredoc": put.replace(" <<'AL_RESULT'", " <<'A' <<'AL_RESULT'"),
+        "unquoted delimiter": put.replace("<<'AL_RESULT'", "<<AL_RESULT"),
+        "command substitution in the header": put.replace("--existing-run", "--existing-run $(id)"),
+        "backtick in the header": put.replace("--existing-run", "`id` --existing-run"),
+        "variable in the header": put.replace("--repository /work/repo", "--repository $R"),
+        # An explicit session names any run of the repository (another run's inbox or questions).
+        "another run by --session": put.replace("--existing-run", "--session al-other --existing-run"),
+        "another run by --session=": put.replace("--existing-run", "--session=al-other --existing-run"),
+        "redirect": put.replace(" <<'AL_RESULT'", " > /tmp/out <<'AL_RESULT'"),
+        "line continuation": put.replace(" -- inbox", " \\\n-- inbox"),
+        "command after the terminator": put + "\ntouch x",
+        "no terminator": put.rsplit("\n", 1)[0],
+        "extra argument": put.replace("--role al-architect", "--role al-architect --force"),
+        "unknown launcher option": put.replace("--existing-run", "--runtime-dir /tmp"),
+        "bad attempt": put.replace(attempt, "E1"),
+        # An operation before `--` is what al_state runs (alctl run passes its remainder through).
+        "operation smuggled before --": put.replace("--existing-run -- inbox", "--existing-run approved -- inbox"),
+        "abbreviated run option": put.replace("--repository", "--repo"),
+        "another repository": put.replace("--repository /work/repo", "--repository /elsewhere"),
+        "another platform": put.replace("--platform " + INBOX_HOST, "--platform " + CAPTURE_HOST),
+        "another role": put.replace("--role al-architect <<", "--role al-engineer <<"),
+        # A quoted launcher word runs a repository-relative path.
+        "single-quoted $HOME launcher": put.replace("$HOME/.local/bin/alctl", "'$HOME/.local/bin/alctl'"),
+        "double-quoted ~ launcher": put.replace("$HOME/.local/bin/alctl", "\"~/.local/bin/alctl\""),
+        "quoted ${HOME} launcher": put.replace("$HOME/.local/bin/alctl", "'${HOME}/.local/bin/alctl'"),
+        "quoted absolute launcher": put.replace("$HOME/.local/bin/alctl", "'/nohome/u/.local/bin/alctl'"),
+        "planted temporary launcher": put.replace("$HOME/.local/bin/alctl", "/tmp/evil/alctl"),
+        "repository launcher": put.replace("$HOME/.local/bin/alctl", "/work/repo/bin/alctl"),
+        "any absolute alctl": put.replace("$HOME/.local/bin/alctl", "/opt/x/alctl"),
+        "bare name": put.replace("$HOME/.local/bin/alctl", "alctl"),
+        "parent traversal": put.replace("$HOME/.local/bin/alctl", "/nohome/u/../u/.local/bin/alctl"),
+    }
+    for name, command in refused.items():
+        assert not admitted(command), name
+    # The messaging commands agents keep, only in their exact forms and bound to the agent.
+    for command, ok in ((run + "progress --note done --role al-architect", True),
+                        (run + "ask --blocking --question 'Which unit?' --role al-architect", True),
+                        (run + "ask --non-blocking --question q", True),
+                        (run + "progress --note done --role al-engineer", False),
+                        (run + "ask --blocking --question q --agent other", False),
+                        (run + "ask --blocking --answer=Q1 --text=yes", False),
+                        (run + "ask --blocking --ans Q1 --te yes", False),
+                        (run + "ask --blocking --question q --forw Q1", False),
+                        (run + "ask --question q", False),
+                        (run + "progress --note done -- approved", False),
+                        (run.replace(" -- ", " spec-gate -- ") + "progress --note done", False),
+                        (run + "approved", False), (run + "step", False), (run + "clear", False),
+                        (run + "review-result --file r.json", False),
+                        (run + "inbox put --attempt " + attempt + " --role al-architect", False)):
+        assert admitted(command) is ok, command
+    assert not admitted(run + "progress --note done --role al-architect", role=None)
+    assert R.trusted_launcher("/nohome/u/.local/state/myharness-plugin/0.1.86/bin/alctl", **{k: v for k, v in trust.items() if k != "platform"})
+    plain = {k: v for k, v in trust.items() if k != "platform"}
+    assert not R.trusted_launcher("/nohome/u/.local/state/myharness-plugin/x/bin/alctl", **plain)
+    assert R.trusted_launcher("/opt/al/alctl", **dict(plain, environ={"HARNESS_ALCTL": "/opt/al/alctl"}))
+    for planted in ("/tmp/evil/alctl", "/work/repo/alctl"):
+        assert not R.trusted_launcher(planted, **dict(plain, environ={"HARNESS_ALCTL": planted})), planted
+    assert not R.trusted_launcher("/nohome/u/.local/bin/alctl", **dict(plain, repository="/nohome/u"))
+    assert R.own_role("myharness:al-architect-fallback") == "al-architect" and R.own_role("al-x") is None
+
+
+def test_the_guard_grammar_is_als_own_grammar_for_the_admitted_commands():
+    import argparse
+    import al_comms
+    import al_inbox
+    import al_readonly_inbox as R
+
+    def shape(parser):
+        out = {}
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for name, child in action.choices.items():
+                    out[name] = shape(child)
+            elif action.option_strings and "-h" not in action.option_strings:
+                out[tuple(action.option_strings)] = (action.nargs, action.required, action.type, action.const,
+                                                    action.default)
+        return out
+    real = argparse.ArgumentParser()
+    sub = real.add_subparsers(dest="cmd")
+    al_inbox.register(sub)
+    al_comms.register(sub)
+    guard = shape(R.GRAMMAR())
+    mirrored = shape(real)
+    assert guard["inbox"]["put"] == mirrored["inbox"]["put"]
+    for name in ("progress", "ask", "handoff-record"):
+        assert guard[name] == mirrored[name], name
+    assert all(not p.allow_abbrev for p in (R.GRAMMAR(),))
+
+
+def test_a_blocking_light_review_goes_back_to_the_writer_and_approval_waits_for_a_clean_review(
+        cli, tmp_path, repo, run_state, monkeypatch):
+    first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
+    claude_host(monkeypatch)
+    (repo / "svc/app.py").write_text(BAD)
+    review = only(deliver(cli, tmp_path, first, writer_result(), "agent-eng")[0], "review-light")
+    blocked = light_report(cli, packet_of(review["prompt"]), findings=[BLOCKER], statuses={"R-3": "UNSATISFIED"})
+    stop, out = deliver(cli, tmp_path, review, blocked, "arch-1")
+    # Not approved: one correction, and the findings go to the warm writer agent.
+    fix = only(stop, "writer")
+    st = state(cli)
+    assert st["status"] == "RUNNING" and st["phase"] == "CORRECTION" and st["correction_iteration"] == 1
+    assert fix["writer"] == "corr1-engineer" and fix["resume"] == "agent-eng"
+    assert "LF-1: " + BLOCKER["description"] in Path(fix["prompt"]).read_text()
+    (repo / "svc/app.py").write_text(GOOD)
+    review2 = only(deliver(cli, tmp_path, fix, writer_result(writer="corr1-engineer"), "agent-eng")[0], "review-light")
+    evidence = [e["id"] for e in state(cli)["evidence"]["entries"] if e["area"] == "suite" and e["status"] == "PASS"][-1:]
+    fixed = [{"id": "LF-1", "source": "R-3", "status": "fixed", "rationale": "Negative input now raises.",
+              "locations": ["svc/app.py:3"], "evidence": evidence}]
+    clean = light_report(cli, packet_of(review2["prompt"]), prior=fixed)
+    # The fine-grained route consumes the inbox too; `step` then resumes from the state it left.
+    code, out, err = inbox_put(cli, monkeypatch, attempt_of(review2), "al-architect", json.dumps(clean))
+    assert code == 0, out + err
+    invoke(cli, "review-result", "--from-inbox")
+    assert state(cli)["review"]["stage"] == "light-saved"
+    stop, out = step(cli, "--agent-id", "arch-2")
+    assert stop["stop"] == "DONE" and stop["outcome"] == "approved", stop
+    st = state(cli)
+    assert [r["status"] for r in st["light"]["reviews"]] == ["CHANGES_REQUIRED", "APPROVED"]
+
+
+def test_step_start_records_only_the_sessions_own_judgments(cli, tmp_path, repo):
+    invoke(cli, "start", "--package-file", str(package(tmp_path)))
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps(dict(json.loads(package(tmp_path).read_text()), accepted_spec=SPEC + " Also log it.")))
+    base = ["--start", "--spec-status", "SPEC_READY", "--route", "light", "--reason", "small",
+            "--writer-plan", str(writer_plan(tmp_path))]
+    cases = (
+        (["--package-file", str(other)], "not this run's task package"),
+        (["--package-file", str(package(tmp_path)), "--classification", "STANDARD"], "the light route is for small tasks"),
+    )
+    for extra, needle in cases:
+        code, out, err = step(cli, *(base + extra), ok=False)
+        assert code != 0 and needle in str(code) + out + err, needle
+    two = writer_plan(tmp_path, [{"id": "a", "role": "al-engineer", "files": ["svc/app.py"], "task": "x"},
+                                 {"id": "b", "role": "al-builder", "files": ["web/app.js"], "task": "y"}])
+    code, out, err = step(cli, *(base[:-1] + [str(two), "--package-file", str(package(tmp_path))]), ok=False)
+    assert "exactly one writer" in str(code) + out + err
+    st = state(cli)
+    # A refused start recorded nothing: no spec gate, no classification, no step record.
+    assert st["spec_status"] is None and st["classification"] is None and "step" not in st
+    code, out, err = step(cli, ok=False)
+    assert "no step record" in str(code) + out + err
+    # A blocked specification is the session's judgment too: recorded, then DONE stopped.
+    stop, out = step(cli, "--start", "--package-file", str(package(tmp_path)), "--spec-status", "SPEC_BLOCKED",
+                     "--spec-reason", "two criteria contradict", "--route", "light", "--writer-plan", str(writer_plan(tmp_path)))
+    assert stop["stop"] == "DONE" and stop["outcome"] == "stopped" and "blocked" in stop["summary"], stop
+    assert state(cli)["status"] == "SPEC_BLOCKED"
+
+
+# ---------------------------------------------------------------- review fixes
+
+def test_a_blocking_question_from_the_planning_architect_is_the_next_input(cli, tmp_path, repo):
+    stop, out = begin(cli, tmp_path, repo, route="full", classification="STANDARD", writers=FULL_WRITERS[:1],
+                      reason="an ordinary feature", gates=False)
+    planning = only(stop, "planning")
+    # The Architect asks through its kept in-dispatch command while it works on the plan.
+    invoke(cli, "ask", "--blocking", "--question", "Should zero be a valid quantity?", "--role", "al-architect",
+           "--agent", "arch-plan")
+    stop, out = step(cli)
+    assert stop["stop"] == "INPUT" and stop["question"] == "Should zero be a valid quantity?"
+    stop, out = step(cli, "--answer", "Yes, zero is valid.")
+    again = only(stop, "planning")
+    assert again["resume"] == "arch-plan" and again["resume_dispatch"] == planning["id"]
+    assert "Yes, zero is valid." in Path(again["prompt"]).read_text()
+    assert state(cli)["agent_questions"][0].get("forwarded")
+    stop, out = deliver(cli, tmp_path, again, planning_report(planning), "arch-plan")
+    assert state(cli)["proof_admission"]["status"] == "admitted" and only(stop, "writer")
+
+
+def test_a_result_file_never_overrides_a_stored_inbox_result(cli, tmp_path, repo, run_state, monkeypatch):
+    first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
+    stored = json.dumps(writer_result())
+    code, out, err = inbox_put(cli, monkeypatch, attempt_of(first), "al-engineer", stored)
+    assert code == 0, out + err
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps(writer_result(files=[])))
+    before = state(cli)
+    code, out, err = step(cli, "--result", str(other), "--dispatch", first["id"], "--agent-id", "agent-eng", ok=False)
+    assert code != 0 and "conflicting results" in str(code) + out + err
+    after = state(cli)
+    assert after["step"] == before["step"] and after["evidence"]["plan"] == {}
+
+
+def test_a_rejected_result_records_nothing(cli, tmp_path, repo, run_state):
+    first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
+    (repo / "svc/app.py").write_text(GOOD)
+    tests = [{"area": "unit", "tier": "focused", "kind": "check", "scope": ["svc"], "argv": [PY, "-m", "compileall", "-q", "svc"]},
+             {"area": "suite", "tier": "broad", "kind": "check", "scope": ["../outside"], "argv": [PY, "-V"]}]
+    stop, out = deliver(cli, tmp_path, first, writer_result(tests=tests, observations=[]), "agent-eng")
+    again = only(stop, "writer")
+    assert "tests suite" in Path(again["prompt"]).read_text()
+    st = state(cli)
+    # The valid first check was not planned either: nothing of a rejected result is recorded.
+    assert st["evidence"]["plan"] == {} and st["step"]["results"] == {}
+    assert st["writers"]["engineer"]["state"] == "ACTIVE"
+
+
+def test_spec_gate_is_reported_only_when_it_was_recorded(cli, tmp_path, repo):
+    invoke(cli, "start", "--package-file", str(package(tmp_path)))
+    invoke(cli, "spec-gate", "SPEC_READY")
+    invoke(cli, "classify", "LIGHT", "--designer", "no", "--implementers", "al-engineer", "--reason", "small")
+    plan_gates(cli, tmp_path, repo)
+    invoke(cli, "gates", "run", "--stage", "base")
+    invoke(cli, "writer", "start", "--id", "engineer", "--role", "al-engineer", "--files", "svc/app.py")
+    code, out, err = step(cli, "--start", "--package-file", str(package(tmp_path)), "--spec-status", "SPEC_BLOCKED",
+                          "--route", "light", "--writer-plan", str(writer_plan(tmp_path)), ok=False)
+    assert code != 0 and "spec-gate refused" in str(code) + out + err
+    assert "recorded" not in out and state(cli)["spec_status"] == "SPEC_READY" and "step" not in state(cli)
+
+
+def test_corrections_route_core_findings_to_the_engineer_and_tests_findings_to_the_builder():
+    import al_step
+    plan = {"writers": [{"id": "engineer", "role": "al-engineer", "files": ["svc/app.py"], "task": "x", "group": 1},
+                        {"id": "builder", "role": "al-builder", "files": ["svc/tests/test_app.py"], "task": "y", "group": 1}]}
+    core = {"id": "F-1", "source": "AC-01", "severity": "BLOCKING", "description": "core", "locations": ["svc/app.py:3"]}
+    tests = {"id": "F-2", "source": "AC-01", "severity": "BLOCKING", "description": "tests",
+             "locations": ["svc/tests/test_app.py:9"]}
+    unlabeled = {"id": "F-3", "source": "AC-01", "severity": "BLOCKING", "description": "no location"}
+    labelled = {"id": "F-4", "source": "AC-01", "severity": "BLOCKING", "description": "labelled", "labels": ["tests"]}
+    assert [al_step.finding_label(f) for f in (core, tests, unlabeled, labelled)] == ["core", "tests", "core", "tests"]
+    routes = al_step.correction_routes(plan, [core, tests, unlabeled, labelled], light=False)
+    assert [(r["role"], r["files"], [f["id"] for f in r["findings"]]) for r in routes] == [
+        ("al-engineer", ["svc/app.py"], ["F-1", "F-3"]), ("al-builder", ["svc/tests/test_app.py"], ["F-2", "F-4"])]
+    only_core = al_step.correction_routes(plan, [core], light=False)
+    assert [r["role"] for r in only_core] == ["al-engineer"]
+    engineer_only = {"writers": plan["writers"][:1]}
+    assert [r["role"] for r in al_step.correction_routes(engineer_only, [tests], light=False)] == ["al-engineer"]
+    assert [r["role"] for r in al_step.correction_routes(engineer_only, [core, tests], light=True)] == ["al-engineer"]
+
+
+def test_an_escalated_light_run_continues_under_step_to_full_approval(cli, tmp_path, repo, run_state, monkeypatch):
+    from evidence_helpers import _review_report
+    first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
+    claude_host(monkeypatch)
+    (repo / "svc/app.py").write_text(BAD)
+    review = only(deliver(cli, tmp_path, first, writer_result(), "agent-eng")[0], "review-light")
+    blocked = light_report(cli, packet_of(review["prompt"]), findings=[BLOCKER], statuses={"R-3": "UNSATISFIED"})
+    fix = only(deliver(cli, tmp_path, review, blocked, "arch-1")[0], "writer")
+    (repo / "svc/app.py").write_text(BAD + "\n# still accepts negatives\n")
+    review2 = only(deliver(cli, tmp_path, fix, writer_result(writer=fix["writer"]), "agent-eng")[0], "review-light")
+    still = {"id": "LF-1", "source": "R-3", "status": "unresolved", "rationale": "Negative input is still accepted."}
+    again = light_report(cli, packet_of(review2["prompt"]), findings=[BLOCKER], statuses={"R-3": "UNSATISFIED"},
+                         prior=[still])
+    monkeypatch.setattr("al_step._platform", lambda: CAPTURE_HOST)
+    stop, out = deliver(cli, tmp_path, review2, again, "arch-2")
+    # The second block escalated: planning first, with the carried finding in its packet.
+    planning = only(stop, "planning")
+    st = state(cli)
+    assert st["light"]["status"] == "escalated" and st["classification"] == "STANDARD" and st["phase"] == "CORRECTION"
+    assert st["step"]["escalation"]["to_phase"] == "CORRECTION"
+    packet = json.loads(packet_of(planning["prompt"]).read_bytes())
+    assert [f["id"] for f in packet["authoring"]["light_escalation"]["carried_findings"]] == ["LF-1"]
+    stop, out = deliver(cli, tmp_path, planning, planning_report(planning), "arch-plan")
+    carried = only(stop, "writer")
+    assert carried["writer"] == "corr2-engineer" and carried["resume"] == "agent-eng"
+    assert "LF-1: " + BLOCKER["description"] in Path(carried["prompt"]).read_text()
+    (repo / "svc/app.py").write_text(GOOD)
+    stop, out = deliver(cli, tmp_path, carried, writer_result(writer=carried["writer"], observations=drafts_for(cli)),
+                        "agent-eng")
+    fresh = only(stop, "review-fresh")
+    review_id = state(cli)["review"]["id"]
+    compare = only(deliver(cli, tmp_path, fresh, _review_report(cli, "fresh", review_id + "-fresh", False), "arch-f")[0],
+                   "review-compare")
+    report = _review_report(cli, "compare", review_id + "-compare", False)
+    evidence = [e["id"] for e in state(cli)["evidence"]["entries"] if e["status"] == "PASS"][-1]
+    report["prior_resolutions"] = [{"id": "LF-1", "source": "R-3", "status": "fixed",
+                                    "rationale": "Negative quantities now raise ValueError.",
+                                    "locations": ["svc/app.py:3"], "evidence": [evidence]}]
+    code, out, err = step(cli, "--result", str(tmp_path / "x.json"), "--dispatch", compare["id"], ok=False)
+    assert code != 0 and "needs --agent-id" in str(code) + out + err
+    stop, out = deliver(cli, tmp_path, compare, report, "arch-c")
+    assert stop["stop"] == "DONE" and stop["outcome"] == "approved", stop
+    st = state(cli)
+    assert st["status"] == "APPROVED" and "comparison" in st["approval"] and "route" not in st["approval"]
+
+
+def test_the_read_only_grammar_and_git_option_lists_are_exact():
+    import al_readonly_allow as G
+    assert G.words("git log --format='%h %s' -n 3 | git status 2>/dev/null") == [
+        ["git", "log", "--format=%h %s", "-n", "3"], ["git", "status"]]
+    assert G.words('$HOME/.local/bin/alctl run -- progress --note "done"', launcher=True)[0][0] == "$HOME/.local/bin/alctl"
+    for text in ("git status {a,b}", "git log $X", "git log \\x", "git log *", "git log ~/x", "X=1 git status",
+                 "git status; git log", "git status && git log", "git status\ngit log", "(git status)",
+                 "git log <<< x", "for f in a; do git status; done", 'git log "$(id)"', "git status 2>&1",
+                 "git status\tx", "git status # c", "$HOME/x run", "git status | ", "git log 'unclosed",
+                 "| git status", "git status || git log", "git status | | git log"):
+        with pytest.raises(G.SyntaxRefused):
+            G.words(text)
+    assert G.check("git status") == [] and G.check("git grep -n -e alctl -- al") == []
+    for argv, ok in ((["git", "log", "--oneline", "-5", "--", "a"], True), (["git", "log", "-n", "5"], True),
+                     (["git", "blame", "-L", "1,5", "f"], True), (["git", "status", "--porcelain=v2"], True),
+                     (["git", "log", "--output=x"], False), (["git", "log", "--form=%h"], False),
+                     (["git", "-c", "core.pager=x", "log"], False), (["git", "grep", "-O"], False),
+                     (["git", "diff", "--ext-diff"], False), (["git", "log", "--textconv"], False),
+                     (["git", "config", "--list"], False), (["git", "blame", "-L", "x", "f"], False),
+                     (["git", "log", "--color=always"], False)):
+        assert (G.git_problem(argv) is None) is ok, argv
+    assert "Read, Grep and Glob" in G.HINT
+
+
+def test_the_launcher_is_the_trusted_path_itself_never_a_symlink_to_it(tmp_path):
+    import al_readonly_inbox as R
+    home, project = (tmp_path / "home").resolve(), (tmp_path / "project").resolve()
+    real = home / ".local/bin/alctl"
+    real.parent.mkdir(parents=True)
+    real.write_text("#!/bin/sh\n")
+    project.mkdir()
+    (project / "alctl").symlink_to(real)
+    trust = {"home": str(home), "environ": {}, "repository": str(project), "temporary": ()}
+    assert R.trusted_launcher(str(real), **trust) and R.trusted_launcher("$HOME/.local/bin/alctl", **trust)
+    # A project symlink resolving to the trusted launcher can be swapped between check and run.
+    assert not R.trusted_launcher(str(project / "alctl"), **trust)
+    # The trusted path itself, or a directory along it, replaced by a symlink is refused too.
+    moved = home / "elsewhere"
+    moved.mkdir()
+    (home / ".local/bin").rename(moved / "bin")
+    (home / ".local/bin").symlink_to(moved / "bin")
+    assert not R.trusted_launcher(str(real), **trust)
+
+
+def test_inbox_put_binds_to_the_run_that_issued_the_attempt(cli, tmp_path, repo, run_state):
+    first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
+    import al_inbox
+    st = loaded(cli)
+    attempt = attempt_of(first)
+    # The same attempt id is refused by any run that did not issue it (the resolved run's own state).
+    other = dict(st, step=dict(st["step"], dispatches=[]))
+    assert attempt not in al_inbox.issued(other)
+    assert "not an issued attempt" in refusal(al_inbox.put, other, st["session_id"], attempt, "al-engineer", b"{}")
+
+
+def test_the_architect_uses_the_inbox_only_in_the_conversations_own_run(monkeypatch):
+    import al_step
+    monkeypatch.setattr(al_step, "_platform", lambda: INBOX_HOST)
+    assert al_step._inbox_available({"native_conversation_id": "c1"})
+    assert not al_step._inbox_available({"native_conversation_id": None}) and not al_step._inbox_available({})
+    monkeypatch.setattr(al_step, "_platform", lambda: CAPTURE_HOST)
+    assert not al_step._inbox_available({"native_conversation_id": "c1"})

@@ -27,11 +27,10 @@ always uses two separate invocations: fresh receives only the runtime's fresh
 packet and saves `review-fresh`; comparison begins only afterward with a distinct
 invocation ID and the compare packet. Never carry plan or implementer context into
 fresh review. Whole-MR mode requires an explicit target. Your Bash calls pass
-through the same read-only PreToolUse guard. It accepts `rg`/`grep`, `find`
-(without `-delete` or writing `-exec`), `cat`/`head`/`sed -n`, `tail -n +1
-FILE...`, `wc`, `jq`, read-only `git`, and simple `for`/`while` loops whose
-bodies use only these; inline interpreters (`python3 -c`) are refused, so use
-`jq` or the Read/Grep tools instead.
+through the same read-only PreToolUse guard: read and search with the Read, Grep and
+Glob tools; Bash runs only read-only `git` (log, show, diff, status, ls-files, ls-tree,
+cat-file, rev-parse, blame, grep with their plain options) and your AL commands
+(`inbox put`, `progress`, `ask`, `handoff-record`) as plain words, quotes and `|`.
 
 The Architect is read-only: CI profile selection and the bound context artifact are supplied by the supervisor; do not create or alter them.
 
@@ -113,3 +112,9 @@ filesystem write authority. Never claim a file exists without successful host ca
 Missing content or a failed submission/capture is an `OUTPUT_BLOCKED` operational issue,
 not an approval or specification decision; retain the exact content for capture and report
 the failure separately. Do not report `OUTPUT_BLOCKED` solely because filesystem Write is unavailable.
+
+When your prompt names an `inbox put --attempt ID --role al-architect` command (the `step`
+driver's prompts do), deliver the complete report with exactly that command, the report between
+its quoted `<<'AL_RESULT'` heredoc markers, instead of returning it for capture. It stores the
+report for your issued attempt only, once. Besides it, the read-only guard admits only your
+`progress`, `ask --blocking|--non-blocking` and `handoff-record` commands.

@@ -5,7 +5,8 @@ Plugin agents ignore the `hooks:` frontmatter that installs AL's read-only Bash 
 Architect, so the plugin applies it from hooks/hooks.json. For a call whose `agent_type` is an
 Architect role (any `agent_type` whose last `:`-separated part is `al-architect` or
 `al-architect-fallback`, so bare, `myharness:` and any other scope), this runs the plugin's own
-copy of `al_readonly_guard.py` on the same input and denies exactly as it would. Any other agent
+copy of `al_readonly_guard.py` on the same input and denies exactly as it would, or passes its
+rewritten input (`updatedInput`) through. Any other agent
 and the main session (no `agent_type`) are allowed. Input that cannot be read, or an
 `agent_type` that is not a string, is denied: it cannot be shown not to be an Architect call.
 Any failure while checking an Architect call (for example a RecursionError on deeply nested
@@ -63,6 +64,8 @@ def readonly_guard(raw):
     finally:
         sys.stdin = previous
     if code == 0:
+        # An admitted command may come back rewritten (updatedInput, #202): pass it through.
+        sys.stdout.write(output.getvalue())
         return 0
     # The guard's own decision; its reason also goes to stderr, which Claude reads on exit 2.
     try:

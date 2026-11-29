@@ -209,8 +209,28 @@ The fix:
 - **Every dispatch prompt names the command.** The prompt file names the exact `inbox put`
   invocation for its result. Writers (which can write) may use either their result file or the
   inbox.
-- **The issued attempt binds the result.** A result put for a different attempt, a second put
-  for the same attempt, or a put by a role other than the dispatched one is refused.
+- **The issued attempt binds the result.** A result put for an attempt that is not issued, or a
+  second put for the same attempt, is refused.
+- **The role is declared, not observed (as built).** `inbox put` takes `--role`; AL refuses a
+  declared role other than the dispatched one, but AL itself cannot see which agent ran the
+  command. On Claude the read-only guard binds the declared role to the calling agent
+  (`agent_type`, or the native hook's `--role`) and admits the put only in its exact raw form from a
+  real launcher. Codex read-only roles cannot run it (read-only sandbox): their dispatch says
+  `capture: final-message`, and the supervisor saves the agent's final JSON block verbatim to the
+  result path. A `--result` file that differs from a stored inbox result is refused.
+- **Agents keep their communication commands.** The guard admits the read-only role's
+  `progress`, `ask --blocking|--non-blocking` and `handoff-record` besides `inbox put`, each
+  parsed with AL's own grammar (no abbreviations, no answering or forwarding), from a trusted
+  launcher, for the project directory and with the agent's own role. On Claude the read-only
+  role's Bash is a tiny exact grammar (plain words, quotes, pipes) running only read-only git
+  with exact option lists and these AL commands; it reads files with Read, Grep and Glob. Codex
+  read-only roles keep shell reading under the OS read-only sandbox.
+- **No program a writer planted runs from the role's git.** Each admitted git stage is rewritten
+  through the hook's `updatedInput` (normal permission flow kept) to run from a cleared
+  environment with AL's safe configuration; filter drivers and `%G` placeholders are refused.
+- **No other run.** `--session` is refused for read-only roles; the put resolves the
+  conversation's own run, and the runtime only accepts an attempt that run issued. In a run not
+  bound to the conversation the Architect's dispatch falls back to `capture: final-message`.
 
 ## Constraints
 

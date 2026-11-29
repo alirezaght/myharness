@@ -382,6 +382,10 @@ def stamp_invocation(report, value):
 def cmd_report(a, sid):
     st = al_store.load(sid)
     ready(st, authoring=True)
+    import al_inbox
+    al_inbox.from_inbox_file(a, st, "planning")  # --from-inbox: the Architect's own stored bytes (#195)
+    if not a.file:
+        refuse("planning report needs --file REPORT or --from-inbox")
     # Preserve what the Architect actually authored against its issued observation.
     # Only admission may attest that this observation still matches current source.
     current, contents, attempt = packet(st, current_source=False)
@@ -512,7 +516,9 @@ def register(sub):
     p.add_argument("--recovery-file", dest="operation_recovery_file")
     p.set_defaults(fn=cmd_packet)
     p = children.add_parser("report")
-    p.add_argument("--file", required=True)
+    p.add_argument("--file")
+    p.add_argument("--from-inbox", action="store_true",
+                   help="consume the result the Architect stored with `inbox put` for the issued attempt (#195)")
     p.add_argument("--discovery-ref", action="append", metavar="ARTIFACT_ID",
                    help="repeatable; a consumer-discovery artifact the supervisor recorded with artifact record, "
                         "added to every consumer_inventory.discovery_refs without editing the authored JSON")

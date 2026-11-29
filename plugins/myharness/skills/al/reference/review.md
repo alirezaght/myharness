@@ -101,7 +101,10 @@ host's exact error) and `attempted` (what was tried); browser, viewport, checks 
 then optional. It is reported, never passed, and does not block approval by itself (#64).
 
 Reports are JSON artifacts submitted through `review-fresh --file` and
-`review-result --file`. Required report fields: schema version, review ID, stage,
+`review-result --file`, or `--from-inbox` when the Architect stored its report for the
+issued attempt with `inbox put --attempt ID --role al-architect` (#195): the stored bytes are
+validated exactly like a file, and a second put for the same attempt is refused. The entry
+binds the attempt; the role is declared and enforced on Claude by the read-only guard. Required report fields: schema version, review ID, stage,
 invocation ID, reviewer role, resolved model, task hash, candidate hash, packet
 hash, inspected artifact hashes, criteria, findings, and status. Modern reports require `schema_version: 2`, `kind: architect-review-report-v2`, `document_hash`, `verification_authority_hash`, `attempt_id`, `effort`, and `policy_digest`. Fresh requires `counterexample_search` and forbids `prior_resolutions` and every finding `resolution` key, even null. Comparison requires `prior_resolutions`, `plan_defects`, and `assessments`, and forbids `counterexample_search`. Planning reports remain v1; genuine legacy review contracts are in the separately named `*-v1.json` schemas. Counts come from
 findings; do not supply a verdict that contradicts them. `APPROVED` requires zero blocking findings; `CHANGES_REQUIRED` retains actual findings.

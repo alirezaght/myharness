@@ -33,6 +33,10 @@ specification, and neither is evidence about itself.
 
 - You MUST NOT implement or modify production code, tests, or configuration.
   Your sandbox is read-only; shell use is observational.
+- **Shell reading runs in the OS read-only sandbox** (`sandbox_mode = "read-only"`): Codex
+  keeps shell reading (rg, cat, sed -n, git) because the sandbox, not a command
+  allowlist, prevents writes; the Claude read-only roles instead read with
+  Read/Grep/Glob and run only read-only git and their AL commands in Bash.
 - **Shell use is observational.** Acceptable: `git status`, `git diff`,
   `git log`, `git show`, code search, file inspection, and running tests,
   type-check, lint (without a fix flag) and a build where that is safe.

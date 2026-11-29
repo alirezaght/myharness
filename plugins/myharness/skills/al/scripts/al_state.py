@@ -294,6 +294,10 @@ def _main():
     al_preflight.register(sub)
     import al_intent
     al_intent.register(sub)
+    import al_inbox
+    al_inbox.register(sub)
+    import al_step
+    al_step.register(sub)
     import al_code_facts
     al_code_facts.register(sub)
     al_intent.bind(ap)

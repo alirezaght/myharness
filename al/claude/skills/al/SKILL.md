@@ -91,12 +91,43 @@ capable supervisor. Keep required planning/review pending; do not substitute a
 persona, generic agent or model, or build the task while silently omitting them.
 This is operational dispatch recovery, not a developer specification question.
 
-Use one explicit session and repository for every command:
+Use one repository for every command, and no `--session` in a direct run: inside this
+conversation the launcher mints the run at `start` and binds it to the conversation, so every
+later command, and the read-only Architect's `inbox put`, `progress` and `ask` (which may not
+name a session), follow that run. Pass `--session <id>` only to address another specific run
+(Harness executions and recovery of an existing run):
 
 ```sh
-STATE=("$HOME/.local/bin/alctl" run --repository "<repo-root>" --platform claude --session "<fresh-id>" --)
+STATE=("$HOME/.local/bin/alctl" run --repository "<repo-root>" --platform claude --)
 "${STATE[@]}" start --package-file <package.json> --review-mode task --target <revision>
 ```
+
+**The `step` loop is the default for a direct /al run** (Harness executions and recovery keep
+the fine-grained route below). After `start`, record your judgments once; AL then runs every
+deterministic action itself, through the same guarded commands, until an agent or the owner is
+needed:
+
+```sh
+"${STATE[@]}" step --start --package-file <package.json> --spec-status SPEC_READY --route light|full \
+    [--classification SMALL|STANDARD|COMPLEX --hard-part <part>] --reason TEXT --writer-plan <plan.json>
+"${STATE[@]}" step [--result FILE] [--dispatch ID] [--agent-id ID]
+"${STATE[@]}" step --answer TEXT
+```
+
+Each `step` ends with one `AL-STEP {json}` line naming exactly one stop. **DISPATCH**: run each
+named agent with the Agent tool with the named `agent` as `subagent_type` (`myharness:<agent>` in a plugin session) and the prompt "Your instructions are in <prompt>" (pass the
+path, never the contents); resume the warm agent when `resume` names one; dispatch the writers it
+names together. Then `step --result <result> --dispatch <id> --agent-id <host id>`, or `step
+--dispatch <id> --agent-id <host id>` when the agent stored its result with the `inbox put`
+command its prompt names (the read-only Architect always does; a Designer has no shell, so
+save the content it returns verbatim to the result file). **INPUT**: ask the owner, then
+`step --answer TEXT`. **DONE**: approved, or stopped with the exact refusal and its recovery
+command. The writer plan (`{"writers": [{"id", "role", "files", "task", "group"?,
+"finalization"?}]}`) is yours: writers sharing a `group` run together; COMPLEX needs a
+finalization `al-builder`. AL runs the checks a writer reports, records its behaviour observation
+drafts with their passing runs, sends invalid results and failing checks back to the same agent,
+gives operational refusals to an AL-Builder dispatch (never to the owner) and records `approved`
+once every gap is closed ([the step driver](reference/workflow.md#the-step-driver)).
 
 Whole-MR review names its target, normally the remote branch such as `origin/main`.
 Without `--target`, whole-MR defaults to the upstream of the branch the checkout
@@ -209,7 +240,7 @@ For every test you author, change, consolidate, or review, apply the mandatory
 feature tests as well as explicit suite cleanup. Read the relevant production behavior
 before changing tests, and prove observable outcomes and realistic risks.
 
-Use the intent commands by default ([workflow](reference/workflow.md#intent-commands-the-default-path)):
+On the fine-grained route, use the intent commands by default ([workflow](reference/workflow.md#intent-commands-the-default-path)):
 `writer finish --id ID --outcome success --evidence auto` finishes a writer and runs
 the planned evidence its changed paths reach; `verify` runs the missing or stale
 evidence and the base and candidate gates, then enters VERIFICATION and starts review,
