@@ -240,3 +240,57 @@ def test_removed_rule_witness_does_not_read_facts_without_missing_source():
     for reasons in ([],[C.REQUIREMENTS]):
         assert C._removed_rules(manifest,current,reasons) is False
     assert manifest=={} and current=={}
+
+
+def _writer_adds_rule_file(cli, repo, run_state, declare_rule):
+    """A writer that creates pytest.ini (and a new module) outside the planned gate paths."""
+    import json as _json
+    run_state("implemented")
+    files = "svc/app.py,svc/extra.py" + (",pytest.ini" if declare_rule else "")
+    assert cli("writer", "start", "--id", "eng", "--role", "al-engineer", "--files", files)[0] == 0
+    (repo / "svc/extra.py").write_text("Y = 2\n")
+    (repo / "svc/app.py").write_text("x = 2\n")
+    if declare_rule:
+        (repo / "pytest.ini").write_text("[pytest]\naddopts = -q\n")
+    assert cli("writer", "finish", "--id", "eng", "--outcome", "success")[0] == 0
+    if not declare_rule:
+        (repo / "pytest.ini").write_text("[pytest]\naddopts = -q\n")   # nobody admitted to write it
+    return _json.loads(cli("show")[1])
+
+
+def test_rule_files_a_writer_declared_refresh_the_gates_without_replanning(cli, repo, run_state):
+    """#184: the gates follow a rule file this run's writer was admitted to create: at writer
+    finish AL rediscovers over the planned paths plus the writer's declared files, and the
+    refreshed manifest is current, so review needs no manual replanning."""
+    import al_artifacts as A
+    import al_gate_currency as Currency
+    import al_store
+    state = _writer_adds_rule_file(cli, repo, run_state, declare_rule=True)
+    refreshed = state["gate_refreshes"][-1]
+    assert "new repository rule source: pytest.ini" in refreshed["reasons"]
+    assert set(refreshed["added_paths"]) == {"pytest.ini", "svc/extra.py"}
+    planned = A.read_json(state["gate_manifests"][-2])["paths"]
+    assert set(A.read_json(state["gate_manifests"][-1])["paths"]) == set(planned) | {"pytest.ini", "svc/extra.py"}
+    assert Currency.check(al_store.load(state["session_id"]))["current"]
+    # The same decision on the state before the refresh: it widens only for the requirement
+    # changes such a rule causes, never for anything else that needs a plan.
+    import al_gate_refresh as Refresh
+    before = dict(al_store.load(state["session_id"]), gate_manifests=state["gate_manifests"][:-1])
+    stale = {"current": False, "paths": ["pytest.ini"], "pathless": True,
+             "reasons": ["new repository rule source: pytest.ini", Currency.REQUIREMENTS, Refresh.EXECUTION]}
+    assert Refresh.writer_widening(before, stale) == ["pytest.ini", "svc/extra.py"]
+    assert Refresh.writer_widening(before, dict(stale, reasons=stale["reasons"] + ["new touched unit requires replanning: web"])) is None
+    assert Refresh.writer_widening(before, dict(stale, paths=["pytest.ini", "tox.ini"])) is None
+
+
+def test_a_rule_file_no_writer_declared_still_needs_a_plan(cli, repo, run_state):
+    import al_gate_currency as Currency
+    import al_gate_refresh as Refresh
+    import al_store
+    state = _writer_adds_rule_file(cli, repo, run_state, declare_rule=False)
+    st = al_store.load(state["session_id"])
+    stale = Currency.check(st)
+    assert not stale["current"] and "new repository rule source: pytest.ini" in stale["reasons"]
+    assert Refresh.writer_widening(st, stale) is None and not Refresh.refreshable(st, stale)
+    assert not Refresh.settle(st)["refreshed"]
+    assert not Currency.check(st)["current"]
