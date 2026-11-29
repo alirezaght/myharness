@@ -1082,3 +1082,51 @@ def test_a_review_begun_without_observations_never_approves_and_reopens_only_onc
     monkeypatch.setattr(T,'observed_rereview',lambda state:False)
     with pytest.raises(SystemExit,match='review-start is not allowed from REVIEW'):
         T._transition_preflight(st,'review-start','REVIEW',False)
+
+
+def test_review_packets_carry_what_reviewers_judge_without_runtime_bookkeeping(cli,repo,tmp_path,run_state):
+    """#184: the review view keeps every obligation, criterion and observed fact, and drops only
+    what the runtime validated before inclusion (observation bindings, revisions, source hashes);
+    the comparison sees notes and verdicts but not the ledger's storage/process bookkeeping, and
+    the isolated fresh stage still sees no notes."""
+    import al_behavior_observations as Observations
+    import al_review_behavior as Review
+    import al_ledger as L
+    from launcher_context import observe_behavior
+    docs_verifying(cli,repo,tmp_path,run_state)
+    raw=cli.raw
+    directory=tmp_path/'behavior';directory.mkdir()
+    observe_behavior(raw,path='docs/policy.json',directory=directory)
+    state=json.loads(raw('show')[1])
+    full=Observations.behavior_packet(state)
+    view=Review.review_view(full)
+    assert view['obligations']['content']['obligations']==full['obligations']['content']['obligations']
+    assert view['obligations']['content']['criteria_registry']==full['obligations']['content']['criteria_registry']
+    assert 'binding' not in view['obligations']['content'] and 'authorship' not in view['obligations']['content']
+    assert len(view['observations'])==len(full['observations'])>=1
+    for kept,source in zip(view['observations'],full['observations']):
+        assert kept['artifact']['sha256']==source['artifact']['sha256'] and kept['artifact']['stored_path']
+        for field in ('obligation_id','scenario_id','evidence_ids','observed_outcomes','exercised_transitions','starting_state'):
+            assert kept['content'][field]==source['content'][field], field
+        assert 'binding' not in kept['content'] and 'obligation_revision' not in kept['content']
+        assert [{k:v for k,v in r.items() if k!='source_sha256'} for r in source['content']['assertion_locations']]==kept['content']['assertion_locations']
+    assert len(json.dumps(view))<len(json.dumps(full))
+    entries=L.ledger(state)['entries']
+    assert entries and any(k.startswith('storage') for e in entries for k in e)
+    compared=Review.comparison_evidence(state)
+    assert [e['id'] for e in compared['entries']]==[e['id'] for e in entries]
+    assert all('verdict' in e['validity'] for e in compared['entries'])
+    assert not any(k.startswith('storage') or k in {'cleanup','process','owner_pid'} for e in compared['entries'] for k in e)
+    assert compared['plan']==L.ledger(state)['plan']
+    assert not any('note' in e for e in Review.factual_evidence(state))
+    # Wired into the real packets: the issued fresh packet carries the view, and the comparison
+    # stage of the packet builder carries the comparison evidence.
+    invoke(raw,'review-start')
+    invoke(raw,'review-packet','--stage','fresh')
+    reviewing=json.loads(raw('show')[1])
+    issued=json.loads(open(reviewing['review']['packets']['fresh']['stored_path']).read())
+    assert issued['behavior']['observations']
+    assert all('binding' not in o['content'] for o in issued['behavior']['observations'])
+    from al_rework_recovery_contract import lineage
+    built=Review.packet(reviewing,{'stage':'compare','rework_recovery_lineage':lineage(reviewing)})
+    assert built['evidence']==Review.comparison_evidence(reviewing)

@@ -108,6 +108,53 @@ def factual_evidence(st):
     ]
 
 
+# The comparison may also see what the isolated fresh stage must not (notes, phase, correction round);
+# the ledger's storage, process and cleanup bookkeeping is for the runtime, not for review (#184).
+COMPARISON_EVIDENCE_FIELDS = {"note", "phase", "correction_iteration", "needs", "preflight"}
+
+
+def comparison_evidence(st):
+    import al_ledger as L
+
+    ledger = L.ledger(st)
+    keep = {key for entry in ledger["entries"] for key in entry if key in COMPARISON_EVIDENCE_FIELDS}
+    rows = factual_evidence(st)
+    for row, entry in zip(rows, ledger["entries"]):
+        row.update({key: entry[key] for key in keep if key in entry})
+    return {"entries": rows, "plan": ledger.get("plan", {})}
+
+
+def _compact_ref(ref):
+    return {k: ref[k] for k in ("kind", "sha256", "stored_path") if k in ref} if isinstance(ref, dict) else ref
+
+
+def review_view(behavior):
+    """The behavior section as a reviewer reads it (#184): the same obligations, criteria and
+    observed facts, without what the runtime already checked before including them. Each
+    observation's binding (candidate, run, authority) and obligation revision were validated
+    against this run (`validate_observation`), and an assertion location's source hash against
+    the file; the full artifacts stay readable at their stored paths."""
+    out = dict(behavior)
+    obligations = dict(behavior["obligations"])
+    obligations["artifact"] = _compact_ref(obligations.get("artifact"))
+    if isinstance(obligations.get("content"), dict):
+        obligations["content"] = {k: v for k, v in obligations["content"].items() if k not in {"authorship", "binding"}}
+    out["obligations"] = obligations
+    rows = []
+    for observation in behavior.get("observations", []):
+        content = {k: v for k, v in observation["content"].items()
+                   if k not in {"binding", "obligation_revision", "schema_version", "kind"}}
+        if isinstance(content.get("assertion_locations"), list):
+            content["assertion_locations"] = [
+                {k: v for k, v in row.items() if k != "source_sha256"} if isinstance(row, dict) else row
+                for row in content["assertion_locations"]]
+        rows.append({"artifact": _compact_ref(observation["artifact"]), "content": content})
+    out["observations"] = rows
+    out["runtime_validated"] = ("each observation's binding, obligation revision and source hashes were validated "
+                                "against this run before inclusion; full artifacts are at their stored paths")
+    return out
+
+
 def authoring_guidance():
     return {'locations': 'Existing repo-relative bare file or file:line>0; no ranges. Non-code: '
                   '{artifact,explanation}.',
@@ -143,9 +190,11 @@ def packet(st, data):
         document_hash=document_binding(st)["hash"],
         task_hash=document_binding(st)["hash"],
         verification_authority=review["verification_authority"],
-        behavior=O.behavior_packet(st),
+        behavior=review_view(O.behavior_packet(st)),
         report_authoring_guidance=authoring_guidance(),
     )
+    if data["stage"] == "compare":
+        data["evidence"] = comparison_evidence(st)
     if data["stage"] == "fresh":
         # Never expose notes, arbitrary ledger metadata, implementation plans or
         # earlier findings to the independently invoked fresh reviewer.
