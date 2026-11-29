@@ -242,12 +242,19 @@ def review_next(st):
     if review.get('stage') != 'comparison-saved':
         return NEXT.get(review.get('stage'), '`recovery next`')
     blocking = (st.get('findings') or {}).get('blocking', 0)
-    if blocking > 0 or st.get('review_status') == 'CHANGES_REQUIRED':
+    if blocking > 0:
         if st.get('correction_iteration', 0) >= st.get('max_correction_iterations', 0):
             return ('the review requires changes and the correction budget is spent: '
                     '`stopped --reason TEXT` with the findings')
-        return ('the review requires changes (' + str(blocking) + ' blocking finding(s)): `correction`, '
-                'then fix them with the writer, `verify`, and a new review')
+        fix = ('`correction`, then fix them with the writer, `verify`, and a new review')
+        if review_only(st):
+            # A review-only run may be one that must not change the code under review (#186).
+            fix += '; or, when this run must not change the code, `stopped --reason TEXT` with the findings'
+        return 'the review requires changes (' + str(blocking) + ' blocking finding(s)): ' + fix
+    if st.get('review_status') == 'CHANGES_REQUIRED':
+        # Changes asked for only in non-blocking notes: correction needs a blocker, so triage them.
+        return ('the review requires changes in non-blocking notes: `notes-triage --file TRIAGE` '
+                '(fix, defer or dispute each note)')
     if started_without_observations(st):
         return 'record the missing behavior observations (`behavior observe`), then `review-start` for a review that sees them'
     return '`approved`'

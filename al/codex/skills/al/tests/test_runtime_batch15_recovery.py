@@ -170,3 +170,28 @@ def test_fresh_review_save_is_confirmed_and_a_clean_review_suggests_approval(cli
     run(cli,'review-packet','--stage','compare')
     run(cli,'review-result','--file',str(save_report(cli,tmp_path,'compare','compare-clean')))
     assert 'next: `approved`' in str(cli('next'))
+
+
+@pytest.mark.parametrize("state,expected,never", [
+    ({'findings': {'blocking': 2}, 'review_status': 'CHANGES_REQUIRED', 'writers': {'w': {}}},
+     'requires changes (2 blocking finding(s)): `correction`', ('`approved`', '`stopped')),
+    ({'findings': {'blocking': 1}, 'review_status': 'CHANGES_REQUIRED', 'writers': {}},
+     '`stopped --reason TEXT`', ('`approved`',)),
+    ({'findings': {'blocking': 1}, 'review_status': 'CHANGES_REQUIRED', 'writers': {}, 'correction_iteration': 6},
+     'correction budget is spent: `stopped --reason TEXT`', ('`correction`', '`approved`')),
+    ({'findings': {'blocking': 0}, 'review_status': 'CHANGES_REQUIRED', 'writers': {'w': {}}},
+     '`notes-triage --file TRIAGE`', ('`correction`', '`approved`')),
+    ({'findings': {'blocking': 0, 'nonblocking': 2}, 'review_status': 'APPROVED', 'writers': {'w': {}}},
+     '`approved`', ('`correction`',)),
+    ({'findings': {'blocking': 0}, 'review_status': 'APPROVED', 'writers': {},
+      'review_extra': {'behavior_gaps_at_start': ['missing current behavior scenario: p/q']}},
+     '`behavior observe`', ('`approved`',)),
+])
+def test_review_next_names_the_command_the_runtime_will_accept(state, expected, never):
+    """#186: the suggestion after a saved comparison matches what correction/approval accept."""
+    import al_review
+    st = {'phase': 'REVIEW', 'max_correction_iterations': 6, 'correction_iteration': 0, **state,
+          'review': {'id': 'R1', 'stage': 'comparison-saved', **state.get('review_extra', {})}}
+    suggestion = al_review.review_next(st)
+    assert expected in suggestion, suggestion
+    assert not any(word in suggestion for word in never), suggestion
