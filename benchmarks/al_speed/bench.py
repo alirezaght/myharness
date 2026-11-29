@@ -259,6 +259,16 @@ def prepare_e2e(repository):
     return "/al " + (HERE / "task/spec.md").read_text()
 
 
+def prepare_direct(repository):
+    """The e2e task without AL: the measured direct baseline (#184)."""
+    prepare_e2e(repository)
+    return ("This is a measured direct baseline for a benchmark: implement the task below yourself, "
+            "directly, in this repository. Do not use AL, Harness, the /al or /harness skills, or "
+            "subagents, even if other instructions ask for them; that is what this run compares "
+            "against. Write the code and tests, run the tests, and stop when they pass.\n\n"
+            + (HERE / "task/spec.md").read_text())
+
+
 def _replace(text, old, new):
     if text.count(old) != 1:
         raise ValueError("reference text changed; update the probe: " + old[:60])
@@ -379,11 +389,14 @@ def measure(report):
     report["cost_usd"] = cli if cli is not None else transcript
     report["cost_source"] = "cli" if cli is not None else "transcript"
     report["cli_minus_transcript_usd"] = round(cli - transcript, 4) if cli is not None and transcript is not None else None
-    if report["kind"] == "e2e":
+    if report["kind"] in ("e2e", "direct"):
         report["hidden_tests"] = hidden_tests(repository) if Path(repository).is_dir() else None
     else:
         report["probe"] = probe_verdict(report["al"])
     report["approved"] = bool(report["al"] and report["al"]["status"] == "APPROVED")
+    if report["kind"] == "direct":
+        # A direct run that used AL anyway (an AL run state exists) is not a direct baseline.
+        report["used_al"] = report["al"] is not None
     return report
 
 
@@ -398,7 +411,7 @@ def write(report):
 
 def run(kind, label, timeout, keep):
     repository = Path(tempfile.mkdtemp(prefix="al-bench-" + kind + "-"))
-    prompt = prepare_e2e(repository) if kind == "e2e" else prepare_probe(repository)
+    prompt = {"e2e": prepare_e2e, "probe": prepare_probe, "direct": prepare_direct}[kind](repository)
     session = str(uuid.uuid4())
     report = {"kind": kind, "label": label, "repository": str(repository), "session_id": session,
               "environment": environment(), "started_at": time.time()}
@@ -427,8 +440,10 @@ def summary_line(report):
     tokens = report.get("tokens") or {}
     supervisor = tokens.get("supervisor") or {}
     al = report.get("al") or {}
-    if report["kind"] == "e2e":
+    if report["kind"] in ("e2e", "direct"):
         quality = (report.get("hidden_tests") or {}).get("summary") or "hidden tests not run"
+        if report["kind"] == "direct" and report.get("used_al"):
+            quality += " (USED AL: not a direct baseline)"
     else:
         quality = "defect raised" if (report.get("probe") or {}).get("raised") else "DEFECT NOT RAISED"
     return (f"{report['kind']} {report['label']}: {report.get('elapsed_seconds', 0):.0f} s, status {al.get('status')}, "
@@ -466,7 +481,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     runner = sub.add_parser("run")
-    runner.add_argument("kind", choices=["e2e", "probe"])
+    runner.add_argument("kind", choices=["e2e", "probe", "direct"])
     runner.add_argument("--label", required=True)
     runner.add_argument("--timeout", type=int, default=5400)
     runner.add_argument("--keep", action="store_true", help="keep the throwaway repository")
@@ -482,6 +497,8 @@ def main(argv=None):
     report = run(args.kind, args.label, args.timeout, args.keep) if args.command == "run" else rescore(args.report)
     if report["kind"] == "probe":
         return 0 if (report.get("probe") or {}).get("raised") else 1
+    if report["kind"] == "direct":
+        return 0 if not report.get("used_al") and (report.get("hidden_tests") or {}).get("all_passed") else 1
     return 0 if report["approved"] and (report.get("hidden_tests") or {}).get("all_passed") else 1
 
 

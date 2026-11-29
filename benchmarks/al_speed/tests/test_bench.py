@@ -149,3 +149,18 @@ def test_probe_candidate_is_the_base_plus_the_adjust_route_with_the_planted_chec
     assert fixed[:start] + fixed[end:] == base
     with pytest.raises(ValueError):
         bench._replace(candidate, "text that is not there", "x")
+
+
+def test_direct_baseline_uses_the_same_task_and_flags_a_run_that_used_al(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    prompt = bench.prepare_direct(repo)
+    assert (bench.HERE / "task/spec.md").read_text() in prompt and "Do not use AL" in prompt
+    assert (repo / "README.md").is_file()
+    monkeypatch.setattr(bench, "token_report", lambda session: None)
+    monkeypatch.setattr(bench, "hidden_tests", lambda repository: {"all_passed": True, "summary": "44 passed"})
+    clean = bench.measure({"kind": "direct", "repository": str(repo), "session_id": "s", "reported": {}})
+    assert clean["used_al"] is False
+    state(tmp_path / "repo", "run.json", 100, status="APPROVED")
+    tainted = bench.measure({"kind": "direct", "repository": str(repo), "session_id": "s", "reported": {}})
+    assert tainted["used_al"] is True and "USED AL" in bench.summary_line(dict(tainted, elapsed_seconds=1, label="x"))
