@@ -181,7 +181,9 @@ full route.
 `--owner` records that the owner explicitly asked for the light route; it wins over the
 classification, and the size limits and escalation still apply. An explicit owner "full"
 keeps full AL. `classify LIGHT` needs `spec-gate SPEC_READY` and is recorded during
-planning, before any writer. The run is recorded as SMALL with a `light` route record and
+planning, before any writer. Only `--owner` moves a run already classified STANDARD or
+COMPLEX to the light route; the earlier classification and its reason are recorded
+(`light.reclassified_from`). The run is recorded as SMALL with a `light` route record and
 a light authority: the task package hash and its criteria.
 
 `Spec gate → gates → one writer → Verify → one Architect light review → approved`
@@ -202,8 +204,10 @@ runs the evidence and gates and starts the light review), `review-packet --stage
 `review-result --file REPORT` and `approved`. Each prints its next step.
 
 **Limits.** At most one writer, no Designer, and a change measured at verification of at
-most 8 changed files and 400 changed lines (diff hunks plus untracked files), with no new
-unit beyond those the base tree has. The first package created in a repository with no
+most 8 changed files and 400 changed lines (diff hunks plus untracked files; an unstaged
+move of a file with identical bytes counts as one file and no lines), with no new unit beyond
+those the base tree has. A gitlink (submodule) change exceeds the limits: its line count
+hides its size. The first package created in a repository with no
 units yet is not new.
 
 **Approval** needs a saved light review with no blocking findings and every itemised

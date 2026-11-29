@@ -155,6 +155,16 @@ def classify(a, sid):
     import al_models
     from al_phases import MAIN_PHASES, phase_plan
     source = "owner" if getattr(a, "owner", False) else "classification"
+    earlier = None
+    if not active(st) and st.get("classification"):
+        # A de-escalation is never silent: the earlier classification is recorded, and only the
+        # owner may take a STANDARD or COMPLEX run to the light route.
+        if st["classification"] in {"STANDARD", "COMPLEX"} and source != "owner":
+            refuse("this run is classified " + st["classification"] + "; only the owner may move it to the light "
+                   "route: classify LIGHT ... --owner (the earlier classification is recorded)")
+        earlier = {key: st.get(key) for key in ("classification", "classification_reason", "designer_required",
+                                                "designer_reason", "implementers", "classification_hard_parts",
+                                                "classification_assessment") if st.get(key) is not None}
     authority_ref = J.snapshot(sid, expected_authority(st), AUTHORITY_KIND)
     previous = st.get("light") if active(st) else None
     if previous and previous["authority"]["sha256"] == authority_ref["sha256"] and previous.get("reason") == reason \
@@ -184,10 +194,15 @@ def classify(a, sid):
         "reviews": previous["reviews"] if previous else [], "blocks": previous["blocks"] if previous else 0,
         "classified_at": time.time(),
     }
+    if earlier or (previous and previous.get("reclassified_from")):
+        st["light"]["reclassified_from"] = earlier or previous["reclassified_from"]
     al_store.save(sid, st)
     print("AL · Task classification: LIGHT (" + ("the owner's explicit choice" if source == "owner"
                                                   else "small and fully specified") + ")")
     print("Reason: " + reason)
+    if earlier:
+        print("AL · reclassified from " + earlier["classification"] + " to the light route (recorded): "
+              + str(earlier.get("classification_reason") or "no earlier reason"))
     print("Path: " + st["path"])
     print("AL · light route: no planning Architect, no behaviour obligations, one Architect light review; "
           "limits " + str(MAX_FILES) + " changed files / " + str(MAX_LINES) + " changed lines, no new unit")
@@ -202,23 +217,61 @@ def next_after_classify():
 
 # ---------------------------------------------------------------- size and units
 
-def changed_lines(candidate):
-    """Added plus removed lines of the captured candidate: its diff hunks and untracked files."""
-    count, in_hunk = 0, False
+def _diff_path(header):
+    """The new-side path of a `diff --git a/X b/Y` header (None when it cannot be read)."""
+    rest = header[len("diff --git "):].strip()
+    if " b/" not in rest:
+        return None
+    return rest.rsplit(" b/", 1)[1].strip('"')
+
+
+def line_counts(candidate):
+    """{path: added plus removed lines} of the captured candidate: diff hunks and untracked files."""
+    counts, current, in_hunk = {}, None, False
     for line in (candidate.get("diff") or "").splitlines():
         if line.startswith("diff --git "):
-            in_hunk = False
+            current, in_hunk = _diff_path(line), False
         elif line.startswith("@@"):
             in_hunk = True
         elif in_hunk and line[:1] in {"+", "-"}:
-            count += 1
+            counts[current] = counts.get(current, 0) + 1
     import base64
-    for item in (candidate.get("untracked") or {}).values():
+    for path, item in (candidate.get("untracked") or {}).items():
         content = base64.b64decode(item["content"])
         if b"\0" in content:
             continue  # binary: counted as a changed file, not as lines
-        count += content.count(b"\n") + (1 if content and not content.endswith(b"\n") else 0)
-    return count
+        counts[path] = counts.get(path, 0) + content.count(b"\n") + (1 if content and not content.endswith(b"\n") else 0)
+    return counts
+
+
+def changed_lines(candidate):
+    return sum(line_counts(candidate).values())
+
+
+def moves(candidate, paths):
+    """[(old, new)] unstaged moves: a deleted tracked file and an untracked file with its bytes."""
+    rows = {row["path"]: row for row in candidate.get("files") or []}
+    deleted = {}
+    for path in paths:
+        row = rows.get(path) or {}
+        index = row.get("index") if isinstance(row.get("index"), dict) else {}
+        if (row.get("worktree") or {}).get("type") == "deleted" and index.get("sha256") and "child" not in row:
+            deleted.setdefault(index["sha256"], []).append(path)
+    out = []
+    for path in paths:
+        row = rows.get(path) or {}
+        worktree = row.get("worktree") or {}
+        if row.get("index") is None and worktree.get("type") == "file" and deleted.get(worktree.get("sha256")):
+            out.append((deleted[worktree["sha256"]].pop(0), path))
+    return out
+
+
+def gitlinks(candidate, paths):
+    """Changed gitlinks (submodules): their line count would hide the size of the change."""
+    rows = {row["path"]: row for row in candidate.get("files") or []}
+    return sorted(p for p in paths if "child" in (rows.get(p) or {}) and (
+        ((rows[p].get("worktree") or {}).get("type") == "gitlink")
+        or ((rows[p].get("base") or {}).get("mode") == "160000")))
 
 
 def _base_files(st):
@@ -270,8 +323,11 @@ def measure(st, candidate=None):
     paths = candidate.get("changed_paths")
     if paths is None:
         paths = S.changed_paths(S._decision_base(st))
-    return {"files": len(paths), "lines": changed_lines(candidate), "paths": list(paths),
-            "new_units": new_units(st, paths)}
+    counts = line_counts(candidate)
+    renamed = moves(candidate, paths)
+    lines = sum(counts.values()) - sum(counts.get(old, 0) + counts.get(new, 0) for old, new in renamed)
+    return {"files": len(paths) - len(renamed), "lines": lines, "paths": list(paths), "moves": renamed,
+            "gitlinks": gitlinks(candidate, paths), "new_units": new_units(st, paths)}
 
 
 def limit_gaps(size):
@@ -281,6 +337,9 @@ def limit_gaps(size):
         out.append(("size", str(size["files"]) + " changed files exceed the light limit of " + str(MAX_FILES)))
     if size["lines"] > MAX_LINES:
         out.append(("size", str(size["lines"]) + " changed lines exceed the light limit of " + str(MAX_LINES)))
+    if size.get("gitlinks"):
+        out.append(("size", "gitlink (submodule) change(s) " + ", ".join(size["gitlinks"])
+                    + " hide their size from the light limits"))
     if size["new_units"]:
         out.append(("new-unit", "the change creates new unit(s) " + ", ".join(size["new_units"])))
     return out

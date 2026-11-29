@@ -269,7 +269,7 @@ def test_light_review_validation_refuses_each_malformed_requirement_list(cli, tm
         "missing evidence": (without(1, "evidence"), "lacks evidence"),
         "empty evidence": (changed(1, evidence=[]), "traceability requires verification IDs"),
         "unknown evidence": (changed(0, evidence=["E999"]), "invalid linked evidence"),
-        "bad status": (changed(0, status="DONE"), "SATISFIED or UNSATISFIED"),
+        "bad status": (changed(0, status="DONE"), "SATISFIED, UNSATISFIED or NOT_APPLICABLE"),
         "text not in package": (changed(2, text="It raises KeyError for a missing quantity."),
                                 "does not appear in the task package"),
         "repeated text": (changed(1, text=REQUIREMENTS[0][1]), "repeats another requirement"),
@@ -397,7 +397,11 @@ def test_a_blocking_light_review_refuses_approval_and_routes_to_correction(cli, 
     assert "light review has blocking findings" in str(code) + out + err
     code, out, err = invoke(cli, "next")
     assert "`correction`" in out and "escalates" in out
+    # The light correction admits one writer, like the route.
+    code, out, err = invoke(cli, "correction", "--route", "al-engineer,al-builder", ok=False)
+    assert "the light route admits one writer" in str(code) + out + err
     assert state(cli)["status"] == "RUNNING" and state(cli)["phase"] == "REVIEW"
+    assert state(cli)["correction_iteration"] == 0
 
 
 # ---------------------------------------------------------------- size limits and units
@@ -583,3 +587,154 @@ def test_an_amendment_stales_the_light_authority_until_classify_light_renews_it(
     current = al_light.authority(loaded(cli))
     assert current["value"]["criteria"] == ["AC-01", "AC-02"] and state(cli)["writers"]["engineer"]
     assert state(cli)["light"]["status"] == "active"
+
+
+# ---------------------------------------------------------------- follow-up rules (#184 review)
+
+BENCHMARK = Path(__file__).resolve().parents[5] / "benchmarks/al_speed/task/spec.md"
+BENCHMARK_QUOTES = [
+    "Build a small inventory web service in Python with Flask, in this repository.",
+    "a package named `inventory` whose `inventory/__init__.py` exposes `create_app()` returning a Flask app.",
+    "Keep items in memory (a fresh, empty store per `create_app()` call).",
+    "Add the dependencies to `requirements.txt` and write tests with pytest.",
+    "`POST /items` with a JSON object body `{\"name\", \"quantity\", \"price\"}` creates an item and returns 201 "
+    "with `{\"id\", \"name\", \"quantity\", \"price\"}`.",
+    "Ids are positive integers assigned in order.",
+    "`name`: a string of 1 to 100 characters after trimming surrounding whitespace (store it trimmed).",
+    "`quantity`: a JSON integer from 1 to 1000 inclusive. Booleans are not integers. Floats (even `2.0`), strings "
+    "and numbers outside the range are rejected.",
+    "`price`: a JSON number or a numeric string, from 0.01 to 100000 inclusive, with at most two decimal places.",
+    "Booleans, non-numeric strings, NaN, infinities and values outside the range are rejected.",
+    "Return it as a string with exactly two decimals, for example \u201c12.50\u201d.",  # smart quotes
+    "GET /items returns 200 with a JSON list of all items in id order.",  # backticks dropped
+    "`GET /items/<id>` returns 200 with the item, or 404 with `{\"error\": ...}`.",
+    "`PATCH /items/<id>/quantity` with `{\"delta\"}` adjusts the quantity and returns 200 with the item.",
+    "`delta`: a JSON integer from -1000 to 1000 inclusive; booleans, floats and strings are rejected.",
+    "If the resulting quantity would fall below 0 or rise above 1000, return 409 with `{\"error\": ...}` and leave "
+    "the item unchanged.",
+    "An unknown id returns 404.",
+    "Every invalid request (a body that is not a JSON object, missing or extra fields, any value rule above) returns "
+    "400 with `{\"error\": \"<message>\"}`.",
+    "The service must never answer a client mistake with a 500, however large or strange the submitted value is.",
+]
+META = ("There is nothing else to decide: use these rules exactly, and make reasonable choices for anything not "
+        "stated without asking.")
+
+
+def test_statements_join_wrapped_lines_and_drop_short_labels():
+    import al_light_review as Review
+    wrapped = "Intro line.\n\nThe service returns 200 for a\nvalid request and 404 otherwise.\n- `name`: a string\n  of 1 to 100 characters."
+    assert Review.requirement_statements(wrapped) == [
+        "The service returns 200 for a valid request and 404 otherwise.", "a string of 1 to 100 characters."]
+    assert Review.requirement_statements("Package and entry point: a package named x exposes y.") == [
+        "a package named x exposes y."]
+    assert Review.requirement_statements(META) == [META]  # a six-word lead-in is not a label
+    split = [Review.canon("The service returns 200 for a valid"), Review.canon("request and 404 otherwise.")]
+    assert Review.covered(Review.canon("The service returns 200 for a valid request and 404 otherwise."), split)
+    assert not Review.covered(Review.canon("The service returns 200 for a valid request and 404 otherwise."),
+                              [Review.canon("returns 200 for a valid")])
+    assert Review.canon("`x` \u201cy\u201d **z** _w_ snake_case") == 'x "y" z w snake_case'
+
+
+def test_a_reasonable_itemised_review_of_the_benchmark_spec_is_accepted(cli, tmp_path, repo):
+    invoke(cli, "start", "--spec-file", str(BENCHMARK))
+    invoke(cli, "spec-gate", "SPEC_READY")
+    invoke(cli, "classify", "LIGHT", "--designer", "no", "--reason", "small and fully specified service")
+    manifest = applicable_manifest(state(cli), repo, argv=[sys.executable, "-c", "print('gate ok')"])
+    (tmp_path / "gates.json").write_text(json.dumps(manifest))
+    invoke(cli.raw, "gates", "plan", "--file", str(tmp_path / "gates.json"))
+    invoke(cli, "gates", "run", "--stage", "base")
+    invoke(cli, "evidence", "plan", "--area", "suite", "--tier", "broad", "--kind", "check", "--scope", "svc",
+           "--", sys.executable, "-m", "compileall", "-q", "svc")
+    implement(cli, repo)
+    invoke(cli, "verify")
+    invoke(cli, "review-packet", "--stage", "light")
+    import al_light_review as Review
+    st = loaded(cli)
+    evidence = [e["id"] for e in st["evidence"]["entries"] if e["area"] == "suite" and e["status"] == "PASS"][-1:]
+
+    def row(index, text):
+        return {"id": "R-%d" % index, "criterion": "AC-01", "text": text, "status": "SATISFIED",
+                "rationale": "Implemented and exercised.", "locations": ["svc/app.py:1"], "evidence": evidence}
+    meta = {"id": "N-1", "text": META, "status": "NOT_APPLICABLE", "rationale": "Guidance to the implementer, not a requirement."}
+    rows = [row(i, q) for i, q in enumerate(BENCHMARK_QUOTES, 1)] + [meta]
+
+    def report(requirements):
+        value = light_report(cli, requirements=requirements)
+        value["counterexample_search"][0]["requirement_ids"] = [r["id"] for r in requirements if r["status"] != "NOT_APPLICABLE"]
+        return value
+    # Wrapped sentences, a label prefix, backticks, smart quotes and a meta statement are all accepted.
+    assert Review.validate(st, report(rows)) == (0, 0)
+    conflict = next(i for i, q in enumerate(BENCHMARK_QUOTES) if q.startswith("If the resulting"))
+    without = rows[:conflict] + rows[conflict + 1:]
+    assert "do not cover every statement" in refusal(Review.validate, st, report(without))
+    short = rows[:conflict] + [row(99, "return 409 with")] + rows[conflict + 1:]
+    assert "do not cover every statement" in refusal(Review.validate, st, report(short))
+    assert "do not cover every statement" in refusal(Review.validate, st, report(rows[:-1]))
+    noisy = rows[:-1] + [dict(meta, evidence=evidence, locations=["svc/app.py:1"])]
+    assert "one-line rationale and no locations or evidence" in refusal(Review.validate, st, report(noisy))
+    lines = rows[:-1] + [dict(meta, rationale="Guidance.\nMore guidance.")]
+    assert "one-line rationale" in refusal(Review.validate, st, report(lines))
+    every = [dict(r, status="NOT_APPLICABLE", rationale="n/a") for r in rows if r["id"] != "N-1"] + [meta]
+    for r in every:
+        r.pop("locations", None), r.pop("evidence", None)
+    assert "cover every task package criterion" in refusal(Review.validate, st, report(every))
+
+
+def test_a_standard_run_moves_to_the_light_route_only_by_the_owner_and_is_recorded(cli, tmp_path):
+    invoke(cli, "start", "--spec", SPEC)
+    invoke(cli, "spec-gate", "SPEC_READY")
+    invoke(cli, "classify", "STANDARD", "--designer", "no", "--reason", "ordinary feature")
+    light = ["classify", "LIGHT", "--designer", "no", "--reason", "the owner asked for light"]
+    code, out, err = invoke(cli, *light, ok=False)
+    assert "only the owner may move it to the light route" in str(code) + out + err
+    assert state(cli)["classification"] == "STANDARD" and "light" not in state(cli)
+    code, out, err = invoke(cli, *light, "--owner")
+    assert "reclassified from STANDARD to the light route (recorded): ordinary feature" in out
+    earlier = state(cli)["light"]["reclassified_from"]
+    assert earlier["classification"] == "STANDARD" and earlier["classification_reason"] == "ordinary feature"
+
+
+def test_an_unstaged_move_is_one_file_and_a_gitlink_change_escalates(cli, tmp_path, repo):
+    import al_light
+    import al_scope as S
+    invoke(cli, "start", "--spec", SPEC)
+    (repo / "svc/app.py").rename(repo / "svc/moved.py")
+    st = loaded(cli)
+    size = al_light.measure(st)
+    assert size["moves"] == [("svc/app.py", "svc/moved.py")] and (size["files"], size["lines"]) == (1, 0)
+    assert al_light.limit_gaps(size) == []
+    (repo / "svc/moved.py").write_text("x = 1\ny = 2\n")  # no longer identical: two files again
+    size = al_light.measure(loaded(cli))
+    assert size["moves"] == [] and size["files"] == 2
+    candidate = S.capture_candidate(loaded(cli))
+    candidate["files"] = candidate["files"] + [{
+        "path": "vendor/lib", "index": {"mode": "160000", "oid": "b" * 40}, "head": {"mode": "160000", "oid": "a" * 40},
+        "base": {"mode": "160000", "oid": "a" * 40}, "child": {"state": "initialized"},
+        "worktree": {"type": "gitlink", "mode": "160000", "oid": "b" * 40}}]
+    candidate["changed_paths"] = ["svc/app.py", "svc/moved.py", "vendor/lib"]
+    size = al_light.measure(loaded(cli), candidate)
+    assert size["gitlinks"] == ["vendor/lib"]
+    assert ("size", "gitlink (submodule) change(s) vendor/lib hide their size from the light limits") in al_light.limit_gaps(size)
+
+
+def test_a_carried_blocker_left_unresolved_deferred_or_disputed_still_blocks(cli, tmp_path, repo, run_state):
+    def build():
+        to_review(cli, tmp_path, repo)
+        submit(cli, tmp_path, light_report(cli, findings=[BLOCKER], statuses={"R-3": "UNSATISFIED"}))
+        invoke(cli, "correction")
+        implement(cli, repo, writer="fix")
+        invoke(cli, "verify")
+        invoke(cli, "review-packet", "--stage", "light")
+    run_state("light-second-packet", build)
+    import al_light_review as Review
+    st = loaded(cli)
+    evidence = [e["id"] for e in st["evidence"]["entries"] if e["area"] == "suite" and e["status"] == "PASS"][-1:]
+    fixed = {"id": "LF-1", "source": "R-3", "status": "fixed", "rationale": "Negative quantities raise ValueError.",
+             "locations": ["svc/app.py:3"], "evidence": evidence}
+    assert Review.validate(st, light_report(cli, prior_resolutions=[fixed])) == (0, 0)
+    for status in ("unresolved", "deferred", "disputed"):
+        kept = {"id": "LF-1", "source": "R-3", "status": status, "rationale": "Not fixed in this round."}
+        assert "contradictory review verdict" in refusal(Review.validate, st, light_report(cli, prior_resolutions=[kept])), status
+        assert Review.validate(st, light_report(cli, prior_resolutions=[kept], status="CHANGES_REQUIRED")) == (1, 0), status
+    assert "requires an explicit prior resolution" in refusal(Review.validate, st, light_report(cli))

@@ -173,9 +173,16 @@ reviewer **itemises the specification's requirements itself**:
   specification, or a single row quoting more than one of its statements), a missing status or
   evidence, quoted text that is not in the task package, repeated text, and an unknown or
   uncovered criterion;
-- when the criteria are only IDs, the rows together must reach every normative statement of
-  the specification (each sentence or list item of three or more words, headings and code
-  excluded); a row may quote part of a statement;
+- quotes and statements are compared without markdown markup (backticks, emphasis, smart
+  quotes, whitespace);
+- when the criteria are only IDs, the rows together must cover every normative statement of
+  the specification: each sentence of a paragraph or list item of three or more words
+  (hard-wrapped lines joined, headings, code and a short leading label such as "Package and
+  entry point: " dropped). A statement is covered when it lies within one quote, or when the
+  quotes found inside it carry at least 80% of it; a short quote never covers a long
+  statement. A statement that is not a requirement (meta prose) is covered by a
+  `NOT_APPLICABLE` row with a one-line rationale and no locations or evidence; such rows
+  never cover a package criterion and need no counterexample row;
 - itemised package criteria with text take precedence: each needs its own row quoting it;
 - an UNSATISFIED requirement needs an open BLOCKING finding whose `source` is its `id`;
   findings anchor on a requirement, criterion or invariant and carry no resolution;

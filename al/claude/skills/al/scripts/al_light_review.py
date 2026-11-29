@@ -32,14 +32,19 @@ OPTIONAL = {"attempt_id", "effort", "policy_digest", "blocking", "nonblocking", 
 REQUIREMENT = {"id", "text", "status", "rationale", "locations", "evidence"}
 FINDING = {"id", "source", "severity", "description"}
 COUNTEREXAMPLE = {"requirement_ids", "scenario", "inspected_locations", "evidence", "result", "rationale"}
-STATUSES = {"SATISFIED", "UNSATISFIED"}
+STATUSES = {"SATISFIED", "UNSATISFIED", "NOT_APPLICABLE"}
+COVERAGE = 0.8  # the share of a statement its quotes must carry
+MAX_NA_RATIONALE = 200
 MIN_QUOTE = 8
 CONTRACT = {
     "kind": "light-review-v1",
     "requirements": "itemise every requirement of the specification yourself: one row per requirement with "
                     "`id`, the exact `text` quoted from the task package, `status` SATISFIED|UNSATISFIED, "
                     "`rationale`, `locations` (path:line) and `evidence` (passing ledger ids); link each task "
-                    "package criterion with `criterion`; a single catch-all row is refused",
+                    "package criterion with `criterion`; a catch-all row is refused; the rows together must "
+                    "cover every statement of the specification. A statement that is not a requirement (meta "
+                    "prose) is covered by a NOT_APPLICABLE row with a one-line `rationale` and no "
+                    "locations or evidence",
     "findings": "`id`, `source` (a requirement id, criterion or invariant), `severity` BLOCKING|NON_BLOCKING, "
                 "`description`; an UNSATISFIED requirement needs an open BLOCKING finding whose source is its id",
     "prior_resolutions": "for every earlier open blocking light finding: `id`, `source`, `status` "
@@ -143,35 +148,91 @@ def issue_packet(st, sid, r, binding, output, render):
 
 # ---------------------------------------------------------------- validation
 
-def _statements(text):
-    return [p for p in re.split(r"(?<=[.!?;:])\s+|\n+", str(text).strip()) if len(p.split()) >= 2]
+SMART = str.maketrans({"\u201c": '"', "\u201d": '"', "\u2018": "'", "\u2019": "'", "\u2013": "-", "\u2014": "-"})
+
+
+def canon(text):
+    """Text compared without markdown markup: backticks, emphasis, smart quotes and whitespace."""
+    text = str(text).translate(SMART).replace("`", "")
+    text = re.sub(r"\*+", "", text)
+    text = re.sub(r"(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])", "", text)
+    return normalize(text)
+
+
+LIST = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+LABEL = re.compile(r"^((?:[A-Za-z`*_][\w`*/&-]*,? ?){1,5}):\s+")  # a label of at most five words
+SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z`\"'(\[\u201c])")
+
+
+def _blocks(text):
+    """Paragraphs and list items, hard-wrapped lines joined; headings and code fences dropped."""
+    blocks, current, fenced = [], [], False
+    for raw in str(text).splitlines():
+        line = raw.strip()
+        if line.startswith("```"):
+            fenced = not fenced
+            if current: blocks.append(" ".join(current)); current = []
+            continue
+        if fenced or not line or line.startswith("#"):
+            if current: blocks.append(" ".join(current)); current = []
+            continue
+        if LIST.match(raw):
+            if current: blocks.append(" ".join(current))
+            current = [LIST.sub("", raw).strip()]
+        else:
+            current.append(line)
+    if current:
+        blocks.append(" ".join(current))
+    return blocks
 
 
 def requirement_statements(text):
-    """The specification's normative statements: its sentences and list items of three or more
-    words, without markdown headings, code fences or list markers."""
+    """The specification's normative statements: the sentences of its paragraphs and list items
+    (hard-wrapped lines joined) of three or more words, without headings, code, list markers or a
+    leading label such as "Package and entry point: ", compared as `canon` text."""
     out = []
-    for line in str(text).splitlines():
-        line = line.strip()
-        if not line or line.startswith(("#", "```")):
-            continue
-        line = re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", line)
-        out += [normalize(p) for p in re.split(r"(?<=[.!?;])\s+", line) if len(p.split()) >= 3]
+    for block in _blocks(text):
+        for sentence in SENTENCE.split(block):
+            sentence = LABEL.sub("", sentence.strip())
+            if len(sentence.split()) >= 3:
+                out.append(canon(sentence))
     return out
+
+
+def _statements(text):
+    return requirement_statements(text)
+
+
+def covered(statement, quotes):
+    """A statement is covered when it lies within one quote, or when quotes found inside it carry
+    most of it (COVERAGE of its characters): a short quote never covers a long statement."""
+    if any(statement in q for q in quotes):
+        return True
+    marks = bytearray(len(statement))
+    for quote in quotes:
+        for piece in [quote] + requirement_statements(quote):
+            if len(piece) < MIN_QUOTE:
+                continue
+            start = statement.find(piece)
+            while start >= 0:
+                marks[start:start + len(piece)] = b"\1" * len(piece)
+                start = statement.find(piece, start + 1)
+    return sum(marks) >= COVERAGE * len(statement)
 
 
 def _requirements(st, report, current):
     rows = report["requirements"]
     if not isinstance(rows, list) or not rows:
         refuse("light review requires a non-empty itemised list of the specification's requirements")
-    texts = [normalize(t) for t in Light.criteria_text(st)]
+    texts = [canon(t) for t in Light.criteria_text(st)]
     criteria = current["criteria"]
     ids, quotes = [], set()
     for index, row in enumerate(rows):
         where = "requirement " + str(index + 1)
         if not isinstance(row, dict):
             refuse(where + " must be an object")
-        missing = sorted(REQUIREMENT - set(row))
+        applicable = row.get("status") != "NOT_APPLICABLE"
+        missing = sorted(REQUIREMENT - set(row) - (set() if applicable else {"locations", "evidence"}))
         if missing:
             refuse(where + " lacks " + ", ".join(missing) + " (every requirement needs its text, a status and evidence)")
         unknown = sorted(set(row) - REQUIREMENT - {"criterion"})
@@ -180,9 +241,12 @@ def _requirements(st, report, current):
         J.text(row["id"], where + " id")
         where += " (" + row["id"] + ")"
         if row["status"] not in STATUSES:
-            refuse(where + " status must be SATISFIED or UNSATISFIED")
+            refuse(where + " status must be SATISFIED, UNSATISFIED or NOT_APPLICABLE")
         J.text(row["rationale"], where + " rationale")
-        quote = normalize(J.text(row["text"], where + " text"))
+        if not applicable and ("\n" in row["rationale"].strip() or len(row["rationale"]) > MAX_NA_RATIONALE
+                               or row.get("locations") or row.get("evidence")):
+            refuse(where + " NOT_APPLICABLE needs a one-line rationale and no locations or evidence")
+        quote = canon(J.text(row["text"], where + " text"))
         if len(quote.replace(" ", "")) < MIN_QUOTE:
             refuse(where + " text is too short to identify a requirement; quote the specification")
         if not any(quote in text for text in texts):
@@ -192,34 +256,35 @@ def _requirements(st, report, current):
         quotes.add(quote)
         if "criterion" in row and row["criterion"] not in criteria:
             refuse(where + " links unknown criterion " + repr(row["criterion"]))
-        T.locations(row["locations"])
-        T.evidence(st, row["evidence"])
+        if applicable:
+            T.locations(row["locations"])
+            T.evidence(st, row["evidence"])
         ids.append(row["id"])
     if len(ids) != len(set(ids)):
         refuse("duplicate light requirement IDs")
     package = A.read_json(st["task_package"])
-    statements = [normalize(s) for s in _statements(package["accepted_spec"])]
-    whole = {normalize(package["accepted_spec"]), normalize(package["original_request"])}
+    statements = requirement_statements(package["accepted_spec"])
+    whole = {canon(package["accepted_spec"]), canon(package["original_request"])}
     if len(statements) > 1:
-        quotes_ = [normalize(row["text"]) for row in rows]
+        quotes_ = [canon(row["text"]) for row in rows]
         if any(quote in whole for quote in quotes_) or (len(rows) == 1 and sum(s in quotes_[0] for s in statements) > 1):
             refuse("a catch-all requirement is refused: itemise each requirement of the specification")
     if not any(len(c.split()) > 1 for c in criteria):
         # ID-only criteria carry no text: the itemised list must reach every normative statement.
-        quoted = [normalize(row["text"]) for row in rows]
-        missed = [s for s in requirement_statements(package["accepted_spec"])
-                  if not any(q in s or s in q for q in quoted)]
+        quoted = [canon(row["text"]) for row in rows]
+        missed = [s for s in statements if not covered(s, quoted)]
         if missed:
             refuse("the itemised requirements do not cover every statement of the specification; missing: "
                    + "; ".join(repr(m[:60]) for m in missed[:5]))
-    linked = {row.get("criterion") for row in rows}
+    linked = {row.get("criterion") for row in rows if row["status"] != "NOT_APPLICABLE"}
     uncovered = [c for c in criteria if c not in linked]
     if uncovered:
         refuse("the light review must cover every task package criterion; link each with `criterion`: "
                + ", ".join(uncovered))
     for criterion in criteria:
         if len(criterion.split()) > 1 and not any(
-                row.get("criterion") == criterion and normalize(row["text"]) in normalize(criterion) for row in rows):
+                row.get("criterion") == criterion and row["status"] != "NOT_APPLICABLE"
+                and canon(row["text"]) in canon(criterion) for row in rows):
             refuse("itemised package criterion " + repr(criterion[:60]) + " needs its own requirement quoting it")
     return ids
 
@@ -307,8 +372,9 @@ def _counterexamples(st, report, ids, findings):
                 refuse("a found/blocked counterexample needs a linked blocking finding")
             if report["status"] == "APPROVED":
                 refuse("a found/blocked counterexample cannot approve")
-    if covered != set(ids):
-        refuse("counterexample search omits requirement(s): " + ", ".join(sorted(set(ids) - covered)))
+    required = {row["id"] for row in report["requirements"] if row["status"] != "NOT_APPLICABLE"}
+    if not required <= covered:
+        refuse("counterexample search omits requirement(s): " + ", ".join(sorted(required - covered)))
 
 
 def validate(st, report):
@@ -429,7 +495,7 @@ def gaps(st):
         blocking, _ = validate(st, report)
         if blocking:
             return ["latest light review has blocking findings"]
-        unsatisfied = [row["id"] for row in report["requirements"] if row["status"] != "SATISFIED"]
+        unsatisfied = [row["id"] for row in report["requirements"] if row["status"] not in {"SATISFIED", "NOT_APPLICABLE"}]
         if unsatisfied:
             return ["light requirements not SATISFIED: " + ", ".join(unsatisfied)]
         if J.read(st["light"]["requirements"]) != report["requirements"]:
