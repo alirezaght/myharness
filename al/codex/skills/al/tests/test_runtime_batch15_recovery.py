@@ -134,3 +134,39 @@ def test_review_reports_resubmitted_identically_are_noops_and_out_of_order_ones_
     early=cli('review-result','--file',str(different))
     assert early[0]!=0 and 'next: `review-compare-start --plan PLAN`' in str(early)
     assert state(cli)['review']==before
+
+
+def test_review_commands_confirm_and_next_never_suggests_approving_a_review_that_requires_changes(cli, tmp_path, run_state):
+    """#186: after a comparison with blocking findings `next` points to the correction route, never
+    to `approved`. #188: saving a report or starting the comparison is confirmed with the next
+    command, so a silent success is not mistaken for a failure."""
+    from hook_regression_helpers import fresh_review, save_report
+    run_state("verified")
+    fresh_review(cli,tmp_path,"fresh-one")
+    after_fresh=cli('next')
+    assert 'review-compare-start --plan PLAN' in str(after_fresh), after_fresh
+    plan=tmp_path/'approved-plan.md';plan.write_text('Approved plan: verify the required candidate behavior and failure paths.\n')
+    started=invoke(cli,'review-compare-start','--plan',str(plan))
+    assert 'comparison for review R1 started; next: `review-packet --stage compare`' in str(started)
+    invoke(cli,'review-packet','--stage','compare')
+    blocker={'id':'F-1','source':'AC-01','severity':'BLOCKING','description':'A source defect must be corrected.'}
+    saved=invoke(cli,'review-result','--file',str(save_report(cli,tmp_path,'compare','compare-one',findings=[blocker])))
+    assert 'comparison review R1 saved (CHANGES_REQUIRED, 1 blocking' in str(saved)
+    assert '`correction`' in str(saved)
+    suggested=str(cli('next'))
+    assert 'requires changes (1 blocking finding(s)): `correction`' in suggested and '`approved`' not in suggested
+
+
+def test_fresh_review_save_is_confirmed_and_a_clean_review_suggests_approval(cli, tmp_path, run_state):
+    from hook_regression_helpers import finish_review, invoke as run
+    run_state("verified")
+    run(cli,'review-start')
+    run(cli,'review-packet','--stage','fresh')
+    from hook_regression_helpers import save_report
+    confirmed=run(cli,'review-fresh','--file',str(save_report(cli,tmp_path,'fresh','fresh-clean')))
+    assert 'fresh review R1 saved; next: `review-compare-start --plan PLAN`' in str(confirmed)
+    plan=tmp_path/'approved-plan.md';plan.write_text('Approved plan: verify the required candidate behavior and failure paths.\n')
+    run(cli,'review-compare-start','--plan',str(plan))
+    run(cli,'review-packet','--stage','compare')
+    run(cli,'review-result','--file',str(save_report(cli,tmp_path,'compare','compare-clean')))
+    assert 'next: `approved`' in str(cli('next'))

@@ -236,6 +236,23 @@ NEXT={'fresh':'`review-packet --stage fresh`, then `review-fresh --file REPORT`'
       'comparison-saved':'the review result is saved; continue with the approval or the correction it requires'}
 
 
+def review_next(st):
+    """The review's own next step (#186, #188): never `approved` for a review that requires changes."""
+    review = st.get('review') or {}
+    if review.get('stage') != 'comparison-saved':
+        return NEXT.get(review.get('stage'), '`recovery next`')
+    blocking = (st.get('findings') or {}).get('blocking', 0)
+    if blocking > 0 or st.get('review_status') == 'CHANGES_REQUIRED':
+        if st.get('correction_iteration', 0) >= st.get('max_correction_iterations', 0):
+            return ('the review requires changes and the correction budget is spent: '
+                    '`stopped --reason TEXT` with the findings')
+        return ('the review requires changes (' + str(blocking) + ' blocking finding(s)): `correction`, '
+                'then fix them with the writer, `verify`, and a new review')
+    if started_without_observations(st):
+        return 'record the missing behavior observations (`behavior observe`), then `review-start` for a review that sees them'
+    return '`approved`'
+
+
 def stage_hint(r):
     """Where the review is and the command that comes next (#184), for every out-of-order refusal."""
     if not r:return ' (no review started; next: `review-start`)'
@@ -280,6 +297,9 @@ def cmd_report(a,sid):
             print('AL · UI check unverified (host limitation): '+ui['host_limitation'])
         st['review_history'].append(entry)
     al_store.save(sid,st)
+    # A saved report is confirmed with the next step: a silent success read as a failure (#188).
+    if stage=='fresh':print('AL · fresh review '+str(r['id'])+' saved; next: '+NEXT['fresh-saved'])
+    else:print('AL · comparison review '+str(r['id'])+' saved ('+str(data.get('status'))+', '+str(blocking)+' blocking, '+str(notes)+' note(s)); next: '+review_next(st))
 
 def cmd_compare(a,sid):
     st=al_store.load(sid); r=st.get('review')
@@ -295,6 +315,7 @@ def cmd_compare(a,sid):
     supplemental=[A.snapshot_artifact(sid,Path(f),'comparison-input') for f in (a.artifact or [])]
     r['comparison_inputs']=inputs; r['stage']='comparison'; st['comparison_artifacts']=supplemental
     al_store.save(sid,st)
+    print('AL · comparison for review '+str(r['id'])+' started; next: '+NEXT['comparison'])
 
 def cmd_correction(a,sid):
     st=al_store.load(sid); require_transition(st,'correction','CORRECTION'); r=st.get('review')

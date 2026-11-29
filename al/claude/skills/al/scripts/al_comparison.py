@@ -6,7 +6,7 @@ from al_schema import refuse
 
 
 def capture(st,sid,a):
-    if not a.plan:refuse('comparison requires explicit --plan approved artifact')
+    if not a.plan:refuse('comparison requires explicit --plan approved artifact: `review-compare-start --plan <the approved implementation plan file>` (plus `--pseudocode <file>` when the route had a Designer)')
     if st.get('designer_required') and not a.pseudocode:refuse('comparison requires --pseudocode for this Designer route')
     inputs={}
     for name,path in [('plan',a.plan),('pseudocode',a.pseudocode)]:
