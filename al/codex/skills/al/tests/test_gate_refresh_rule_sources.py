@@ -268,9 +268,10 @@ def test_rule_files_a_writer_declared_refresh_the_gates_without_replanning(cli, 
     state = _writer_adds_rule_file(cli, repo, run_state, declare_rule=True)
     refreshed = state["gate_refreshes"][-1]
     assert "new repository rule source: pytest.ini" in refreshed["reasons"]
-    assert set(refreshed["added_paths"]) == {"pytest.ini", "svc/extra.py"}
+    assert refreshed["added_paths"] == ["pytest.ini"]   # the rule file only, not the writer's code
     planned = A.read_json(state["gate_manifests"][-2])["paths"]
-    assert set(A.read_json(state["gate_manifests"][-1])["paths"]) == set(planned) | {"pytest.ini", "svc/extra.py"}
+    after = set(A.read_json(state["gate_manifests"][-1])["paths"])
+    assert set(planned) | {"pytest.ini"} <= after   # planned coverage kept; discovery adds the change's own files
     assert Currency.check(al_store.load(state["session_id"]))["current"]
     # The same decision on the state before the refresh: it widens only for the requirement
     # changes such a rule causes, never for anything else that needs a plan.
@@ -278,7 +279,9 @@ def test_rule_files_a_writer_declared_refresh_the_gates_without_replanning(cli, 
     before = dict(al_store.load(state["session_id"]), gate_manifests=state["gate_manifests"][:-1])
     stale = {"current": False, "paths": ["pytest.ini"], "pathless": True,
              "reasons": ["new repository rule source: pytest.ini", Currency.REQUIREMENTS, Refresh.EXECUTION]}
-    assert Refresh.writer_widening(before, stale) == ["pytest.ini", "svc/extra.py"]
+    assert Refresh.writer_widening(before, stale) == ["pytest.ini"]
+    assert Refresh.writer_widening(before, dict(stale, paths=["svc/app.py"])) is None          # every stale rule planned
+    assert Refresh.writer_widening(before, dict(stale, removed_sourced_rules=True)) is None
     assert Refresh.writer_widening(before, dict(stale, reasons=stale["reasons"] + ["new touched unit requires replanning: web"])) is None
     assert Refresh.writer_widening(before, dict(stale, paths=["pytest.ini", "tox.ini"])) is None
 
@@ -294,3 +297,31 @@ def test_a_rule_file_no_writer_declared_still_needs_a_plan(cli, repo, run_state)
     assert Refresh.writer_widening(st, stale) is None and not Refresh.refreshable(st, stale)
     assert not Refresh.settle(st)["refreshed"]
     assert not Currency.check(st)["current"]
+
+
+def test_a_rule_like_file_discovery_does_not_read_never_blocks_gates(cli, repo, run_state):
+    """Review of #184: a writer-declared file with a rule-like name that discovery does not read
+    as a rule (docs/requirements.txt) is only a candidate; it never refuses gates or phases."""
+    import json as _json
+    import al_gate_refresh as Refresh
+    import al_store
+    run_state("implemented")
+    assert cli("writer", "start", "--id", "eng", "--role", "al-engineer", "--files", "svc/app.py,docs/requirements.txt")[0] == 0
+    (repo / "docs").mkdir(exist_ok=True)
+    (repo / "docs/requirements.txt").write_text("sphinx\n")
+    (repo / "svc/app.py").write_text("x = 3\n")
+    assert cli("writer", "finish", "--id", "eng", "--outcome", "success")[0] == 0
+    st = al_store.load(_json.loads(cli("show")[1])["session_id"])
+    assert Refresh._writer_rules(st) == []
+    assert Refresh.settle(st) == {"stale": [], "refreshed": False, "blocked": None}
+    # Even a writer rule discovery does read never blocks when its refresh cannot make the
+    # manifest current: the state stays as before #184 and review names what needs a plan.
+    real = Refresh._writer_rules
+    Refresh._writer_rules = lambda state: ["pytest.ini"]
+    original = Refresh.refresh
+    Refresh.refresh = lambda state: {"current": False, "reasons": ["new touched unit requires replanning: web"]}
+    try:
+        assert Refresh.settle(st) == {"stale": [], "refreshed": False, "blocked": None}
+    finally:
+        Refresh._writer_rules, Refresh.refresh = real, original
+    assert cli("phase", "VERIFICATION")[0] == 0

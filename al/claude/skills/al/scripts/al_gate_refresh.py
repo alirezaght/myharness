@@ -38,7 +38,8 @@ def writer_widening(st,currency):
     paths plus the writers' declared files by hand. That is mechanical when every stale rule is
     one a writer of this run declared (or the plan already covers or sources) and the only other
     reasons are the requirement changes such a rule causes. The refresh is still kept only if it
-    makes the manifest current (`_refresh`), so anything it cannot explain still needs a plan."""
+    makes the manifest current (`_refresh`), so anything it cannot explain still needs a plan.
+    Only those rule files are added to the planned paths, never the writers' other files."""
     if currency['current'] or not currency.get('paths') or not st.get('gate_manifests'):return None
     import al_parallel
     import al_store
@@ -51,7 +52,7 @@ def writer_widening(st,currency):
     other={r for r in currency['reasons'] if not r.startswith(SUBJECT)}
     if not other<={Currency.REQUIREMENTS,EXECUTION} or currency.get('removed_sourced_rules') is True:return None
     root=al_store.REPO_ROOT
-    return sorted(p for p in owned if p not in m.get('paths',[]) and (root/p).exists())
+    return sorted(p for p in outside if (root/p).exists())
 
 
 def refreshable(st,currency):
@@ -153,11 +154,22 @@ def _stale(st,changed=()):
     import al_store
     m=A.read_json(st['gate_manifests'][-1]);known=sourced(m)
     fresh=[p for p in changed if Currency.rule_source(p) and p not in known and (al_store.REPO_ROOT/p).is_file()]
-    # A rule file a writer of this run declared (pytest.ini, requirements.txt ...) counts once it
-    # exists, even after that writer finished: the refresh decides whether it may widen (#184).
-    owned={p for w in st.get('writers',{}).values() for p in w.get('files') or ()}
-    fresh+=[p for p in owned if Currency.recognised_rule_file(p) and p not in known and (al_store.REPO_ROOT/p).is_file()]
     return sorted(set(G.stale_sources(m))|set(fresh))
+
+
+def _writer_rules(st):
+    """New rule sources discovery actually reads that a writer of this run declared (#184).
+
+    A rule-like name is only a candidate: the gate currency check (its answer is recorded and
+    reused while nothing changed) says whether discovery reads it as a new repository rule. A
+    candidate never refuses anything by itself."""
+    import al_store
+    m=A.read_json(st['gate_manifests'][-1]);known=sourced(m)
+    owned={p for w in st.get('writers',{}).values() for p in w.get('files') or ()}
+    candidates=[p for p in owned if Currency.recognised_rule_file(p) and p not in known and (al_store.REPO_ROOT/p).is_file()]
+    if not candidates:return []
+    reasons=set(Currency.check(st).get('reasons') or [])
+    return sorted(p for p in candidates if 'new repository rule source: '+p in reasons)
 
 
 def settle(st,*,changed=()):
@@ -167,8 +179,11 @@ def settle(st,*,changed=()):
     copy and is kept only when it made the manifest current, so a refused or partial
     rediscovery never changes state. Returns {'stale': [...], 'refreshed': bool, 'blocked': why}."""
     if not st.get('gate_manifests'):return {'stale':[],'refreshed':False,'blocked':None}
-    stale=_stale(st,changed)
-    if not stale:return {'stale':[],'refreshed':False,'blocked':None}
+    stale=_stale(st,changed);tentative=False
+    if not stale:
+        if _unsettled(st):return {'stale':[],'refreshed':False,'blocked':None}
+        stale=_writer_rules(st);tentative=True
+        if not stale:return {'stale':[],'refreshed':False,'blocked':None}
     blocked=_unsettled(st)
     if blocked:return {'stale':stale,'refreshed':False,'blocked':blocked}
     from al_repository_capture import CaptureDrift,CaptureUnavailable
@@ -177,6 +192,10 @@ def settle(st,*,changed=()):
     except (SystemExit,CaptureDrift,CaptureUnavailable) as exc:
         return {'stale':stale,'refreshed':False,'blocked':'rediscovery refused: '+str(getattr(exc,'code',None) or exc)}
     if not currency.get('current') or len(trial.get('gate_refreshes',[]))==before:
+        if tentative:
+            # Not refreshable here: everything stays as it was before #184 (the currency check
+            # at review still names what needs a plan).
+            return {'stale':[],'refreshed':False,'blocked':None}
         return {'stale':stale,'refreshed':False,'blocked':'; '.join(currency.get('reasons') or ['gate obligations need a replacement plan'])}
     # Only the refresh's own records move over; callers keep their references to the rest of the state.
     for key in REFRESHED:
