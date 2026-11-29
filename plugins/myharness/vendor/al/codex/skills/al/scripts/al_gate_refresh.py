@@ -27,13 +27,41 @@ def sourced(m):
 SUBJECT=('source rule changed: ','source rule missing: ','new repository rule source: ')
 
 
+EXECUTION='sourced execution requirements changed; rediscover repository gates'
+
+
+def writer_widening(st,currency):
+    """Paths to add when the stale rules were written by this run's own writers (#184), else None.
+
+    A writer admitted for `pytest.ini` or `requirements.txt` that creates it outside the planned
+    paths changes the task's check requirements. Supervisors then rediscovered over the planned
+    paths plus the writers' declared files by hand. That is mechanical when every stale rule is
+    one a writer of this run declared (or the plan already covers or sources) and the only other
+    reasons are the requirement changes such a rule causes. The refresh is still kept only if it
+    makes the manifest current (`_refresh`), so anything it cannot explain still needs a plan.
+    Only those rule files are added to the planned paths, never the writers' other files."""
+    if currency['current'] or not currency.get('paths') or not st.get('gate_manifests'):return None
+    import al_parallel
+    import al_store
+    owned=sorted({p for w in st.get('writers',{}).values() for p in w.get('files') or ()})
+    if not owned:return None
+    m=A.read_json(st['gate_manifests'][-1])
+    declared=Coverage.Coverage(m.get('paths',[]));known=sourced(m)
+    outside=[p for p in currency['paths'] if not declared(p) and p not in known]
+    if not outside or not all(al_parallel.overlaps([p],owned) for p in outside):return None
+    other={r for r in currency['reasons'] if not r.startswith(SUBJECT)}
+    if not other<={Currency.REQUIREMENTS,EXECUTION} or currency.get('removed_sourced_rules') is True:return None
+    root=al_store.REPO_ROOT
+    return sorted(p for p in outside if (root/p).exists())
+
+
 def refreshable(st,currency):
     if currency['current'] or not currency.get('paths') or not st.get('gate_manifests'):return False
     m=A.read_json(st['gate_manifests'][-1])
     declared=Coverage.Coverage(m.get('paths',[]));known=sourced(m)
     # Rediscovering the planned paths is deterministic, so a changed or removed rule the plan
     # already sources refreshes too; only a new rule outside the planned paths needs a plan.
-    if not all(declared(p) or p in known for p in currency['paths']):return False
+    if not all(declared(p) or p in known for p in currency['paths']):return writer_widening(st,currency) is not None
     if not currency.get('pathless') or currency.get('removed_sourced_rules') is True:return True
     # An edited sourced rule outside the planned paths also joins the task's changed paths. When
     # that is the only other change, the refresh adds exactly those rule files to the planned paths.
@@ -75,6 +103,8 @@ def _refresh(st):
     if not refreshable(st,currency):return currency
     old_ref=st['gate_manifests'][-1];old=A.read_json(old_ref)
     widened=currency.get('widened_paths',[]) if currency.get('pathless') else []
+    added=writer_widening(st,currency)
+    if added is not None:widened=sorted(set(widened or [])|set(added))
     for m,kept in _candidates(st,old,widened):
         try:D.validate_manifest(st,m)
         except SystemExit:continue
@@ -127,6 +157,21 @@ def _stale(st,changed=()):
     return sorted(set(G.stale_sources(m))|set(fresh))
 
 
+def _writer_rules(st):
+    """New rule sources discovery actually reads that a writer of this run declared (#184).
+
+    A rule-like name is only a candidate: the gate currency check (its answer is recorded and
+    reused while nothing changed) says whether discovery reads it as a new repository rule. A
+    candidate never refuses anything by itself."""
+    import al_store
+    m=A.read_json(st['gate_manifests'][-1]);known=sourced(m)
+    owned={p for w in st.get('writers',{}).values() for p in w.get('files') or ()}
+    candidates=[p for p in owned if Currency.recognised_rule_file(p) and p not in known and (al_store.REPO_ROOT/p).is_file()]
+    if not candidates:return []
+    reasons=set(Currency.check(st).get('reasons') or [])
+    return sorted(p for p in candidates if 'new repository rule source: '+p in reasons)
+
+
 def settle(st,*,changed=()):
     """Refresh the gate manifest at a writer or phase step when a rule source changed (issue #32).
 
@@ -134,8 +179,11 @@ def settle(st,*,changed=()):
     copy and is kept only when it made the manifest current, so a refused or partial
     rediscovery never changes state. Returns {'stale': [...], 'refreshed': bool, 'blocked': why}."""
     if not st.get('gate_manifests'):return {'stale':[],'refreshed':False,'blocked':None}
-    stale=_stale(st,changed)
-    if not stale:return {'stale':[],'refreshed':False,'blocked':None}
+    stale=_stale(st,changed);tentative=False
+    if not stale:
+        if _unsettled(st):return {'stale':[],'refreshed':False,'blocked':None}
+        stale=_writer_rules(st);tentative=True
+        if not stale:return {'stale':[],'refreshed':False,'blocked':None}
     blocked=_unsettled(st)
     if blocked:return {'stale':stale,'refreshed':False,'blocked':blocked}
     from al_repository_capture import CaptureDrift,CaptureUnavailable
@@ -144,6 +192,10 @@ def settle(st,*,changed=()):
     except (SystemExit,CaptureDrift,CaptureUnavailable) as exc:
         return {'stale':stale,'refreshed':False,'blocked':'rediscovery refused: '+str(getattr(exc,'code',None) or exc)}
     if not currency.get('current') or len(trial.get('gate_refreshes',[]))==before:
+        if tentative:
+            # Not refreshable here: everything stays as it was before #184 (the currency check
+            # at review still names what needs a plan).
+            return {'stale':[],'refreshed':False,'blocked':None}
         return {'stale':stale,'refreshed':False,'blocked':'; '.join(currency.get('reasons') or ['gate obligations need a replacement plan'])}
     # Only the refresh's own records move over; callers keep their references to the rest of the state.
     for key in REFRESHED:
