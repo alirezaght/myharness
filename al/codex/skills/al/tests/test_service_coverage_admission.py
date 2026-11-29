@@ -1105,7 +1105,7 @@ def test_review_packets_carry_what_reviewers_judge_without_runtime_bookkeeping(c
     assert 'binding' not in view['obligations']['content'] and 'authorship' not in view['obligations']['content']
     assert len(view['observations'])==len(full['observations'])>=1
     for kept,source in zip(view['observations'],full['observations']):
-        assert kept['artifact']['sha256']==source['artifact']['sha256'] and kept['artifact']['stored_path']
+        assert kept['artifact']==source['artifact']   # complete, citable references
         for field in ('obligation_id','scenario_id','evidence_ids','observed_outcomes','exercised_transitions','starting_state'):
             assert kept['content'][field]==source['content'][field], field
         assert 'binding' not in kept['content'] and 'obligation_revision' not in kept['content']
@@ -1115,10 +1115,13 @@ def test_review_packets_carry_what_reviewers_judge_without_runtime_bookkeeping(c
     assert entries and any(k.startswith('storage') for e in entries for k in e)
     compared=Review.comparison_evidence(state)
     assert [e['id'] for e in compared['entries']]==[e['id'] for e in entries]
-    assert all('verdict' in e['validity'] for e in compared['entries'])
-    assert not any(k.startswith('storage') or k in {'cleanup','process','owner_pid'} for e in compared['entries'] for k in e)
-    assert compared['plan']==L.ledger(state)['plan']
-    assert not any('note' in e for e in Review.factual_evidence(state))
+    bookkeeping=lambda k: k.startswith(('storage','recipe_assignment')) or k in {'cleanup','process','pid','owner_pid','reservation'}
+    for row,entry in zip(compared['entries'],entries):
+        # Every judged field survives (notes included); only the runtime's bookkeeping goes.
+        assert set(row)-{'validity'}=={k for k in entry if not bookkeeping(k)}, sorted(set(entry)^set(row))
+        assert row['validity']['verdict']==L.entry_verdict(state,entry)[0]
+    assert any('note' in row for row in compared['entries'])
+    assert {k:v for k,v in compared.items() if k!='entries'}=={k:v for k,v in L.ledger(state).items() if k!='entries'}
     # Wired into the real packets: the issued fresh packet carries the view, and the comparison
     # stage of the packet builder carries the comparison evidence.
     invoke(raw,'review-start')
@@ -1126,6 +1129,7 @@ def test_review_packets_carry_what_reviewers_judge_without_runtime_bookkeeping(c
     reviewing=json.loads(raw('show')[1])
     issued=json.loads(open(reviewing['review']['packets']['fresh']['stored_path']).read())
     assert issued['behavior']['observations']
+    assert issued['evidence'] and not any('note' in row for row in issued['evidence'])   # fresh stays isolated
     assert all('binding' not in o['content'] for o in issued['behavior']['observations'])
     from al_rework_recovery_contract import lineage
     built=Review.packet(reviewing,{'stage':'compare','rework_recovery_lineage':lineage(reviewing)})

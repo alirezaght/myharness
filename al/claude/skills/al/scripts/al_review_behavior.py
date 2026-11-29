@@ -108,24 +108,27 @@ def factual_evidence(st):
     ]
 
 
-# The comparison may also see what the isolated fresh stage must not (notes, phase, correction round);
-# the ledger's storage, process and cleanup bookkeeping is for the runtime, not for review (#184).
-COMPARISON_EVIDENCE_FIELDS = {"note", "phase", "correction_iteration", "needs", "preflight"}
+# What the evidence ledger keeps for the runtime alone: storage, process and cleanup bookkeeping.
+# The comparison sees every other field of every entry (notes, reconciliations, interruptions,
+# scope changes, invalidations ...) plus each verdict with its reason (#184).
+RUNTIME_BOOKKEEPING = {"cleanup", "process", "pid", "owner_pid", "reservation"}
+RUNTIME_BOOKKEEPING_PREFIXES = ("storage", "recipe_assignment")
 
 
 def comparison_evidence(st):
     import al_ledger as L
 
     ledger = L.ledger(st)
-    keep = {key for entry in ledger["entries"] for key in entry if key in COMPARISON_EVIDENCE_FIELDS}
-    rows = factual_evidence(st)
-    for row, entry in zip(rows, ledger["entries"]):
-        row.update({key: entry[key] for key in keep if key in entry})
-    return {"entries": rows, "plan": ledger.get("plan", {})}
-
-
-def _compact_ref(ref):
-    return {k: ref[k] for k in ("kind", "sha256", "stored_path") if k in ref} if isinstance(ref, dict) else ref
+    out = {key: value for key, value in ledger.items() if key != "entries"}
+    rows = []
+    for entry in ledger["entries"]:
+        verdict, why = L.entry_verdict(st, entry)
+        row = {key: value for key, value in entry.items()
+               if key not in RUNTIME_BOOKKEEPING and not key.startswith(RUNTIME_BOOKKEEPING_PREFIXES)}
+        row["validity"] = {"verdict": verdict, **({"reason": why} if why else {})}
+        rows.append(row)
+    out["entries"] = rows
+    return out
 
 
 def review_view(behavior):
@@ -133,10 +136,9 @@ def review_view(behavior):
     observed facts, without what the runtime already checked before including them. Each
     observation's binding (candidate, run, authority) and obligation revision were validated
     against this run (`validate_observation`), and an assertion location's source hash against
-    the file; the full artifacts stay readable at their stored paths."""
+    the file. Artifact references stay complete, so a reviewer can cite them as they are."""
     out = dict(behavior)
     obligations = dict(behavior["obligations"])
-    obligations["artifact"] = _compact_ref(obligations.get("artifact"))
     if isinstance(obligations.get("content"), dict):
         obligations["content"] = {k: v for k, v in obligations["content"].items() if k not in {"authorship", "binding"}}
     out["obligations"] = obligations
@@ -148,7 +150,7 @@ def review_view(behavior):
             content["assertion_locations"] = [
                 {k: v for k, v in row.items() if k != "source_sha256"} if isinstance(row, dict) else row
                 for row in content["assertion_locations"]]
-        rows.append({"artifact": _compact_ref(observation["artifact"]), "content": content})
+        rows.append({"artifact": observation["artifact"], "content": content})
     out["observations"] = rows
     out["runtime_validated"] = ("each observation's binding, obligation revision and source hashes were validated "
                                 "against this run before inclusion; full artifacts are at their stored paths")
