@@ -642,7 +642,7 @@ def cmd_evidence_run(a, sid):
     if getattr(a, 'recipe', None) or planned and planned.get('recipe'):
         import al_evidence_recipe
         try:
-            spec = al_evidence_recipe.plan_spec(a, st) if getattr(a, 'recipe', None) else dict(planned)
+            spec = al_evidence_recipe.plan_spec(a, st, planning=False) if getattr(a, 'recipe', None) else dict(planned)
             if a.command_argv or getattr(a, 'storage_file', None):raise ValueError('stored recipe is exclusive with ordinary argv/storage overrides')
             entry = al_evidence_recipe.run_recipe(sid, spec, writer=getattr(a, 'writer', None), timeout=a.timeout, fresh=a.fresh)
         except (OSError, ValueError, KeyError, TypeError) as exc:sys.exit('al_state: recipe unavailable: '+str(exc))
