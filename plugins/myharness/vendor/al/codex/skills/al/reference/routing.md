@@ -204,8 +204,12 @@ runs the evidence and gates and starts the light review), `review-packet --stage
 `review-result --file REPORT` and `approved`. Each prints its next step.
 
 **Limits.** At most one writer, no Designer, and a change measured at verification of at
-most 8 changed files and 400 changed lines (diff hunks plus untracked files; an unstaged
-move of a file with identical bytes counts as one file and no lines), with no new unit beyond
+most 8 changed files and 400 changed lines outside test files (diff hunks plus untracked
+files; an unstaged move of a file with identical bytes counts as one file and no lines). Test
+files (`tests/`, `test/`, `__tests__/`, `testdata/`, a top-level `spec/`, `specs/` or
+`fixtures/`, `test_*`, `conftest.py`, `*_test.*`, `*.test.*`, `*.spec.*`) count toward the file
+limit and a separate limit of 1200 test lines, not the 400-line limit, so a thorough test suite
+does not push a small change off the route, with no new unit beyond
 those the base tree has. A gitlink (submodule) change exceeds the limits: its line count
 hides its size. The first package created in a repository with no
 units yet is not new.

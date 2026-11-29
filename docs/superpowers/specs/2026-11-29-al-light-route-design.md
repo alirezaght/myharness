@@ -77,7 +77,10 @@ about 8 AL commands instead of 21.
   - one writer;
   - no Designer;
   - a bounded change, measured at verification: at most 8 changed files and at most 400 changed
-    lines (my call; these can be tuned on the benchmark);
+    lines outside test files (my call, tuned on the benchmark). Test files count toward the file
+    limit but not the line limit (owner's decision, 2026-11-29): on the #184 benchmark, a 164-line
+    service with a 372-line test suite escalated to full AL. Test lines have their own backstop of
+    1,200 lines, and nested `spec/`/`fixtures/` directories count as code (review finding);
   - no new service or unit beyond those the start-time inventory reports. The first package created
     in a repository with no units yet does not count as new.
 
