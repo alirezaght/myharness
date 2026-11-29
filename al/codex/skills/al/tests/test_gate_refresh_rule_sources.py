@@ -325,3 +325,65 @@ def test_a_rule_like_file_discovery_does_not_read_never_blocks_gates(cli, repo, 
     finally:
         Refresh._writer_rules, Refresh.refresh = real, original
     assert cli("phase", "VERIFICATION")[0] == 0
+
+
+def test_a_planned_rule_file_a_writer_declares_and_creates_refreshes_without_replanning(cli, tmp_path, repo):
+    """A rule file inside the planned paths that does not exist yet (requirements.txt) and that the
+    run's writer declares and creates: gate currency names it as a new repository rule source plus
+    the requirement changes it causes. That is the writer's own admitted change, so AL refreshes the
+    gates over the same planned paths (nothing outside the plan is added) and nothing needs a plan."""
+    import al_gate_currency as Currency
+    import al_gate_refresh as Refresh
+    import al_store
+    _implementing(cli, tmp_path, repo, ['svc/app.py', 'requirements.txt'])
+    before = state(cli)
+    assert not (repo/'requirements.txt').exists()
+    (repo/'svc/app.py').write_text('x = 2\n')
+    (repo/'requirements.txt').write_text('requests==2.31.0\n')
+    st = al_store.load(before['session_id'])
+    stale = Currency.check(st)
+    assert 'new repository rule source: requirements.txt' in stale['reasons'] and stale['pathless']
+    assert Refresh.writer_widening(st, stale) == []      # in-plan: no path is added
+    assert Refresh.refreshable(st, stale)
+    out = invoke(cli, 'writer', 'finish', '--id', 'w1', '--outcome', 'success')
+    assert 'replanning' not in ''.join(out[1:])
+    after = state(cli)
+    refreshed = after['gate_refreshes'][-1]
+    assert 'new repository rule source: requirements.txt' in refreshed['reasons'] and 'added_paths' not in refreshed
+    assert A_paths(after, -1) == A_paths(before, -1)
+    assert Currency.check(al_store.load(after['session_id']))['current']
+    invoke(cli, 'phase', 'FINALIZATION'); invoke(cli, 'phase', 'VERIFICATION')
+    _no_infra(invoke(cli, 'gates', 'run', '--stage', 'candidate'))
+
+
+def test_a_planned_rule_file_no_writer_declared_still_needs_a_plan(cli, tmp_path, repo):
+    import al_gate_currency as Currency
+    import al_gate_refresh as Refresh
+    import al_store
+    _commit(repo, 'svc/AGENTS.md', 'Service instructions.\n')
+    invoke(cli, 'start', '--spec', 'Change the service and document it in its AGENTS.md.')
+    invoke(cli, 'spec-gate', 'SPEC_READY')
+    invoke(cli, 'classify', 'SMALL', '--designer', 'no', '--implementers', 'al-engineer')
+    file = tmp_path/'paths.json'; file.write_text(json.dumps(['svc/app.py', 'requirements.txt']))
+    invoke(cli, 'gates', 'discover', '--paths-file', str(file))
+    invoke(cli, 'gates', 'run', '--stage', 'base')
+    admit_planning(cli); invoke(cli, 'phase', 'IMPLEMENTATION')
+    # The writer is admitted for the code file only; the planned rule file appears unowned.
+    invoke(cli, 'writer', 'start', '--id', 'w1', '--role', 'al-engineer', '--files', 'svc/app.py')
+    (repo/'requirements.txt').write_text('requests==2.31.0\n')
+    st = al_store.load(state(cli)['session_id'])
+    stale = Currency.check(st)
+    assert 'new repository rule source: requirements.txt' in stale['reasons']
+    assert Refresh.writer_widening(st, stale) is None and not Refresh.refreshable(st, stale)
+    # A declared rule plus an undeclared one outside the plan, or another reason, still needs a plan.
+    owned = dict(st, writers={'w1': dict(st['writers']['w1'], files=['svc/app.py', 'requirements.txt'])})
+    assert Refresh.writer_widening(owned, stale) == []
+    assert Refresh.writer_widening(owned, dict(stale, paths=stale['paths'] + ['tox.ini'],
+                                               reasons=stale['reasons'] + ['new repository rule source: tox.ini'])) is None
+    assert Refresh.writer_widening(owned, dict(stale, reasons=stale['reasons'] + ['new touched unit requires replanning: web'])) is None
+    assert Refresh.writer_widening(owned, dict(stale, removed_sourced_rules=True)) is None
+
+
+def A_paths(st, index):
+    import al_artifacts as A
+    return A.read_json(st['gate_manifests'][index])['paths']

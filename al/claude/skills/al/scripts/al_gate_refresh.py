@@ -24,7 +24,8 @@ def sourced(m):
     return {r['path'] for r in m['rules']}|{g['source']['path'] for g in m['gates'] if g.get('source')}
 
 
-SUBJECT=('source rule changed: ','source rule missing: ','new repository rule source: ')
+NEW_RULE='new repository rule source: '
+SUBJECT=('source rule changed: ','source rule missing: ',NEW_RULE)
 
 
 EXECUTION='sourced execution requirements changed; rediscover repository gates'
@@ -39,7 +40,11 @@ def writer_widening(st,currency):
     one a writer of this run declared (or the plan already covers or sources) and the only other
     reasons are the requirement changes such a rule causes. The refresh is still kept only if it
     makes the manifest current (`_refresh`), so anything it cannot explain still needs a plan.
-    Only those rule files are added to the planned paths, never the writers' other files."""
+    Only those rule files are added to the planned paths, never the writers' other files.
+
+    A planned rule file that did not exist yet (`requirements.txt` in the planned paths) is the
+    same case with nothing outside the plan: when at least one new rule source is writer-declared
+    and every rule outside the plan is too, the refresh proceeds and adds no path ([])."""
     if currency['current'] or not currency.get('paths') or not st.get('gate_manifests'):return None
     import al_parallel
     import al_store
@@ -47,8 +52,10 @@ def writer_widening(st,currency):
     if not owned:return None
     m=A.read_json(st['gate_manifests'][-1])
     declared=Coverage.Coverage(m.get('paths',[]));known=sourced(m)
+    new_rules=[p for p in currency['paths'] if NEW_RULE+p in currency['reasons']]
+    if not any(al_parallel.overlaps([p],owned) for p in new_rules):return None
     outside=[p for p in currency['paths'] if not declared(p) and p not in known]
-    if not outside or not all(al_parallel.overlaps([p],owned) for p in outside):return None
+    if not all(al_parallel.overlaps([p],owned) for p in outside):return None
     other={r for r in currency['reasons'] if not r.startswith(SUBJECT)}
     if not other<={Currency.REQUIREMENTS,EXECUTION} or currency.get('removed_sourced_rules') is True:return None
     root=al_store.REPO_ROOT
@@ -63,6 +70,8 @@ def refreshable(st,currency):
     # already sources refreshes too; only a new rule outside the planned paths needs a plan.
     if not all(declared(p) or p in known for p in currency['paths']):return writer_widening(st,currency) is not None
     if not currency.get('pathless') or currency.get('removed_sourced_rules') is True:return True
+    # A planned rule file a writer of this run declared and created: rediscover the same paths.
+    if writer_widening(st,currency) is not None:return True
     # An edited sourced rule outside the planned paths also joins the task's changed paths. When
     # that is the only other change, the refresh adds exactly those rule files to the planned paths.
     other=[r for r in currency['reasons'] if not r.startswith(SUBJECT)]
