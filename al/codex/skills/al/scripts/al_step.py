@@ -370,8 +370,10 @@ def _find(st, dispatch_id):
 
 
 def _agent(st, role):
+    """The host's agent name for the role's current slot (Codex `agent_type`, Claude `subagent`)."""
     import al_models
-    return al_models.spawn_args(al_models.resolve(st, role))["agent_type"]
+    slot = al_models.resolve(st, role)
+    return slot["agent_type"] if "agent_type" in slot else slot["subagent"]
 
 
 def _warm(st, role, writer=None):
