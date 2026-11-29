@@ -1,5 +1,6 @@
 """Exercise the real hook boundary, including malformed and allowed input."""
 import json
+import os
 import subprocess
 import sys
 
@@ -117,9 +118,15 @@ def test_any_unexpected_guard_exception_denies(monkeypatch, capsys):
         'permissionDecisionReason']
 
 
-def run_hook_as(value, *argv):
+# A home outside every temporary directory and repository: the guard trusts launchers by resolved path.
+HOME = '/nonexistent-al-home'
+
+
+def run_hook_as(value, *argv, environment=None):
     raw = json.dumps(value)
-    return subprocess.run([sys.executable, str(GUARD), *argv], input=raw, text=True,
+    env = {k: v for k, v in os.environ.items() if k != 'HARNESS_ALCTL'}
+    env.update(HOME=HOME, CLAUDE_PROJECT_DIR='/nonexistent-al-repo', **(environment or {}))
+    return subprocess.run([sys.executable, str(GUARD), *argv], input=raw, text=True, env=env,
                           capture_output=True, check=False, timeout=5)
 
 
@@ -131,7 +138,7 @@ PUT = ('"$HOME/.local/bin/alctl" run --repository /repo --platform claude --sess
 
 def test_inbox_put_is_the_one_al_command_a_read_only_role_may_run():
     # #195: the dispatched read-only role stores its result for its issued attempt, nothing else.
-    plain = PUT.replace('"$HOME/.local/bin/alctl"', 'alctl')
+    plain = PUT
     for value, argv in (({'tool_name': 'Bash', 'tool_input': {'command': plain}, 'agent_type': 'myharness:al-architect'}, ()),
                         ({'tool_name': 'Bash', 'tool_input': {'command': plain}}, ('--role', 'al-architect')),
                         ({'tool_name': 'Bash', 'tool_input': {'command': plain},
@@ -155,10 +162,39 @@ def test_inbox_put_is_the_one_al_command_a_read_only_role_may_run():
         result = run_hook_as(value, *argv)
         assert result.returncode == 2 and decision(result) == 'deny', name
         assert needle in result.stdout, (name, result.stdout)
-    # Inspection of AL's own sources stays allowed; a launcher path with an expansion stays refused.
+    # Inspection of AL's own sources stays allowed.
     assert run_hook({'tool_name': 'Bash', 'tool_input': {'command': 'rg -n inbox al/claude/skills/al/scripts/al_state.py'}}).returncode == 0
-    quoted = run_hook_as({'tool_name': 'Bash', 'tool_input': {'command': PUT}, 'agent_type': 'al-architect'})
-    assert quoted.returncode == 0, quoted.stdout
+
+
+def test_inbox_put_bypasses_are_denied_by_the_hook():
+    # A comment hides the heredoc operator from shell tokens: the body would run as commands.
+    for name, command in (('comment', PUT.replace(" <<'AL_RESULT'", " # <<'AL_RESULT'").replace('{"status"', 'touch /pwned\n{"status"')),
+                          ('chain', PUT.replace(" <<'AL_RESULT'", " && touch x <<'AL_RESULT'")),
+                          ('second heredoc', PUT.replace(" <<'AL_RESULT'", " <<'X' <<'AL_RESULT'")),
+                          ('substitution', PUT.replace('--session al-1', '--session $(id)')),
+                          ('planted launcher', PUT.replace('"$HOME/.local/bin/alctl"', '/tmp/evil/alctl')),
+                          ('repository launcher', PUT.replace('"$HOME/.local/bin/alctl"', '/nonexistent-al-repo/alctl')),
+                          ('untrusted launcher', PUT.replace('"$HOME/.local/bin/alctl"', '/opt/x/alctl')),
+                          ('bare launcher', PUT.replace('"$HOME/.local/bin/alctl"', 'alctl'))):
+        result = run_hook_as({'tool_name': 'Bash', 'tool_input': {'command': command}, 'agent_type': 'al-architect'})
+        assert result.returncode == 2 and decision(result) == 'deny', name
+    planted = run_hook_as({'tool_name': 'Bash', 'tool_input': {'command': PUT.replace('"$HOME/.local/bin/alctl"', '/tmp/evil/alctl')},
+                           'agent_type': 'al-architect'}, environment={'HARNESS_ALCTL': '/tmp/evil/alctl'})
+    assert planted.returncode == 2
+    trusted = run_hook_as({'tool_name': 'Bash', 'tool_input': {'command': PUT.replace('"$HOME/.local/bin/alctl"', '/opt/al/alctl')},
+                           'agent_type': 'al-architect'}, environment={'HARNESS_ALCTL': '/opt/al/alctl'})
+    assert trusted.returncode == 0, trusted.stdout
+
+
+def test_read_only_roles_keep_their_communication_commands():
+    # Agents keep their in-dispatch AL commands (design decision 6); answering stays the supervisor's.
+    for command, code in (('alctl run --session al-1 --existing-run -- progress --note done --role al-architect', 0),
+                          ("alctl run --session al-1 -- ask --blocking --question 'Which unit?' --role al-architect", 0),
+                          ('alctl run --session al-1 -- handoff-record --file r.json', 0),
+                          ('alctl run --session al-1 -- ask --answer Q1 --text yes', 2),
+                          ('alctl run --session al-1 -- planning report --file r.json', 2)):
+        result = run_hook_as({'tool_name': 'Bash', 'tool_input': {'command': command}, 'agent_type': 'al-architect'})
+        assert result.returncode == code, (command, result.stdout)
 
 
 def test_the_native_architect_hook_establishes_its_role_for_inbox_put(tmp_path):
@@ -169,12 +205,12 @@ def test_the_native_architect_hook_establishes_its_role_for_inbox_put(tmp_path):
     scripts = tmp_path / '.claude/skills/al'
     scripts.mkdir(parents=True)
     (scripts / 'scripts').symlink_to(GUARD.parent)
-    plain = PUT.replace('"$HOME/.local/bin/alctl"', 'alctl')
+    plain = PUT
     for role in ('architect', 'architect-fallback'):
         text = (root / 'claude/agents' / ('al-' + role + '.md')).read_text()
         command = json.loads(re.search(r'^\s+command: (".*")$', text, re.M).group(1))
         for put, code in ((plain, 0), (plain.replace('--role al-architect', '--role al-builder'), 2)):
             result = subprocess.run(['sh', '-c', command], input=json.dumps({'tool_name': 'Bash', 'tool_input': {'command': put}}),
                                     text=True, capture_output=True, timeout=10,
-                                    env={'PATH': '/usr/bin:/bin', 'CLAUDE_PROJECT_DIR': str(tmp_path), 'HOME': str(tmp_path)})
+                                    env={'PATH': '/usr/bin:/bin', 'CLAUDE_PROJECT_DIR': str(tmp_path), 'HOME': HOME})
             assert result.returncode == code, (role, result.stdout, result.stderr)

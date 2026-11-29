@@ -209,8 +209,17 @@ The fix:
 - **Every dispatch prompt names the command.** The prompt file names the exact `inbox put`
   invocation for its result. Writers (which can write) may use either their result file or the
   inbox.
-- **The issued attempt binds the result.** A result put for a different attempt, a second put
-  for the same attempt, or a put by a role other than the dispatched one is refused.
+- **The issued attempt binds the result.** A result put for an attempt that is not issued, or a
+  second put for the same attempt, is refused.
+- **The role is declared, not observed (as built).** `inbox put` takes `--role`; AL refuses a
+  declared role other than the dispatched one, but AL itself cannot see which agent ran the
+  command. On Claude the read-only guard binds the declared role to the calling agent
+  (`agent_type`, or the native hook's `--role`) and admits the put only in its exact raw form from a
+  real launcher. Codex read-only roles cannot run it (read-only sandbox): their dispatch says
+  `capture: final-message`, and the supervisor saves the agent's final JSON block verbatim to the
+  result path. A `--result` file that differs from a stored inbox result is refused.
+- **Agents keep their communication commands.** The guard admits the read-only role's
+  `progress`, `ask --blocking|--non-blocking` and `handoff-record` besides `inbox put`.
 
 ## Constraints
 

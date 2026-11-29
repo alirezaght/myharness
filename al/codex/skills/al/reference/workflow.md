@@ -627,17 +627,32 @@ check goes back to the same warm agent with the exact problems; nothing of it is
 recorded. An operational refusal (an interrupted check, a dependency the checks need,
 an incomplete gate discovery) becomes an AL-Builder dispatch whose result is
 `al-operational-result-v1` (`done`, `notes`); any other refusal stops with DONE. A
-tooling question never becomes INPUT. After a blocking review AL records `correction`
-and dispatches the findings to the warm writer; with the budget spent it stops with
-`stopped --reason TEXT` as the recovery command.
+tooling question never becomes INPUT; a blocking `ask` from any agent (the planning
+Architect included) is the next INPUT, and the answer goes back to the agent still
+working on that dispatch. After a blocking review AL records `correction` and routes
+each finding by its label (its `labels`, else its locations: test paths are `tests`;
+unlabeled is `core`): core findings to the plan's Engineer files, tests findings to the
+Builder's, each to the warm agent; with the budget spent it stops with `stopped --reason
+TEXT` as the recovery command. An escalated light run continues under `step`: planning,
+then the carried findings to their writers, then the full two-stage review.
 
 Read-only roles hand back results through the inbox (#195): `inbox put --attempt ID
 --role ROLE` reads the result on standard input and stores it as an immutable
-artifact bound to the exact issued attempt. A put for another attempt, a second put
-for the same attempt and a put by another role are refused, and the read-only guard
-admits only this command, with the agent's own role and the result in a quoted
-heredoc. `planning report`, `review-fresh` and `review-result` take `--from-inbox`;
-`step` consumes the inbox itself. Harness executions and recovery keep the
+artifact bound to the exact issued attempt (its stage and attempt id). A put for an
+attempt that is not issued and a second put for the same attempt are refused. The
+role is declared, not observed: AL refuses a declared role that differs from the
+dispatched one, and on Claude the read-only guard admits the put only with the calling
+agent's own role (`agent_type`, or the native hook's `--role`). AL itself cannot see
+which agent ran the command. The guard admits the put only in its exact raw form (a
+real launcher, a quoted heredoc ending the command) and keeps the agents' `progress`,
+`ask --blocking|--non-blocking` and `handoff-record`; every other AL command is
+refused. `--result FILE` for an attempt that already has a different stored result is
+refused. Codex read-only roles cannot run it (read-only sandbox), and the Designer has
+no shell: their dispatch says `capture: final-message`, and the supervisor saves the
+agent's final JSON block (or pseudocode) verbatim to the result path, the Codex path.
+`planning report`, `review-fresh` and `review-result` take `--from-inbox`; `step`
+consumes the inbox itself, except that a fresh or comparison result always needs
+`--agent-id` so the independence check runs. Harness executions and recovery keep the
 fine-grained route; `step` resumes from whatever state it leaves.
 
 ### Intent commands (the default path)
