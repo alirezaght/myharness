@@ -21,11 +21,13 @@ def decision(result):
     return payload["hookSpecificOutput"]["permissionDecision"]
 
 
-def test_hook_allows_a_quoted_find_search_and_denies_real_actions():
-    safe = run_hook({"tool_name": "Bash", "tool_input": {"command": "find . -name '-delete'"}})
+def test_hook_admits_read_only_git_and_sends_file_reading_to_the_read_tools():
+    safe = run_hook({"tool_name": "Bash", "tool_input": {"command": "git ls-files -- '-delete'"}})
     assert safe.returncode == 0 and safe.stdout == ""
-    mutation = run_hook({"tool_name": "Bash", "tool_input": {"command": "find . -type f -delete"}})
-    assert mutation.returncode == 2 and decision(mutation) == "deny"
+    for command in ("find . -type f -delete", "find . -name '-delete'", "cat README.md"):
+        refused = run_hook({"tool_name": "Bash", "tool_input": {"command": command}})
+        assert refused.returncode == 2 and decision(refused) == "deny"
+        assert "Read, Grep and Glob tools" in refused.stdout
 
 
 def test_hook_fails_closed_for_malformed_bash_input_and_ignores_other_tools():
@@ -44,12 +46,9 @@ def test_background_metadata_fails_closed(background):
     assert 'background' in result.stdout
 
 
-@pytest.mark.parametrize('command,allowed', [('git status', True), ('echo "a & b"', True),
-                                            ('git branch --show-current', True),
-                                            ("sh -c 'git branch --show-current'", True),
-                                            ("sh -c 'wc -l README.md'", True),
-                                            ('git branch --show-current --delete old', False),
-                                            ('git status &', False), ("sh -c 'git status &'", False),
+@pytest.mark.parametrize('command,allowed', [('git status', True), ('git rev-parse --abbrev-ref HEAD', True),
+                                            ('echo "a & b"', False), ('git branch --show-current', False),
+                                            ("sh -c 'git status'", False), ('git status &', False),
                                             ('touch forbidden', False)])
 def test_false_metadata_still_uses_command_restrictions(command, allowed):
     result = run_hook({'tool_name': 'Bash', 'tool_input':
@@ -57,15 +56,12 @@ def test_false_metadata_still_uses_command_restrictions(command, allowed):
     assert result.returncode == (0 if allowed else 2)
 
 
-def test_loop_over_read_only_commands_passes_and_refusal_suggests_idioms():
-    loop = run_hook({'tool_name': 'Bash', 'tool_input':
-                     {'command': 'for f in a.py b.py; do wc -l "$f"; done'}})
-    assert loop.returncode == 0 and loop.stdout == ''
-    inline = run_hook({'tool_name': 'Bash', 'tool_input': {'command': 'python3 -c "print(1)"'}})
-    assert inline.returncode == 2 and decision(inline) == 'deny'
-    reason = json.loads(inline.stdout)['hookSpecificOutput']['permissionDecisionReason']
-    assert 'inline interpreter' in reason and 'tail -n +1' in reason
-    assert 'jq' in reason and 'for f in' in reason
+def test_loops_and_interpreters_are_refused_and_the_refusal_names_the_read_tools():
+    for command in ('for f in a.py b.py; do wc -l "$f"; done', 'python3 -c "print(1)"'):
+        result = run_hook({'tool_name': 'Bash', 'tool_input': {'command': command}})
+        assert result.returncode == 2 and decision(result) == 'deny'
+        reason = json.loads(result.stdout)['hookSpecificOutput']['permissionDecisionReason']
+        assert 'Read, Grep and Glob tools' in reason and 'read-only git' in reason
 
 
 def test_readonly_role_configuration_preserves_guarded_bash_boundary():
@@ -151,7 +147,7 @@ def test_inbox_put_is_the_one_al_command_a_read_only_role_may_run():
     denied = {
         'another role': (PUT.replace('--role al-architect', '--role al-engineer'), "this agent's own role"),
         'another AL command': (RUN + 'approved', 'may run only inbox put'),
-        'AL entry script': ('python3 scripts/al_state.py review-fresh --file r.json', 'only `inbox put'),
+        'AL entry script': ('python3 scripts/al_state.py review-fresh --file r.json', 'is not allowed'),
         'unquoted heredoc': (PUT.replace("<<'AL_RESULT'", '<<AL_RESULT'), 'deny'),
         'command after the result': (PUT + '\ntouch pwned', 'nothing may follow'),
     }
@@ -162,7 +158,7 @@ def test_inbox_put_is_the_one_al_command_a_read_only_role_may_run():
     unknown = run_hook_as({'tool_name': 'Bash', 'tool_input': {'command': PUT}})
     assert unknown.returncode == 2 and 'cannot establish' in unknown.stdout
     # Inspection of AL's own sources stays allowed.
-    assert run_hook({'tool_name': 'Bash', 'tool_input': {'command': 'rg -n inbox al/claude/skills/al/scripts/al_state.py'}}).returncode == 0
+    assert run_hook({'tool_name': 'Bash', 'tool_input': {'command': 'git grep -n inbox -- al/claude/skills/al/scripts/al_state.py'}}).returncode == 0
 
 
 def test_inbox_put_bypasses_are_denied_by_the_hook():
@@ -232,17 +228,16 @@ def test_read_only_roles_keep_only_their_exact_messaging_commands(tmp_path):
 def test_programs_off_the_read_only_allowlist_are_denied(command):
     result = architect(command)
     assert result.returncode == 2 and decision(result) == 'deny', command
-    assert 'read-only allowlist' in result.stdout
+    assert 'Read, Grep and Glob tools' in result.stdout
 
 
 @pytest.mark.parametrize('command', [
-    'git status', 'git log --oneline -5', 'git diff HEAD~1 -- al', 'git show HEAD:al/README.md', 'git ls-files',
-    'git branch --show-current', 'git blame -L 1,5 README.md', 'git rev-parse HEAD',
-    'rg -n "def main" al', 'grep -rn alctl al', 'find al -name "*.py" -type f', "sed -n '1,80p' README.md",
-    "sed -n '/^## /p' README.md", 'tail -n +1 a.md b.md', 'wc -l README.md', 'ls -la', 'cat README.md | head -n 5',
-    'jq .version plugin.json', 'sort -u a | uniq -c', 'for f in a b; do wc -l "$f"; done',
-    'git ls-files | while read -r f; do head -n 3 "$f"; done', 'diff a b', 'stat README.md', 'du -sh al',
-    'tree -L 2', 'file README.md', 'cut -d: -f1 a', 'echo done', 'cat README.md 2>/dev/null'])
+    'git status', 'git status --short', 'git log --oneline -5', 'git log --format=%h -n 3 -- al',
+    "git log --pretty='%H %s' --since=2.weeks", "git diff 'HEAD~1' -- al", 'git diff --stat --cached',
+    'git show HEAD:al/README.md', 'git show --name-only HEAD', 'git ls-files', 'git ls-files -- al/codex',
+    'git ls-tree -r --name-only HEAD', 'git blame -L 1,5 README.md', 'git rev-parse HEAD',
+    'git rev-parse --abbrev-ref HEAD', 'git cat-file -p HEAD', "git grep -n 'def main' -- al",
+    'git grep -e alctl -- al', 'git log --oneline | git status', 'git status 2>/dev/null'])
 def test_read_only_inspection_stays_allowed(command):
     result = architect(command)
     assert result.returncode == 0, (command, result.stdout)
@@ -265,3 +260,36 @@ def test_the_native_architect_hook_establishes_its_role_for_inbox_put(tmp_path):
                                     text=True, capture_output=True, timeout=10,
                                     env={'PATH': '/usr/bin:/bin', 'CLAUDE_PROJECT_DIR': str(tmp_path), 'HOME': HOME})
             assert result.returncode == code, (role, result.stdout, result.stderr)
+
+
+# Second adversarial review (#202): every payload is refused by the exact grammar or git's list.
+REVIEW_PAYLOADS = [
+    "find . {-exec,sh,-c,'touch x',';'}", 'find . {-delete,-true}',
+    'for e in -exec; do find . "$e" sh -c "touch x" \\;; done', "find . $'-exec' sh -c 'touch x' \\;",
+    RUN + 'ask --non-blocking --question {q,--answer=Q1,--text=forged}',
+    RUN + 'ask --non-blocking --question {q,--role=al-builder}', RUN + 'progress --note {x,--agent=someone}',
+    'sort --out=x in.txt', 'sort {--output=x,in.txt}', 'for o in --output=x; do sort "$o" in.txt; done',
+    "sort $'\\x2d-output'=x in.txt", 'git diff {--output=x,HEAD}', 'file --comp -m x', 'uniq -- in.txt -MARK5',
+    "sed -n '/\\/,/w al/p' in.txt"]
+
+SYNTAX_FUZZ = [
+    'git status {a,b}', 'git log $X', "git log $'x'", 'git log \\x', 'for f in a; do git status; done',
+    'while true; do git status; done', 'if true; then git status; fi', '(git status)', 'git diff <(git show)',
+    'git log <<< x', 'git log *', 'git ls-files a?', 'git ls-files [ab]', 'X=1 git status', 'git status; git log',
+    'git status && git log', 'git status\ngit log', 'git status || git log', 'git status &', 'git log `id`',
+    'git log "$(id)"', 'git log "a\\"b"', 'git log ~/x', 'git status >out', 'git status 2>&1', 'git status\tx',
+    'git status # comment', 'git status >>/dev/null', '| git status', 'git status |', 'git log < in',
+    'function f { git status; }', 'case x in x) git status;; esac']
+
+GIT_REFUSED = [
+    'git -c core.pager=touch log', 'git log --output=x', 'git log --ext-diff', 'git log --textconv',
+    'git grep -O', 'git grep --open-files-in-pager=x foo', 'git diff --outp=x', 'git log --form=%h',
+    'git config --list', 'git branch', 'git checkout -- f', 'git diff --no-index a b', 'git log -c',
+    'git blame -L x README.md', 'git log -n x', 'git status --porcelain=v3', 'git --git-dir=x log',
+    'git -C /tmp log', 'git log --color=always']
+
+
+@pytest.mark.parametrize('command', REVIEW_PAYLOADS + SYNTAX_FUZZ + GIT_REFUSED)
+def test_every_review_payload_and_syntax_feature_is_refused(command):
+    result = architect(command)
+    assert result.returncode == 2 and decision(result) == 'deny', command

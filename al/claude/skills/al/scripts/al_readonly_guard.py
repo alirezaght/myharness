@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Read-only shell hook: an ALLOWLIST of read-only programs, plus the AL commands a read-only role keeps.
+"""Read-only shell hook: a tiny exact grammar of read-only git and the AL commands a read-only role keeps.
 
-Every command node must be a read-only program in a safe form (al_readonly_allow); unknown
-programs are refused. The only AL commands admitted are `inbox put` for the agent's issued
+The raw text must be plain words, quotes and pipes (al_readonly_allow.words), and every command
+read-only git with its exact option list; files are read with the Read, Grep and Glob tools. The only AL commands admitted are `inbox put` for the agent's issued
 attempt and its `progress`, `ask` and `handoff-record`, parsed with AL's own grammar from a
 trusted launcher (al_readonly_inbox). The role is the hook input's `agent_type` (plugin agents) or
 `--role ROLE` given to this hook (native agent frontmatter)."""
@@ -12,7 +12,7 @@ import al_shell
 import al_readonly_allow
 import al_readonly_inbox
 
-IDIOMS=al_readonly_allow.HINT+(' AL commands: only `inbox put --attempt ID --role ROLE` with its result in a quoted '
+IDIOMS=al_readonly_allow.HINT+(' AL commands: `inbox put --attempt ID --role ROLE` with its result in a quoted '
                                'heredoc, and `progress`, `ask --blocking|--non-blocking` and `handoff-record`, each '
                                'from the trusted launcher with --repository set to this project.')
 

@@ -792,3 +792,27 @@ def test_an_escalated_light_run_continues_under_step_to_full_approval(cli, tmp_p
     assert stop["stop"] == "DONE" and stop["outcome"] == "approved", stop
     st = state(cli)
     assert st["status"] == "APPROVED" and "comparison" in st["approval"] and "route" not in st["approval"]
+
+
+def test_the_read_only_grammar_and_git_option_lists_are_exact():
+    import al_readonly_allow as G
+    assert G.words("git log --format='%h %s' -n 3 | git status 2>/dev/null") == [
+        ["git", "log", "--format=%h %s", "-n", "3"], ["git", "status"]]
+    assert G.words('$HOME/.local/bin/alctl run -- progress --note "done"', launcher=True)[0][0] == "$HOME/.local/bin/alctl"
+    for text in ("git status {a,b}", "git log $X", "git log \\x", "git log *", "git log ~/x", "X=1 git status",
+                 "git status; git log", "git status && git log", "git status\ngit log", "(git status)",
+                 "git log <<< x", "for f in a; do git status; done", 'git log "$(id)"', "git status 2>&1",
+                 "git status\tx", "git status # c", "$HOME/x run", "git status | ", "git log 'unclosed",
+                 "| git status", "git status || git log", "git status | | git log"):
+        with pytest.raises(G.SyntaxRefused):
+            G.words(text)
+    assert G.check("git status") == [] and G.check("git grep -n -e alctl -- al") == []
+    for argv, ok in ((["git", "log", "--oneline", "-5", "--", "a"], True), (["git", "log", "-n", "5"], True),
+                     (["git", "blame", "-L", "1,5", "f"], True), (["git", "status", "--porcelain=v2"], True),
+                     (["git", "log", "--output=x"], False), (["git", "log", "--form=%h"], False),
+                     (["git", "-c", "core.pager=x", "log"], False), (["git", "grep", "-O"], False),
+                     (["git", "diff", "--ext-diff"], False), (["git", "log", "--textconv"], False),
+                     (["git", "config", "--list"], False), (["git", "blame", "-L", "x", "f"], False),
+                     (["git", "log", "--color=always"], False)):
+        assert (G.git_problem(argv) is None) is ok, argv
+    assert "Read, Grep and Glob" in G.HINT

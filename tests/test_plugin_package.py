@@ -347,9 +347,12 @@ def test_architect_mutations_are_denied_as_the_readonly_guard_denies(agent):
         assert direct.returncode == 2
         assert decision == json.loads(direct.stdout)["hookSpecificOutput"]
         assert result.stderr.strip() == decision["permissionDecisionReason"]
-    for command in ("git status", "rg -n alctl al", "wc -l README.md"):
+    for command in ("git status", "git grep -n alctl -- al", "git log --oneline -3"):
         result = guard(bash(command, agent))
         assert (result.returncode, result.stdout) == (0, ""), (agent, command)
+    # Reading files is the Read, Grep and Glob tools' job: shell readers are refused (#202).
+    for command in ("rg -n alctl al", "wc -l README.md"):
+        assert guard(bash(command, agent)).returncode == 2, (agent, command)
 
 
 def test_other_roles_and_the_main_session_are_not_restricted():

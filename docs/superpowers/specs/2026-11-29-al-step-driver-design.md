@@ -221,8 +221,10 @@ The fix:
 - **Agents keep their communication commands.** The guard admits the read-only role's
   `progress`, `ask --blocking|--non-blocking` and `handoff-record` besides `inbox put`, each
   parsed with AL's own grammar (no abbreviations, no answering or forwarding), from a trusted
-  launcher, for the project directory and with the agent's own role. The guard's shell check
-  is an allowlist of read-only programs; anything else is refused.
+  launcher, for the project directory and with the agent's own role. On Claude the read-only
+  role's Bash is a tiny exact grammar (plain words, quotes, pipes) running only read-only git
+  with exact option lists and these AL commands; it reads files with Read, Grep and Glob. Codex
+  read-only roles keep shell reading under the OS read-only sandbox.
 
 ## Constraints
 

@@ -1,193 +1,178 @@
-"""The read-only role's shell allowlist: only read-only programs in safe forms run.
+"""What a read-only role's Bash may run: a tiny exact grammar, checked on the raw text.
 
-The read-only guard used to deny known writers and allow everything else; an unknown program
-(`ksh -c`, `python3 script.py`, `curl -o`, `make`, `./anything`) wrote freely. Every command
-node (pipelines, loops, `sh -c` programs and substitutions included) must now name a program on
-this list by its bare name, in its safe form:
+Checking arbitrary shell for safety cannot be won by patching (braces, `$'..'`, loop variables
+and option abbreviations each reopened a write). So a read-only role's Bash is reduced to:
 
-* plain readers: cat, head, tail, wc, ls, stat, du, cut, tr, nl, column, fold, expand,
-  unexpand, od, cmp, comm, paste, strings, rev, seq, echo, printf, true, false, pwd,
-  basename, dirname, realpath, readlink, which, date, test, read (a loop's `read NAME`),
-  sha256sum, shasum, md5, grep/egrep/fgrep;
-* restricted forms: `uniq` (at most one file), `sort` (no -o/--output/--compress-program),
-  `diff` (no --output), `file` (no -C/--compile), `tree` (no -o), `rg` (no --pre or
-  --hostname-bin), `jq`, `find` (no -exec, -execdir, -ok, -okdir, -delete, -fprint*, -fls),
-  `sed -n` with print-only addresses (`10,20p`, `/re/p`), and read-only `git` subcommands
-  (log, show, diff, status, ls-files, ls-tree, cat-file, rev-parse, blame, grep, merge-base,
-  describe, and `branch` listing forms) without --output, external diff, textconv or filters.
+* **Syntax** (raw text, before any program check): words of plain characters
+  `[A-Za-z0-9_./:@%+,=-]`, single-quoted strings, double-quoted strings without `$`, backtick
+  or backslash, spaces, `|` between commands, and one trailing `2>/dev/null` or `>/dev/null`.
+  Everything else is refused: `{ } $ \\` backtick `( ) ; & < >` (beyond those exact forms), globs
+  outside single quotes, `~`, newlines, tabs, control keywords and any `NAME=value` prefix.
+* **Programs**: read-only `git` (log, show, diff, status, ls-files, ls-tree, cat-file,
+  rev-parse, blame, grep), each with an EXACT option allowlist (no abbreviation, no
+  `-c`/`--config`/`--output`/`--ext-diff`/`--textconv`/`--open-files-in-pager`/`-O`), and the
+  AL commands al_readonly_inbox admits. Files are read and searched with the Read, Grep and
+  Glob tools, not the shell.
 
-Deliberately absent: interpreters (python, node, ruby, perl, awk), shells other than the sh/bash
--c programs AL parses, build and package tools, network tools, editors, archivers, `less`, `xargs`
-and `tee`. A program given by path (`./x`, `/tmp/x/cat`) is refused. Output redirects are refused
-except to /dev/null. Environment assignments are limited to locale, time zone and display ones.
-Stdlib only: the hook imports it without AL's runtime."""
-import contextlib
+Codex read-only roles do not use this check: they run in the OS read-only sandbox (Codex
+`sandbox_mode = "read-only"`), which keeps their shell reading. Stdlib only."""
 import re
 
-PLAIN = {"cat", "head", "tail", "wc", "ls", "stat", "du", "cut", "tr", "nl", "column", "fold", "expand",
-         "unexpand", "od", "cmp", "comm", "paste", "strings", "rev", "seq", "echo", "printf", "true", "false",
-         "pwd", "basename", "dirname", "realpath", "readlink", "which", "date", "test", "read", "sha256sum",
-         "shasum", "md5", "grep", "egrep", "fgrep"}
-RESTRICTED = {"uniq", "sort", "diff", "file", "tree", "rg", "jq", "find", "sed", "git"}
-ALLOWED = PLAIN | RESTRICTED
-ENVIRONMENT = re.compile(r"(LC_[A-Z_]+|LANG|LANGUAGE|TZ|NO_COLOR|TERM|COLUMNS|LINES)\Z")
-GIT_READ = {"log", "show", "diff", "status", "ls-files", "ls-tree", "cat-file", "rev-parse", "blame", "grep",
-            "merge-base", "describe", "branch"}
-GIT_REFUSED = ("--output", "--ext-diff", "--textconv", "--filters", "--open-files-in-pager")
-BRANCH_READ = {"--list", "-l", "--show-current", "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose",
-               "--no-color", "--color"}
-FIND_REFUSED = {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}
-FIND_OPERANDS = {"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex", "-type",
-                 "-xtype", "-size", "-maxdepth", "-mindepth", "-mtime", "-mmin", "-atime", "-amin", "-ctime",
-                 "-cmin", "-newer", "-anewer", "-cnewer", "-newermt", "-user", "-group", "-uid", "-gid", "-perm",
-                 "-links", "-inum", "-samefile", "-fstype", "-printf"}
-SED_ADDRESS = r"(?:\d+|\$|/[^/\n]*/)"
-SED_PRINT = re.compile(r"\s*" + SED_ADDRESS + r"(?:\s*,\s*" + SED_ADDRESS + r")?\s*p\s*\Z")
-HINT = ("The read-only allowlist: cat, head, tail (tail -n +1 FILE... prints several files with headers), wc, ls, "
-        "stat, du, cut, grep, rg, jq, find (no -exec/-delete), sed -n 'N,Mp', sort/uniq/diff without output files, "
-        "file, tree, echo/printf, and read-only git (log, show, diff, status, ls-files, ls-tree, cat-file, rev-parse, "
-        "blame, grep, branch --list); pipes and simple for/while loops of these (for f in a b; do wc -l \"$f\"; "
-        "done). Inline interpreters such as python3 -c, build tools, editors and programs given by path are "
-        "refused; use jq or the Read/Grep tools instead.")
+PLAIN = re.compile(r"[A-Za-z0-9_./:@%+,=-]")
+KEYWORDS = {"for", "while", "until", "if", "then", "elif", "else", "fi", "case", "esac", "function", "select",
+            "do", "done", "in", "time", "coproc"}
+NULL_TAILS = (" 2>/dev/null", " >/dev/null")
+HINT = ("Read files and search with the Read, Grep and Glob tools. A read-only role's Bash runs only read-only "
+        "git (log, show, diff, status, ls-files, ls-tree, cat-file, rev-parse, blame, grep with their plain "
+        "options) and its AL commands (inbox put, progress, ask, handoff-record), written with plain words, "
+        "quotes and pipes.")
 
 
-class _KeepPath:
-    """Stands in for PurePosixPath while parsing: the executable keeps the path it was given."""
-
-    def __init__(self, value):
-        self.name = str(value)
+class SyntaxRefused(ValueError):
+    pass
 
 
-@contextlib.contextmanager
-def _paths_kept():
-    import al_shell_wrappers as W
-    original = W.PurePosixPath
-    W.PurePosixPath = _KeepPath
-    try:
-        yield
-    finally:
-        W.PurePosixPath = original
+def words(text, *, launcher=False):
+    """[[word, ...], ...] commands of `text` in the exact grammar, or raise SyntaxRefused.
 
+    `launcher`: the first word may start with an unquoted `$HOME/` or `~/` (the AL launcher)."""
+    if not isinstance(text, str) or not text.strip():
+        raise SyntaxRefused("empty command")
+    for tail in NULL_TAILS:
+        if text.endswith(tail):
+            text = text[:-len(tail)]
+            break
+    commands, current, word, started, i = [], [], "", False, 0
 
-def nodes(command):
-    """Every command node of `command` with its executable exactly as given (or raises ShellError)."""
-    import al_shell
-    with _paths_kept():
-        return al_shell.parse(command)
+    def end_word():
+        nonlocal word, started
+        if started:
+            current.append(word)
+        word, started = "", False
 
-
-def _short(option, letter):
-    return option.startswith("-") and not option.startswith("--") and letter in option[1:]
-
-
-def _operands(args):
-    return [a for a in args if not a.startswith("-") or a == "-"]
-
-
-def _sed(args):
-    scripts, files, quiet, i = [], [], False, 0
-    while i < len(args):
-        a = args[i]
-        if a in {"-n", "--quiet", "--silent"}:
-            quiet = True
-        elif a in {"-E", "-r", "--regexp-extended"}:
-            pass
-        elif a == "-e" and i + 1 < len(args):
-            scripts.append(args[i + 1])
-            i += 1
-        elif a.startswith("-") and a != "-":
-            return "sed option " + a + " is not a read-only form"
+    while i < len(text):
+        c = text[i]
+        if launcher and not commands and not current and not started:
+            for prefix in ("$HOME/", "~/"):
+                if text.startswith(prefix, i):
+                    word, started, i = prefix, True, i + len(prefix)
+                    break
+            else:
+                prefix = None
+            if prefix:
+                continue
+        if c == " ":
+            end_word()
+        elif c == "|":
+            end_word()
+            if not current or text[i + 1:i + 2] == "|":
+                raise SyntaxRefused("a pipe joins two commands")
+            commands.append(current)
+            current = []
+        elif c == "'":
+            close = text.find("'", i + 1)
+            if close < 0 or "\n" in text[i + 1:close]:
+                raise SyntaxRefused("unclosed single quote")
+            word, started, i = word + text[i + 1:close], True, close
+        elif c == '"':
+            close = text.find('"', i + 1)
+            body = text[i + 1:close] if close >= 0 else ""
+            if close < 0 or any(m in body for m in ("$", "`", "\\", "\n")):
+                raise SyntaxRefused("a double-quoted string holds no $, backtick, backslash or newline")
+            word, started, i = word + body, True, close
+        elif PLAIN.match(c):
+            word, started = word + c, True
         else:
-            files.append(a)
+            raise SyntaxRefused("character " + repr(c) + " is outside the read-only grammar")
         i += 1
-    if not scripts and files:
-        scripts.append(files.pop(0))
-    if not quiet or not scripts or not all(SED_PRINT.match(s) for s in scripts):
-        return "sed runs only as `sed -n 'N,Mp'` (print-only addresses)"
-    return None
+    end_word()
+    if not current:
+        raise SyntaxRefused("a pipe joins two commands")
+    commands.append(current)
+    for command in commands:
+        if command[0] in KEYWORDS:
+            raise SyntaxRefused("shell control keyword " + command[0])
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", command[0]):
+            raise SyntaxRefused("environment assignment prefix")
+    return commands
 
 
-def _find(args):
-    i = 0
-    while i < len(args):
-        a = args[i]
-        if a in FIND_REFUSED:
-            return "find " + a + " is not a read-only form"
-        i += 2 if a in FIND_OPERANDS else 1
-    return None
+# ------------------------------------------------------------------ git: exact option allowlists
+
+FORMAT = {"--oneline", "--stat", "--shortstat", "--numstat", "--summary", "--name-only", "--name-status", "-p",
+          "--patch", "--no-patch", "-s", "--abbrev-commit", "--no-color", "--decorate", "--no-decorate", "--graph",
+          "--reverse", "--first-parent", "--merges", "--no-merges", "--all", "--follow", "-w", "--ignore-all-space",
+          "--cached", "--staged", "--minimal", "--no-renames", "-M", "--find-renames", "--relative", "--word-diff",
+          "--no-ext-diff", "--no-textconv"}
+FORMAT_VALUES = {"--format": r".*", "--pretty": r".*", "--date": r"[A-Za-z0-9:-]+", "--author": r".+",
+                 "--grep": r".+", "--since": r".+", "--until": r".+", "--max-count": r"\d+", "--unified": r"\d+",
+                 "--diff-filter": r"[ACDMRTUXBacdmrtuxb*]+", "--color": r"never"}
+FORMAT_ATTACHED = r"-\d+|-n\d+|-U\d+|-S.+|-G.+"
+GIT = {
+    "log": (FORMAT, FORMAT_VALUES, FORMAT_ATTACHED, {"-n": r"\d+"}),
+    "show": (FORMAT, FORMAT_VALUES, FORMAT_ATTACHED, {}),
+    "diff": (FORMAT, FORMAT_VALUES, FORMAT_ATTACHED, {}),
+    "status": ({"--short", "-s", "--porcelain", "--branch", "-b", "--ignored", "--no-renames", "-uno", "-unormal",
+                "-uall"}, {"--porcelain": r"v[12]", "--untracked-files": r"no|normal|all"}, r"(?!)", {}),
+    "ls-files": ({"--cached", "-c", "--others", "-o", "--exclude-standard", "--modified", "-m", "--deleted", "-d",
+                  "--stage", "-s", "-z", "--error-unmatch", "--full-name"}, {}, r"(?!)", {}),
+    "ls-tree": ({"-r", "-t", "-d", "--name-only", "--name-status", "-l", "--long", "--full-tree", "--full-name", "-z"},
+                {}, r"(?!)", {}),
+    "cat-file": ({"-t", "-s", "-e", "-p"}, {}, r"(?!)", {}),
+    "rev-parse": ({"--short", "--abbrev-ref", "--verify", "--show-toplevel", "--git-dir", "--is-inside-work-tree",
+                   "--symbolic-full-name", "-q", "--quiet"}, {"--short": r"\d+"}, r"(?!)", {}),
+    "blame": ({"-w", "-M", "--porcelain", "--line-porcelain", "-s", "-e"}, {"--date": r"[A-Za-z0-9:-]+"}, r"(?!)",
+              {"-L": r"\d+,(\d+|[+-]\d+)"}),
+    "grep": ({"-n", "--line-number", "-i", "--ignore-case", "-w", "--word-regexp", "-l", "--files-with-matches",
+              "-c", "--count", "-E", "--extended-regexp", "-F", "--fixed-strings", "-h", "-H", "-I", "--cached",
+              "--untracked", "-v", "--invert-match", "-q", "--quiet", "--heading", "--break", "--name-only",
+              "--all-match"}, {"--max-depth": r"\d+"}, r"-[ABC]\d+", {"-e": r".*"}),
+}
 
 
-def _git(args, environment):
-    import al_git_policy as G
-    if any(name.startswith("GIT_") or name in {"PAGER", "SSH_ASKPASS"} for name in environment):
-        return "Git environment overrides are refused"
-    try:
-        sub, rest = G.parse(args)
-    except G.GitError as exc:
-        return str(exc)
-    if sub not in GIT_READ:
-        return "git " + (sub or "") + " is not a read-only subcommand"
-    if any(t.startswith(GIT_REFUSED) for t in rest) or (sub == "grep" and any(t.startswith("-O") for t in rest)):
-        return "git " + sub + " option executes or writes"
-    if sub == "branch":
-        listing = "--list" in rest or "-l" in rest
-        if any((t.startswith("-") and t not in BRANCH_READ and not t.startswith(("--sort=", "--format=")))
-               or (not t.startswith("-") and not listing) for t in rest):
-            return "git branch only lists (--list, --show-current, -a, -r, -v)"
-    if sub == "cat-file":
-        try:
-            G.cat_file(rest)
-        except G.GitError as exc:
-            return str(exc)
-    return None
-
-
-def _node(node):
-    argv, environment = node["argv"], node.get("environment") or []
-    program = argv[0]
-    if "/" in program:
-        return "a program given by path (" + program + ") is refused"
-    if program not in ALLOWED:
-        return "program " + program + " is not on the read-only allowlist"
-    if any(not ENVIRONMENT.match(name) for name in environment):
-        return "environment assignment " + ", ".join(environment) + " is refused"
+def git_problem(argv):
+    """Why `argv` (starting with `git`) is not an exact read-only git form, or None."""
     args = argv[1:]
-    if program == "uniq" and len(_operands(args)) > 1:
-        return "uniq with an output file is refused"
-    if program == "sort" and any(a.startswith(("--output", "--compress-program")) or _short(a, "o") for a in args):
-        return "sort output options are refused"
-    if program == "diff" and any(a.startswith("--output") for a in args):
-        return "diff --output is refused"
-    if program == "file" and any(a.startswith("--compile") or _short(a, "C") for a in args):
-        return "file -C writes a compiled magic file"
-    if program == "tree" and any(a == "-o" or a.startswith("-o") for a in args):
-        return "tree -o writes a file"
-    if program == "rg" and any(a.startswith(("--pre", "--hostname-bin")) for a in args):
-        return "rg --pre and --hostname-bin run programs"
-    if program == "sed":
-        return _sed(args)
-    if program == "find":
-        return _find(args)
-    if program == "git":
-        return _git(argv, environment)
+    if args[:1] == ["--no-pager"]:
+        args = args[1:]
+    if not args or args[0] not in GIT:
+        return "git " + (args[0] if args else "") + " is not a read-only subcommand (" + ", ".join(sorted(GIT)) + ")"
+    sub, rest = args[0], args[1:]
+    flags, values, attached, separate = GIT[sub]
+    i = 0
+    while i < len(rest):
+        token = rest[i]
+        if token == "--":
+            return None  # paths follow
+        if not token.startswith("-"):
+            i += 1
+            continue
+        name, equals, value = token.partition("=")
+        if token in flags and not equals:
+            i += 1
+        elif equals and name in values and re.fullmatch(values[name], value):
+            i += 1
+        elif not equals and re.fullmatch(attached, token):
+            i += 1
+        elif token in separate and i + 1 < len(rest) and re.fullmatch(separate[token], rest[i + 1]):
+            i += 2
+        else:
+            return "git " + sub + " option " + token + " is not on its exact read-only list"
     return None
 
 
 def check(command):
-    """Reasons `command` leaves the read-only allowlist ([] when every node is a read-only form)."""
-    import al_shell
+    """Reasons `command` leaves the read-only grammar or programs ([] when it is admitted)."""
     try:
-        parsed = nodes(command)
-    except (al_shell.ShellError, RecursionError) as exc:
-        return ["unsupported shell syntax: " + str(exc)]
+        commands = words(command)
+    except SyntaxRefused as exc:
+        return [str(exc)]
     out = []
-    for node in parsed:
-        for op, target in node["redirects"]:
-            if op in {">", ">>"} and target != "/dev/null":
-                out.append("output redirect to " + target + " is refused")
-        if node["argv"] == [":"]:
+    for argv in commands:
+        if argv[0] != "git":
+            out.append("program " + argv[0] + " is not allowed for a read-only role")
             continue
-        reason = _node(node)
-        if reason:
-            out.append(reason)
+        problem = git_problem(argv)
+        if problem:
+            out.append(problem)
     return out

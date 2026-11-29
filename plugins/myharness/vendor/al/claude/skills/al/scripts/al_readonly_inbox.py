@@ -11,10 +11,11 @@ or, on one line without a heredoc, the in-dispatch messaging commands agents kee
 decision 6): `progress --note TEXT [--done N --total M] [--role ROLE]`, `ask --blocking|
 --non-blocking --question TEXT [--context TEXT] [--role ROLE]` and `handoff-record --file F`.
 
-* The text is checked raw (shell tokens drop comments): no `#`, `;`, `&`, `|`, backtick,
-  `$(`, `>`, `<` (other than the final `<<'TAG'`), backslash, and no `$` except an unquoted
-  leading `$HOME/` of the launcher. The heredoc body ends at the first line that is exactly
-  the delimiter; nothing may follow it.
+* The command line is checked raw in the exact read-only grammar (al_readonly_allow.words):
+  plain words, single quotes and `$`-free double quotes only, one command, no braces, `$`
+  (except an unquoted leading `$HOME/` of the launcher), backslash, globs, operators or
+  redirects other than the final `<<'TAG'` of inbox put. The heredoc body ends at the first
+  line that is exactly the delimiter; nothing may follow it.
 * The launcher word is unquoted: an absolute path, or a leading `$HOME/` or `~/`, resolving to
   a real launcher (the global one in `~/.local/bin`, `HARNESS_ALCTL`, or the plugin's private
   launcher under `~/.local/state/myharness-plugin/<version>/bin`), never one inside the
@@ -40,7 +41,7 @@ from pathlib import Path
 
 ROLE = re.compile(r"al-(architect|designer|engineer|builder|scout)(-fallback)?\Z")
 TAG = re.compile(r"[ \t]+<<'([A-Za-z_][A-Za-z0-9_]{0,63})'[ \t]*\Z")
-FORBIDDEN = ("#", ";", "&", "|", "`", "$(", ">", "<", "\\", "\r")
+LAUNCHER_WORD = re.compile(r"(\$HOME/|~/|/)[A-Za-z0-9_./:@%+,=-]+")
 ATTEMPT = re.compile(r"[0-9a-f]{24}\Z")
 RUN_VALUES = ("--repository", "--platform", "--session")
 RUN_FLAGS = ("--existing-run",)
@@ -161,7 +162,6 @@ def attempted(command):
 
 def al_invocation(command, *, role, environ=None, home=None, repository=None, temporary=None, platform=None):
     """(True, {'command', 'attempt', 'role'}) for an admitted AL command, else (False, reason)."""
-    import al_shell
     environ = os.environ if environ is None else environ
     lines = command.split("\n")
     heredoc = TAG.search(lines[0])
@@ -177,18 +177,21 @@ def al_invocation(command, *, role, environ=None, home=None, repository=None, te
         if len(command.rstrip("\n").split("\n")) > 1:
             return False, "an AL command is one line (only inbox put carries a quoted heredoc)"
         header = lines[0]
-    if any(mark in header for mark in FORBIDDEN):
-        return False, "the AL command line holds a shell operator, comment, substitution or redirect"
+    # The exact read-only grammar on the raw line (braces, `$`, backslashes, globs, operators and
+    # redirects are impossible), then the launcher word as typed: unquoted plain characters.
+    import al_readonly_allow as Grammar
+    if header != header.strip(" ") or "\t" in header:
+        return False, "the AL command line has no leading or trailing blanks"
     try:
-        tokens, substitutions = al_shell.tokenize(header)
-    except al_shell.ShellError as exc:
-        return False, "unsupported AL command syntax: " + str(exc)
-    if substitutions or not tokens or any(kind == "op" for kind, _ in tokens):
-        return False, "the AL command line holds a shell operator or substitution"
-    if tokens[0][0] != "word":
-        return False, "the launcher must not be quoted"
-    argv = [value for _, value in tokens]
-    if any("$" in token for token in argv[1:]) or ("$" in argv[0] and not argv[0].startswith("$HOME/")):
+        commands = Grammar.words(header, launcher=True)
+    except Grammar.SyntaxRefused as exc:
+        return False, "the AL command line leaves the read-only grammar: " + str(exc)
+    if len(commands) != 1 or header.endswith(Grammar.NULL_TAILS):
+        return False, "an AL command is one command without pipes or redirects"
+    if not LAUNCHER_WORD.fullmatch(header.split(" ", 1)[0]):
+        return False, "the launcher must be an unquoted absolute path or a leading $HOME/ or ~/"
+    argv = commands[0]
+    if any("$" in token for token in argv[1:]):
         return False, "no variable other than the launcher's leading $HOME/"
     if not trusted_launcher(argv[0], environ=environ, home=home, repository=repository, temporary=temporary):
         return False, "the launcher is not a trusted AL launcher (global, HARNESS_ALCTL or the plugin's private one)"

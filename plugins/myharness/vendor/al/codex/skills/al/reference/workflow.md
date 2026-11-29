@@ -643,8 +643,12 @@ attempt that is not issued and a second put for the same attempt are refused. Th
 role is declared, not observed: AL refuses a declared role that differs from the
 dispatched one, and on Claude the read-only guard admits the put only with the calling
 agent's own role (`agent_type`, or the native hook's `--role`). AL itself cannot see
-which agent ran the command. The read-only guard is an allowlist of read-only programs in
-safe forms (any other program is refused) and admits AL only as one command from an
+which agent ran the command. On Claude the read-only guard admits only a tiny exact
+grammar (plain words, single quotes, `$`-free double quotes, `|`, a trailing `2>/dev/null`;
+no braces, variables, backslashes, globs, loops or other operators) running read-only `git`
+with exact option lists; files are read with the Read, Grep and Glob tools. Codex
+read-only roles keep shell reading inside their OS read-only sandbox. The guard admits AL
+only as one command from an
 unquoted trusted launcher (global, `HARNESS_ALCTL` or the plugin's private launcher),
 `run --repository <this project> --platform <this host>`, `--` immediately after the run
 options, and then exactly `inbox put` (with a quoted heredoc ending the command) or the
