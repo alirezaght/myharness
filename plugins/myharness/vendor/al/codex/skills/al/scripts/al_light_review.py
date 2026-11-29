@@ -101,14 +101,16 @@ def start(st, sid, candidate):
                     "candidate": candidate, "task_hash": al_task.task_hash(st), "packets": {},
                     "correction_consumed": False, "mode": "full",
                     "light_authority": {"hash": current["hash"], "artifact": current["artifact"]},
-                    "size": {"files": size["files"], "lines": size["lines"]}, "started_at": time.time()}
+                    "size": {"files": size["files"], "lines": size["lines"],
+                             "test_lines": size["test_lines"]}, "started_at": time.time()}
     st["findings"] = dict(NO_FINDINGS)
     st["review_status"] = "checking"
     al_store.set_phase(st, "REVIEW")
     al_store.save(sid, st)
     print(render_line(st))
     print("AL · light review " + st["review"]["id"] + " started (" + str(size["files"]) + " changed file(s), "
-          + str(size["lines"]) + " changed line(s)); next: " + next_step(st))
+          + str(size["lines"]) + " changed non-test line(s), "
+          + str(size["test_lines"]) + " in tests); next: " + next_step(st))
 
 
 def packet(st, sid, r, binding):
@@ -127,7 +129,8 @@ def packet(st, sid, r, binding):
             "candidate": r["candidate"], "evidence": st["evidence"], "gates": st.get("gate_manifests", []),
             "escapes": st.get("escapes", []), "unverified": unverified(st),
             "prior_findings": earlier, "reserved_finding_ids": sorted({f["id"] for f in earlier}),
-            "limits": {"files": Light.MAX_FILES, "lines": Light.MAX_LINES, "measured": r.get("size")},
+            "limits": {"files": Light.MAX_FILES, "lines": Light.MAX_LINES, "lines_scope": "outside test files",
+                       "test_lines": Light.MAX_TEST_LINES, "measured": r.get("size")},
             "knowledge": Light.knowledge_slot(), "report_contract": CONTRACT}
     data = annotate_packet(st, data)
     data["rework_recovery_lineage"] = lineage(st)

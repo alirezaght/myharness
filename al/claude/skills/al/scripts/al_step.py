@@ -1166,7 +1166,9 @@ def _dispatch_review(parent, sid, st):
     return _dispatch_stop([record])
 
 
-TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|specs?|fixtures)/|(^|/)test_[^/]*$|_test\.[A-Za-z]+$|\.(test|spec)\.[A-Za-z]+$")
+def _test_path():
+    import al_light
+    return al_light.TEST_PATH
 
 
 def finding_label(finding):
@@ -1178,7 +1180,7 @@ def finding_label(finding):
     if labels:
         return "core"
     paths = [str(loc).rsplit(":", 1)[0] for loc in finding.get("locations") or [] if isinstance(loc, str)]
-    return "tests" if paths and all(TEST_PATH.search(p) for p in paths) else "core"
+    return "tests" if paths and all(_test_path().search(p) for p in paths) else "core"
 
 
 def correction_routes(plan, findings, *, light):

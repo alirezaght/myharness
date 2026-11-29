@@ -15,6 +15,7 @@ the light review's open blocking findings become the full review's prior finding
 
 Harness-driven runs never take this route.
 """
+import re
 import time
 
 import al_artifacts as A
@@ -23,7 +24,21 @@ import al_store
 from al_schema import refuse
 
 MAX_FILES = 8
-MAX_LINES = 400
+MAX_LINES = 400  # changed lines outside test files; every file counts toward MAX_FILES
+MAX_TEST_LINES = 3 * MAX_LINES  # a backstop: test-looking paths cannot carry an unbounded change
+# Test files, by the common layouts and names across ecosystems. Their lines count toward
+# MAX_TEST_LINES, not MAX_LINES: a thorough test suite must not push a small change off the light
+# route. `spec/`, `specs/` and `fixtures/` count only at the top level; nested, they are often code
+# or runtime data (a Go `pkg/spec`, OpenAPI `api/specs`, loaded fixtures).
+TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|testdata)/|^(specs?|fixtures)/|(^|/)(test_[^/]*|conftest\.py)$"
+                       r"|_test\.[A-Za-z]+$|\.(test|spec)\.[A-Za-z]+$")
+
+
+def is_test(path):
+    """A test file by its path; an unreadable path (None) counts as code."""
+    return isinstance(path, str) and bool(TEST_PATH.search(path))
+
+
 KIND = "light-route-v1"
 AUTHORITY_KIND = "light-authority-v1"
 PATH = "{impl} → Verify → Architect light review"
@@ -205,7 +220,8 @@ def classify(a, sid):
               + str(earlier.get("classification_reason") or "no earlier reason"))
     print("Path: " + st["path"])
     print("AL · light route: no planning Architect, no behaviour obligations, one Architect light review; "
-          "limits " + str(MAX_FILES) + " changed files / " + str(MAX_LINES) + " changed lines, no new unit")
+          "limits " + str(MAX_FILES) + " changed files / " + str(MAX_LINES) + " changed lines outside tests ("
+          + str(MAX_TEST_LINES) + " in tests), no new unit")
     print(next_after_classify())
 
 
@@ -217,12 +233,37 @@ def next_after_classify():
 
 # ---------------------------------------------------------------- size and units
 
+_ESCAPES = {"n": b"\n", "t": b"\t", "r": b"\r", "a": b"\a", "b": b"\b", "f": b"\f", "v": b"\v",
+            '"': b'"', "\\": b"\\"}
+
+
+def _unquote(text):
+    """Git's C-quoted path (without its quotes): octal byte escapes and backslash escapes."""
+    out, i = bytearray(), 0
+    while i < len(text):
+        if text[i] == "\\" and i + 1 < len(text):
+            octal = text[i + 1:i + 4]
+            if re.fullmatch(r"[0-7]{3}", octal):
+                out.append(int(octal, 8))
+                i += 4
+                continue
+            out += _ESCAPES.get(text[i + 1], text[i + 1].encode())
+            i += 2
+            continue
+        out += text[i].encode()
+        i += 1
+    return out.decode("utf-8", "replace")
+
+
 def _diff_path(header):
-    """The new-side path of a `diff --git a/X b/Y` header (None when it cannot be read)."""
+    """The new-side path of a `diff --git a/X b/Y` header, unquoting git's C-quoted form
+    (non-ASCII or special characters); None when it cannot be read."""
     rest = header[len("diff --git "):].strip()
+    if rest.endswith('"') and ' "b/' in rest:
+        return _unquote(rest.rsplit(' "b/', 1)[1][:-1])
     if " b/" not in rest:
         return None
-    return rest.rsplit(" b/", 1)[1].strip('"')
+    return rest.rsplit(" b/", 1)[1]
 
 
 def line_counts(candidate):
@@ -317,7 +358,9 @@ def new_units(st, paths):
 
 
 def measure(st, candidate=None):
-    """{'files', 'lines', 'paths', 'new_units'} of the current candidate."""
+    """{'files', 'lines', 'test_lines', 'paths', 'new_units'} of the current candidate.
+
+    `lines` counts changed lines outside test files (the light limit); `test_lines` the rest."""
     import al_scope as S
     candidate = candidate or S.capture_candidate(st)
     paths = candidate.get("changed_paths")
@@ -325,8 +368,11 @@ def measure(st, candidate=None):
         paths = S.changed_paths(S._decision_base(st))
     counts = line_counts(candidate)
     renamed = moves(candidate, paths)
-    lines = sum(counts.values()) - sum(counts.get(old, 0) + counts.get(new, 0) for old, new in renamed)
-    return {"files": len(paths) - len(renamed), "lines": lines, "paths": list(paths), "moves": renamed,
+    moved = {path for pair in renamed for path in pair}
+    lines = sum(n for path, n in counts.items() if path not in moved and not is_test(path))
+    tests = sum(n for path, n in counts.items() if path not in moved and is_test(path))
+    return {"files": len(paths) - len(renamed), "lines": lines, "test_lines": tests, "paths": list(paths),
+            "moves": renamed,
             "gitlinks": gitlinks(candidate, paths), "new_units": new_units(st, paths)}
 
 
@@ -336,7 +382,11 @@ def limit_gaps(size):
     if size["files"] > MAX_FILES:
         out.append(("size", str(size["files"]) + " changed files exceed the light limit of " + str(MAX_FILES)))
     if size["lines"] > MAX_LINES:
-        out.append(("size", str(size["lines"]) + " changed lines exceed the light limit of " + str(MAX_LINES)))
+        out.append(("size", str(size["lines"]) + " changed non-test lines exceed the light limit of "
+                    + str(MAX_LINES)))
+    if size.get("test_lines", 0) > MAX_TEST_LINES:
+        out.append(("size", str(size["test_lines"]) + " changed test lines exceed the light limit of "
+                    + str(MAX_TEST_LINES)))
     if size.get("gitlinks"):
         out.append(("size", "gitlink (submodule) change(s) " + ", ".join(size["gitlinks"])
                     + " hide their size from the light limits"))

@@ -373,7 +373,17 @@ def test_every_light_approval_gap_blocks_approval(cli, tmp_path, repo, run_state
 
     def lines(value):
         value["review"]["candidate"]["diff"] += "@@ -0,0 +1,401 @@\n" + "+x\n" * 401
-    assert "changed lines exceed the light limit of 400" in gaps(lines)
+    assert "changed non-test lines exceed the light limit of 400" in gaps(lines)
+
+    def test_lines(value):
+        value["review"]["candidate"]["diff"] += ("diff --git a/tests/test_x.py b/tests/test_x.py\n--- a/tests/test_x.py\n"
+                                                 "+++ b/tests/test_x.py\n@@ -0,0 +1,500 @@\n" + "+x\n" * 500)
+    assert "light limit exceeded" not in gaps(test_lines)
+
+    def code_lines(value):  # the same 500 lines under a code path do exceed the limit
+        value["review"]["candidate"]["diff"] += ("diff --git a/svc/x.py b/svc/x.py\n--- a/svc/x.py\n"
+                                                 "+++ b/svc/x.py\n@@ -0,0 +1,500 @@\n" + "+x\n" * 500)
+    assert "changed non-test lines exceed the light limit of 400" in gaps(code_lines)
 
     stale = J.snapshot(st["session_id"], dict(J.read(st["light"]["authority"]), criteria=["AC-02"]), "light-authority-v1")
     def authority(value): value["light"]["authority"] = stale
@@ -420,6 +430,61 @@ def test_size_limits_are_inclusive_bounds_on_the_measured_candidate(cli, tmp_pat
     assert (size["files"], size["lines"]) == (2, 401) and size["new_units"] == []
     diff = "diff --git a/s.sql b/s.sql\n--- a/s.sql\n+++ b/s.sql\n@@ -1 +1 @@\n--- comment\n+++ comment\n"
     assert al_light.changed_lines({"diff": diff, "untracked": {}}) == 2
+
+
+def test_test_files_count_toward_the_file_limit_but_not_the_line_limit(cli, tmp_path, repo):
+    """A small change with a thorough suite stays light; code lines alone are limited (#184)."""
+    import al_light
+    invoke(cli, "start", "--spec", SPEC)
+    (repo / "svc/feature.py").write_text("x = 1\n" * 400)
+    (repo / "tests").mkdir(exist_ok=True)
+    (repo / "tests/test_feature.py").write_text("assert True\n" * 500)
+    (repo / "tests/conftest.py").write_text("y = 1\n" * 20)
+    size = al_light.measure(loaded(cli))
+    assert (size["files"], size["lines"], size["test_lines"]) == (3, 400, 520)
+    assert al_light.limit_gaps(size) == []
+    (repo / "svc/feature.py").write_text("x = 1\n" * 401)  # code beyond the limit still escalates
+    size = al_light.measure(loaded(cli))
+    assert [r for _, r in al_light.limit_gaps(size)] == ["401 changed non-test lines exceed the light limit of 400"]
+    for i in range(6):  # test files still count as files
+        (repo / ("tests/test_more%d.py" % i)).write_text("assert True\n")
+    size = al_light.measure(loaded(cli))
+    assert size["files"] == 9 and "9 changed files exceed the light limit of 8" in [r for _, r in al_light.limit_gaps(size)]
+
+
+def test_test_lines_have_their_own_backstop_and_quoted_paths_are_measured(cli, tmp_path, repo):
+    """Test-looking paths cannot carry an unbounded change, and a non-ASCII tracked path
+    (git C-quotes it in the diff header) is measured under its real name, not crashed on."""
+    import subprocess
+    import al_light
+    (repo / "svc/café.py").write_text("x = 1\n")
+    subprocess.run(["git", "add", "svc/café.py"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "non-ascii"], cwd=repo, check=True)
+    invoke(cli, "start", "--spec", SPEC)
+    (repo / "svc/café.py").write_text("x = 1\n" + "y = 2\n" * 10)
+    (repo / "tests").mkdir(exist_ok=True)
+    (repo / "tests/test_big.py").write_text("assert True\n" * 1200)
+    size = al_light.measure(loaded(cli))
+    assert (size["lines"], size["test_lines"]) == (10, 1200) and al_light.limit_gaps(size) == []
+    (repo / "tests/test_big.py").write_text("assert True\n" * 1201)
+    size = al_light.measure(loaded(cli))
+    assert [r for _, r in al_light.limit_gaps(size)] == ["1201 changed test lines exceed the light limit of 1200"]
+    header = 'diff --git "a/svc/caf\\303\\251.py" "b/svc/caf\\303\\251.py"'
+    assert al_light._diff_path(header) == "svc/café.py"
+    assert al_light._diff_path('diff --git "a/q\\"t.py" "b/q\\"t.py"') == 'q"t.py'
+    assert al_light.is_test(None) is False
+
+
+def test_test_paths_follow_common_layouts_and_names_without_catching_lookalikes():
+    import al_light
+    tests = ["tests/test_app.py", "test/a.py", "src/test/java/AppTest.java", "web/__tests__/a.js", "spec/a_spec.rb",
+             "fixtures/data.json", "conftest.py", "pkg/handler_test.go", "web/a.test.ts", "web/a.spec.tsx",
+             "pkg/testdata/golden.txt", "tests/fixtures/a.json"]
+    # Nested spec/specs/fixtures directories are often code or runtime data, so they stay code.
+    code = ["svc/app.py", "contest.py", "latest/x.py", "attestation.py", "pytest.ini", "spec.md", "testing.py",
+            "inventory/__init__.py", "pkg/spec/schema.go", "api/specs/openapi.yaml", "app/fixtures/initial.json"]
+    assert [p for p in tests if not al_light.is_test(p)] == []
+    assert [p for p in code if al_light.is_test(p)] == []
 
 
 def test_new_units_count_against_the_base_tree_except_a_first_package(cli, tmp_path, repo):
