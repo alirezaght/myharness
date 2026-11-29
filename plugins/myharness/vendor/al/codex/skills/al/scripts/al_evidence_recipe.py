@@ -52,7 +52,7 @@ def load_recipe(spec):
     return recipe
 
 
-def plan_spec(args, state):
+def plan_spec(args, state, planning=True):
     import al_evidence
     import al_ledger as ledger
     import al_store
@@ -80,7 +80,7 @@ def plan_spec(args, state):
         "recipe_digest": fs.digest(recipe),
     }
     sources = al_evidence._sources_file(args)
-    al_evidence._require_scope(scope, sources, ".", creatable=al_evidence.declared_files(state))
+    al_evidence._require_scope(scope, sources, ".", planning=planning)
     names, assignments = al_evidence.env_options(args.env)
     if assignments:
         raise ValueError("recipe checks take --env NAME dependencies only, not NAME=VALUE assignments")
