@@ -121,6 +121,7 @@
   "test_snapshot_refs.py",
   "test_snapshot_relay.py",
   "test_standalone_papercuts.py",
+  "test_step_driver.py",
   "test_storage_go_integration.py",
   "test_task_attribution_content_memo.py",
   "test_task_attribution_history_memo.py",

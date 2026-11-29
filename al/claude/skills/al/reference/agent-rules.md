@@ -73,6 +73,9 @@ Incomplete relevant repository, service, consumer and required-check discovery c
   IDs, unverified claims with the reason, open questions, risks. Return it as a JSON block
   in your final report; the supervisor stores it with `handoff-record --file`. It reaches
   the next agent by hash, so do not also write a prose summary of the same facts.
+- **Read-only roles.** A read-only role runs no AL command except the one `inbox put`
+  its prompt names, which stores its result for its issued attempt; it reports progress
+  and questions in that result instead.
 - **Inputs by hash.** Long artifacts reach you as a hash plus the relevant original
   excerpt or delta. Read the full artifact by hash when you need more; never work from a
   paraphrase.

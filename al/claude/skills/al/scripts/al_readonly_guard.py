@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-"""Read-only shell hook, backed by AL's restricted command parser."""
+"""Read-only shell hook, backed by AL's restricted command parser.
+
+The one AL command a read-only role may run is `inbox put` (#195), with its own role and its
+result in a quoted heredoc (al_readonly_inbox); every other AL invocation is refused. The role is
+the hook input's `agent_type` (plugin agents) or `--role ROLE` given to this hook (native agent
+frontmatter); without either, `inbox put` is refused too."""
 import json
 import sys
 import al_shell
+import al_readonly_inbox
 
 # Inline interpreters (python3 -c, node -e) run arbitrary code and stay refused; these pass.
 IDIOMS=('Read-only inspection idioms that pass: rg/grep, find (no -delete/-exec writes), '
@@ -15,7 +21,14 @@ def deny(reason):
     print(json.dumps({'hookSpecificOutput':{'hookEventName':'PreToolUse','permissionDecision':'deny','permissionDecisionReason':'AL read-only agent: '+reason}}))
     raise SystemExit(2)
 
-def main():
+def guard_role(data,argv):
+    """This agent's AL role: the hook's --role argument, else the input's agent_type; None when unknown."""
+    if len(argv)==2 and argv[0]=='--role':return al_readonly_inbox.own_role(argv[1])
+    if argv:return None
+    return al_readonly_inbox.own_role(data.get('agent_type'))
+
+def main(argv=None):
+    argv=sys.argv[1:] if argv is None else argv
     try:
         data=json.loads(sys.stdin.read())
         if not isinstance(data,dict) or not isinstance(data.get('tool_name'),str): deny('malformed hook input')
@@ -25,9 +38,16 @@ def main():
         if 'run_in_background' in tool:
             if type(tool['run_in_background']) is not bool: deny('malformed background metadata')
             if tool['run_in_background']: deny('background execution is prohibited')
-        hits=al_shell.check(tool['command'],'readonly')
+        put=al_readonly_inbox.inbox_put(tool['command'])
+        if put is not None:
+            role=guard_role(data,argv)
+            if role is None: deny('inbox put needs the dispatched role, which this hook cannot establish')
+            if al_readonly_inbox.own_role(put['role'])!=role: deny('inbox put --role must be this agent\'s own role ('+role+')')
+            return
+        hits=al_shell.check(tool['command'],'readonly')+al_readonly_inbox.invocations(tool['command'])
         if hits: deny('; '.join(hits)+'. '+IDIOMS)
     except (ValueError,TypeError): deny('malformed hook JSON/input')
+    except SystemExit: raise
     except Exception as exc:  # any crash (e.g. RecursionError on deep nesting) must deny, never allow
         deny('the read-only guard could not check this command ('+type(exc).__name__+')')
 

@@ -410,6 +410,14 @@ needs filesystem Write, scratch files, heredocs, inline Python or a generator;
 this report outbox grants no filesystem write authority. Writing agents may use an
 explicitly authorized report file outside the repository.
 
+Under `step` (and wherever a prompt names it), the Architect instead stores the complete
+report with the exact `inbox put --attempt ID --role al-architect` command its prompt gives,
+the report in a quoted heredoc; the read-only guard admits that one AL command and no other.
+`step`, `planning report --from-inbox`, `review-fresh --from-inbox` and `review-result
+--from-inbox` consume it. `step` writes every dispatch prompt to a file and the supervisor
+passes its path ("Your instructions are in FILE"), never its contents; a fresh review's
+prompt is its packet alone.
+
 Missing content or a failed submission/capture is an `OUTPUT_BLOCKED` operational
 issue, not approval or a specification decision. Retain any complete content and
 report the capture failure separately; missing filesystem Write alone is not

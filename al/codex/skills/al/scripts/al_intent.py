@@ -15,7 +15,7 @@ from al_schema import refuse
 _PARSER = None
 
 # Commands that lock each read/write themselves, because they can run for minutes.
-_SELF_LOCKING = {"preflight", "isolate", "verify", "next"}
+_SELF_LOCKING = {"preflight", "isolate", "verify", "next", "step"}
 # Commands that may run while the run is not RUNNING; every other one needs a running run.
 _ANY_STATUS = {"rework-recovery", "start", "show", "clear", "resume", "checkpoint", "waiting", "interrupt",
                "transfer", "stopped", "writer", "check-reconcile", "retry", "agent-peer-reconcile",

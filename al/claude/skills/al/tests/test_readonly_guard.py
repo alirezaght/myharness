@@ -115,3 +115,66 @@ def test_any_unexpected_guard_exception_denies(monkeypatch, capsys):
     reason = json.loads(capsys.readouterr().out)['hookSpecificOutput']
     assert reason['permissionDecision'] == 'deny' and 'RuntimeError' in reason[
         'permissionDecisionReason']
+
+
+def run_hook_as(value, *argv):
+    raw = json.dumps(value)
+    return subprocess.run([sys.executable, str(GUARD), *argv], input=raw, text=True,
+                          capture_output=True, check=False, timeout=5)
+
+
+ATTEMPT = 'cd' * 12
+PUT = ('"$HOME/.local/bin/alctl" run --repository /repo --platform claude --session al-1 --existing-run -- '
+       'inbox put --attempt ' + ATTEMPT + ' --role al-architect <<\'AL_RESULT\'\n'
+       '{"status": "APPROVED", "note": "> out; $(touch x)"}\nAL_RESULT')
+
+
+def test_inbox_put_is_the_one_al_command_a_read_only_role_may_run():
+    # #195: the dispatched read-only role stores its result for its issued attempt, nothing else.
+    plain = PUT.replace('"$HOME/.local/bin/alctl"', 'alctl')
+    for value, argv in (({'tool_name': 'Bash', 'tool_input': {'command': plain}, 'agent_type': 'myharness:al-architect'}, ()),
+                        ({'tool_name': 'Bash', 'tool_input': {'command': plain}}, ('--role', 'al-architect')),
+                        ({'tool_name': 'Bash', 'tool_input': {'command': plain},
+                          'agent_type': 'al-architect-fallback'}, ())):
+        result = run_hook_as(value, *argv)
+        assert result.returncode == 0 and result.stdout == '', result.stdout
+    denied = {
+        'another role': ({'tool_name': 'Bash', 'tool_input': {'command': plain.replace('--role al-architect', '--role al-engineer')},
+                          'agent_type': 'al-architect'}, (), "this agent's own role"),
+        'unknown role': ({'tool_name': 'Bash', 'tool_input': {'command': plain}}, (), 'cannot establish'),
+        'another AL command': ({'tool_name': 'Bash', 'tool_input': {'command': 'alctl run --session al-1 -- approved'},
+                                'agent_type': 'al-architect'}, (), 'only `inbox put'),
+        'AL entry script': ({'tool_name': 'Bash', 'tool_input': {'command': 'python3 scripts/al_state.py review-fresh --file r.json'},
+                             'agent_type': 'al-architect'}, (), 'only `inbox put'),
+        'unquoted heredoc': ({'tool_name': 'Bash', 'tool_input': {'command': plain.replace("<<'AL_RESULT'", '<<AL_RESULT')},
+                              'agent_type': 'al-architect'}, (), 'heredocs unsupported'),
+        'command after the result': ({'tool_name': 'Bash', 'tool_input': {'command': plain + '\ntouch pwned'},
+                                      'agent_type': 'al-architect'}, (), 'deny'),
+    }
+    for name, (value, argv, needle) in denied.items():
+        result = run_hook_as(value, *argv)
+        assert result.returncode == 2 and decision(result) == 'deny', name
+        assert needle in result.stdout, (name, result.stdout)
+    # Inspection of AL's own sources stays allowed; a launcher path with an expansion stays refused.
+    assert run_hook({'tool_name': 'Bash', 'tool_input': {'command': 'rg -n inbox al/claude/skills/al/scripts/al_state.py'}}).returncode == 0
+    quoted = run_hook_as({'tool_name': 'Bash', 'tool_input': {'command': PUT}, 'agent_type': 'al-architect'})
+    assert quoted.returncode == 0, quoted.stdout
+
+
+def test_the_native_architect_hook_establishes_its_role_for_inbox_put(tmp_path):
+    # Native agents run the hook from their frontmatter without agent_type in the input: the
+    # command itself must name the role, or the Architect could never store its result.
+    import re
+    root = Path(__file__).resolve().parents[4]
+    scripts = tmp_path / '.claude/skills/al'
+    scripts.mkdir(parents=True)
+    (scripts / 'scripts').symlink_to(GUARD.parent)
+    plain = PUT.replace('"$HOME/.local/bin/alctl"', 'alctl')
+    for role in ('architect', 'architect-fallback'):
+        text = (root / 'claude/agents' / ('al-' + role + '.md')).read_text()
+        command = json.loads(re.search(r'^\s+command: (".*")$', text, re.M).group(1))
+        for put, code in ((plain, 0), (plain.replace('--role al-architect', '--role al-builder'), 2)):
+            result = subprocess.run(['sh', '-c', command], input=json.dumps({'tool_name': 'Bash', 'tool_input': {'command': put}}),
+                                    text=True, capture_output=True, timeout=10,
+                                    env={'PATH': '/usr/bin:/bin', 'CLAUDE_PROJECT_DIR': str(tmp_path), 'HOME': str(tmp_path)})
+            assert result.returncode == code, (role, result.stdout, result.stderr)
