@@ -61,6 +61,10 @@ def binding(st, source_sha256, planning_occurrence=None, document=None):
 def readiness_gap(st, *, authoring=False):
     """The actual planning guards, classified without inspecting exception prose."""
     N.validate(st)
+    import al_light
+    if al_light.active(st):
+        return "planning-light-route", ("the light route has no planning admission; to gain it, leave the light "
+                                        "route with `escalate --reason TEXT` (recorded)")
     if st["proof_admission"]["status"] != "pending":
         return "planning-current-admission", ADMITTED
     if (
@@ -167,13 +171,20 @@ def routing(st):
 
 def authoring_view(st):
     """Response metadata only; the closed immutable proof packet is unchanged."""
-    return {
+    view = {
         "authority": "none",
         "current_admission": "pending",
         "source_currency": "issued-observation-only",
         "active_writer_ids": sorted(writer["id"] for writer in st.get("writers", {}).values()
                                     if writer["state"] == "ACTIVE"),
     }
+    import al_light
+    escalation = al_light.planning_context(st)
+    if escalation is not None:
+        # An escalated light run (#184): the planning Architect is given the light review's open
+        # blocking findings, which the full review must resolve.
+        view["light_escalation"] = escalation
+    return view
 
 
 def validate_report(st, report, current, contents, attempt, report_ref, *, current_implementation=True):

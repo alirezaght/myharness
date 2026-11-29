@@ -269,6 +269,13 @@ def prepare_direct(repository):
             + (HERE / "task/spec.md").read_text())
 
 
+def prepare_light(repository):
+    """The e2e task on AL's light route: the owner names the route, as a user would."""
+    prepare_e2e(repository)
+    return ("/al Use the light route for this task (owner's choice: classify LIGHT --owner). "
+            + (HERE / "task/spec.md").read_text())
+
+
 def _replace(text, old, new):
     if text.count(old) != 1:
         raise ValueError("reference text changed; update the probe: " + old[:60])
@@ -389,7 +396,7 @@ def measure(report):
     report["cost_usd"] = cli if cli is not None else transcript
     report["cost_source"] = "cli" if cli is not None else "transcript"
     report["cli_minus_transcript_usd"] = round(cli - transcript, 4) if cli is not None and transcript is not None else None
-    if report["kind"] in ("e2e", "direct"):
+    if report["kind"] in ("e2e", "direct", "light"):
         report["hidden_tests"] = hidden_tests(repository) if Path(repository).is_dir() else None
     else:
         report["probe"] = probe_verdict(report["al"])
@@ -411,7 +418,7 @@ def write(report):
 
 def run(kind, label, timeout, keep):
     repository = Path(tempfile.mkdtemp(prefix="al-bench-" + kind + "-"))
-    prompt = {"e2e": prepare_e2e, "probe": prepare_probe, "direct": prepare_direct}[kind](repository)
+    prompt = {"e2e": prepare_e2e, "probe": prepare_probe, "direct": prepare_direct, "light": prepare_light}[kind](repository)
     session = str(uuid.uuid4())
     report = {"kind": kind, "label": label, "repository": str(repository), "session_id": session,
               "environment": environment(), "started_at": time.time()}
@@ -440,7 +447,7 @@ def summary_line(report):
     tokens = report.get("tokens") or {}
     supervisor = tokens.get("supervisor") or {}
     al = report.get("al") or {}
-    if report["kind"] in ("e2e", "direct"):
+    if report["kind"] in ("e2e", "direct", "light"):
         quality = (report.get("hidden_tests") or {}).get("summary") or "hidden tests not run"
         if report["kind"] == "direct" and report.get("used_al"):
             quality += " (USED AL: not a direct baseline)"
@@ -481,7 +488,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     runner = sub.add_parser("run")
-    runner.add_argument("kind", choices=["e2e", "probe", "direct"])
+    runner.add_argument("kind", choices=["e2e", "probe", "direct", "light"])
     runner.add_argument("--label", required=True)
     runner.add_argument("--timeout", type=int, default=5400)
     runner.add_argument("--keep", action="store_true", help="keep the throwaway repository")

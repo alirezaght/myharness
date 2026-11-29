@@ -148,9 +148,16 @@ def cmd_approved(a, sid):
     if "integration" in st: authority(st, "approve")
     missing = al_review.approval_gaps(st)
     if missing: al_schema.refuse("approval refused: " + str(missing))
-    st['approval'] = {'review': st['review']['id'], 'fingerprint': st['review']['candidate']['fingerprint'],
-                      'task_hash': al_task.task_hash(st), 'evidence': [e['id'] for e in st['evidence']['entries'] if al_evidence.L.entry_verdict(st,e)[0]=='VALID'],
-                      'fresh': st['review']['fresh'], 'comparison': st['review']['comparison']}
+    import al_light
+    if al_light.active(st):
+        # The light route (#184): one light review in place of the fresh and comparison reports.
+        st['approval'] = {'review': st['review']['id'], 'fingerprint': st['review']['candidate']['fingerprint'],
+                          'task_hash': al_task.task_hash(st), 'evidence': [e['id'] for e in st['evidence']['entries'] if al_evidence.L.entry_verdict(st,e)[0]=='VALID'],
+                          **al_light.approval_fields(st)}
+    else:
+        st['approval'] = {'review': st['review']['id'], 'fingerprint': st['review']['candidate']['fingerprint'],
+                          'task_hash': al_task.task_hash(st), 'evidence': [e['id'] for e in st['evidence']['entries'] if al_evidence.L.entry_verdict(st,e)[0]=='VALID'],
+                          'fresh': st['review']['fresh'], 'comparison': st['review']['comparison']}
     # The count is the review's own (#184); a supplied --with-notes must agree with it.
     notes = st["findings"]["nonblocking"]
     if a.with_notes is not None and a.with_notes != notes: al_schema.refuse("approval notes count differs from Architect findings")
@@ -203,10 +210,12 @@ def _main():
     s = sub.add_parser("start"); s.add_argument("--spec-file"); s.add_argument("--spec"); s.add_argument("--package-file"); s.add_argument("--handoff"); s.add_argument("--review-mode", choices=["task","whole-mr"], default="task"); s.add_argument("--target", default=None); s.set_defaults(fn=cmd_start)
     s = sub.add_parser("spec-gate"); s.add_argument("verdict", choices=["SPEC_READY", "SPEC_BLOCKED"])
     s.add_argument("--reason", default=""); s.set_defaults(fn=cmd_spec_gate)
-    s = sub.add_parser("classify"); s.add_argument("classification")
+    s = sub.add_parser("classify"); s.add_argument("classification", help="SMALL|STANDARD|COMPLEX, or LIGHT for the light route")
     s.add_argument("--assessment-file", help="source-bound residual implementation risk")
     s.add_argument("--designer", choices=["yes", "no"], required=True)
     s.add_argument("--implementers"); s.add_argument("--reason"); s.add_argument("--designer-reason")
+    s.add_argument("--owner", action="store_true",
+                   help="LIGHT only: the owner explicitly asked for the light route (size limits and escalation still apply)")
     s.add_argument("--hard-part", action="append",
                    help="COMPLEX only: algorithm|invariant|protocol:<name>; breadth and defect counts are not reasons")
     s.set_defaults(fn=cmd_classify)
@@ -247,6 +256,8 @@ def _main():
     s.set_defaults(fn=cmd_agent_failed)
     s = sub.add_parser("model-unavailable"); s.add_argument("model"); s.add_argument("--reason", default="")
     s.set_defaults(fn=cmd_model_unavailable)
+    import al_light
+    al_light.register(sub)
     s = sub.add_parser("approved"); s.add_argument("--with-notes", type=int, default=None)
     s.set_defaults(fn=cmd_approved)
     s = sub.add_parser("stopped"); s.add_argument("--reason", default=""); s.set_defaults(fn=cmd_stopped)

@@ -24,6 +24,10 @@ import al_review_behavior as Behavior
 NO_FINDINGS={'blocking':0,'nonblocking':0,'core':0,'tests':0,'both':0}
 
 def review_gaps(st):
+    import al_light
+    if al_light.active(st):
+        import al_light_review
+        return al_light_review.gaps(st)
     r=st.get('review')
     if not r or r.get('stage')!='comparison-saved': return ['latest Architect fresh/comparison review incomplete']
     if r['candidate']['fingerprint']!=S.capture_candidate(st)['fingerprint']: return ['review candidate changed']
@@ -56,6 +60,11 @@ def started_without_observations(st):
 def approval_gaps(st):
     from al_service_coverage import admission_gaps
     from al_acceptance import completion_gaps
+    import al_light
+    if al_light.active(st):
+        # The light route (#184): the shared guards, then the light review, authority and limits
+        # in place of behaviour observations and the fresh/comparison review.
+        return completion_gaps(st)+admission_gaps(st,current=True)+S.unresolved_index_gaps(S.capture_candidate(st))+S.child_content_gaps(S.capture_candidate(st))+operation_gaps(st)+workflow_gaps(st)+L.gaps(st,'broad')+candidate_gaps(st)+al_light.approval_gaps(st)
     return completion_gaps(st)+admission_gaps(st,current=True)+S.unresolved_index_gaps(S.capture_candidate(st))+S.child_content_gaps(S.capture_candidate(st))+operation_gaps(st)+workflow_gaps(st)+L.gaps(st,'broad')+candidate_gaps(st)+behavior_gaps(st)+review_gaps(st)+started_without_observations(st)
 
 def prior_findings(st):
@@ -135,8 +144,16 @@ def observation_todo(st,missing):
 
 
 def cmd_review_start(a,sid):
+    import al_light
+    current=al_store.load(sid)
+    if al_light.active(current) and current['phase']=='VERIFICATION':
+        # A light change beyond the limits or creating a new unit escalates before any review (#184).
+        if al_light.escalate_if_exceeded(current,sid,'review-start'):return
     st,missing,candidate,unobserved=_admitted_inputs(al_store.load(sid))
     if missing: refuse('review evidence incomplete: '+str(missing)+observation_todo(st,missing))
+    if al_light.active(st):
+        import al_light_review
+        return al_light_review.start(st,sid,candidate)
     st['review_iteration']+=1
     import al_review_delta as Delta
     previous=st.get('review')
@@ -171,6 +188,11 @@ def _render_packet(ref,data):
 def cmd_packet(a,sid):
     st=al_store.load(sid); r=st.get('review')
     if not r or st['phase']!='REVIEW': refuse('review not started')
+    if (r.get('route')=='light')!=(a.stage=='light'):
+        refuse(('a light review has one packet: `review-packet --stage light`' if r.get('route')=='light'
+                else 'the light packet needs a light review')+stage_hint(r))
+    if r.get('route')=='light' and r.get('light') and getattr(a,'replace_unavailable_attempt',False):
+        refuse('only an issued unsaved attempt may be replaced')
     if r['candidate']['fingerprint']!=S.capture_candidate(st)['fingerprint']: refuse('review candidate changed')
     if a.stage=='compare' and r['stage'] not in {'comparison','comparison-saved'}: refuse('comparison unavailable until independent fresh report saved and compare started'+stage_hint(r))
     binding,new=B.issue(st,sid,a.stage,getattr(a,'replace_unavailable_attempt',False))
@@ -178,6 +200,9 @@ def cmd_packet(a,sid):
         ref=r['packets'][a.stage];raw=A.read(ref);data=json.loads(raw)
         if a.output:Path(a.output).write_bytes(raw)
         print(_render_packet(ref,data));return
+    if r.get('route')=='light':
+        import al_light_review
+        return al_light_review.issue_packet(st,sid,r,binding,a.output,_render_packet)
     data={'attempt':binding,'schema_version':1,'review_id':r['id'],'stage':a.stage,'candidate_hash':r['candidate']['fingerprint'],'task_hash':r['task_hash'],
           'task_package':A.read_json(st['task_package']),'amendments':st['amendments'],'candidate':r['candidate'],
           'evidence':st['evidence'],'gates':st.get('gate_manifests',[]),'escapes':st.get('escapes',[])}
@@ -233,12 +258,17 @@ def validate_report(st,report,stage):
 NEXT={'fresh':'`review-packet --stage fresh`, then `review-fresh --file REPORT`',
       'fresh-saved':'`review-compare-start --plan PLAN`',
       'comparison':'`review-packet --stage compare`, then `review-result --file REPORT`',
-      'comparison-saved':'the review result is saved; continue with the approval or the correction it requires'}
+      'comparison-saved':'the review result is saved; continue with the approval or the correction it requires',
+      'light':'`review-packet --stage light`, then `review-result --file REPORT`',
+      'light-saved':'the light review result is saved; continue with the approval or the correction it requires'}
 
 
 def review_next(st):
     """The review's own next step (#186, #188): never `approved` for a review that requires changes."""
     review = st.get('review') or {}
+    if review.get('route') == 'light':
+        import al_light_review
+        return al_light_review.next_step(st)
     if review.get('stage') != 'comparison-saved':
         return NEXT.get(review.get('stage'), '`recovery next`')
     blocking = (st.get('findings') or {}).get('blocking', 0)
@@ -268,6 +298,9 @@ def stage_hint(r):
 
 def cmd_report(a,sid):
     st=al_store.load(sid); r=st.get('review')
+    if r and r.get('route')=='light':
+        import al_light_review
+        return al_light_review.save(a,sid,st)
     stage='fresh' if a.cmd=='review-fresh' else 'compare'
     if not a.file: refuse('count-only review results cannot approve; provide structured --file')
     if r and st['phase']=='REVIEW' and a.file and r.get('fresh' if stage=='fresh' else 'comparison'):
@@ -326,18 +359,23 @@ def cmd_compare(a,sid):
 
 def cmd_correction(a,sid):
     st=al_store.load(sid); require_transition(st,'correction','CORRECTION'); r=st.get('review')
-    if not r or r['stage']!='comparison-saved' or r['correction_consumed'] or st['findings']['blocking']<=0: refuse('one correction requires a completed blocking review')
+    saved='light-saved' if r and r.get('route')=='light' else 'comparison-saved'
+    if not r or r['stage']!=saved or r['correction_consumed'] or st['findings']['blocking']<=0: refuse('one correction requires a completed blocking review')
     if st['correction_iteration']>=st['max_correction_iterations']: refuse('correction budget exhausted; record stopping state')
     r['correction_consumed']=True; st['correction_iteration']+=1
     route=(a.route or 'al-engineer').split(',')
     if any(x not in {'al-engineer','al-builder'} for x in route): refuse('invalid correction route')
+    if saved=='light-saved' and len(route)!=1: refuse('the light route admits one writer')
     al_store.set_phase(st,'CORRECTION',route,a.mode); al_store.save(sid,st)
+    if saved=='light-saved':
+        print('AL · correction '+str(st['correction_iteration'])+' for light review '+r['id']+'; next: `writer start --id ID --role '
+              +route[0]+' --files PATHS`, fix the blocking finding(s), `writer finish --id ID --outcome success --evidence auto`, then `verify`')
 
 def cmd_notes(a,sid):
     st=al_store.load(sid)
     if st.get('notes_triage'): refuse('notes triage already used')
     if review_gaps(st): refuse('notes require completed zero-blocker review')
-    data=json.loads(Path(a.file).read_bytes()); notes=A.read_json(st['review']['comparison'])['findings']
+    data=json.loads(Path(a.file).read_bytes()); notes=A.read_json(st['review']['light' if st['review'].get('route')=='light' else 'comparison'])['findings']
     ids={f['id'] for f in notes if f['severity']=='NON_BLOCKING'}
     if not isinstance(data,list) or {x.get('id') for x in data}!=ids: refuse('triage must cover every note')
     for x in data:
@@ -352,7 +390,7 @@ def cmd_oscillation(a,sid):
 
 def register(sub):
     p=sub.add_parser('review-start'); p.add_argument('--mode',choices=['auto','delta','full'],default='auto',help='auto: delta after a correction when eligible, else full'); p.set_defaults(fn=cmd_review_start)
-    p=sub.add_parser('review-packet'); p.add_argument('--stage',choices=['fresh','compare'],required=True); p.add_argument('--output'); p.add_argument('--replace-unavailable-attempt',action='store_true'); p.add_argument('--recovery-file',dest='operation_recovery_file'); p.set_defaults(fn=cmd_packet)
+    p=sub.add_parser('review-packet'); p.add_argument('--stage',choices=['fresh','compare','light'],required=True); p.add_argument('--output'); p.add_argument('--replace-unavailable-attempt',action='store_true'); p.add_argument('--recovery-file',dest='operation_recovery_file'); p.set_defaults(fn=cmd_packet)
     p=sub.add_parser('review-compare-start'); p.add_argument('--plan'); p.add_argument('--pseudocode'); p.add_argument('--approval-source'); p.add_argument('--artifact',action='append'); p.set_defaults(fn=cmd_compare)
     for name in ('review-fresh','review-result'):
         p=sub.add_parser(name); p.add_argument('--file'); p.add_argument('result',nargs='?',choices=['APPROVED','CHANGES_REQUIRED'])

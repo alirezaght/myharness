@@ -94,7 +94,9 @@ def _assessment(st, owned):
     report('service-coverage', force=True)
     obligations = reasons + admission_gaps(st, current=True)
     if st.get('proof_admission', {}).get('status') == 'pending':
-        obligations.append('Architect proof admission pending')
+        import al_light
+        if not al_light.active(st):  # the light route has no planning admission (#184)
+            obligations.append('Architect proof admission pending')
     if 'task_attribution' in st:
         from al_task_attribution import classify_changes
         report('attribution-classification', force=True)

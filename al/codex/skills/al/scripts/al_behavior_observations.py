@@ -179,6 +179,9 @@ def validate_observation(st, observation, obligations=None):
 def behavior_gaps(st):
     if "proof_admission" not in st:
         return []
+    import al_light
+    if al_light.active(st):
+        return []  # the light route has no behaviour obligations (#184)
     if st["proof_admission"]["status"] != "admitted":
         return ["task-owned behavior obligations are not admitted"]
     _, _, obligations = current(st)

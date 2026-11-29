@@ -602,6 +602,15 @@ dispatch, `writer finish ... --evidence auto`, `behavior packet` / `behavior
 observe`, `verify`, `next --do` (fresh packet), the fresh review, `review-compare-start`,
 `next --do` (comparison packet), the comparison review, `approved`.
 
+On the [light route](routing.md#7-the-light-route) (`classify LIGHT`) there is no planning
+or behaviour step: `writer start` (it enters IMPLEMENTATION), dispatch, `writer finish ...
+--evidence auto`, `verify` (it measures the change against the light limits first and
+escalates a change past them, then starts the light review), `review-packet --stage light`
+(or `next --do`), the AL-Architect light review, `review-result --file REPORT`, and
+`approved`, or `correction` after a blocking light review. `escalate --reason TEXT` leaves
+the light route for STANDARD, recorded; `planning packet` then prints the carried light
+findings for the planning Architect.
+
 Packet and report authoring may overlap a normal registered ACTIVE writer. Their
 `authoring` response labels the source as an issued observation and grants no
 admission or approval. The template marks begun writer work as `partially_built`;

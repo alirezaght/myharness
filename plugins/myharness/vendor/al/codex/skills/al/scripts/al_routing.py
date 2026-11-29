@@ -47,10 +47,18 @@ def _hard_parts(a, assessment, refuse):
 
 def cmd_classify(a, sid):
     """Record the classification, the routing decision and the path AL will run."""
+    import al_light
+    if a.classification == "LIGHT":
+        return al_light.classify(a, sid)
     st = load(sid)
     if a.classification not in CLASSIFICATIONS:
-        sys.exit(f"al_state: classification must be one of {', '.join(CLASSIFICATIONS)}")
+        sys.exit(f"al_state: classification must be one of {', '.join(CLASSIFICATIONS)}, or LIGHT")
     from al_schema import refuse
+    if al_light.active(st):
+        refuse("this run is on the light route; leave it with `escalate --reason TEXT` (recorded), "
+               "not a reclassification")
+    if al_light.escalated(st) and a.classification not in {"STANDARD", "COMPLEX"}:
+        refuse("a run escalated from the light route takes the full STANDARD (or COMPLEX) route")
     designer = a.designer == "yes"
     import al_artifacts as A
     package = A.read_json(st['task_package'])
