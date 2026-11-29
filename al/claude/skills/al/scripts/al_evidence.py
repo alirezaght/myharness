@@ -422,34 +422,25 @@ def reusable(st, prev):
     return False
 
 
-def _require_scope(scope, sources=(), cwd=".", creatable=None):
-    """Refuse a scope that names nothing, leaves the repository or is a pattern.
+def _require_scope(scope, sources=(), cwd=".", planning=False):
+    """Refuse a scope that names nothing, leaves the repository, passes through a symlink or is a
+    pattern.
 
-    `creatable` (planning only) is the files the run's active writers declared: a path among them,
-    or a directory that holds or lies inside one, may not exist yet, because the writer is about to
-    create it. Inside a declared directory any path is accepted at plan time (the writer may create
-    any file there), so a typo there is first caught when the check runs. Running the check still requires every path to exist (the run-time check is unchanged),
-    and any other missing path, such as a typo, is still refused here."""
+    When `planning`, a path that does not exist yet is accepted with a note: a check is often
+    registered before the change that creates its files (#184), and nothing can be proven from a
+    path that never appears, because running the check still requires every path to exist (the
+    run-time check is unchanged). A typo is therefore caught when the check runs, not here."""
     try:
-        if creatable is None:
-            problems = L.check_scope(scope,sources,cwd)
-        else:
-            import al_parallel
-            problems = L.check_scope(scope,sources,cwd,require_matches=False)
-            if not problems:
-                root = al_store.REPO_ROOT.resolve()
-                problems = [p + " matches nothing in the worktree or the index (a path a writer will create must be in that writer's --files)"
-                            for p in scope if not L._literal_exists(root, p) and not al_parallel.overlaps([p], creatable)]
+        problems = L.check_scope(scope,sources,cwd,require_matches=not planning)
+        if planning and not problems:
+            root = al_store.REPO_ROOT.resolve()
+            future = [p for p in scope if not L._literal_exists(root, p)]
+            if future:
+                print("AL · evidence plan · not present yet (the check runs once they exist): " + ", ".join(future))
     except L.FingerprintError as exc:
         problems = [str(exc)]
     if problems:
         sys.exit("al_state: invalid --scope — " + "; ".join(problems))
-
-
-def declared_files(st):
-    """Files the run's active writers declared: paths they may still be about to create."""
-    return [path for writer in st.get('writers', {}).values() if writer.get('state') == 'ACTIVE'
-            for path in writer.get('files') or ()]
 
 
 def _sources_file(a):
@@ -552,7 +543,7 @@ def cmd_evidence_plan(a, sid):
     else:
         import al_evidence_storage
         storage=al_evidence_storage.default_declaration()
-    _require_scope(scope,sources,a.cwd or ".",creatable=declared_files(st))
+    _require_scope(scope,sources,a.cwd or ".",planning=True)
     spec = {"area": a.area, "kind": a.kind, "tier": a.tier, "argv": argv, "cwd": a.cwd or ".",
             "scope": scope, "sources": sources, "purpose": getattr(a, "purpose", None) or "verification", "env": env_names, "preflight": a.preflight or None,
             "needs": _split(a.needs)}

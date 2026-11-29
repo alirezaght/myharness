@@ -489,13 +489,6 @@
         "mode": 420
       }
     },
-    "codex:tests/test_evidence_concurrency.py": {
-      "test": "3ddc48f7e15b82659d3124df52510028f6b1d8cff8eca40da66deeb58bd430df",
-      "fixtures": {
-        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
-        "mode": 420
-      }
-    },
     "codex:tests/test_evidence_execution.py": {
       "test": "7d4163c48cff6b83a06b3a93029bd3b62c63a3da2e123b9715e8a435f07db46d",
       "fixtures": {
@@ -505,13 +498,6 @@
     },
     "codex:tests/test_evidence_integrity.py": {
       "test": "e074ed1f7770508da2ccc9ee8599163f00f4ed5c8adb0c53ac8f9c0e2237cbdb",
-      "fixtures": {
-        "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
-        "mode": 420
-      }
-    },
-    "codex:tests/test_evidence_scopes.py": {
-      "test": "38d91ee2bc5105bfef7f3633cecd5f1a27f821b42ab2857c36c68d8b0981ea8d",
       "fixtures": {
         "sha256": "d7d54397c91052fa371f33ff7ea4420e006f9fe88a74c4d36416184f96313805",
         "mode": 420
