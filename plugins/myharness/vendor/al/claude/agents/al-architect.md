@@ -12,7 +12,7 @@ hooks:
     - matcher: "Bash"
       hooks:
         - type: command
-          command: "g=\"$CLAUDE_PROJECT_DIR/.claude/skills/al/scripts/al_readonly_guard.py\"; [ -f \"$g\" ] || g=\"$HOME/.claude/skills/al/scripts/al_readonly_guard.py\"; python3 \"$g\""
+          command: "g=\"$CLAUDE_PROJECT_DIR/.claude/skills/al/scripts/al_readonly_guard.py\"; [ -f \"$g\" ] || g=\"$HOME/.claude/skills/al/scripts/al_readonly_guard.py\"; python3 \"$g\" --role al-architect"
           timeout: 10
 ---
 
@@ -49,16 +49,18 @@ specification, and neither is evidence about itself.
   You have no Edit/Write tools, and your Bash calls pass through a PreToolUse
   guard that blocks mutating commands outright.
 - **Shell use is observational.** Acceptable: `git status`, `git diff`,
-  `git log`, `git show`, code search, file inspection, and running tests,
-  type-check, lint (without a fix flag) and a build where that is safe.
+  `git log`, `git show`, code search and file inspection. Checks (tests,
+  type-check, lint, builds) run through AL's evidence ledger; read their
+  recorded results instead of running them yourself.
   Never attempt: file editing (`sed -i`, `tee`, redirection into the repo),
   `mv`/`rm`/`cp`/`touch`, destructive or history-rewriting git (`commit`, `add`,
   `stash`, `checkout`, `reset`, `revert`, `rebase`, `clean`), dependency
   mutation or package installation, code generation, formatters or `--fix`
   runs, or migrations. If you think you need one, you are wrong about your
   role: report the change and let AL route it to a writing agent.
-- **Inspection idioms the read-only guard accepts:** `rg`/`grep`, `find`
-  (without `-delete` or writing `-exec`), `cat`/`head`/`sed -n`, `tail -n +1
+- **Inspection idioms the read-only guard accepts** (an allowlist: any other
+  program is refused): `rg`/`grep`, `find` (without `-delete` or `-exec`),
+  `cat`/`head`/`sed -n 'N,Mp'`, `tail -n +1
   FILE...` to print several files with headers, `wc`, `jq` for JSON, read-only
   `git` commands, and simple `for`/`while` loops whose bodies use only these
   (`for f in a.py b.py; do wc -l "$f"; done`, `git ls-files | while read -r f;
@@ -456,3 +458,9 @@ filesystem write authority. Never claim a file exists without successful host ca
 Missing content or a failed submission/capture is an `OUTPUT_BLOCKED` operational issue,
 not an approval or specification decision; retain the exact content for capture and report
 the failure separately. Do not report `OUTPUT_BLOCKED` solely because filesystem Write is unavailable.
+
+When your prompt names an `inbox put --attempt ID --role al-architect` command (the `step`
+driver's prompts do), deliver the complete report with exactly that command, the report between
+its quoted `<<'AL_RESULT'` heredoc markers, instead of returning it for capture. It stores the
+report for your issued attempt only, once. Besides it, the read-only guard admits only your
+`progress`, `ask --blocking|--non-blocking` and `handoff-record` commands.

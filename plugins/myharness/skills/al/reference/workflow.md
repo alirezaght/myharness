@@ -568,6 +568,88 @@ finalization work is pending.
 `PLANNING → VERIFICATION` is not an edge; its refusal lists the allowed edges and
 this route.
 
+### The step driver
+
+`step` is the default loop for a direct `/myharness:al` run (#184). AL owns the sequence: one
+command runs every action that needs no agent or owner judgment, through the same
+guarded commands typed below (phase edges, gate discovery, plan and runs, evidence
+plans and runs, writer start and finish, behaviour observations, `verify`,
+`review-start`, packets, saved reports, corrections, `approved`), and stops with
+exactly one of:
+
+- **DISPATCH** — the role, its host agent, the prompt file AL wrote, the result file
+  and the exact `inbox put` command; several writers when the writer plan groups them.
+  Dispatch the agent with "Your instructions are in <prompt>"; never paste or
+  paraphrase the file. `resume` names the warm agent to continue; every review is a
+  fresh agent, and the comparison a different one from the fresh review.
+- **INPUT** — a question only the owner can answer (a writer's specification
+  question); answer with `step --answer TEXT`.
+- **DONE** — approved, or stopped with the exact refusal and its recovery command.
+
+Each stop ends with one machine-readable line, `AL-STEP {json}`; the lines before it
+are one per completed action, and the command output goes to the run's step log.
+
+```sh
+start --package-file <package.json> --review-mode task --target <revision>
+step --start --package-file <package.json> --spec-status SPEC_READY \
+     --route light|full [--classification SMALL|STANDARD|COMPLEX] [--hard-part <part>] \
+     [--designer yes|no] [--owner] --reason TEXT --writer-plan <plan.json>
+step [--result FILE] [--dispatch ID] [--agent-id ID]
+step --answer TEXT
+```
+
+`step --start` takes the session's judgments and records them through `spec-gate` and
+`classify`; it never makes them. The package file must be the run's own task package
+(the protected launcher mints the run with `start`). The writer plan is
+`{"writers": [{"id", "role", "files", "task", "group"?, "finalization"?}]}`: writers
+sharing a `group` are dispatched together (ownership is still checked by `writer
+start`), the light route has exactly one writer, and COMPLEX needs an `al-builder`
+writer with `"finalization": true`, which runs after `phase FINALIZATION`.
+
+A writer's result is `al-writer-result-v1`: `writer`, `files` (every changed file,
+inside its ownership), `tests` (`area`, `tier` focused|broad, `scope`, `argv`,
+optional `kind` and `cwd`; at least one broad check), `observations` (full route: one
+draft per behaviour scenario, naming the `evidence_area` that exercises it), and
+`blockers` (`question` for the owner, `operational` for missing tooling). AL plans and
+runs those checks with `evidence run --writer`, finishes the writer with `writer
+finish --evidence auto`, attaches the area's passing run ids and the run binding to
+each draft and records it with `behavior observe`. An invalid result or a failing
+check goes back to the same warm agent with the exact problems; nothing of it is
+recorded. An operational refusal (an interrupted check, a dependency the checks need,
+an incomplete gate discovery) becomes an AL-Builder dispatch whose result is
+`al-operational-result-v1` (`done`, `notes`); any other refusal stops with DONE. A
+tooling question never becomes INPUT; a blocking `ask` from any agent (the planning
+Architect included) is the next INPUT, and the answer goes back to the agent still
+working on that dispatch. After a blocking review AL records `correction` and routes
+each finding by its label (its `labels`, else its locations: test paths are `tests`;
+unlabeled is `core`): core findings to the plan's Engineer files, tests findings to the
+Builder's, each to the warm agent; with the budget spent it stops with `stopped --reason
+TEXT` as the recovery command. An escalated light run continues under `step`: planning,
+then the carried findings to their writers, then the full two-stage review.
+
+Read-only roles hand back results through the inbox (#195): `inbox put --attempt ID
+--role ROLE` reads the result on standard input and stores it as an immutable
+artifact bound to the exact issued attempt (its stage and attempt id). A put for an
+attempt that is not issued and a second put for the same attempt are refused. The
+role is declared, not observed: AL refuses a declared role that differs from the
+dispatched one, and on Claude the read-only guard admits the put only with the calling
+agent's own role (`agent_type`, or the native hook's `--role`). AL itself cannot see
+which agent ran the command. The read-only guard is an allowlist of read-only programs in
+safe forms (any other program is refused) and admits AL only as one command from an
+unquoted trusted launcher (global, `HARNESS_ALCTL` or the plugin's private launcher),
+`run --repository <this project> --platform <this host>`, `--` immediately after the run
+options, and then exactly `inbox put` (with a quoted heredoc ending the command) or the
+agents' kept `progress`, `ask --blocking|--non-blocking` and `handoff-record`, parsed with
+AL's own grammar without abbreviations; any `--role` (and a handoff record's `role`) must
+be the agent's own. Every other AL command is refused. `--result FILE` for an attempt that already has a different stored result is
+refused. Codex read-only roles cannot run it (read-only sandbox), and the Designer has
+no shell: their dispatch says `capture: final-message`, and the supervisor saves the
+agent's final JSON block (or pseudocode) verbatim to the result path, the Codex path.
+`planning report`, `review-fresh` and `review-result` take `--from-inbox`; `step`
+consumes the inbox itself, except that a fresh or comparison result always needs
+`--agent-id` so the independence check runs. Harness executions and recovery keep the
+fine-grained route; `step` resumes from whatever state it leaves.
+
 ### Intent commands (the default path)
 
 Drive the mechanical part of a run with three intent commands. Each one is a

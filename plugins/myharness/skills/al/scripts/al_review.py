@@ -298,6 +298,8 @@ def stage_hint(r):
 
 def cmd_report(a,sid):
     st=al_store.load(sid); r=st.get('review')
+    import al_inbox
+    al_inbox.from_inbox_file(a,st,al_inbox.review_stage(st,a.cmd))  # --from-inbox (#195)
     if r and r.get('route')=='light':
         import al_light_review
         return al_light_review.save(a,sid,st)
@@ -394,6 +396,7 @@ def register(sub):
     p=sub.add_parser('review-compare-start'); p.add_argument('--plan'); p.add_argument('--pseudocode'); p.add_argument('--approval-source'); p.add_argument('--artifact',action='append'); p.set_defaults(fn=cmd_compare)
     for name in ('review-fresh','review-result'):
         p=sub.add_parser(name); p.add_argument('--file'); p.add_argument('result',nargs='?',choices=['APPROVED','CHANGES_REQUIRED'])
+        p.add_argument('--from-inbox',action='store_true',help="consume the Architect's result stored with `inbox put` for the issued attempt (#195)")
         for key in ('blocking','nonblocking','core','tests','both'): p.add_argument('--'+key,type=int,default=0)
         p.set_defaults(fn=cmd_report)
     p=sub.add_parser('correction'); p.add_argument('--route'); p.add_argument('--mode',choices=['parallel','sequential']); p.add_argument('--labels'); p.add_argument('--reason'); p.set_defaults(fn=cmd_correction)

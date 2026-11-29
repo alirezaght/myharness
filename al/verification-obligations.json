@@ -272,29 +272,8 @@
         "mode": 420
       }
     },
-    "claude:tests/test_runtime_batch12_native.py": {
-      "test": "4bb48b5e5f7296d787dd377760f133678346d2242b0e357dd732f540b7c136fe",
-      "fixtures": {
-        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
-        "mode": 420
-      }
-    },
-    "claude:tests/test_runtime_batch14_native.py": {
-      "test": "ec9c39364f5936be84b253c4f93f547ab6f2b7c15dddfcc6cd9f5888c513c832",
-      "fixtures": {
-        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
-        "mode": 420
-      }
-    },
     "claude:tests/test_runtime_batch14_policy.py": {
       "test": "c4f91619050956e16a6d897d8d9fbc4e644b3ce16e9c215fdeaaf14424d512be",
-      "fixtures": {
-        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
-        "mode": 420
-      }
-    },
-    "claude:tests/test_runtime_batch15_native.py": {
-      "test": "00b1e63f285f6b13dc639d0473e5a8dc923f9fd65a93cdb9abd05ce6fda2a6c2",
       "fixtures": {
         "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
@@ -307,22 +286,8 @@
         "mode": 420
       }
     },
-    "claude:tests/test_runtime_batch16_native.py": {
-      "test": "7f40edc8ed78bda5ee6f8a5a8316e4e7e19fac05182f4e8f52c3be91415b84e5",
-      "fixtures": {
-        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
-        "mode": 420
-      }
-    },
     "claude:tests/test_runtime_batch16_shell.py": {
       "test": "edef31c7a379f71db550d57229e6a80b04d21ab8e550c52c4a4d307158ede4f0",
-      "fixtures": {
-        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
-        "mode": 420
-      }
-    },
-    "claude:tests/test_runtime_batch17_native.py": {
-      "test": "970608e0cf7e9f052884d002794cd179e0f7ee5a8fa41d560530b197daef28ce",
       "fixtures": {
         "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
@@ -337,20 +302,6 @@
     },
     "claude:tests/test_runtime_batch7_native.py": {
       "test": "a07b8d98b282fbd4980baaa939512497d4038400e6f0c50cfead781f53cf9122",
-      "fixtures": {
-        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
-        "mode": 420
-      }
-    },
-    "claude:tests/test_runtime_batch8_native.py": {
-      "test": "8781c0661af52955a0c2ee8b3d95c0493f0dd6b5b9ea3e341a7e03e4275a798b",
-      "fixtures": {
-        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
-        "mode": 420
-      }
-    },
-    "claude:tests/test_runtime_batch9_native.py": {
-      "test": "3e702389c057172450a9fad5ff3f41cb01fa136c23b3957cf0e7d2bf666d31ba",
       "fixtures": {
         "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
         "mode": 420
@@ -3863,8 +3814,8 @@
   "isolation_closure": {
     "version": 1,
     "scope": "complete-source-except-obligations-v1",
-    "members": 2314,
-    "digest": "bf57d1ad0dd9bf079d9289ffddfcf27056a60d4b69b7d6c7c017527aa0dd81bf"
+    "members": 2316,
+    "digest": "9044686760672fbb5b49e23b261dd4ff6c077df01d7004ceade643788bd5e8e9"
   },
   "acceptance": [
     "installer:al/tests/test_runtime_service_performance.py::*",

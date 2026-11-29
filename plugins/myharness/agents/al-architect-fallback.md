@@ -113,3 +113,9 @@ filesystem write authority. Never claim a file exists without successful host ca
 Missing content or a failed submission/capture is an `OUTPUT_BLOCKED` operational issue,
 not an approval or specification decision; retain the exact content for capture and report
 the failure separately. Do not report `OUTPUT_BLOCKED` solely because filesystem Write is unavailable.
+
+When your prompt names an `inbox put --attempt ID --role al-architect` command (the `step`
+driver's prompts do), deliver the complete report with exactly that command, the report between
+its quoted `<<'AL_RESULT'` heredoc markers, instead of returning it for capture. It stores the
+report for your issued attempt only, once. Besides it, the read-only guard admits only your
+`progress`, `ask --blocking|--non-blocking` and `handoff-record` commands.
