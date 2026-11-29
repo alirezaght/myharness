@@ -46,7 +46,10 @@ def historical_fixes(st,item,fresh,comparison):
 
 
 def findings(st):
-    history=[]
+    # An escalated light run (#184): the light review's open blocking findings are the full
+    # review's first prior findings, which the comparison must resolve.
+    import al_light
+    history=al_light.carried_findings(st)
     for item in st.get('review_history',[]):
         if not item.get('fresh') or not item.get('comparison'):refuse('historical review requires both immutable reports')
         fresh=A.read_json(item['fresh']);comparison=A.read_json(item['comparison'])

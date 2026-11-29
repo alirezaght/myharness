@@ -132,7 +132,7 @@ def continuity_status(st):
         return None
     obligations = st.get('implementation_readiness', {}).get('obligations', [])
     pending = len(set(obligations))
-    if st.get('proof_admission', {}).get('status') == 'pending' and not pending:
+    if st.get('proof_admission', {}).get('status') == 'pending' and not pending and (st.get('light') or {}).get('status') != 'active':
         pending = 1
     issues = sum(v.get('state') != 'Resolved' for v in st.get('operational_issues', {}).values())
     decisions = sum(v.get('state') != 'Resolved' and v.get('kind') in {

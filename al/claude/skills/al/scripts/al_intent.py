@@ -358,6 +358,12 @@ def cmd_verify(a, sid):
     rows = _operation_blockers(st)
     if rows:
         _blocked("verify", "; ".join(r[0] for r in rows), "; ".join(r[1] for r in rows))
+    import al_light
+    if al_light.active(st):
+        # The light route's limits are measured at verification, before its gates run (#184).
+        with al_store.locked(sid):
+            if al_light.escalate_if_exceeded(al_store.load(sid), sid, "verify"):
+                return
     route = _route(st)
     if not any(spec["tier"] == "broad" for spec in L.ledger(st)["plan"].values()):
         _blocked("verify", "the evidence plan has no broad check, which review requires",
@@ -394,6 +400,14 @@ def cmd_verify(a, sid):
     print("AL · verify · evidence " + _summary(results) + " · base and candidate gates ready")
     if not ok:
         _blocked("verify", "review-start refused: " + why.replace("al_state: ", ""), _review_resolution(why))
+    st = al_store.load(sid)
+    if (st.get("review") or {}).get("route") == "light":
+        import al_light_review
+        print("AL · next: " + al_light_review.next_step(st))
+        return
+    if al_light.escalated(st) and st["phase"] != "REVIEW":
+        print(al_light.escalation_next(st))
+        return
     print("AL · next: `review-packet --stage fresh` (or `next --do`), then dispatch the fresh AL-Architect review")
 
 
@@ -433,6 +447,9 @@ def _next_without_blocker(st):
         return "`recovery next`"
     if _active_writers(st):
         return "`writer finish --id <id> --outcome success --evidence auto`"
+    import al_light
+    if al_light.active(st) and phase == "PLANNING":
+        return "`writer start --id ID --role al-engineer --files PATHS` (light route: no planning Architect)"
     if phase in WRITING or phase in {"PLANNING", "PSEUDOCODE", "VERIFICATION"}:
         return "`verify`"
     if phase == "REVIEW":

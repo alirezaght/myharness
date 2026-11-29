@@ -145,6 +145,51 @@ candidate and package hashes, criteria/evidence/gates/repros, assessments, and
 absence of active or unresolved writers/checks. A prompt or prose verdict alone
 never records approval.
 
+## Light review (light route)
+
+A light run ([routing](routing.md#7-the-light-route)) has ONE AL-Architect review (its usual
+model and fallback) in place of the fresh and comparison stages. `review-start` (or `verify`)
+starts it at stage `light`; `review-packet --stage light` issues the packet; `review-result
+--file REPORT` saves the report. `review-fresh`, `review-compare-start` and the fresh and
+compare packets are refused on a light review, and the light packet is refused on a full one.
+
+The packet (`light-review-packet-v1`) carries the task package and criteria, the full selected
+diff (`candidate`), repository review rules, evidence and gate results, the measured size, the
+earlier light findings (`prior_findings`, `reserved_finding_ids`), the reserved `knowledge`
+slot (bounded, cited by reference and revision; empty until #57 fills it) and the
+`report_contract`.
+
+The report (`light-review-v1`, closed) has `schema_version` 1, `kind`, `stage` `light`,
+`review_id`, `reviewer_role` `al-architect`, `model`, `invocation_id`, `candidate_hash`,
+`task_hash`, `packet_hash`, `inspected_artifacts` (with the packet hash), `requirements`,
+`findings`, `prior_resolutions`, `counterexample_search` and `status`
+(`APPROVED|CHANGES_REQUIRED`). The task package's criteria are often only IDs, so the
+reviewer **itemises the specification's requirements itself**:
+
+- each requirement row has `id`, the exact `text` quoted from the task package (whitespace
+  is normalized), `status` `SATISFIED|UNSATISFIED`, `rationale`, `locations` and passing
+  `evidence`, and links a package criterion with `criterion`;
+- AL refuses an empty list, a catch-all (any row quoting the whole of a multi-statement
+  specification, or a single row quoting more than one of its statements), a missing status or
+  evidence, quoted text that is not in the task package, repeated text, and an unknown or
+  uncovered criterion;
+- when the criteria are only IDs, the rows together must reach every normative statement of
+  the specification (each sentence or list item of three or more words, headings and code
+  excluded); a row may quote part of a statement;
+- itemised package criteria with text take precedence: each needs its own row quoting it;
+- an UNSATISFIED requirement needs an open BLOCKING finding whose `source` is its `id`;
+  findings anchor on a requirement, criterion or invariant and carry no resolution;
+- `prior_resolutions` resolve every earlier open blocking light finding, with locations and
+  evidence when `fixed`;
+- `counterexample_search` rows (`requirement_ids`, `scenario`, `inspected_locations`,
+  `evidence`, `result` `found|none_found|blocked`, `rationale`) cover every requirement; a
+  found or blocked row needs a linked blocking finding and cannot approve.
+
+Blocking findings lead to one `correction`, a writer fix, `verify` and a new light review (a
+full packet with the earlier findings; delta packets are not used on the light route). A
+second blocking light review escalates the run to STANDARD; its open findings become the full
+review's prior findings.
+
 ## Delta re-review after a correction
 
 After a correction, `review-start` (default `--mode auto`) runs a **delta review** when it is
