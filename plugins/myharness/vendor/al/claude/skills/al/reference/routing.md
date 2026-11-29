@@ -1,4 +1,4 @@
-# AL routing — the spec gate, the classification, and the three paths
+# AL routing — the spec gate, the classification, the three paths and the light route
 
 Routing reflects the remaining design risk after specification clarification and
 code inspection. Preserve explicit developer routing choices. Reassess only when
@@ -166,6 +166,68 @@ If the work turns out to need a stage this path skipped, run it — but say so.
 `AL · <Phase> escalated — this path had skipped it (<reason>)` and records it. An
 escalation needs a concrete new reason, not second thoughts about thoroughness.
 
+## 7. The light route
+
+For a task that is **small and fully specified**, new code included, on a direct AL run.
+It is not today's SMALL, which needs an established local pattern. A Harness-driven run
+(a Harness package, risk assessment, routing override or execution integration) keeps the
+full route.
+
+```
+"${STATE[@]}" classify LIGHT --designer no --implementers al-engineer \
+       --reason "<why it is small and fully specified>" [--owner]
+```
+
+`--owner` records that the owner explicitly asked for the light route; it wins over the
+classification, and the size limits and escalation still apply. An explicit owner "full"
+keeps full AL. `classify LIGHT` needs `spec-gate SPEC_READY` and is recorded during
+planning, before any writer. Only `--owner` moves a run already classified STANDARD or
+COMPLEX to the light route; the earlier classification and its reason are recorded
+(`light.reclassified_from`). The run is recorded as SMALL with a `light` route record and
+a light authority: the task package hash and its criteria.
+
+`Spec gate → gates → one writer → Verify → one Architect light review → approved`
+
+| Stage | Full SMALL | Light |
+|---|---|---|
+| Spec gate, classification, task package | yes | yes; the criteria are the authority |
+| Planning packet → Architect → report → admission | yes | skipped (`planning` is refused) |
+| Behaviour obligations and observations | yes | skipped |
+| Gates discover/plan/base and candidate runs | yes | yes |
+| Writer start/handoff/finish | yes | yes, one writer |
+| Evidence: at least one broad check | yes | yes |
+| Review | fresh + comparison | one AL-Architect light review |
+
+A light run needs about eight commands: `start`, `spec-gate`, `classify LIGHT`,
+`gates discover`/`plan`, `evidence plan`, `writer start`/`handoff`/`finish`, `verify` (it
+runs the evidence and gates and starts the light review), `review-packet --stage light`,
+`review-result --file REPORT` and `approved`. Each prints its next step.
+
+**Limits.** At most one writer, no Designer, and a change measured at verification of at
+most 8 changed files and 400 changed lines (diff hunks plus untracked files; an unstaged
+move of a file with identical bytes counts as one file and no lines), with no new unit beyond
+those the base tree has. A gitlink (submodule) change exceeds the limits: its line count
+hides its size. The first package created in a repository with no
+units yet is not new.
+
+**Approval** needs a saved light review with no blocking findings and every itemised
+requirement SATISFIED, a current light authority, a VALID passing broad check, current
+gates with candidate runs, no active writer, and the change within the limits. Every
+shared guard (ownership, evidence integrity, candidate stability) applies unchanged.
+
+**Escalation.** The run reroutes to STANDARD, recorded with its trigger and reason, when:
+- the light review blocks a second time (`review-result`);
+- the change exceeds a size limit, or creates a new unit (`verify` or `review-start`);
+- the owner asks: `"${STATE[@]}" escalate --reason TEXT`.
+
+The run keeps its task package, writers, evidence and gate runs. It gains planning
+admission (a planning Architect packet built from the current candidate; `planning packet`
+prints the carried findings under `authoring.light_escalation`) and the full two-stage
+review. The light review's open blocking findings become the full review's prior findings,
+which the comparison must resolve. A second block lands in CORRECTION; other escalations
+keep the phase, except that an escalation from REVIEW or FINAL_VERIFICATION without open blockers lands in VERIFICATION. An escalated run never
+returns to the light route. The light review report and its validation are in
+[review](review.md#light-review-light-route).
 
 ## Bounded recovery commands
 

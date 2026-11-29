@@ -96,6 +96,9 @@ def planning(st):
     admission = st.get("proof_admission")
     if not admission or admission["status"] != "pending":
         return []
+    import al_light
+    if al_light.active(st):
+        return []  # the light route skips planning admission (#184)
     recovery = supply(
         "planning-provenance-inspection",
         "Inspect immutable planning provenance before retrying; guidance cannot replace invalid proof.",
@@ -245,6 +248,15 @@ def remaining(st):
                 )
             )
     review = st.get("review")
+    if review and st["phase"] == "REVIEW" and review.get("route") == "light" and review["stage"] == "light":
+        if "light" not in review["packets"]:
+            recovery = action("review.packet", {"stage": "light", "replace_unavailable_attempt": False, "output": None})
+        else:
+            recovery = supply("architect-review-report",
+                              "Supply the external AL-Architect light review report matching the issued packet.",
+                              "review.result", {})
+        result.append(issue("REVIEW_INPUT_REQUIRED", "review", review["id"] + ":light",
+                            "The AL-Architect light review is incomplete.", recovery, review))
     if review and st["phase"] == "REVIEW" and review["stage"] in {"fresh", "comparison"}:
         stage = "fresh" if review["stage"] == "fresh" else "compare"
         if stage not in review["packets"]:

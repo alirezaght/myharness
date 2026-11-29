@@ -53,6 +53,15 @@ preserve explicit developer choices and the source-backed risk assessment in
 [routing-risk](reference/routing-risk.md). Classify the actual change, rather than
 the complexity of its surrounding system.
 
+- **LIGHT:** small and fully specified, new code included, on a direct AL run (a
+  Harness-driven run keeps the full route). `classify LIGHT --designer no --reason TEXT`
+  (`--owner` when the owner asked for it; an explicit owner "full" keeps full AL). One writer,
+  AL-run gates and a broad check, and ONE AL-Architect light review that itemises the
+  specification's requirements itself and can block; no planning Architect, behaviour
+  obligations or comparison stage. Limits: 8 changed files, 400 changed lines, no new unit.
+  A second blocking light review, a change past the limits, a new unit or `escalate --reason
+  TEXT` reroutes the run, recorded, to STANDARD with its work and open findings kept
+  ([routing](reference/routing.md#7-the-light-route)).
 - **SMALL:** established local pattern, clear acceptance. One implementer,
   focused tests and independent Architect review. No Designer, fan-out or Builder
   round just for ceremony. The supervisor can establish the clear spec and brief
