@@ -251,13 +251,6 @@
         "mode": 420
       }
     },
-    "claude:tests/test_readonly_guard.py": {
-      "test": "86b3b349ea213002c007728dd0d7337a259c4c1d7ef6ecb6aa0f4bbc334aa902",
-      "fixtures": {
-        "sha256": "850de06d302693ce452c73b1cd548909817559482acd3507f0ea001188c44cf7",
-        "mode": 420
-      }
-    },
     "claude:tests/test_repo_adapters.py": {
       "test": "8addf2ca117604422668b5e01488e68729c68c30813fe00cb6599333cd4d78a7",
       "fixtures": {
@@ -3870,8 +3863,8 @@
   "isolation_closure": {
     "version": 1,
     "scope": "complete-source-except-obligations-v1",
-    "members": 2307,
-    "digest": "2e5d6d16208939ca716cfe526688940c28ef0fe5c90fdf5a0f4531239c56e931"
+    "members": 2314,
+    "digest": "bd60e471908869b6fe89ed682b6fe976a43ea9a7bc07ef63fabbf04c8897f8cb"
   },
   "acceptance": [
     "installer:al/tests/test_runtime_service_performance.py::*",
