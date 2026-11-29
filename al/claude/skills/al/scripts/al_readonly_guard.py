@@ -2,7 +2,9 @@
 """Read-only shell hook: a tiny exact grammar of read-only git and the AL commands a read-only role keeps.
 
 The raw text must be plain words, quotes and pipes (al_readonly_allow.words), and every command
-read-only git with its exact option list; files are read with the Read, Grep and Glob tools. The only AL commands admitted are `inbox put` for the agent's issued
+read-only git with its exact option list; files are read with the Read, Grep and Glob tools.
+Admitted git is rewritten through `updatedInput` (al_readonly_allow.rewrite) so that no program
+planted in the repository's git configuration, hooks or environment runs. The only AL commands admitted are `inbox put` for the agent's issued
 attempt and its `progress`, `ask` and `handoff-record`, parsed with AL's own grammar from a
 trusted launcher (al_readonly_inbox). The role is the hook input's `agent_type` (plugin agents) or
 `--role ROLE` given to this hook (native agent frontmatter)."""
@@ -44,6 +46,14 @@ def main(argv=None):
             deny(value+'. '+IDIOMS)
         hits=al_shell.check(command,'readonly')+al_readonly_allow.check(command)
         if hits: deny('; '.join(dict.fromkeys(hits))+'. '+IDIOMS)
+        # Admitted read-only git runs rewritten: a cleared environment, AL's safe configuration and no
+        # optional locks, external diff or textconv, so nothing a writer planted in .git runs (#202).
+        # updatedInput without a permission decision keeps the normal permission flow.
+        import os
+        cwd=data.get('cwd') if isinstance(data.get('cwd'),str) else (os.environ.get('CLAUDE'+'_PROJECT_DIR') or os.getcwd())
+        safe,why=al_readonly_allow.rewrite(command,cwd=cwd,home=os.environ.get('HOME') or '/nonexistent')
+        if safe is None: deny(why+'. '+IDIOMS)
+        print(json.dumps({'hookSpecificOutput':{'hookEventName':'PreToolUse','updatedInput':dict(tool,command=safe)}}))
     except (ValueError,TypeError): deny('malformed hook JSON/input')
     except SystemExit: raise
     except Exception as exc:  # any crash (e.g. RecursionError on deep nesting) must deny, never allow

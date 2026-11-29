@@ -148,6 +148,8 @@ def git_problem(argv):
             i += 1
             continue
         name, equals, value = token.partition("=")
+        if name in ("--format", "--pretty") and "%G" in value:
+            return "git " + sub + " signature placeholders (%G...) run the GPG program"
         if token in flags and not equals:
             i += 1
         elif equals and name in values and re.fullmatch(values[name], value):
@@ -176,3 +178,84 @@ def check(command):
         if problem:
             out.append(problem)
     return out
+
+
+# ------------------------------------------------------------------ git: run without planted programs
+
+# A writer can plant programs that read-only git would run: core.fsmonitor, hooks (post-index-change),
+# diff drivers (textconv, command), filter drivers, gpg.program (signatures), lazy fetch in a partial
+# clone, pagers, submodule recursion, and GIT_* environment. Every admitted git stage is rewritten to
+# run from a cleared environment, with AL's safe configuration, without optional locks (no index
+# write), and without external diff or textconv; a repository whose config defines filter drivers
+# is refused (no option disables a clean filter), so the role reads with Read/Grep/Glob instead.
+SYSTEM_PATH = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
+SAFE_CONFIG = (("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null"), ("log.showSignature", "false"),
+               ("diff.external", ""), ("core.pager", "cat"), ("diff.submodule", "short"),
+               ("status.submoduleSummary", "false"), ("protocol.allow", "never"), ("core.sshCommand", "false"))
+SAFE_ENV = ("PATH=/usr/bin:/bin", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+            "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+NO_DRIVERS = {"log": ("--no-ext-diff", "--no-textconv"), "show": ("--no-ext-diff", "--no-textconv"),
+              "diff": ("--no-ext-diff", "--no-textconv", "--ignore-submodules=all"),
+              "blame": ("--no-textconv",), "status": ("--ignore-submodules=all",)}
+FILTER = re.compile(r"filter\..+\.(clean|smudge|process)\Z", re.I)
+
+
+def git_binary():
+    import shutil
+    return shutil.which("git", path=SYSTEM_PATH)
+
+
+def safe_git(git, home, *, lazy=True):
+    """The env-cleared git prefix with AL's safe global options."""
+    argv = ["/usr/bin/env", "-i", "HOME=" + home, *SAFE_ENV, git, "--no-pager", "--no-optional-locks"]
+    if lazy:
+        argv.append("--no-lazy-fetch")
+    for key, value in SAFE_CONFIG:
+        argv += ["-c", key + "=" + value]
+    return argv
+
+
+def lazy_fetch_option(git):
+    """True when this git knows --no-lazy-fetch (2.44+); older git relies on protocol.allow=never."""
+    import subprocess
+    try:
+        out = subprocess.run([git, "version"], capture_output=True, text=True, timeout=5,
+                             env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    found = re.search(r"(\d+)\.(\d+)", out or "")
+    return bool(found) and (int(found.group(1)), int(found.group(2))) >= (2, 44)
+
+
+def filter_drivers(cwd, git, home, lazy):
+    """Configured filter drivers (no option disables them), read without running anything."""
+    import subprocess
+    try:
+        out = subprocess.run(safe_git(git, home, lazy=lazy) + ["config", "--list", "-z"], cwd=cwd, capture_output=True,
+                             timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ["(repository config unreadable)"]
+    keys = [entry.split(b"\n", 1)[0].decode(errors="replace") for entry in out.split(b"\0") if entry]
+    return sorted({key for key in keys if FILTER.match(key)})
+
+
+def rewrite(command, *, cwd, home):
+    """(rewritten command, None) running each git stage safely, or (None, refusal)."""
+    import shlex
+    git = git_binary()
+    if not git:
+        return None, "no system git found in " + SYSTEM_PATH
+    lazy = lazy_fetch_option(git)
+    drivers = filter_drivers(cwd, git, home, lazy)
+    if drivers:
+        return None, ("the repository config defines filter drivers git would run (" + ", ".join(drivers)
+                      + "); read the files with the Read, Grep and Glob tools")
+    tail = next((t for t in NULL_TAILS if command.endswith(t)), "")
+    stages = []
+    for argv in words(command):
+        args = argv[1:]
+        if args[:1] == ["--no-pager"]:
+            args = args[1:]
+        sub, rest = args[0], args[1:]
+        stages.append(shlex.join(safe_git(git, home, lazy=lazy) + [sub, *NO_DRIVERS.get(sub, ()), *rest]))
+    return " | ".join(stages) + tail, None

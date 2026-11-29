@@ -169,6 +169,8 @@ def claude_host(monkeypatch):
     """The Claude host: its read-only Architect stores results with `inbox put` (the suite's host is Codex)."""
     import al_step
     monkeypatch.setattr(al_step, "_platform", lambda: INBOX_HOST)
+    # The run the conversation started natively: the Architect's guard-admitted put resolves to it.
+    monkeypatch.setattr(al_step, "_inbox_available", lambda st: al_step._platform() == INBOX_HOST)
 
 
 def test_light_route_runs_from_start_to_approved_with_one_writer_and_one_review(cli, tmp_path, repo, monkeypatch):
@@ -184,6 +186,9 @@ def test_light_route_runs_from_start_to_approved_with_one_writer_and_one_review(
     stop, out = deliver(cli, tmp_path, writer, writer_result(), "agent-eng")
     review = only(stop, "review-light")
     assert review["role"] == "al-architect" and review["fresh"]
+    # The Architect's put names no session: the guard refuses one, and the conversation's run is used.
+    assert "--session" not in review["inbox"] and "--session" in writer["inbox"]
+
     packet = packet_of(review["prompt"])
     report = light_report(cli, packet)
     code, out, err = inbox_put(cli, monkeypatch, review["inbox"].split("--attempt ")[1].split()[0],
@@ -506,14 +511,14 @@ def test_planning_report_consumes_the_architects_stored_bytes_from_the_inbox(cli
 def test_read_only_roles_may_run_exactly_the_inbox_put_form():
     import al_readonly_inbox as R
     attempt = "ab" * 12
-    trust = {"home": "/home/u", "environ": {}, "repository": "/work/repo", "platform": INBOX_HOST}
-    run = "$HOME/.local/bin/alctl run --repository /work/repo --platform " + INBOX_HOST + " --session s1 --existing-run -- "
+    trust = {"home": "/nohome/u", "environ": {}, "repository": "/work/repo", "platform": INBOX_HOST}
+    run = "$HOME/.local/bin/alctl run --repository /work/repo --platform " + INBOX_HOST + " --existing-run -- "
     put = run + "inbox put --attempt " + attempt + " --role al-architect <<'AL_RESULT'\n{\"x\": \"$(rm -rf /) `id` # ;\"}\nAL_RESULT"
 
     def admitted(command, role="al-architect", **extra):
         return R.al_invocation(command, role=role, **dict(trust, **extra))[0]
     assert R.inbox_put(put, **trust) == {"attempt": attempt, "role": "al-architect"}
-    assert admitted(put + "\n") and admitted(put.replace("$HOME/.local/bin/alctl", "/home/u/.local/bin/alctl"))
+    assert admitted(put + "\n") and admitted(put.replace("$HOME/.local/bin/alctl", "/nohome/u/.local/bin/alctl"))
     assert admitted(put.replace("$HOME/", "~/", 1))
     refused = {
         # A comment would hide the heredoc operator from shell tokens and run the body as commands.
@@ -523,9 +528,12 @@ def test_read_only_roles_may_run_exactly_the_inbox_put_form():
         "chained with &&": "true && " + put,
         "second heredoc": put.replace(" <<'AL_RESULT'", " <<'A' <<'AL_RESULT'"),
         "unquoted delimiter": put.replace("<<'AL_RESULT'", "<<AL_RESULT"),
-        "command substitution in the header": put.replace("--session s1", "--session $(id)"),
-        "backtick in the header": put.replace("--session s1", "--session `id`"),
-        "variable in the header": put.replace("--session s1", "--session $S"),
+        "command substitution in the header": put.replace("--existing-run", "--existing-run $(id)"),
+        "backtick in the header": put.replace("--existing-run", "`id` --existing-run"),
+        "variable in the header": put.replace("--repository /work/repo", "--repository $R"),
+        # An explicit session names any run of the repository (another run's inbox or questions).
+        "another run by --session": put.replace("--existing-run", "--session al-other --existing-run"),
+        "another run by --session=": put.replace("--existing-run", "--session=al-other --existing-run"),
         "redirect": put.replace(" <<'AL_RESULT'", " > /tmp/out <<'AL_RESULT'"),
         "line continuation": put.replace(" -- inbox", " \\\n-- inbox"),
         "command after the terminator": put + "\ntouch x",
@@ -543,12 +551,12 @@ def test_read_only_roles_may_run_exactly_the_inbox_put_form():
         "single-quoted $HOME launcher": put.replace("$HOME/.local/bin/alctl", "'$HOME/.local/bin/alctl'"),
         "double-quoted ~ launcher": put.replace("$HOME/.local/bin/alctl", "\"~/.local/bin/alctl\""),
         "quoted ${HOME} launcher": put.replace("$HOME/.local/bin/alctl", "'${HOME}/.local/bin/alctl'"),
-        "quoted absolute launcher": put.replace("$HOME/.local/bin/alctl", "'/home/u/.local/bin/alctl'"),
+        "quoted absolute launcher": put.replace("$HOME/.local/bin/alctl", "'/nohome/u/.local/bin/alctl'"),
         "planted temporary launcher": put.replace("$HOME/.local/bin/alctl", "/tmp/evil/alctl"),
         "repository launcher": put.replace("$HOME/.local/bin/alctl", "/work/repo/bin/alctl"),
         "any absolute alctl": put.replace("$HOME/.local/bin/alctl", "/opt/x/alctl"),
         "bare name": put.replace("$HOME/.local/bin/alctl", "alctl"),
-        "parent traversal": put.replace("$HOME/.local/bin/alctl", "/home/u/../u/.local/bin/alctl"),
+        "parent traversal": put.replace("$HOME/.local/bin/alctl", "/nohome/u/../u/.local/bin/alctl"),
     }
     for name, command in refused.items():
         assert not admitted(command), name
@@ -569,13 +577,13 @@ def test_read_only_roles_may_run_exactly_the_inbox_put_form():
                         (run + "inbox put --attempt " + attempt + " --role al-architect", False)):
         assert admitted(command) is ok, command
     assert not admitted(run + "progress --note done --role al-architect", role=None)
-    assert R.trusted_launcher("/home/u/.local/state/myharness-plugin/0.1.86/bin/alctl", **{k: v for k, v in trust.items() if k != "platform"})
+    assert R.trusted_launcher("/nohome/u/.local/state/myharness-plugin/0.1.86/bin/alctl", **{k: v for k, v in trust.items() if k != "platform"})
     plain = {k: v for k, v in trust.items() if k != "platform"}
-    assert not R.trusted_launcher("/home/u/.local/state/myharness-plugin/x/bin/alctl", **plain)
+    assert not R.trusted_launcher("/nohome/u/.local/state/myharness-plugin/x/bin/alctl", **plain)
     assert R.trusted_launcher("/opt/al/alctl", **dict(plain, environ={"HARNESS_ALCTL": "/opt/al/alctl"}))
     for planted in ("/tmp/evil/alctl", "/work/repo/alctl"):
         assert not R.trusted_launcher(planted, **dict(plain, environ={"HARNESS_ALCTL": planted})), planted
-    assert not R.trusted_launcher("/home/u/.local/bin/alctl", **dict(plain, repository="/home/u"))
+    assert not R.trusted_launcher("/nohome/u/.local/bin/alctl", **dict(plain, repository="/nohome/u"))
     assert R.own_role("myharness:al-architect-fallback") == "al-architect" and R.own_role("al-x") is None
 
 
@@ -816,3 +824,43 @@ def test_the_read_only_grammar_and_git_option_lists_are_exact():
                      (["git", "log", "--color=always"], False)):
         assert (G.git_problem(argv) is None) is ok, argv
     assert "Read, Grep and Glob" in G.HINT
+
+
+def test_the_launcher_is_the_trusted_path_itself_never_a_symlink_to_it(tmp_path):
+    import al_readonly_inbox as R
+    home, project = (tmp_path / "home").resolve(), (tmp_path / "project").resolve()
+    real = home / ".local/bin/alctl"
+    real.parent.mkdir(parents=True)
+    real.write_text("#!/bin/sh\n")
+    project.mkdir()
+    (project / "alctl").symlink_to(real)
+    trust = {"home": str(home), "environ": {}, "repository": str(project), "temporary": ()}
+    assert R.trusted_launcher(str(real), **trust) and R.trusted_launcher("$HOME/.local/bin/alctl", **trust)
+    # A project symlink resolving to the trusted launcher can be swapped between check and run.
+    assert not R.trusted_launcher(str(project / "alctl"), **trust)
+    # The trusted path itself, or a directory along it, replaced by a symlink is refused too.
+    moved = home / "elsewhere"
+    moved.mkdir()
+    (home / ".local/bin").rename(moved / "bin")
+    (home / ".local/bin").symlink_to(moved / "bin")
+    assert not R.trusted_launcher(str(real), **trust)
+
+
+def test_inbox_put_binds_to_the_run_that_issued_the_attempt(cli, tmp_path, repo, run_state):
+    first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
+    import al_inbox
+    st = loaded(cli)
+    attempt = attempt_of(first)
+    # The same attempt id is refused by any run that did not issue it (the resolved run's own state).
+    other = dict(st, step=dict(st["step"], dispatches=[]))
+    assert attempt not in al_inbox.issued(other)
+    assert "not an issued attempt" in refusal(al_inbox.put, other, st["session_id"], attempt, "al-engineer", b"{}")
+
+
+def test_the_architect_uses_the_inbox_only_in_the_conversations_own_run(monkeypatch):
+    import al_step
+    monkeypatch.setattr(al_step, "_platform", lambda: INBOX_HOST)
+    assert al_step._inbox_available({"native_conversation_id": "c1"})
+    assert not al_step._inbox_available({"native_conversation_id": None}) and not al_step._inbox_available({})
+    monkeypatch.setattr(al_step, "_platform", lambda: CAPTURE_HOST)
+    assert not al_step._inbox_available({"native_conversation_id": "c1"})

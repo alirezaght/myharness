@@ -646,11 +646,18 @@ agent's own role (`agent_type`, or the native hook's `--role`). AL itself cannot
 which agent ran the command. On Claude the read-only guard admits only a tiny exact
 grammar (plain words, single quotes, `$`-free double quotes, `|`, a trailing `2>/dev/null`;
 no braces, variables, backslashes, globs, loops or other operators) running read-only `git`
-with exact option lists; files are read with the Read, Grep and Glob tools. Codex
-read-only roles keep shell reading inside their OS read-only sandbox. The guard admits AL
-only as one command from an
-unquoted trusted launcher (global, `HARNESS_ALCTL` or the plugin's private launcher),
-`run --repository <this project> --platform <this host>`, `--` immediately after the run
+with exact option lists, and runs each admitted git stage rewritten (through the hook's
+`updatedInput`) from a cleared environment with AL's safe configuration (no fsmonitor,
+hooks, signatures, pager, external diff, textconv, lazy fetch or optional locks), refusing a
+repository whose config defines filter drivers and `%G` signature placeholders; files are
+read with the Read, Grep and Glob tools. Codex read-only roles keep shell reading inside
+their OS read-only sandbox. The native hook prefers the installed guard over a project copy.
+The guard admits AL only as one command, never with `--session` (it could name another run;
+the conversation's own run is used, so the Architect's inbox works in a run the conversation
+started, and otherwise its dispatch says `capture: final-message`), from an
+unquoted trusted launcher path typed exactly, with no symlink along it (global,
+`HARNESS_ALCTL` or the plugin's private launcher),
+`run --repository <this project> --platform <this host> [--existing-run]`, `--` immediately after the run
 options, and then exactly `inbox put` (with a quoted heredoc ending the command) or the
 agents' kept `progress`, `ask --blocking|--non-blocking` and `handoff-record`, parsed with
 AL's own grammar without abbreviations; any `--role` (and a handoff record's `role`) must

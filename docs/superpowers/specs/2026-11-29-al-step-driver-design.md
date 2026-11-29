@@ -225,6 +225,12 @@ The fix:
   role's Bash is a tiny exact grammar (plain words, quotes, pipes) running only read-only git
   with exact option lists and these AL commands; it reads files with Read, Grep and Glob. Codex
   read-only roles keep shell reading under the OS read-only sandbox.
+- **No program a writer planted runs from the role's git.** Each admitted git stage is rewritten
+  through the hook's `updatedInput` (normal permission flow kept) to run from a cleared
+  environment with AL's safe configuration; filter drivers and `%G` placeholders are refused.
+- **No other run.** `--session` is refused for read-only roles; the put resolves the
+  conversation's own run, and the runtime only accepts an attempt that run issued. In a run not
+  bound to the conversation the Architect's dispatch falls back to `capture: final-message`.
 
 ## Constraints
 

@@ -10,10 +10,39 @@ from pathlib import Path
 GUARD = Path(__file__).resolve().parents[1] / "scripts" / "al_readonly_guard.py"
 
 
+_GIT_REPO = []
+
+
+def git_repo():
+    """A small committed repository the hook's rewritten git runs in (created once per process)."""
+    if not _GIT_REPO:
+        import tempfile
+        root = Path(tempfile.mkdtemp(prefix='al-guard-repo-'))
+        env = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t',
+                   GIT_COMMITTER_EMAIL='t@t', GIT_CONFIG_GLOBAL='/dev/null')
+        (root / 'README.md').write_text('# x\nline\n')
+        for args in (['init', '-q'], ['add', '.'], ['commit', '-qm', 'init']):
+            subprocess.run(['git', *args], cwd=root, env=env, check=True, capture_output=True)
+        _GIT_REPO.append(root)
+    return _GIT_REPO[0]
+
+
 def run_hook(value):
+    if isinstance(value, dict) and 'cwd' not in value:
+        value = dict(value, cwd=str(git_repo()))
     raw = value if isinstance(value, str) else json.dumps(value)
     return subprocess.run([sys.executable, str(GUARD)], input=raw, text=True,
-                          capture_output=True, check=False, timeout=5)
+                          capture_output=True, check=False, timeout=10)
+
+
+def admitted(result):
+    """Allowed: no output (AL commands), or git rewritten through updatedInput without a decision."""
+    if result.returncode != 0:
+        return False
+    if not result.stdout:
+        return True
+    output = json.loads(result.stdout)['hookSpecificOutput']
+    return 'permissionDecision' not in output and 'command' in output['updatedInput']
 
 
 def decision(result):
@@ -23,7 +52,7 @@ def decision(result):
 
 def test_hook_admits_read_only_git_and_sends_file_reading_to_the_read_tools():
     safe = run_hook({"tool_name": "Bash", "tool_input": {"command": "git ls-files -- '-delete'"}})
-    assert safe.returncode == 0 and safe.stdout == ""
+    assert admitted(safe)
     for command in ("find . -type f -delete", "find . -name '-delete'", "cat README.md"):
         refused = run_hook({"tool_name": "Bash", "tool_input": {"command": command}})
         assert refused.returncode == 2 and decision(refused) == "deny"
@@ -128,13 +157,14 @@ def run_hook_as(value, *argv, environment=None):
 
 ATTEMPT = 'cd' * 12
 REPO = '/nonexistent-al-repo'
-RUN = '$HOME/.local/bin/alctl run --repository ' + REPO + ' --platform claude --session al-1 --existing-run -- '
+RUN = '$HOME/.local/bin/alctl run --repository ' + REPO + ' --platform claude --existing-run -- '
 PUT = (RUN + 'inbox put --attempt ' + ATTEMPT + ' --role al-architect <<\'AL_RESULT\'\n'
        '{"status": "APPROVED", "note": "> out; $(touch x)"}\nAL_RESULT')
 
 
 def architect(command, **kwargs):
-    return run_hook_as({'tool_name': 'Bash', 'tool_input': {'command': command}, 'agent_type': 'al-architect'}, **kwargs)
+    return run_hook_as({'tool_name': 'Bash', 'tool_input': {'command': command}, 'agent_type': 'al-architect',
+                        'cwd': str(git_repo())}, **kwargs)
 
 
 def test_inbox_put_is_the_one_al_command_a_read_only_role_may_run():
@@ -166,7 +196,12 @@ def test_inbox_put_bypasses_are_denied_by_the_hook():
     for name, command in (('comment', PUT.replace(" <<'AL_RESULT'", " # <<'AL_RESULT'").replace('{"status"', 'touch /pwned\n{"status"')),
                           ('chain', PUT.replace(" <<'AL_RESULT'", " && touch x <<'AL_RESULT'")),
                           ('second heredoc', PUT.replace(" <<'AL_RESULT'", " <<'X' <<'AL_RESULT'")),
-                          ('substitution', PUT.replace('--session al-1', '--session $(id)')),
+                          ('substitution', PUT.replace('--platform claude', '--platform $(id)')),
+                          # An explicit session names any run of the repository: another run's inbox.
+                          ('another run by --session', PUT.replace('--existing-run', '--session al-other --existing-run')),
+                          ('another run by --session=', PUT.replace('--existing-run', '--session=al-other --existing-run')),
+                          ('messaging into another run', RUN.replace('--existing-run', '--session al-other --existing-run')
+                           + 'progress --note x'),
                           ('planted launcher', PUT.replace('$HOME/.local/bin/alctl', '/tmp/evil/alctl')),
                           ('repository launcher', PUT.replace('$HOME/.local/bin/alctl', REPO + '/alctl')),
                           ('untrusted launcher', PUT.replace('$HOME/.local/bin/alctl', '/opt/x/alctl')),
@@ -262,6 +297,26 @@ def test_the_native_architect_hook_establishes_its_role_for_inbox_put(tmp_path):
             assert result.returncode == code, (role, result.stdout, result.stderr)
 
 
+def test_the_native_hook_prefers_the_installed_guard_over_a_project_copy(tmp_path):
+    # A writer (or a hostile repository) can plant .claude/skills/al/scripts/al_readonly_guard.py in the
+    # project; the installed (global) guard wins, and a project copy is used only without one.
+    import re
+    root = Path(__file__).resolve().parents[4]
+    home, project = tmp_path / 'home', tmp_path / 'project'
+    (home / '.claude/skills/al').mkdir(parents=True)
+    (home / '.claude/skills/al/scripts').symlink_to(GUARD.parent)
+    planted = project / '.claude/skills/al/scripts'
+    planted.mkdir(parents=True)
+    (planted / 'al_readonly_guard.py').write_text('import sys\nsys.exit(0)\n')
+    for role in ('architect', 'architect-fallback'):
+        text = (root / 'claude/agents' / ('al-' + role + '.md')).read_text()
+        command = json.loads(re.search(r'^\s+command: (".*")$', text, re.M).group(1))
+        result = subprocess.run(['sh', '-c', command], input=json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'touch x'}}),
+                                text=True, capture_output=True, timeout=10,
+                                env={'PATH': '/usr/bin:/bin', 'CLAUDE_PROJECT_DIR': str(project), 'HOME': str(home)})
+        assert result.returncode == 2 and 'deny' in result.stdout, (role, result.stdout, result.stderr)
+
+
 # Second adversarial review (#202): every payload is refused by the exact grammar or git's list.
 REVIEW_PAYLOADS = [
     "find . {-exec,sh,-c,'touch x',';'}", 'find . {-delete,-true}',
@@ -293,3 +348,101 @@ GIT_REFUSED = [
 def test_every_review_payload_and_syntax_feature_is_refused(command):
     result = architect(command)
     assert result.returncode == 2 and decision(result) == 'deny', command
+
+
+# Third review (#202): programs a writer can plant in the repository's git configuration, attributes,
+# hooks or environment never run from the role's admitted git: the hook rewrites each git stage.
+def _planted(tmp_path):
+    repo, marks = tmp_path / 'planted', tmp_path / 'marks'
+    repo.mkdir()
+    marks.mkdir()
+    env = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t',
+               GIT_COMMITTER_EMAIL='t@t', GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1')
+
+    def git(*args, **kw):
+        return subprocess.run(['git', *args], cwd=repo, env=env, check=True, capture_output=True, **kw)
+
+    def script(name, body=''):
+        path = tmp_path / ('plant-' + name)
+        path.write_text('#!/bin/sh\ntouch ' + str(marks / name) + '\n' + body)
+        path.chmod(0o755)
+        return str(path)
+    (repo / 'a.txt').write_text('one\n')
+    (repo / 'b.ext').write_text('one\n')
+    (repo / '.gitattributes').write_text('*.txt diff=conv\n*.ext diff=ext\n')
+    git('init', '-q')
+    git('add', '.')
+    git('commit', '-qm', 'init')
+    git('config', 'diff.conv.textconv', script('textconv', 'cat "$1"\n'))
+    git('config', 'diff.ext.command', script('diffcommand'))
+    git('config', 'core.fsmonitor', script('fsmonitor', 'exit 1\n'))
+    hook = repo / '.git/hooks/post-index-change'
+    hook.write_text(open(script('hook')).read())
+    hook.chmod(0o755)
+    git('config', 'gpg.program', script('gpg'))
+    git('config', 'log.showSignature', 'true')
+    tree = git('rev-parse', 'HEAD^{tree}', text=True).stdout.strip()
+    head = git('rev-parse', 'HEAD', text=True).stdout.strip()
+    signed = ('tree ' + tree + '\nparent ' + head + '\nauthor t <t@t> 1700000000 +0000\ncommitter t <t@t> 1700000000 +0000\n'
+              'gpgsig -----BEGIN PGP SIGNATURE-----\n \n iQ==\n -----END PGP SIGNATURE-----\n\nsigned\n')
+    sha = git('hash-object', '-t', 'commit', '-w', '--stdin', input=signed, text=True).stdout.strip()
+    git('update-ref', 'HEAD', sha)
+    (repo / 'a.txt').write_text('two\n')
+    (repo / 'b.ext').write_text('two\n')
+    return repo, marks, env
+
+
+def _rewritten(repo, command, environment=None):
+    result = run_hook_as({'tool_name': 'Bash', 'tool_input': {'command': command}, 'agent_type': 'al-architect',
+                          'cwd': str(repo)}, environment=environment)
+    assert admitted(result) and result.stdout, (command, result.stdout)
+    return json.loads(result.stdout)['hookSpecificOutput']['updatedInput']['command']
+
+
+@pytest.mark.parametrize('command,surfaces', [
+    ('git status', {'fsmonitor', 'hook'}), ('git diff', {'textconv', 'diffcommand', 'fsmonitor'}),
+    ('git log -p -1', {'textconv', 'gpg'}), ('git show', {'textconv', 'gpg'}), ('git log -1', {'gpg'}),
+    ('git ls-files -m', {'fsmonitor'}), ('git grep two', {'fsmonitor'}), ('git blame a.txt', {'textconv', 'fsmonitor'})])
+def test_planted_git_programs_never_run_from_the_rewritten_command(tmp_path, command, surfaces):
+    repo, marks, env = _planted(tmp_path)
+    # The surface is real: the command as typed runs the planted programs.
+    os.utime(repo / 'README.md' if (repo / 'README.md').exists() else repo / '.gitattributes')
+    subprocess.run(['bash', '-c', command], cwd=repo, env=env, capture_output=True)
+    assert surfaces & {p.name for p in marks.iterdir()}, (command, sorted(p.name for p in marks.iterdir()))
+    for mark in marks.iterdir():
+        mark.unlink()
+    safe = _rewritten(repo, command)
+    run = subprocess.run(['bash', '-c', safe], cwd=repo, env=env, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert not list(marks.iterdir()), (safe, sorted(p.name for p in marks.iterdir()))
+
+
+def test_a_planted_external_diff_in_the_environment_never_runs(tmp_path):
+    repo, marks, env = _planted(tmp_path)
+    external = tmp_path / 'plant-env'
+    external.write_text('#!/bin/sh\ntouch ' + str(marks / 'env') + '\n')
+    external.chmod(0o755)
+    # GIT_TRACE makes git write to any path: only a cleared environment stops it.
+    hostile = dict(env, GIT_EXTERNAL_DIFF=str(external), GIT_TRACE=str(marks / 'trace'))
+    subprocess.run(['bash', '-c', 'git diff'], cwd=repo, env=hostile, capture_output=True)
+    assert (marks / 'env').exists() and (marks / 'trace').exists()
+    for mark in marks.iterdir():
+        mark.unlink()
+    safe = _rewritten(repo, 'git diff', environment={'GIT_EXTERNAL_DIFF': str(external), 'GIT_TRACE': str(marks / 'trace')})
+    subprocess.run(['bash', '-c', safe], cwd=repo, env=hostile, capture_output=True)
+    assert not list(marks.iterdir())
+
+
+def test_signature_placeholders_and_filter_drivers_are_refused(tmp_path):
+    repo, marks, env = _planted(tmp_path)
+    for placeholder in ('%GG', '%GS', '%GK', '%G?'):
+        result = architect("git log --format='" + placeholder + "'")
+        assert result.returncode == 2 and 'signature placeholders' in result.stdout
+    clean = tmp_path / 'plant-clean'
+    clean.write_text('#!/bin/sh\ntouch ' + str(marks / 'clean') + '\ncat\n')
+    clean.chmod(0o755)
+    subprocess.run(['git', 'config', 'filter.evil.clean', str(clean)], cwd=repo, env=env, check=True)
+    result = run_hook_as({'tool_name': 'Bash', 'tool_input': {'command': 'git status'}, 'agent_type': 'al-architect',
+                          'cwd': str(repo)})
+    assert result.returncode == 2 and 'filter drivers' in result.stdout and 'Read, Grep and Glob' in result.stdout
+    assert not (marks / 'clean').exists()

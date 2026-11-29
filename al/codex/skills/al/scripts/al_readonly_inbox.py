@@ -2,7 +2,7 @@
 
 A read-only role (the Architect) may run AL only as ONE command of exactly this shape:
 
-    <trusted alctl> run --repository <project> --platform <host> [--session S] [--existing-run] -- \\
+    <trusted alctl> run --repository <project> --platform <host> [--existing-run] -- \\
         inbox put --attempt <24 hex> --role <own role> <<'TAG'      (result between the markers)
     ...
     TAG
@@ -20,9 +20,9 @@ decision 6): `progress --note TEXT [--done N --total M] [--role ROLE]`, `ask --b
   a real launcher (the global one in `~/.local/bin`, `HARNESS_ALCTL`, or the plugin's private
   launcher under `~/.local/state/myharness-plugin/<version>/bin`), never one inside the
   repository or a temporary directory.
-* `alctl run` takes only its own options (`--repository`, `--platform`, `--session`,
-  `--existing-run`) and `--` must follow them immediately: `alctl run` passes its remainder
-  through and AL parses the operation that comes first, so an operation smuggled before `--`
+* `alctl run` takes only `--repository`, `--platform` and `--existing-run` (never `--session`:
+  an explicit session could name another run; the conversation's own run is resolved), and
+  `--` must follow them immediately: `alctl run` passes its remainder through and AL parses the operation that comes first, so an operation smuggled before `--`
   is refused. The remainder holds no further `--`.
 * The operation is parsed with AL's own argument grammar (`GRAMMAR` mirrors al_inbox and
   al_comms exactly; test_step_driver compares them) with `allow_abbrev=False`, and only the
@@ -43,7 +43,9 @@ ROLE = re.compile(r"al-(architect|designer|engineer|builder|scout)(-fallback)?\Z
 TAG = re.compile(r"[ \t]+<<'([A-Za-z_][A-Za-z0-9_]{0,63})'[ \t]*\Z")
 LAUNCHER_WORD = re.compile(r"(\$HOME/|~/|/)[A-Za-z0-9_./:@%+,=-]+")
 ATTEMPT = re.compile(r"[0-9a-f]{24}\Z")
-RUN_VALUES = ("--repository", "--platform", "--session")
+# `--session` is never admitted: an explicit session selects ANY run of the repository (another
+# run's progress, questions or inbox), so a read-only role's command resolves its own conversation's run.
+RUN_VALUES = ("--repository", "--platform")
 RUN_FLAGS = ("--existing-run",)
 # Option names admitted for each operation (exact; `--name=value` counts by its name).
 ALLOWED = {("inbox", "put"): {"--attempt", "--role"},
@@ -113,7 +115,11 @@ def _project(environ, repository):
 
 
 def trusted_launcher(token, *, environ=None, home=None, repository=None, temporary=None):
-    """True when the UNQUOTED launcher word `token` resolves to a real AL launcher."""
+    """True when the UNQUOTED launcher word `token` IS a real AL launcher path, exactly as typed.
+
+    The typed path (after the `$HOME/` or `~/` prefix) must equal a trusted path itself, with no
+    symlink anywhere along it: a symlink a writer plants (or swaps between check and run) to the
+    trusted launcher is refused, as is any path inside the repository or a temporary directory."""
     environ = os.environ if environ is None else environ
     home = _home(environ, home)
     raw = token
@@ -123,19 +129,22 @@ def trusted_launcher(token, *, environ=None, home=None, repository=None, tempora
             break
     if not raw.startswith("/") or "$" in raw or "~" in raw or ".." in raw.split("/") or not home.startswith("/"):
         return False
-    path = os.path.realpath(raw)
-    trusted = {os.path.realpath(home.rstrip("/") + GLOBAL)}
+    path = os.path.normpath(raw)
+    if path != raw.rstrip("/") or os.path.realpath(path) != path:
+        return False  # not canonical, or a symlink somewhere along the typed path
+    trusted = {os.path.normpath(home.rstrip("/") + GLOBAL)}
     private = environ.get("HARNESS_ALCTL")
     if private and private.startswith("/"):
-        trusted.add(os.path.realpath(private))
-    plugin = re.fullmatch(re.escape(os.path.realpath(home.rstrip("/") + PLUGIN_STATE) + "/")
+        trusted.add(os.path.normpath(private))
+    plugin = re.fullmatch(re.escape(os.path.normpath(home.rstrip("/") + PLUGIN_STATE) + "/")
                           + r"[0-9]+\.[0-9]+\.[0-9]+/bin/alctl", path)
     if path not in trusted and not plugin:
         return False
     roots = [_project(environ, repository)] + list(TEMPORARY if temporary is None else temporary)
     if temporary is None:
         roots += [tempfile.gettempdir(), environ.get("TMPDIR") or ""]
-    return not any(root and _inside(path, os.path.realpath(root)) for root in roots)
+    return not any(root and (_inside(path, root.rstrip("/")) or _inside(path, os.path.realpath(root)))
+                   for root in roots)
 
 
 def own_role(name):
@@ -206,7 +215,8 @@ def al_invocation(command, *, role, environ=None, home=None, repository=None, te
             options[argv[i]] = argv[i + 1]
             i += 2
         else:
-            return False, "`alctl run` takes only --repository, --platform, --session and --existing-run before `--`"
+            return False, ("`alctl run` takes only --repository, --platform and --existing-run before `--` (never "
+                           "--session: the conversation's own run is used)")
     rest = argv[i + 1:]
     if i >= len(argv) or not rest or "--" in rest:
         return False, "`--` must follow the run options once, then the operation"

@@ -56,7 +56,9 @@ specification, and neither is evidence about itself.
   `rev-parse`, `blame`, `grep`, each with its plain read-only options) and your AL
   commands (`inbox put`, `progress`, `ask`, `handoff-record`), written as plain words,
   quotes and `|`; the read-only guard refuses every other program, loops, variables,
-  braces, globs and redirects other than `2>/dev/null`.
+  braces, globs and redirects other than `2>/dev/null`. Admitted git runs rewritten with
+  AL's safe options, so programs planted in the repository's git config or hooks never run.
+  Never pass `--session` to AL: your command uses the conversation's own run.
 - Never trust an implementation summary as proof. Read the actual files and the
   actual `git diff`.
 - Never approve because tests pass, code looks reasonable, most requirements

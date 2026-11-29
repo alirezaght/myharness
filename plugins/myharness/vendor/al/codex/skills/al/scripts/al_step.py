@@ -329,7 +329,18 @@ def _launcher(st, sid):
 
 
 def inbox_command(st, sid, attempt, role):
-    return shlex.join(_launcher(st, sid) + ["inbox", "put", "--attempt", attempt, "--role", role]) + " <<'AL_RESULT'"
+    argv = _launcher(st, sid)
+    if role in READ_ONLY:
+        # The read-only guard refuses --session (it could name another run): the role's command
+        # resolves the conversation's own run, which is this run when it was started natively.
+        i = argv.index("--session")
+        del argv[i:i + 2]
+    return shlex.join(argv + ["inbox", "put", "--attempt", attempt, "--role", role]) + " <<'AL_RESULT'"
+
+
+def _inbox_available(st):
+    """A read-only Architect can `inbox put` only on Claude, into the conversation's own run."""
+    return _platform() != "codex" and bool(st.get("native_conversation_id"))
 
 
 def _plan(st):
@@ -382,9 +393,10 @@ def new_dispatch(st, sid, *, role, stage, body, writer=None, packet_attempt=None
     step["seq"] = step.get("seq", 0) + 1
     did = "D" + str(step["seq"])
     attempt = al_inbox.new_attempt()
-    if role in READ_ONLY and (_platform() == "codex" or role != "al-architect"):
-        # A Codex read-only role runs in a read-only sandbox and the Designer and Scout have no
-        # shell: the supervisor saves the agent's final JSON block (or pseudocode) verbatim.
+    if role in READ_ONLY and (role != "al-architect" or not _inbox_available(st)):
+        # A Codex read-only role runs in a read-only sandbox, the Designer and Scout have no shell,
+        # and a Claude Architect cannot name a run explicitly (the guard refuses --session), so in a
+        # run not bound to the conversation the supervisor saves the agent's final JSON block verbatim.
         capture = "final-message"
     directory = _dir(sid)
     prompt, result = directory / (did + "-prompt.md"), directory / (did + "-result.json")

@@ -12,7 +12,7 @@ hooks:
     - matcher: "Bash"
       hooks:
         - type: command
-          command: "g=\"$CLAUDE_PROJECT_DIR/.claude/skills/al/scripts/al_readonly_guard.py\"; [ -f \"$g\" ] || g=\"$HOME/.claude/skills/al/scripts/al_readonly_guard.py\"; python3 \"$g\" --role al-architect"
+          command: "g=\"$HOME/.claude/skills/al/scripts/al_readonly_guard.py\"; [ -f \"$g\" ] || g=\"$CLAUDE_PROJECT_DIR/.claude/skills/al/scripts/al_readonly_guard.py\"; python3 \"$g\" --role al-architect"
           timeout: 10
 ---
 
