@@ -643,10 +643,14 @@ attempt that is not issued and a second put for the same attempt are refused. Th
 role is declared, not observed: AL refuses a declared role that differs from the
 dispatched one, and on Claude the read-only guard admits the put only with the calling
 agent's own role (`agent_type`, or the native hook's `--role`). AL itself cannot see
-which agent ran the command. The guard admits the put only in its exact raw form (a
-real launcher, a quoted heredoc ending the command) and keeps the agents' `progress`,
-`ask --blocking|--non-blocking` and `handoff-record`; every other AL command is
-refused. `--result FILE` for an attempt that already has a different stored result is
+which agent ran the command. The read-only guard is an allowlist of read-only programs in
+safe forms (any other program is refused) and admits AL only as one command from an
+unquoted trusted launcher (global, `HARNESS_ALCTL` or the plugin's private launcher),
+`run --repository <this project> --platform <this host>`, `--` immediately after the run
+options, and then exactly `inbox put` (with a quoted heredoc ending the command) or the
+agents' kept `progress`, `ask --blocking|--non-blocking` and `handoff-record`, parsed with
+AL's own grammar without abbreviations; any `--role` (and a handoff record's `role`) must
+be the agent's own. Every other AL command is refused. `--result FILE` for an attempt that already has a different stored result is
 refused. Codex read-only roles cannot run it (read-only sandbox), and the Designer has
 no shell: their dispatch says `capture: final-message`, and the supervisor saves the
 agent's final JSON block (or pseudocode) verbatim to the result path, the Codex path.

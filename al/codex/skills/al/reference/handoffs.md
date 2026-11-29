@@ -414,7 +414,8 @@ Under `step` (and wherever a prompt names it), the Architect instead stores the 
 report with the exact `inbox put --attempt ID --role al-architect` command its prompt gives,
 the report in a quoted heredoc. The entry binds the issued attempt; the role is declared and,
 on Claude, enforced by the read-only guard, which admits that put besides the agent's
-`progress`, `ask` and `handoff-record`. A Codex read-only role returns the report as one
+`progress`, `ask` and `handoff-record`, each only from the trusted launcher, for this
+project and with the agent's own role. A Codex read-only role returns the report as one
 JSON block in its final message and the supervisor saves it verbatim to the result path.
 `step`, `planning report --from-inbox`, `review-fresh --from-inbox` and `review-result
 --from-inbox` consume it. `step` writes every dispatch prompt to a file and the supervisor

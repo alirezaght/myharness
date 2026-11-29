@@ -131,37 +131,36 @@ def run_hook_as(value, *argv, environment=None):
 
 
 ATTEMPT = 'cd' * 12
-PUT = ('"$HOME/.local/bin/alctl" run --repository /repo --platform claude --session al-1 --existing-run -- '
-       'inbox put --attempt ' + ATTEMPT + ' --role al-architect <<\'AL_RESULT\'\n'
+REPO = '/nonexistent-al-repo'
+RUN = '$HOME/.local/bin/alctl run --repository ' + REPO + ' --platform claude --session al-1 --existing-run -- '
+PUT = (RUN + 'inbox put --attempt ' + ATTEMPT + ' --role al-architect <<\'AL_RESULT\'\n'
        '{"status": "APPROVED", "note": "> out; $(touch x)"}\nAL_RESULT')
+
+
+def architect(command, **kwargs):
+    return run_hook_as({'tool_name': 'Bash', 'tool_input': {'command': command}, 'agent_type': 'al-architect'}, **kwargs)
 
 
 def test_inbox_put_is_the_one_al_command_a_read_only_role_may_run():
     # #195: the dispatched read-only role stores its result for its issued attempt, nothing else.
-    plain = PUT
-    for value, argv in (({'tool_name': 'Bash', 'tool_input': {'command': plain}, 'agent_type': 'myharness:al-architect'}, ()),
-                        ({'tool_name': 'Bash', 'tool_input': {'command': plain}}, ('--role', 'al-architect')),
-                        ({'tool_name': 'Bash', 'tool_input': {'command': plain},
-                          'agent_type': 'al-architect-fallback'}, ())):
+    for value, argv in (({'tool_name': 'Bash', 'tool_input': {'command': PUT}, 'agent_type': 'myharness:al-architect'}, ()),
+                        ({'tool_name': 'Bash', 'tool_input': {'command': PUT}}, ('--role', 'al-architect')),
+                        ({'tool_name': 'Bash', 'tool_input': {'command': PUT}, 'agent_type': 'al-architect-fallback'}, ())):
         result = run_hook_as(value, *argv)
         assert result.returncode == 0 and result.stdout == '', result.stdout
     denied = {
-        'another role': ({'tool_name': 'Bash', 'tool_input': {'command': plain.replace('--role al-architect', '--role al-engineer')},
-                          'agent_type': 'al-architect'}, (), "this agent's own role"),
-        'unknown role': ({'tool_name': 'Bash', 'tool_input': {'command': plain}}, (), 'cannot establish'),
-        'another AL command': ({'tool_name': 'Bash', 'tool_input': {'command': 'alctl run --session al-1 -- approved'},
-                                'agent_type': 'al-architect'}, (), 'only `inbox put'),
-        'AL entry script': ({'tool_name': 'Bash', 'tool_input': {'command': 'python3 scripts/al_state.py review-fresh --file r.json'},
-                             'agent_type': 'al-architect'}, (), 'only `inbox put'),
-        'unquoted heredoc': ({'tool_name': 'Bash', 'tool_input': {'command': plain.replace("<<'AL_RESULT'", '<<AL_RESULT')},
-                              'agent_type': 'al-architect'}, (), 'heredocs unsupported'),
-        'command after the result': ({'tool_name': 'Bash', 'tool_input': {'command': plain + '\ntouch pwned'},
-                                      'agent_type': 'al-architect'}, (), 'deny'),
+        'another role': (PUT.replace('--role al-architect', '--role al-engineer'), "this agent's own role"),
+        'another AL command': (RUN + 'approved', 'may run only inbox put'),
+        'AL entry script': ('python3 scripts/al_state.py review-fresh --file r.json', 'only `inbox put'),
+        'unquoted heredoc': (PUT.replace("<<'AL_RESULT'", '<<AL_RESULT'), 'deny'),
+        'command after the result': (PUT + '\ntouch pwned', 'nothing may follow'),
     }
-    for name, (value, argv, needle) in denied.items():
-        result = run_hook_as(value, *argv)
+    for name, (command, needle) in denied.items():
+        result = architect(command)
         assert result.returncode == 2 and decision(result) == 'deny', name
         assert needle in result.stdout, (name, result.stdout)
+    unknown = run_hook_as({'tool_name': 'Bash', 'tool_input': {'command': PUT}})
+    assert unknown.returncode == 2 and 'cannot establish' in unknown.stdout
     # Inspection of AL's own sources stays allowed.
     assert run_hook({'tool_name': 'Bash', 'tool_input': {'command': 'rg -n inbox al/claude/skills/al/scripts/al_state.py'}}).returncode == 0
 
@@ -172,29 +171,81 @@ def test_inbox_put_bypasses_are_denied_by_the_hook():
                           ('chain', PUT.replace(" <<'AL_RESULT'", " && touch x <<'AL_RESULT'")),
                           ('second heredoc', PUT.replace(" <<'AL_RESULT'", " <<'X' <<'AL_RESULT'")),
                           ('substitution', PUT.replace('--session al-1', '--session $(id)')),
-                          ('planted launcher', PUT.replace('"$HOME/.local/bin/alctl"', '/tmp/evil/alctl')),
-                          ('repository launcher', PUT.replace('"$HOME/.local/bin/alctl"', '/nonexistent-al-repo/alctl')),
-                          ('untrusted launcher', PUT.replace('"$HOME/.local/bin/alctl"', '/opt/x/alctl')),
-                          ('bare launcher', PUT.replace('"$HOME/.local/bin/alctl"', 'alctl'))):
-        result = run_hook_as({'tool_name': 'Bash', 'tool_input': {'command': command}, 'agent_type': 'al-architect'})
+                          ('planted launcher', PUT.replace('$HOME/.local/bin/alctl', '/tmp/evil/alctl')),
+                          ('repository launcher', PUT.replace('$HOME/.local/bin/alctl', REPO + '/alctl')),
+                          ('untrusted launcher', PUT.replace('$HOME/.local/bin/alctl', '/opt/x/alctl')),
+                          ('bare launcher', PUT.replace('$HOME/.local/bin/alctl', 'alctl')),
+                          # A quoted launcher runs a repository-relative `$HOME/...` path.
+                          ('single-quoted launcher', PUT.replace('$HOME/.local/bin/alctl', "'$HOME/.local/bin/alctl'")),
+                          ('double-quoted launcher', PUT.replace('$HOME/.local/bin/alctl', '"$HOME/.local/bin/alctl"')),
+                          ('quoted tilde launcher', PUT.replace('$HOME/.local/bin/alctl', '"~/.local/bin/alctl"')),
+                          ('braced home launcher', PUT.replace('$HOME/.local/bin/alctl', "'${HOME}/.local/bin/alctl'")),
+                          # An operation smuggled before `--` is the one al_state runs.
+                          ('operation before --', PUT.replace('--existing-run -- inbox', '--existing-run approved -- inbox')),
+                          ('another repository', PUT.replace('--repository ' + REPO, '--repository /elsewhere')),
+                          ('another platform', PUT.replace('--platform claude', '--platform codex'))):
+        result = architect(command)
         assert result.returncode == 2 and decision(result) == 'deny', name
-    planted = run_hook_as({'tool_name': 'Bash', 'tool_input': {'command': PUT.replace('"$HOME/.local/bin/alctl"', '/tmp/evil/alctl')},
-                           'agent_type': 'al-architect'}, environment={'HARNESS_ALCTL': '/tmp/evil/alctl'})
-    assert planted.returncode == 2
-    trusted = run_hook_as({'tool_name': 'Bash', 'tool_input': {'command': PUT.replace('"$HOME/.local/bin/alctl"', '/opt/al/alctl')},
-                           'agent_type': 'al-architect'}, environment={'HARNESS_ALCTL': '/opt/al/alctl'})
+    assert architect(PUT.replace('$HOME/.local/bin/alctl', '/tmp/evil/alctl'),
+                     environment={'HARNESS_ALCTL': '/tmp/evil/alctl'}).returncode == 2
+    trusted = architect(PUT.replace('$HOME/.local/bin/alctl', '/opt/al/alctl'), environment={'HARNESS_ALCTL': '/opt/al/alctl'})
     assert trusted.returncode == 0, trusted.stdout
+    assert architect(PUT.replace('$HOME/.local/bin/alctl', HOME + '/.local/state/myharness-plugin/0.1.87/bin/alctl')).returncode == 0
 
 
-def test_read_only_roles_keep_their_communication_commands():
+def test_read_only_roles_keep_only_their_exact_messaging_commands(tmp_path):
     # Agents keep their in-dispatch AL commands (design decision 6); answering stays the supervisor's.
-    for command, code in (('alctl run --session al-1 --existing-run -- progress --note done --role al-architect', 0),
-                          ("alctl run --session al-1 -- ask --blocking --question 'Which unit?' --role al-architect", 0),
-                          ('alctl run --session al-1 -- handoff-record --file r.json', 0),
-                          ('alctl run --session al-1 -- ask --answer Q1 --text yes', 2),
-                          ('alctl run --session al-1 -- planning report --file r.json', 2)):
-        result = run_hook_as({'tool_name': 'Bash', 'tool_input': {'command': command}, 'agent_type': 'al-architect'})
+    record = tmp_path / 'record.json'
+    record.write_text(json.dumps({'role': 'al-architect', 'decisions': []}))
+    other = tmp_path / 'other.json'
+    other.write_text(json.dumps({'role': 'al-engineer'}))
+    for command, code in ((RUN + 'progress --note done --role al-architect', 0),
+                          (RUN + "ask --blocking --question 'Which unit?' --role al-architect", 0),
+                          (RUN + 'handoff-record --file ' + str(record), 0),
+                          (RUN + 'handoff-record --file ' + str(other), 2),
+                          (RUN + 'handoff-record --file ' + str(record) + ' --writer w1', 2),
+                          (RUN + 'progress --note done --role al-engineer', 2),
+                          (RUN + "ask --blocking --question 'x' --agent someone", 2),
+                          (RUN + 'ask --answer Q1 --text yes', 2),
+                          (RUN + 'ask --blocking --answer=Q1 --text=yes', 2),
+                          (RUN + 'ask --blocking --ans Q1 --te yes', 2),
+                          (RUN + "ask --blocking --question 'x' --forw Q1", 2),
+                          (RUN + 'planning report --file r.json', 2),
+                          (RUN.replace(' -- ', ' approved -- ') + 'progress --note done', 2),
+                          (RUN + 'progress --note done -- approved', 2),
+                          (RUN + 'spec-gate SPEC_READY', 2),
+                          (RUN.replace('$HOME/.local/bin/alctl', 'alctl') + 'progress --note done', 2)):
+        result = architect(command)
         assert result.returncode == code, (command, result.stdout)
+
+
+@pytest.mark.parametrize('command', [
+    "ksh -c 'touch x'", "csh -c 'touch x'", 'python3 script.py', "sqlite3 db 'create table t(x)'",
+    'curl -o out https://example.invalid', "osascript -e 'do shell script \"touch x\"'", "vim -c ':w x'",
+    'ex file', 'make', 'tar -xf a.tar', 'rsync a b', 'ditto a b', 'unzip a.zip', 'npx thing', 'uniq in out',
+    'split big part', 'diff --output=x a b', './anything', 'caffeinate alctl update --all', 'arch alctl update --all',
+    'script log alctl update --all', 'awk \'{system("touch x")}\' f', "sed -n 'w out' f", "sed -i '' s/a/b/ f",
+    'find . -exec cat {} +', 'sort -o out f', 'git config user.name x', 'git worktree add x', 'git checkout -- f',
+    'git diff --output=x', 'rg --pre ./x pattern', '/tmp/x/cat f', 'cat f > /tmp/out', 'less f', 'xargs cat',
+    'GIT_EXTERNAL_DIFF=x git diff', 'tee f', 'printf x | tee f', 'git config --list', 'git config --get user.name',
+    'RIPGREP_CONFIG_PATH=/tmp/x rg foo', 'LESSOPEN="|x %s" cat f'])
+def test_programs_off_the_read_only_allowlist_are_denied(command):
+    result = architect(command)
+    assert result.returncode == 2 and decision(result) == 'deny', command
+    assert 'read-only allowlist' in result.stdout
+
+
+@pytest.mark.parametrize('command', [
+    'git status', 'git log --oneline -5', 'git diff HEAD~1 -- al', 'git show HEAD:al/README.md', 'git ls-files',
+    'git branch --show-current', 'git blame -L 1,5 README.md', 'git rev-parse HEAD',
+    'rg -n "def main" al', 'grep -rn alctl al', 'find al -name "*.py" -type f', "sed -n '1,80p' README.md",
+    "sed -n '/^## /p' README.md", 'tail -n +1 a.md b.md', 'wc -l README.md', 'ls -la', 'cat README.md | head -n 5',
+    'jq .version plugin.json', 'sort -u a | uniq -c', 'for f in a b; do wc -l "$f"; done',
+    'git ls-files | while read -r f; do head -n 3 "$f"; done', 'diff a b', 'stat README.md', 'du -sh al',
+    'tree -L 2', 'file README.md', 'cut -d: -f1 a', 'echo done', 'cat README.md 2>/dev/null'])
+def test_read_only_inspection_stays_allowed(command):
+    result = architect(command)
+    assert result.returncode == 0, (command, result.stdout)
 
 
 def test_the_native_architect_hook_establishes_its_role_for_inbox_put(tmp_path):
@@ -205,10 +256,10 @@ def test_the_native_architect_hook_establishes_its_role_for_inbox_put(tmp_path):
     scripts = tmp_path / '.claude/skills/al'
     scripts.mkdir(parents=True)
     (scripts / 'scripts').symlink_to(GUARD.parent)
-    plain = PUT
     for role in ('architect', 'architect-fallback'):
         text = (root / 'claude/agents' / ('al-' + role + '.md')).read_text()
         command = json.loads(re.search(r'^\s+command: (".*")$', text, re.M).group(1))
+        plain = PUT.replace(REPO, str(tmp_path))
         for put, code in ((plain, 0), (plain.replace('--role al-architect', '--role al-builder'), 2)):
             result = subprocess.run(['sh', '-c', command], input=json.dumps({'tool_name': 'Bash', 'tool_input': {'command': put}}),
                                     text=True, capture_output=True, timeout=10,

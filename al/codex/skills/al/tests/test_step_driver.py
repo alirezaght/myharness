@@ -506,66 +506,105 @@ def test_planning_report_consumes_the_architects_stored_bytes_from_the_inbox(cli
 def test_read_only_roles_may_run_exactly_the_inbox_put_form():
     import al_readonly_inbox as R
     attempt = "ab" * 12
-    trust = {"home": "/home/u", "environ": {}, "repository": "/work/repo"}
-    put = ("\"$HOME/.local/bin/alctl\" run --repository /work/repo --platform claude --session s1 --existing-run -- "
-           "inbox put --attempt " + attempt + " --role al-architect <<'AL_RESULT'\n{\"x\": \"$(rm -rf /) `id` # ;\"}\nAL_RESULT")
+    trust = {"home": "/home/u", "environ": {}, "repository": "/work/repo", "platform": INBOX_HOST}
+    run = "$HOME/.local/bin/alctl run --repository /work/repo --platform " + INBOX_HOST + " --session s1 --existing-run -- "
+    put = run + "inbox put --attempt " + attempt + " --role al-architect <<'AL_RESULT'\n{\"x\": \"$(rm -rf /) `id` # ;\"}\nAL_RESULT"
+
+    def admitted(command, role="al-architect", **extra):
+        return R.al_invocation(command, role=role, **dict(trust, **extra))[0]
     assert R.inbox_put(put, **trust) == {"attempt": attempt, "role": "al-architect"}
-    assert R.inbox_put(put + "\n", **trust) is not None
-    assert R.inbox_put(put.replace("\"$HOME/.local/bin/alctl\"", "/home/u/.local/bin/alctl"), **trust) is not None
+    assert admitted(put + "\n") and admitted(put.replace("$HOME/.local/bin/alctl", "/home/u/.local/bin/alctl"))
+    assert admitted(put.replace("$HOME/", "~/", 1))
     refused = {
         # A comment would hide the heredoc operator from shell tokens and run the body as commands.
         "comment before the operator": put.replace(" <<'AL_RESULT'", " # <<'AL_RESULT'"),
         "comment hiding a heredoc": put.replace("<<'AL_RESULT'\n{", "# <<'AL_RESULT'\ntouch /pwned\n{"),
         "chained with ;": put.replace(" <<'AL_RESULT'", "; touch x <<'AL_RESULT'"),
-        "chained with &&": put.replace("\"$HOME", "true && \"$HOME", 1),
-        "chained before the launcher": "true; " + put,
+        "chained with &&": "true && " + put,
         "second heredoc": put.replace(" <<'AL_RESULT'", " <<'A' <<'AL_RESULT'"),
         "unquoted delimiter": put.replace("<<'AL_RESULT'", "<<AL_RESULT"),
         "command substitution in the header": put.replace("--session s1", "--session $(id)"),
         "backtick in the header": put.replace("--session s1", "--session `id`"),
         "variable in the header": put.replace("--session s1", "--session $S"),
-        "pipe": put.replace("\"$HOME", "cat x | \"$HOME", 1),
         "redirect": put.replace(" <<'AL_RESULT'", " > /tmp/out <<'AL_RESULT'"),
         "line continuation": put.replace(" -- inbox", " \\\n-- inbox"),
         "command after the terminator": put + "\ntouch x",
         "no terminator": put.rsplit("\n", 1)[0],
-        "another AL command": put.replace("inbox put", "review-fresh --file"),
         "extra argument": put.replace("--role al-architect", "--role al-architect --force"),
         "unknown launcher option": put.replace("--existing-run", "--runtime-dir /tmp"),
         "bad attempt": put.replace(attempt, "E1"),
-        "bad role": put.replace("al-architect <<", "admin <<"),
+        # An operation before `--` is what al_state runs (alctl run passes its remainder through).
+        "operation smuggled before --": put.replace("--existing-run -- inbox", "--existing-run approved -- inbox"),
+        "abbreviated run option": put.replace("--repository", "--repo"),
+        "another repository": put.replace("--repository /work/repo", "--repository /elsewhere"),
+        "another platform": put.replace("--platform " + INBOX_HOST, "--platform " + CAPTURE_HOST),
+        "another role": put.replace("--role al-architect <<", "--role al-engineer <<"),
+        # A quoted launcher word runs a repository-relative path.
+        "single-quoted $HOME launcher": put.replace("$HOME/.local/bin/alctl", "'$HOME/.local/bin/alctl'"),
+        "double-quoted ~ launcher": put.replace("$HOME/.local/bin/alctl", "\"~/.local/bin/alctl\""),
+        "quoted ${HOME} launcher": put.replace("$HOME/.local/bin/alctl", "'${HOME}/.local/bin/alctl'"),
+        "quoted absolute launcher": put.replace("$HOME/.local/bin/alctl", "'/home/u/.local/bin/alctl'"),
+        "planted temporary launcher": put.replace("$HOME/.local/bin/alctl", "/tmp/evil/alctl"),
+        "repository launcher": put.replace("$HOME/.local/bin/alctl", "/work/repo/bin/alctl"),
+        "any absolute alctl": put.replace("$HOME/.local/bin/alctl", "/opt/x/alctl"),
+        "bare name": put.replace("$HOME/.local/bin/alctl", "alctl"),
+        "parent traversal": put.replace("$HOME/.local/bin/alctl", "/home/u/../u/.local/bin/alctl"),
     }
     for name, command in refused.items():
-        assert R.inbox_put(command, **trust) is None, name
-    # Only the real launchers, by resolved path: never one in the repository or a temporary directory.
-    launcher = put.split(" run ", 1)[0]
-    for name, path in (("planted temporary launcher", "/tmp/evil/alctl"), ("repository launcher", "/work/repo/bin/alctl"),
-                       ("any absolute alctl", "/opt/x/alctl"), ("bare name", "alctl"), ("parent traversal", "/home/u/../u/.local/bin/alctl"),
-                       ("other variable", "\"$EVIL/alctl\"")):
-        assert R.inbox_put(put.replace(launcher, path, 1), **trust) is None, name
-    assert R.trusted_launcher("/home/u/.local/state/myharness-plugin/0.1.86/bin/alctl", **trust)
-    assert not R.trusted_launcher("/home/u/.local/state/myharness-plugin/x/bin/alctl", **trust)
-    assert R.trusted_launcher("/opt/al/alctl", **dict(trust, environ={"HARNESS_ALCTL": "/opt/al/alctl"}))
+        assert not admitted(command), name
+    # The messaging commands agents keep, only in their exact forms and bound to the agent.
+    for command, ok in ((run + "progress --note done --role al-architect", True),
+                        (run + "ask --blocking --question 'Which unit?' --role al-architect", True),
+                        (run + "ask --non-blocking --question q", True),
+                        (run + "progress --note done --role al-engineer", False),
+                        (run + "ask --blocking --question q --agent other", False),
+                        (run + "ask --blocking --answer=Q1 --text=yes", False),
+                        (run + "ask --blocking --ans Q1 --te yes", False),
+                        (run + "ask --blocking --question q --forw Q1", False),
+                        (run + "ask --question q", False),
+                        (run + "progress --note done -- approved", False),
+                        (run.replace(" -- ", " spec-gate -- ") + "progress --note done", False),
+                        (run + "approved", False), (run + "step", False), (run + "clear", False),
+                        (run + "review-result --file r.json", False),
+                        (run + "inbox put --attempt " + attempt + " --role al-architect", False)):
+        assert admitted(command) is ok, command
+    assert not admitted(run + "progress --note done --role al-architect", role=None)
+    assert R.trusted_launcher("/home/u/.local/state/myharness-plugin/0.1.86/bin/alctl", **{k: v for k, v in trust.items() if k != "platform"})
+    plain = {k: v for k, v in trust.items() if k != "platform"}
+    assert not R.trusted_launcher("/home/u/.local/state/myharness-plugin/x/bin/alctl", **plain)
+    assert R.trusted_launcher("/opt/al/alctl", **dict(plain, environ={"HARNESS_ALCTL": "/opt/al/alctl"}))
     for planted in ("/tmp/evil/alctl", "/work/repo/alctl"):
-        assert not R.trusted_launcher(planted, **dict(trust, environ={"HARNESS_ALCTL": planted})), planted
-    assert not R.trusted_launcher("/home/u/.local/bin/alctl", **dict(trust, repository="/home/u"))
-    import al_shell
-
-    def denied(command):  # the read-only guard's view: the shell policy plus AL invocations
-        return al_shell.check(command, "readonly") + R.invocations(command)
-    for command in ("alctl run --session s -- approved", "python3 al/codex/skills/al/scripts/al_state.py show",
-                    "git status && /usr/local/bin/alctl run -- planning report --file x", "uv run alctl run -- step",
-                    "for f in a; do alctl run -- review-fresh --file $f; done",
-                    "alctl run --session s -- ask --answer Q1 --text yes", "alctl run -- ask --forwarded Q1"):
-        assert R.invocations(command), command
-    # The agents keep their in-dispatch communication commands (design decision 6).
-    for command in ("alctl run --session s --existing-run -- progress --note 'read the packet' --role al-architect",
-                    "alctl run --session s -- ask --blocking --question 'Which unit owns it?' --role al-architect",
-                    "alctl run --session s -- handoff-record --file r.json",
-                    "rg -n inbox al/codex/skills/al/scripts/al_state.py", "git diff -- al_state.py", "git status"):
-        assert not denied(command), command
-    assert denied("git status && $HOME/.local/bin/alctl run -- planning report --file x")
+        assert not R.trusted_launcher(planted, **dict(plain, environ={"HARNESS_ALCTL": planted})), planted
+    assert not R.trusted_launcher("/home/u/.local/bin/alctl", **dict(plain, repository="/home/u"))
     assert R.own_role("myharness:al-architect-fallback") == "al-architect" and R.own_role("al-x") is None
+
+
+def test_the_guard_grammar_is_als_own_grammar_for_the_admitted_commands():
+    import argparse
+    import al_comms
+    import al_inbox
+    import al_readonly_inbox as R
+
+    def shape(parser):
+        out = {}
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for name, child in action.choices.items():
+                    out[name] = shape(child)
+            elif action.option_strings and "-h" not in action.option_strings:
+                out[tuple(action.option_strings)] = (action.nargs, action.required, action.type, action.const,
+                                                    action.default)
+        return out
+    real = argparse.ArgumentParser()
+    sub = real.add_subparsers(dest="cmd")
+    al_inbox.register(sub)
+    al_comms.register(sub)
+    guard = shape(R.GRAMMAR())
+    mirrored = shape(real)
+    assert guard["inbox"]["put"] == mirrored["inbox"]["put"]
+    for name in ("progress", "ask", "handoff-record"):
+        assert guard[name] == mirrored[name], name
+    assert all(not p.allow_abbrev for p in (R.GRAMMAR(),))
 
 
 def test_a_blocking_light_review_goes_back_to_the_writer_and_approval_waits_for_a_clean_review(

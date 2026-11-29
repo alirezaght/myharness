@@ -120,6 +120,7 @@
     "al_pytest_runner.py",
     "al_pytest_sources.py",
     "al_python_imports.py",
+    "al_readonly_allow.py",
     "al_readonly_inbox.py",
     "al_readonly_lines.py",
     "al_recovery.py",

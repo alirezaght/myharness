@@ -411,3 +411,22 @@ def test_an_injected_readonly_guard_exception_denies_architect_calls(plugin_copy
     assert "RuntimeError" in result.stderr
     # Other agents never reach the read-only guard.
     assert guard(bash("git status", "al-builder"), copied).returncode == 0
+
+
+def test_the_plugin_guard_admits_only_exact_al_commands_from_the_private_launcher(tmp_path):
+    # The plugin's Architect guard carries AL's allowlist and its exact AL grammar (#195).
+    import os
+    home, repo = "/nonexistent-plugin-home", str(tmp_path)
+    launcher = home + "/.local/state/myharness-plugin/0.1.87/bin/alctl"
+    run = launcher + " run --repository " + repo + " --platform claude --session s --existing-run -- "
+    put = run + "inbox put --attempt " + "ab" * 12 + " --role al-architect <<'AL_RESULT'\n{}\nAL_RESULT"
+    env = dict(os.environ, HOME=home, CLAUDE_PROJECT_DIR=repo)
+
+    def decide(command):
+        return subprocess.run([sys.executable, str(GUARD)], input=json.dumps(bash(command, "myharness:al-architect")),
+                              capture_output=True, text=True, timeout=60, env=env).returncode
+    assert decide(put) == 0 and decide(run + "progress --note done --role al-architect") == 0
+    for command in (put.replace("--existing-run -- inbox", "--existing-run approved -- inbox"),
+                    run.replace(" -- ", " approved -- ") + "progress --note x", run + "ask --blocking --ans Q1 --te y",
+                    put.replace(launcher, "'" + launcher + "'"), "ksh -c 'touch x'", "make"):
+        assert decide(command) == 2, command

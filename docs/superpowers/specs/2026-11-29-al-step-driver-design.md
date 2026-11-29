@@ -219,7 +219,10 @@ The fix:
   `capture: final-message`, and the supervisor saves the agent's final JSON block verbatim to the
   result path. A `--result` file that differs from a stored inbox result is refused.
 - **Agents keep their communication commands.** The guard admits the read-only role's
-  `progress`, `ask --blocking|--non-blocking` and `handoff-record` besides `inbox put`.
+  `progress`, `ask --blocking|--non-blocking` and `handoff-record` besides `inbox put`, each
+  parsed with AL's own grammar (no abbreviations, no answering or forwarding), from a trusted
+  launcher, for the project directory and with the agent's own role. The guard's shell check
+  is an allowlist of read-only programs; anything else is refused.
 
 ## Constraints
 
