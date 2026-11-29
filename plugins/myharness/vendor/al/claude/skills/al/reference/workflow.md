@@ -111,9 +111,11 @@ not grant a writer ownership of the repository root.
   `<repo-root>` is `git rev-parse --show-toplevel` (it must equal
   `$CLAUDE_PROJECT_DIR` when that is set); run every command from that directory.
   Inside this Claude conversation the launcher mints the AL run id at `start` and
-  every later `"${STATE[@]}"` call follows the conversation's active run. `start` prints the
-  run id: hand agents that exact id as `--session <id>` (insert it before `--`), and
-  pass it yourself whenever you must address a specific run. Native
+  every later `"${STATE[@]}"` call follows the conversation's active run; do not pass
+  `--session` to a direct run's `start`, or the run is not bound to the conversation. `start`
+  prints the run id: hand writers that exact id as `--session <id>` (insert it before `--`),
+  and pass it yourself whenever you must address a specific run. Read-only roles never name
+  a session (their guard refuses it): their commands follow the conversation's run. Native
   `$CLAUDE_SESSION_ID` and `$CLAUDE_CODE_SESSION_ID` values are conversation
   attribution, never AL run IDs. The launcher pins the run to its immutable runtime
   and verifier policy: never invoke `al_state.py` directly (new runs refuse it) and

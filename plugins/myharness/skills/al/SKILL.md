@@ -91,10 +91,14 @@ capable supervisor. Keep required planning/review pending; do not substitute a
 persona, generic agent or model, or build the task while silently omitting them.
 This is operational dispatch recovery, not a developer specification question.
 
-Use one explicit session and repository for every command:
+Use one repository for every command, and no `--session` in a direct run: inside this
+conversation the launcher mints the run at `start` and binds it to the conversation, so every
+later command, and the read-only Architect's `inbox put`, `progress` and `ask` (which may not
+name a session), follow that run. Pass `--session <id>` only to address another specific run
+(Harness executions and recovery of an existing run):
 
 ```sh
-STATE=("${CLAUDE_PLUGIN_ROOT}/scripts/alctl" run --repository "<repo-root>" --platform claude --session "<fresh-id>" --)
+STATE=("${CLAUDE_PLUGIN_ROOT}/scripts/alctl" run --repository "<repo-root>" --platform claude --)
 "${STATE[@]}" start --package-file <package.json> --review-mode task --target <revision>
 ```
 
