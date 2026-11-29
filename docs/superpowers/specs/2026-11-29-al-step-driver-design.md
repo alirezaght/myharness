@@ -189,6 +189,29 @@ if blocked. With about 3 INPUT or DONE stops, the target is about 10 supervisor 
    owner. The step driver records it once every approval gap is closed. Owner INPUT is only for
    genuine spec ambiguity, scope or stop decisions.
 
+## Read-only roles hand back results without retyping (#195, owner's decision to include)
+
+The Architect (and every read-only role) cannot write files: its guard refuses every write, even
+into the scratchpad. Today it returns its report inline, and the supervisor retypes it into a file
+before `planning report` / `review-fresh --file`. The admitted report is then not byte-for-byte
+what the Architect validated, and the text passes through the supervisor's context.
+
+The fix:
+- **A single AL command for results.** `inbox put --attempt ID` reads a result on stdin and
+  stores it as an immutable artifact in AL's runtime directory, bound to the exact issued attempt
+  (role, stage and attempt id).
+- **The guard allows that command only.** The read-only guard permits `inbox put` for the
+  dispatched read-only role, and nothing else. The role still cannot write to the repository or
+  anywhere else.
+- **Results are consumed, not retyped.** `al step --result` (and the fine-grained `planning
+  report` / `review-fresh` / `review-result` with `--from-inbox`) consumes the stored result with
+  the existing validators.
+- **Every dispatch prompt names the command.** The prompt file names the exact `inbox put`
+  invocation for its result. Writers (which can write) may use either their result file or the
+  inbox.
+- **The issued attempt binds the result.** A result put for a different attempt, a second put
+  for the same attempt, or a put by a role other than the dispatched one is refused.
+
 ## Constraints
 
 - Implement directly in myharness (not via `/al`).
