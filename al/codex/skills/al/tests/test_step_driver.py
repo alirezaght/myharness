@@ -690,7 +690,7 @@ def test_owner_can_expand_full_writer_scope_during_planning(cli, tmp_path, repo)
     result, _ = deliver(cli, tmp_path, planning, planning_report(planning), "arch-plan")
     writer = only(result, "writer")
     after = state(cli)
-    assert after["writers"][writer["writer"]]["files"] == ["docs/new.md", "svc/app.py"]
+    assert after["writers"][writer["writer"]]["files"] == ["svc/app.py", "docs/new.md"]
     assert after["step"]["plan_amendments"][-1]["previous"] == before["step"]["plan"]
     assert before["gate_manifests"][0] in after["gate_manifests"]
     latest = json.loads(Path(after["gate_manifests"][-1]["stored_path"]).read_bytes())

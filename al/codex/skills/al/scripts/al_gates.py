@@ -803,6 +803,22 @@ def cmd_run(a,sid):
                     previous=next((e for e in current['evidence']['entries'] if e['id']==entry['id']),None)
                     if entry['status']=='PASS' and current['gate_manifests'][-1]['sha256']!=ref:entry.update(status='INFRA',exit=126,note='gate manifest changed before finalization')
                     if current['run_id']!=entry['run'] or not previous or previous.get('reservation')!=entry.get('reservation'):refuse('gate reservation changed before finalization')
+                    observation = entry.get('process_observation') or {}
+                    if (reason and not owner.spawn_attempted and entry.get('pid') is None
+                            and observation.get('mode') == 'local' and observation.get('owner')
+                            and observation.get('children') == [] and 'reconciliation' not in entry):
+                        proof = {'schema_version': 1, 'kind': 'gate-prelaunch-settlement-v1',
+                                 'run': entry['run'], 'entry': entry['id'], 'reservation': entry['reservation'],
+                                 'owner': observation['owner'], 'log_sha256': entry['log_sha256'], 'reason': reason}
+                        settlement = A.snapshot_bytes(
+                            sid, json.dumps(proof, sort_keys=True).encode(), proof['kind'], 'gate owner')
+                        original = {'schema_version': 1, 'entry': entry, 'contract': None}
+                        saved_observation = A.snapshot_bytes(
+                            sid, json.dumps(original, sort_keys=True).encode(), 'check-observation-v1', 'gate owner')
+                        entry.update(note='interrupted check explicitly reconciled', reconciliation={
+                            'schema_version': 1, 'reason': 'the original gate owner cancelled before launching a check',
+                            'artifact': settlement, 'observation': saved_observation,
+                        })
                     if entry['status']=='PASS':
                         try:A.read(current['gate_manifests'][-1])
                         except (OSError,ValueError,SystemExit):entry.update(status='INFRA',exit=126,note='gate manifest artifact unavailable at finalization')

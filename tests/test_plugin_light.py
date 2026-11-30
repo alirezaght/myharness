@@ -181,6 +181,11 @@ def test_codex_native_receipt_checks_parent_role_sandbox_and_prompt(tmp_path, mo
     with pytest.raises(CodexDeliveryError, match="successful native launcher completion"):
         host.complete(issued, recover=True)
     logs(started, completed)
+    exit_file = root / "D2-codex-launch.exit"
+    exit_file.write_text("1")
+    with pytest.raises(CodexDeliveryError, match="exited unsuccessfully"):
+        host.complete(issued, recover=True)
+    exit_file.unlink()
     delivery = child, issued["result"]
     assert host.complete(issued, recover=True) == delivery
     assert host.complete(issued, recover=True) == delivery

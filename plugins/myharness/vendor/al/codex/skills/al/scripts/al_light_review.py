@@ -49,7 +49,8 @@ CONTRACT = {
     "optional_fields": AUTHORED_OPTIONAL,
     "requirements": "itemise every requirement of the specification yourself: one row per requirement with "
                     "`id`, the exact `text` quoted from the task package, `status` SATISFIED|UNSATISFIED, "
-                    "`rationale`, `locations` (path:line) and `evidence` (passing ledger ids); link each task "
+                    "`rationale`, at least one implementation `locations` entry (path:line), and at least one "
+                    "`evidence` ID from candidate_evidence_ids for every SATISFIED or UNSATISFIED row; link each task "
                     "package criterion with `criterion`; a catch-all row is refused; the rows together must "
                     "cover every statement of the specification. A statement that is not a requirement (meta "
                     "prose) is covered by a NOT_APPLICABLE row with a one-line `rationale` and no "
@@ -134,12 +135,17 @@ def packet(st, sid, r, binding):
     from al_service_coverage import admission_gaps, coverage_notes
     import al_review_rules
     earlier = prior(st, before=r["id"])
+    import al_ledger as L
+    candidate_evidence = [entry["id"] for entry in st["evidence"]["entries"]
+                          if entry["status"] == "PASS" and entry.get("gate_stage") != "base"
+                          and L.entry_verdict(st, entry)[0] == "VALID"]
     data = {"attempt": binding, "schema_version": 1, "kind": "light-review-packet-v1", "route": "light",
             "review_id": r["id"], "stage": STAGE, "candidate_hash": r["candidate"]["fingerprint"],
             "task_hash": r["task_hash"], "light_authority": r["light_authority"],
             "criteria": Light.authority(st)["value"]["criteria"],
             "task_package": A.read_json(st["task_package"]), "amendments": st["amendments"],
-            "candidate": r["candidate"], "evidence": st["evidence"], "gates": st.get("gate_manifests", []),
+            "candidate": r["candidate"], "evidence": st["evidence"], "candidate_evidence_ids": candidate_evidence,
+            "gates": st.get("gate_manifests", []),
             "escapes": st.get("escapes", []), "unverified": unverified(st),
             "coverage": {"blockers": admission_gaps(st), "notes": coverage_notes(st)},
             "prior_findings": earlier, "reserved_finding_ids": sorted({f["id"] for f in earlier}),
@@ -409,6 +415,13 @@ def _assemble(st, authored):
             errors.append(f"{key}: unexpected field")
         elif not _field_type(value, fields[key]):
             errors.append(f"{key}: expected {fields[key]}")
+    if _field_type(authored.get("requirements"), AUTHORED_FIELDS["requirements"]):
+        for index, row in enumerate(authored["requirements"]):
+            if row.get("status") in ("SATISFIED", "UNSATISFIED"):
+                for key in ("locations", "evidence"):
+                    items = row.get(key)
+                    if not items or not _field_type(items, "array of strings"):
+                        errors.append(f"requirements[{index}].{key}: expected one or more strings")
     if errors:
         refuse("light authored report fields: " + "; ".join(errors))
     packet_ref = st["review"]["packets"].get(STAGE)

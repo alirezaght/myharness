@@ -349,6 +349,22 @@ def test_claude_hook_readies_the_plugin_al_and_reports_harness(world):
     assert world.calls() == []  # Codex sessions keep the global route
 
 
+def test_status_renders_active_bridge_for_evicted_cached_release(world):
+    world.checked_recently()
+    state = world.status()
+    previous = world.home / ".codex/plugins/cache/myharness/myharness/0.1.69/scripts/bridge.py"
+    state["script"] = str(previous)
+    state["notices"] = [{"id": "take-over:v0.1.70", "level": "action", "text": "python3 " + str(previous)}]
+    status_file = world.state / "status.json"
+    status_file.write_text(json.dumps(state))
+    result = world.bridge("status", "--json")
+    assert result.returncode == 0, result.stderr
+    shown = json.loads(result.stdout)
+    assert shown["script"] == str(world.plugin / "scripts/bridge.py")
+    assert shown["script"] in shown["notices"][0]["text"] and str(previous) not in shown["notices"][0]["text"]
+    assert world.status() == state
+
+
 def test_status_says_which_al_plugin_sessions_and_bare_al_use(world):
     world.checked_recently()
     out = world.bridge("status").stdout

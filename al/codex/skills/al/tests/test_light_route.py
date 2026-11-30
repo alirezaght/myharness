@@ -168,10 +168,13 @@ def test_authored_review_assembles_only_fixed_fields_and_keeps_proof(cli, tmp_pa
     report["kind"] = AUTHORED_KIND
     invalid = dict(report, criteria=["AC-01"], inspected_artifacts=[{"sha256": report["packet_hash"]}])
     del invalid["invocation_id"]
+    invalid["requirements"] = [dict(report["requirements"][0], evidence=[], locations=[])]
     error, _, _ = submit(cli, tmp_path, invalid, ok=False)
     assert "criteria: unexpected field" in error
     assert "inspected_artifacts: expected array of strings" in error
     assert "invocation_id: required" in error
+    assert "requirements[0].evidence: expected one or more strings" in error
+    assert "requirements[0].locations: expected one or more strings" in error
     error, _, _ = submit(cli, tmp_path, dict(report, packet_hash="0" * 64), ok=False)
     assert "does not match the issued packet" in error
     error, _, _ = submit(cli, tmp_path, dict(report, inspected_artifacts=[]), ok=False)
@@ -188,7 +191,7 @@ def test_authored_review_assembles_only_fixed_fields_and_keeps_proof(cli, tmp_pa
     assert original == report
     assert {key: canonical[key] for key in legacy} == legacy
     invoke(cli, "approved")
-    assert state(cli)["phase"] == "APPROVED"
+    assert state(cli)["status"] == "APPROVED"
 
 
 def reviewed_state(run_state, cli, tmp_path, repo):

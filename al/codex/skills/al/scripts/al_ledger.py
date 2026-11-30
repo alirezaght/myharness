@@ -100,8 +100,6 @@ def norm_scope(raw):
     check_scope reports it."""
     root = al_store.REPO_ROOT.resolve()
     out = []
-    if isinstance(raw, list):
-        raw = ",".join(raw)
     for chunk in (raw or "").replace("\n", ",").split(","):
         p = chunk.strip().strip('"').strip("'").rstrip("/")
         if not p:
@@ -199,6 +197,16 @@ def scope_fingerprint(scope, env_names=(), sources=(), cwd='.'):
         from al_environment_observation import value_digest
         environment={name:value_digest(name) for name in env_names}
         return context.get_or_compute('fingerprint',[scope,list(env_names),sources,cwd,environment,policy,current_scheme()],lambda:_scope_fingerprint(scope,env_names,sources,cwd))
+
+
+def baseline_fingerprint(entry):
+    """Fingerprint a selected scope of the immutable base commit, separately from candidate evidence."""
+    oid = entry["base_input"]
+    if not isinstance(oid, str) or not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", oid):
+        raise FingerprintError("invalid pinned base input")
+    _git_bytes("cat-file", "-e", oid + "^{commit}")
+    inputs = ["pinned-base", oid, sorted(entry["scope"]), entry["cwd"], entry.get("sources", [])]
+    return _env_digest(hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()), entry["env"])
 
 
 def _scope_fingerprint(scope, env_names=(), sources=(), cwd='.'):
@@ -582,6 +590,8 @@ def assess(e):
             # diagnostic still cannot support a pass; retain the original receipt.
             problem = RunnerOutput.output_problem(raw)
             if problem:return 'INFRA', problem
+    if e.get("base_input") or e.get("gate_stage") == "base":
+        return "STALE", "this gate ran against the pinned base; candidate evidence requires its own result"
     try:
         now = scope_fingerprint(e["scope"], e.get("env"), e.get("sources", []), e.get("cwd", "."))
     except FingerprintError as exc:

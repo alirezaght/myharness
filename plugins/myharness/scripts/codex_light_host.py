@@ -172,8 +172,9 @@ class CodexHost:
         journal = prompt.parent / (identifier + "-codex-launch.json")
         stdout = prompt.parent / (identifier + "-codex-launch.jsonl")
         stderr = prompt.parent / (identifier + "-codex-launch.stderr")
+        exit_file = prompt.parent / (identifier + "-codex-launch.exit")
         receipt = prompt.parent / (identifier + "-codex-result.json")
-        if not recover and any(path.exists() for path in (journal, stdout, stderr, receipt, result)):
+        if not recover and any(path.exists() for path in (journal, stdout, stderr, exit_file, receipt, result)):
             raise CodexDeliveryError("a prior launch or delivery exists; inspect it before native recovery")
 
         profile_path = self.plugin / "vendor/al/codex/agents" / (role + ".toml")
@@ -182,6 +183,8 @@ class CodexHost:
         if profile["sandbox_mode"] != ("workspace-write" if role == "al-engineer" else "read-only"):
             raise CodexDeliveryError("packaged Codex sandbox policy does not match the role")
         if recover:
+            if exit_file.exists() and exit_file.read_text(encoding="utf-8").strip() != "0":
+                raise CodexDeliveryError("the original Codex launcher exited unsuccessfully")
             entry = json.loads(journal.read_text(encoding="utf-8"))
             if (entry.get("dispatch") != identifier or entry.get("agent_type") != role
                     or entry.get("prompt_sha256") != hashlib.sha256(prompt.read_bytes()).hexdigest()):
@@ -229,6 +232,8 @@ class CodexHost:
                                          timeout=900)
         except subprocess.TimeoutExpired as exc:
             raise CodexDeliveryError(f"Codex timed out on {identifier}; preserve the native handoff for recovery") from exc
+        with exit_file.open("x", encoding="utf-8") as output:
+            output.write(str(process.returncode) + "\n")
         if process.returncode:
             raise CodexDeliveryError(f"Codex could not complete {identifier}; see {stdout}")
         return self._deliver(dispatch, profile, events(stdout), epoch,

@@ -68,6 +68,33 @@ def test_ready_baseline_retains_unqualified_hook_without_a_refusal(cli, repo, tm
     assert entries[0]["hook_status"] == "NOT_RUN"
 
 
+def test_cancel_before_check_launch_retains_failure_and_allows_resume(cli, repo, tmp_path, monkeypatch):
+    import al_checkouts
+    from al_writers import operation_gaps
+    from al_ledger import entry_verdict
+
+    start(cli, repo)
+    manifest(cli, tmp_path, [sys.executable, "-c", "print('resumed gate')"])
+    def cancel_before_launch(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(al_checkouts, "materialize", cancel_before_launch)
+        with pytest.raises(KeyboardInterrupt):
+            cli("gates", "run", "--stage", "base", "--id", "boundary", "--no-cache")
+    state = cli.state()
+    entry, = [e for e in state["evidence"]["entries"] if e["area"] == "gate-base-boundary"]
+    assert entry["status"] == "INFRA" and entry["exit"] == 130 and entry["interrupted"]
+    assert entry["pid"] is None and entry["process_observation"]["children"] == []
+    receipt = json.loads(Path(entry["reconciliation"]["artifact"]["stored_path"]).read_bytes())
+    assert receipt["reservation"] == entry["reservation"] and receipt["log_sha256"] == entry["log_sha256"]
+    assert not operation_gaps(state)
+    assert entry_verdict(state, entry)[0] == "INFRA"
+    invoke(cli, "gates", "run", "--stage", "base", "--resume", "--id", "boundary", "--no-cache")
+    attempts = [e for e in cli.state()["evidence"]["entries"] if e["area"] == "gate-base-boundary"]
+    assert [e["status"] for e in attempts] == ["INFRA", "PASS"]
+
+
 def test_failed_middle_resumes_only_missing_and_requires_explicit_failed_retry(cli, repo, tmp_path):
     markers, release = prepare(cli, repo, tmp_path)
     # A blocking failure fails the stage but the remaining gates still run (issue #33).
@@ -140,6 +167,14 @@ def test_candidate_edit_during_isolated_gate_only_tears_candidate(cli, repo, tmp
     entry, = [e for e in cli.state()["evidence"]["entries"] if e["area"] == area]
     assert entry["status"] == expected
     assert (process.returncode == 0) == (expected == "PASS")
+    if stage == "base":
+        import al_ledger
+        assert entry["fp_before"] == entry["fp_after"]
+        assert al_ledger.entry_verdict(cli.state(), entry)[0] == "STALE"
+        legacy = {key: value for key, value in entry.items() if key != "base_input"}
+        legacy["fp_before"] = legacy["fp_after"] = al_ledger.scope_fingerprint(
+            legacy["scope"], legacy["env"], legacy["sources"], legacy["cwd"])
+        assert al_ledger.assess(legacy)[0] == "STALE"
     assert "Candidate-owned edit" in changed.read_text()
 
 
