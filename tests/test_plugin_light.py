@@ -93,6 +93,20 @@ def test_host_refuses_a_preexisting_writer_result(host, tmp_path, monkeypatch):
         launcher.complete(issued)
 
 
+def test_codex_worktree_can_read_sibling_native_sessions_but_cannot_overlap_them(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    from codex_light_host import CodexDeliveryError, CodexHost
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    native_home = tmp_path / ".codex"
+    monkeypatch.setenv("CODEX_HOME", str(native_home))
+    workspace = native_home / "worktrees" / "repo"
+    assert CodexHost("codex", workspace, SCRIPT.parents[1], str).sessions == native_home / "sessions"
+    for overlapping in (native_home, native_home / "sessions" / "repo"):
+        with pytest.raises(CodexDeliveryError, match="independent native home"):
+            CodexHost("codex", overlapping, SCRIPT.parents[1], str)
+
+
 def test_codex_native_receipt_checks_parent_role_sandbox_and_prompt(tmp_path, monkeypatch):
     from uuid import uuid4
 

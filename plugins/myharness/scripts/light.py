@@ -10,6 +10,8 @@ import subprocess
 import sys
 import uuid
 
+# The installed plugin is an immutable payload.
+sys.dont_write_bytecode = True
 PLUGIN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN / "skills/al/scripts"))
 from al_step_host import drive_light

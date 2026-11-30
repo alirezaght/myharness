@@ -90,7 +90,8 @@ def test_cancel_before_check_launch_retains_failure_and_allows_resume(cli, repo,
     assert receipt["reservation"] == entry["reservation"] and receipt["log_sha256"] == entry["log_sha256"]
     assert not operation_gaps(state)
     assert entry_verdict(state, entry)[0] == "INFRA"
-    invoke(cli, "gates", "run", "--stage", "base", "--resume", "--id", "boundary", "--no-cache")
+    _, output, _ = invoke(cli, "gates", "run", "--stage", "base", "--resume", "--no-cache")
+    assert report(output)["stage_ready"]
     attempts = [e for e in cli.state()["evidence"]["entries"] if e["area"] == "gate-base-boundary"]
     assert [e["status"] for e in attempts] == ["INFRA", "PASS"]
 

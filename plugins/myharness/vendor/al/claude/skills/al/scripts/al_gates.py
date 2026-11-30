@@ -815,10 +815,12 @@ def cmd_run(a,sid):
                         original = {'schema_version': 1, 'entry': entry, 'contract': None}
                         saved_observation = A.snapshot_bytes(
                             sid, json.dumps(original, sort_keys=True).encode(), 'check-observation-v1', 'gate owner')
-                        entry.update(note='interrupted check explicitly reconciled', reconciliation={
+                        entry['reconciliation'] = {
                             'schema_version': 1, 'reason': 'the original gate owner cancelled before launching a check',
                             'artifact': settlement, 'observation': saved_observation,
-                        })
+                        }
+                    if reason and 'reconciliation' in entry:
+                        entry['note'] = 'interrupted check explicitly reconciled'
                     if entry['status']=='PASS':
                         try:A.read(current['gate_manifests'][-1])
                         except (OSError,ValueError,SystemExit):entry.update(status='INFRA',exit=126,note='gate manifest artifact unavailable at finalization')

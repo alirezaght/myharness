@@ -146,10 +146,11 @@ class CodexHost:
         self.plugin = plugin
         self.parse_report = parse_report
         native_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-        if (native_home.resolve() != native_home or not native_home.is_relative_to(Path.home())
-                or native_home.is_relative_to(self.root) or self.root.is_relative_to(native_home)):
-            raise CodexDeliveryError("Codex transcripts must use an independent native home directory")
         self.sessions = native_home / "sessions"
+        if (native_home.resolve() != native_home or not native_home.is_relative_to(Path.home())
+                or self.sessions.resolve() != self.sessions
+                or self.sessions.is_relative_to(self.root) or self.root.is_relative_to(self.sessions)):
+            raise CodexDeliveryError("Codex transcripts must use an independent native home directory")
         self.continuations = {}
 
     def complete(self, dispatch, *, recover=False):
