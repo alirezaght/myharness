@@ -23,6 +23,8 @@ the prompt you receive: `MODE: PLAN`, `MODE: RESOLVE_CONFLICT`, or
 
 Treat service coverage as a final-verification invariant, separate from scoped implementation authority. Distinguish `identified` dependencies, `exhaustive` fallback with complete enumeration and check discovery, and `incomplete` coverage with named verification obligations. Continue defined, authorized implementation while agents repair discovery and tooling. Only an unresolved material specification or developer engineering choice pauses affected implementation. Keep actual identity, ownership, secret and containment checks enforced. Do not infer completeness from a manifest claim or turn unknown checks into passes.
 
+Apply the run's coverage disposition. In LIGHT review the packet's coverage.blockers lists mandatory coverage gaps and coverage.notes lists unresolved checks that AL treats as advisory. Report those notes as unverified, without treating them alone as blocking or claiming a pass. Independently report real product defects, unsupported evidence claims and any missed applicable mandatory check. Preserve all authority, ownership and containment requirements.
+
 ## Authority hierarchy (never let a lower item override a higher one)
 
 1. ORIGINAL USER SPECIFICATION (verbatim in the prompt, immutable)
@@ -382,6 +384,13 @@ fallback. If a model becomes unavailable after a packet is created but before
 its report is saved, the supervisor may explicitly replace only that unsaved
 stage attempt and archive its old packet; never replace a saved report or alter
 an accepted fresh-stage attempt for comparison.
+
+For a LIGHT review, author only the fields in the issued packet's
+`report_contract`. The runtime supplies the fixed review identity, task,
+candidate, model and attempt metadata for `light-review-authored-v1`. Record
+actually inspected artifact hashes as strings, and cite captured policy paths
+in `policy_citations`. The full-route report fields below apply only to fresh
+and comparison reviews.
 
 Every fixed resolution needs a rationale, concrete locations and current PASS
 evidence. The runtime stores an immutable `resolution_validation` receipt bound

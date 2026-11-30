@@ -1,4 +1,5 @@
 """Repository-authored package checks: sourced execution and semantic proof are separate."""
+from functools import lru_cache
 import hashlib
 import json
 from pathlib import PurePosixPath
@@ -32,6 +33,22 @@ def _parents(unit):
 
 
 def joined(unit,name):return (PurePosixPath(unit)/name).as_posix()
+
+
+def _parse_pnpm_metadata(text):
+    from al_ci_yaml import load
+    return load(text)
+
+
+_cached_pnpm_metadata = lru_cache(maxsize=4)(_parse_pnpm_metadata)
+
+
+def _pnpm_metadata(text):
+    # Discovery and preflight can inspect the same authored lock for many members.
+    # Cache only literal data by exact text. All callers treat the result as read-only.
+    if len(text) > 1024 * 1024:
+        return _parse_pnpm_metadata(text)
+    return _cached_pnpm_metadata(text)
 
 
 def manager(scan,unit):
@@ -68,8 +85,7 @@ def manager(scan,unit):
                 if name in Profiles.TOOLS.values() and re.fullmatch(r'\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?',entry['version']):versions[name]=entry['version']
         row['versions']=versions
     else:
-        from al_ci_yaml import load
-        value=load(scan.text(lock,rule=True))
+        value=_pnpm_metadata(scan.text(lock,rule=True))
         if not isinstance(value,dict):raise ValueError('unsupported pnpm lock shape')
         importers=value.get('importers',{})
         if not isinstance(importers,dict):raise ValueError('unsupported pnpm importer map')
@@ -91,8 +107,7 @@ def manager(scan,unit):
         if m=='pnpm':
             if workspace not in scan.files:reasons.append('workspace declaration unavailable')
             else:
-                from al_ci_yaml import load
-                declaration=load(scan.text(workspace,rule=True)).get('packages',[]);inputs.append(hashed(scan,workspace))
+                declaration=_pnpm_metadata(scan.text(workspace,rule=True)).get('packages',[]);inputs.append(hashed(scan,workspace))
         from al_repo_python import expand_members
         members=set()
         if not isinstance(declaration,list):reasons.append('unsupported literal workspace membership')
@@ -494,6 +509,67 @@ def _configuration_metadata(path,label):
     except OSError as exc:raise SetupError('npm configuration metadata unavailable') from exc
 
 
+def authored_lifecycle(manifest_text):
+    if len(manifest_text) > 256 * 1024:
+        return _authored_lifecycle(manifest_text)
+    return _cached_authored_lifecycle(manifest_text)
+
+
+def _authored_lifecycle(manifest_text):
+    """Reuse only content-derived decisions. Paths and native build files are checked live."""
+    value = json.loads(manifest_text)
+    if value.get('pnpm'):
+        return 'unqualified package-manager manifest configuration', ()
+    scripts = value.get('scripts', {})
+    lifecycle = []
+    for key in ('preinstall', 'install', 'postinstall', 'prepublish', 'preprepare', 'prepare', 'postprepare'):
+        if not scripts.get(key):
+            continue
+        finite = closure(scripts, key)
+        if any(args[0] != 'echo' for args in finite['commands']):
+            return 'unqualified authored install lifecycle', ()
+        if finite['status'] != 'READY':
+            return 'unqualified authored install lifecycle closure', ()
+        lifecycle.append((key, hashlib.sha256(scripts[key].encode()).hexdigest()))
+    return None, tuple(lifecycle)
+
+
+_cached_authored_lifecycle = lru_cache(maxsize=32)(_authored_lifecycle)
+
+
+def lock_lifecycle_refusal(manager, lock_text, workspace_text):
+    if len(lock_text) + len(workspace_text or '') > 4 * 1024 * 1024:
+        return _lock_lifecycle_refusal(manager, lock_text, workspace_text)
+    return _cached_lock_lifecycle_refusal(manager, lock_text, workspace_text)
+
+
+def _lock_lifecycle_refusal(manager, lock_text, workspace_text):
+    """Classify immutable lock/config bytes shared by gates in the same workspace."""
+    if manager == 'npm':
+        value = json.loads(lock_text)
+        if value.get('lockfileVersion') not in {2, 3}:
+            return 'unqualified npm lock-format lifecycle contract'
+        if any('node_modules/' in name and isinstance(entry, dict) and entry.get('hasInstallScript')
+               for name, entry in value.get('packages', {}).items()):
+            return 'unqualified dependency install lifecycle'
+        return None
+
+    value = _pnpm_metadata(lock_text)
+    if str(value.get('lockfileVersion')) not in {'9.0', '9'}:
+        return 'unqualified pnpm lock-format lifecycle contract'
+    if workspace_text is not None:
+        configuration = _pnpm_metadata(workspace_text)
+        if not isinstance(configuration, dict) or set(configuration) - {'packages'}:
+            return 'unqualified pnpm workspace execution configuration'
+    if any(isinstance(row, dict) and row.get('requiresBuild')
+           for row in value.get('packages', {}).values()):
+        return 'unqualified dependency build lifecycle'
+    return None
+
+
+_cached_lock_lifecycle_refusal = lru_cache(maxsize=4)(_lock_lifecycle_refusal)
+
+
 def preflight(root,profile):
     """Metadata/data inspection only; must precede every package-related spawn."""
     import os,shutil
@@ -532,35 +608,23 @@ def preflight(root,profile):
     # Lock-format facts make unknown dependency install hooks explicit; no
     # fetching/inspection of third-party source or hidden hook disabling occurs.
     lock=root/profile['manager']['lock']
-    if profile['manager']['name']=='npm':
-        value=json.loads(lock.read_text())
-        if value.get('lockfileVersion') not in {2,3}:raise SetupError('unqualified npm lock-format lifecycle contract')
-        for name,entry in value.get('packages',{}).items():
-            if 'node_modules/' in name and isinstance(entry,dict) and entry.get('hasInstallScript'):
-                raise SetupError('unqualified dependency install lifecycle')
-    else:
-        from al_ci_yaml import load
-        value=load(lock.read_text())
-        if str(value.get('lockfileVersion')) not in {'9.0','9'}:raise SetupError('unqualified pnpm lock-format lifecycle contract')
-        workspace=root/profile['manager']['cwd']/'pnpm-workspace.yaml'
-        if workspace.exists():
-            configuration=load(workspace.read_text())
-            if not isinstance(configuration,dict) or set(configuration)-{'packages'}:raise SetupError('unqualified pnpm workspace execution configuration')
-        if any(isinstance(row,dict) and row.get('requiresBuild') for row in value.get('packages',{}).values()):raise SetupError('unqualified dependency build lifecycle')
+    manager = profile['manager']['name']
+    workspace = root / profile['manager']['cwd'] / 'pnpm-workspace.yaml'
+    workspace_text = workspace.read_text() if manager == 'pnpm' and workspace.exists() else None
+    refusal = lock_lifecycle_refusal(manager, lock.read_text(), workspace_text)
+    if refusal:
+        raise SetupError(refusal)
     lifecycle=[]
     for ref in profile['manager']['inputs']:
         if not ref['path'].endswith('package.json'):continue
-        value=json.loads((root/ref['path']).read_text());scripts=value.get('scripts',{})
-        if (root/ref['path']).parent.joinpath('binding.gyp').exists():raise SetupError('unqualified automatic native-install context')
-        if value.get('pnpm'):raise SetupError('unqualified package-manager manifest configuration')
-        for key in ('preinstall','install','postinstall','prepublish','preprepare','prepare','postprepare'):
-            if not scripts.get(key):continue
-            finite=closure(scripts,key)
-            for args in finite['commands']:
-                intrinsic=args[0]=='echo'
-                if not intrinsic:raise SetupError('unqualified authored install lifecycle')
-            if finite['status']!='READY':raise SetupError('unqualified authored install lifecycle closure')
-            lifecycle.append({'path':ref['path'],'selector':'scripts.'+key,'body_sha256':hashlib.sha256(scripts[key].encode()).hexdigest()})
+        manifest = root / ref['path']
+        if manifest.parent.joinpath('binding.gyp').exists():
+            raise SetupError('unqualified automatic native-install context')
+        refusal, scripts = authored_lifecycle(manifest.read_text())
+        if refusal:
+            raise SetupError(refusal)
+        lifecycle.extend({'path': ref['path'], 'selector': 'scripts.' + key, 'body_sha256': digest}
+                         for key, digest in scripts)
     return {'observations':observations,'metadata':{'schema_version':1,'configuration':[row for _,_,row in observations],'lifecycle':lifecycle}}
 
 

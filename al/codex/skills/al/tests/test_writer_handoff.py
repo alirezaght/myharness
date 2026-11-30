@@ -36,7 +36,7 @@ def test_public_handoff_injects_evidence_without_manual_block(cli, tmp_path, rep
     _, prompt, _ = invoke(cli, 'writer', 'handoff', '--id', 'worker', '--body-file', str(body))
     assert prompt.startswith(body.read_bytes().decode())
     assert 'EVIDENCE' in prompt and '<planned-area>' not in prompt
-    commands = [shlex.split(line) for line in prompt.splitlines() if line.startswith('alctl ')]
+    commands = [shlex.split(line) for line in prompt.splitlines() if ' run --repository ' in line]
     assert [c[-1] for c in commands] == ['other', 'unit']
     for c in commands:
         assert c[c.index('--repository')+1] == str(repo)
@@ -112,15 +112,19 @@ def test_storage_failure_cannot_publish_success(cli, tmp_path, repo, monkeypatch
 
 
 @pytest.mark.parametrize('platform', ['codex', 'claude'])
-def test_permission_recovery_keeps_protected_command_and_host_scope(monkeypatch, platform):
+def test_permission_recovery_keeps_protected_command_and_host_scope(monkeypatch, tmp_path, platform):
     import al_writer_handoff as H
-    monkeypatch.setattr(H, '__file__', '/r/al/' + platform + '/skills/al/scripts/al_writer_handoff.py')
+    import al_step
+
+    monkeypatch.setattr(al_step, "_platform", lambda: platform)
+    distribution = tmp_path / "plugin state"
+    monkeypatch.setenv("AL_DISTRIBUTION_STATE", str(distribution / "registry"))
     st = {'identity': {'root': '/repository with spaces'}, 'run_id': 'ledger-id',
           'writers': {'worker': {'role': 'al-engineer', 'phase': 'IMPLEMENTATION', 'files': ['app.py']}},
           'evidence': {'plan': {'unit': {'tier': 'focused'}}}, 'integration': {}}
     block = H.evidence_block(st, 'launcher-session', 'worker', ['unit'])
-    commands = [shlex.split(line) for line in block.splitlines() if line.startswith('alctl ')]
-    assert commands == [['alctl', 'run', '--repository', '/repository with spaces', '--platform',
+    commands = [shlex.split(line) for line in block.splitlines() if ' run --repository ' in line]
+    assert commands == [[str(distribution / 'bin/alctl'), 'run', '--repository', '/repository with spaces', '--platform',
                          platform, '--session', 'launcher-session', '--existing-run', '--',
                          'evidence', 'run', '--writer', 'worker', '--area', 'unit']]
     assert 'al_command ["evidence", "run", "--area", "unit"]' in block

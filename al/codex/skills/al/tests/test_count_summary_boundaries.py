@@ -69,3 +69,11 @@ def test_failed_node_is_preserved_with_fallback_summary():
 @pytest.mark.parametrize('text', ['', ' \n\t'])
 def test_truly_empty_output_retains_zero_test_semantics(text):
     assert L.parse_counts(text) == {'passed': 0}
+
+
+def test_eslint_diagnostic_column_does_not_inflate_error_summary():
+    diagnostic = "  58:36  error  Unnecessary escape character  no-useless-escape"
+    assert L.parse_counts(diagnostic) == {}
+    assert L.parse_counts(diagnostic + "\n✖ 1 problem (1 error, 0 warnings)") == {
+        "error": 1, "passed": 0,
+    }

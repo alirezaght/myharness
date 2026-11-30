@@ -604,6 +604,7 @@ step --start --package-file <package.json> --spec-status SPEC_READY \
      --route light|full [--classification SMALL|STANDARD|COMPLEX] [--hard-part <part>] \
      [--designer yes|no] [--owner] --reason TEXT --writer-plan <plan.json>
 step [--result FILE] [--dispatch ID] [--agent-id ID]
+step --writer-plan <amended-plan.json> --owner --reason TEXT
 step --answer TEXT
 ```
 
@@ -614,6 +615,10 @@ step --answer TEXT
 sharing a `group` are dispatched together (ownership is still checked by `writer
 start`), the light route has exactly one writer, and COMPLEX needs an `al-builder`
 writer with `"finalization": true`, which runs after `phase FINALIZATION`.
+
+Before writer admission on the full route, use `step --writer-plan FILE --owner --reason TEXT`
+to record scope discovered during planning. This may accompany the planning result. AL
+keeps the previous plan and extends gate discovery before assigning the added scope.
 
 A writer's result is `al-writer-result-v1`: `writer`, `files` (every changed file,
 inside its ownership), `tests` (`area`, `tier` focused|broad, `scope`, `argv`,

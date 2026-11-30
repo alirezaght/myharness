@@ -401,3 +401,21 @@ def test_uncertain_package_cleanup_blocks_baseline_and_continuation(cli,repo,tmp
         context={'stage':'base','gate':gate['id'],'manifest':current['gate_manifests'][-1]['sha256'],'resume':True,'explicit':True,'retry_failed':True}
         with pytest.raises(SystemExit,match='cleanup.*unresolved'):
             Continuation.admit_destination(current,context)
+
+
+def test_workspace_qualification_tracks_changed_bytes():
+    import al_package_checks as Package
+
+    clean = 'lockfileVersion: "9.0"\npackages: {}\n'
+    needs_build = clean.replace('packages: {}', 'packages:\n  x@1:\n    requiresBuild: true')
+    workspace = 'packages: [apps/*]'
+    assert Package.lock_lifecycle_refusal('pnpm', clean, workspace) is None
+    assert Package.lock_lifecycle_refusal('pnpm', needs_build, workspace) == 'unqualified dependency build lifecycle'
+    assert Package.lock_lifecycle_refusal('pnpm', clean, workspace + '\nnodeLinker: hoisted') == (
+        'unqualified pnpm workspace execution configuration'
+    )
+    assert Package.lock_lifecycle_refusal('pnpm', clean, workspace) is None
+    assert Package.authored_lifecycle('{"scripts":{"prepare":"echo ready"}}')[0] is None
+    assert Package.authored_lifecycle('{"scripts":{"prepare":"node setup.js"}}')[0] == (
+        'unqualified authored install lifecycle'
+    )

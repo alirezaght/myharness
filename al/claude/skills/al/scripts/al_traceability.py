@@ -114,6 +114,8 @@ def validate(st,report,prior=()):
     blocking=sum(f['severity']=='BLOCKING' and f.get('resolution',{}).get('status')!='fixed' for f in findings)
     blocking+=unresolved
     notes=sum(f['severity']=='NON_BLOCKING' and not f.get('resolution') for f in findings)
-    if report.get('blocking',blocking)!=blocking or report.get('nonblocking',notes)!=notes: refuse('supplied counts contradict derived findings')
+    if report.get('blocking',blocking)!=blocking or report.get('nonblocking',notes)!=notes:
+        refuse(f"supplied counts contradict derived findings: expected blocking={blocking}, nonblocking={notes}. "
+               "Nonblocking findings with recorded resolutions are excluded. Both count fields are optional.")
     if report.get('status') not in {'APPROVED','CHANGES_REQUIRED'} or (report['status']=='APPROVED' and blocking): refuse('contradictory review verdict')
     return blocking,notes

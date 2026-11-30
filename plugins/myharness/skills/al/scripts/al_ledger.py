@@ -58,6 +58,7 @@ PYTEST_NODE_STATUS_RE = re.compile(
     r"(?:\s+\[\s*\d+%\])?\s*$", re.I)
 # File/suite-level summaries ("Test Files  2 passed", "Test Suites: 1 passed") say
 # nothing about how many tests ran; AL's own log header is not runner output.
+LINTER_LOCATION_RE = re.compile(r"(?:^|:\s)\s*\d+:\d+\s+(?:error|warning)\b", re.I)
 NOT_TEST_COUNT_RE = re.compile(r"\bTest (?:Files|Suites)\b")  # anywhere: Turbo prefixes lines
 
 
@@ -99,6 +100,8 @@ def norm_scope(raw):
     check_scope reports it."""
     root = al_store.REPO_ROOT.resolve()
     out = []
+    if isinstance(raw, list):
+        raw = ",".join(raw)
     for chunk in (raw or "").replace("\n", ",").split(","):
         p = chunk.strip().strip('"').strip("'").rstrip("/")
         if not p:
@@ -335,6 +338,8 @@ def parse_counts(text):
             if status in ('FAILED', 'ERROR'):
                 key = 'failed' if status == 'FAILED' else 'error'
                 worst[key] = max(worst.get(key, 0), 1)
+            continue
+        if LINTER_LOCATION_RE.search(line):
             continue
         summary_lines.append(line)
         suite_line = bool(NOT_TEST_COUNT_RE.search(line))

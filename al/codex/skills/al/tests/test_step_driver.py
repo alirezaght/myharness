@@ -677,6 +677,28 @@ def test_step_start_records_only_the_sessions_own_judgments(cli, tmp_path, repo)
 
 # ---------------------------------------------------------------- review fixes
 
+def test_owner_can_expand_full_writer_scope_during_planning(cli, tmp_path, repo):
+    planning = only(begin(cli, tmp_path, repo, route="full", classification="STANDARD")[0], "planning")
+    before = state(cli)
+    plan = writer_plan(tmp_path, [{"id": "engineer", "role": "al-engineer", "files": ["svc/app.py", "docs/new.md"],
+                                   "task": "Implement the quantity parser and document it."}])
+    code, _, _ = step(cli, "--writer-plan", str(plan), ok=False)
+    assert "--owner and --reason" in str(code)
+    assert state(cli)["step"]["plan"] == before["step"]["plan"]
+    again, _ = step(cli, "--writer-plan", str(plan), "--owner", "--reason", "Architect identified the documentation scope")
+    assert only(again, "planning")["id"] == planning["id"]
+    result, _ = deliver(cli, tmp_path, planning, planning_report(planning), "arch-plan")
+    writer = only(result, "writer")
+    after = state(cli)
+    assert after["writers"][writer["writer"]]["files"] == ["docs/new.md", "svc/app.py"]
+    assert after["step"]["plan_amendments"][-1]["previous"] == before["step"]["plan"]
+    assert before["gate_manifests"][0] in after["gate_manifests"]
+    latest = json.loads(Path(after["gate_manifests"][-1]["stored_path"]).read_bytes())
+    assert "docs/new.md" in latest["paths"] or "docs" in latest["paths"]
+    code, _, _ = step(cli, "--writer-plan", str(plan), "--owner", "--reason", "Too late", ok=False)
+    assert "before writer admission" in str(code)
+
+
 def test_a_blocking_question_from_the_planning_architect_is_the_next_input(cli, tmp_path, repo):
     stop, out = begin(cli, tmp_path, repo, route="full", classification="STANDARD", writers=FULL_WRITERS[:1],
                       reason="an ordinary feature", gates=False)
@@ -864,3 +886,86 @@ def test_the_architect_uses_the_inbox_only_in_the_conversations_own_run(monkeypa
     assert not al_step._inbox_available({"native_conversation_id": None}) and not al_step._inbox_available({})
     monkeypatch.setattr(al_step, "_platform", lambda: CAPTURE_HOST)
     assert not al_step._inbox_available({"native_conversation_id": "c1"})
+
+
+def test_host_runs_routine_steps_and_returns_product_correction():
+    from al_step_host import drive_light
+
+    def stop(identifier, role, stage, **fields):
+        return {"stop": "DISPATCH", "dispatches": [
+            {"id": identifier, "role": role, "stage": stage, "route": "light", **fields}
+        ]}
+
+    writer = stop("D1", "al-engineer", "writer")
+    reviewer = stop("D2", "al-architect", "review-light", fresh=True)
+    correction = stop("D3", "al-engineer", "writer", requires_supervision=True)
+    outcomes = iter((reviewer, correction))
+    delivered = []
+
+    def step(argv):
+        delivered.append(argv)
+        return next(outcomes)
+
+    def complete(dispatch):
+        return "native-" + dispatch["id"], (
+            "review.json" if dispatch["role"] == "al-architect" else None
+        )
+
+    assert drive_light(step, complete, writer) == correction
+    assert delivered == [
+        ["--dispatch", "D1", "--agent-id", "native-D1"],
+        ["--dispatch", "D2", "--agent-id", "native-D2", "--result", "review.json"],
+    ]
+
+
+def test_recovery_only_delivers_the_explicit_pending_inbox():
+    from al_step_host import drive_light
+
+    dispatch = {"id": "D1", "role": "al-engineer", "stage": "writer", "route": "light",
+                "requires_supervision": True, "stored_inbox": True}
+    pending = {"stop": "DISPATCH", "dispatches": [dispatch]}
+    stopped = {"stop": "WAIT"}
+    deliveries = []
+
+    def step(argv):
+        deliveries.append(argv)
+        return stopped
+
+    def complete(issued):
+        assert issued == dispatch
+        return "native-writer", None
+
+    assert drive_light(step, complete, pending) == pending
+    assert drive_light(step, complete, pending, recover="D2") == pending
+    assert drive_light(step, complete, pending, recover="D1") == stopped
+    assert deliveries == [["--dispatch", "D1", "--agent-id", "native-writer"]]
+
+
+def test_host_returns_repeated_dispatch_without_submitting_twice():
+    from al_step_host import drive_light
+
+    dispatch = {"id": "D1", "role": "al-engineer", "stage": "writer", "route": "light"}
+    pending = {"stop": "DISPATCH", "dispatches": [dispatch]}
+    deliveries = []
+
+    def complete(issued):
+        deliveries.append(issued)
+        return "native-D1", None
+
+    assert drive_light(lambda _: pending, complete, pending) == pending
+    assert deliveries == [dispatch]
+
+
+def test_host_dispatch_leaves_a_pending_inbox_for_native_delivery(cli, tmp_path, repo, run_state, monkeypatch):
+    first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
+    raw = json.dumps(writer_result(first["writer"], ["svc/app.py"]))
+    code, _, err = inbox_put(cli, monkeypatch, attempt_of(first), "al-engineer", raw)
+    assert code == 0, err
+    stop, _ = step(cli, "--host-dispatch")
+    pending = only(stop, "writer")
+    assert pending["id"] == first["id"] and pending["requires_supervision"] is True
+    claude_host(monkeypatch)
+    (repo / "svc/app.py").write_text(GOOD)
+    stop, _ = step(cli, "--host-dispatch", "--dispatch", first["id"], "--agent-id", "native-writer")
+    review = only(stop, "review-light")
+    assert review["capture"] == "final-message" and review["inbox"] is None

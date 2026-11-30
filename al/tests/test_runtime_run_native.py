@@ -5,12 +5,14 @@ import json
 from al.tests.runtime_run_helpers import invoke, launched  # noqa: F401
 
 
-def native_run(launched, platform, native, *arguments):
+def native_run(launched, platform, native, *arguments, existing=False):
     _, _, repo, launcher, env = launched
     environment = {k: v for k, v in env.items() if k not in {'CLAUDE_SESSION_ID', 'CLAUDE_CODE_SESSION_ID'}}
     if native:
         environment['CLAUDE_SESSION_ID'] = native
-    return invoke([launcher, 'run', '--repository', repo, '--platform', platform, '--', *arguments], repo, environment)
+    flags = ['--existing-run'] if existing else []
+    return invoke([launcher, 'run', '--repository', repo, '--platform', platform, *flags, '--', *arguments],
+                  repo, environment)
 
 
 def test_implicit_claude_start_mints_binds_and_resolves_the_conversation_run(launched):
@@ -27,6 +29,13 @@ def test_implicit_claude_start_mints_binds_and_resolves_the_conversation_run(lau
     shown = native_run(launched, 'claude', 'conversation-a', 'show', '--line')
     assert shown.returncode == 0, shown.stderr[-2000:]
     other = native_run(launched, 'claude', 'conversation-b', 'show', '--line')
+    assert other.returncode != 0 and 'no active AL run for this Claude conversation' in other.stdout + other.stderr
+
+    result = native_run(launched, 'claude', 'conversation-a', 'inbox', 'put',
+                        '--attempt', 'unissued-5a8b7ef9163c', '--role', 'al-architect', existing=True)
+    assert result.returncode != 0 and 'issued attempt' in result.stdout + result.stderr
+    other = native_run(launched, 'claude', 'conversation-b', 'inbox', 'put',
+                       '--attempt', 'unissued-5a8b7ef9163c', '--role', 'al-architect', existing=True)
     assert other.returncode != 0 and 'no active AL run for this Claude conversation' in other.stdout + other.stderr
 
 

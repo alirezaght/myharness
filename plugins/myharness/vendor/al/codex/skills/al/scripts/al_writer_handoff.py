@@ -14,9 +14,10 @@ END = '<!-- AL MANAGED WRITER EVIDENCE END -->'
 
 def evidence_block(st, sid, writer_id, areas):
     writer = st['writers'][writer_id]
-    platform = Path(__file__).resolve().parents[3].name
-    prefix = ['alctl', 'run', '--repository', st['identity']['root'], '--platform',
-              platform, '--session', sid, '--existing-run', '--']
+    from al_step import _launcher, _platform
+
+    platform = _platform()
+    prefix = _launcher(st, sid)
     lines = [BEGIN, 'EVIDENCE — authoritative writer bindings',
              'Writer: ' + writer_id + ' · role: ' + writer['role'] + ' · phase: ' + writer['phase'],
              'Ownership: ' + json.dumps(writer['files']),

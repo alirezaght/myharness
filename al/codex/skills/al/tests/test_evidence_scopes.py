@@ -158,3 +158,13 @@ def test_handoff_refusal_names_the_registration_with_the_writers_files(cli, repo
     unregistered, *_ = cli("writer", "handoff", "--id", "eng", "--body-file", str(body))
     assert isinstance(unregistered, str) and "handoff requires registered evidence areas" in unregistered
     assert "`evidence plan --area <name> --tier broad --scope inventory/app.py,tests -- <test command>`" in unregistered
+
+
+def test_repeated_scope_keeps_both_paths(cli):
+    import json
+    from hook_regression_helpers import invoke
+
+    invoke(cli, "start", "--spec", "Record evidence for both implementation and tests.")
+    invoke(cli, "evidence", "plan", "--area", "scope-repeat", "--kind", "check", "--tier", "focused",
+           "--scope", "svc", "--scope", "web,svc", "--", "python3", "-m", "compileall", "svc", "web")
+    assert json.loads(cli("show")[1])["evidence"]["plan"]["scope-repeat"]["scope"] == ["svc", "web"]

@@ -28,8 +28,10 @@ def _analyze(facts,scan):
     units={u['id']:u for u in facts['units']};potential=sorted(u['id'] for u in facts['units'] if ('python' in u['languages'] or facts['adapter']['id'] in {'python','conventional'}) and (u['roles'] or u['id']=='.' or u['id'].startswith(('services/','apps/'))))
     records={};owners=defaultdict(set);edges=set();uncertainties=[];resolved=set();import_targets=set()
     scope=PathScope(scan.paths)
+    from al_ts_workspace import reverse_reach
+    ts_modules, ts_units, ts_python = reverse_reach(scan, _references_by_tokens, units)
     for path in sorted(set(scan.files)|set(scan.base)|set(scan.paths)):
-        if path.endswith('.py') or not path.endswith(SOURCE_SUFFIXES) or not scope.overlaps(path):continue
+        if path in ts_modules or path.endswith('.py') or not path.endswith(SOURCE_SUFFIXES) or not scope.overlaps(path):continue
         owners_for_path=[u for u in units.values() if within(u['path'],path)]
         if not owners_for_path:continue  # enumeration reports the unsupported root
         unit=max(owners_for_path,key=lambda u:unit_depth(u['path']))
@@ -106,7 +108,8 @@ def _analyze(facts,scan):
             elif targets(record,event[1]):resolve(record,snapshot,path,event[1],event[2])
     progress.report('inventory-analysis',count=len(records),force=True)
     affected={p for _,p in records if scope.overlaps(p)}
-    changed_sources=set(affected)
+    changed_sources=set(affected) | ts_python
+    affected.update(ts_python)
     unclassified_paths=set()
     artifacts,unclassified=artifact_consumers(scan,records,units,unclassified_paths=unclassified_paths)
     if unclassified:
@@ -157,6 +160,7 @@ def _analyze(facts,scan):
         roots=units[u]['source_roots']
         if (u!='.' and scope.overlaps(u)) or (u=='.' and (bool(scope.raw&{'.','pyproject.toml','uv.lock'}) or any(scope.overlaps(r) for r in roots))):overlapping.add(u)
     known|=overlapping
+    known.update(ts_units & set(potential))
     # Consumer discovery over-approximates on shared file names: it widens which checks run
     # (known_affected), never which coverage gaps block. The change's reach keeps only the
     # consumers that literally reach the change (#38).
@@ -167,7 +171,7 @@ def _analyze(facts,scan):
     while pending:
         for consumer in importers.get(pending.pop(),()):
             if consumer not in reach_affected:reach_affected.add(consumer);pending.append(consumer)
-    reach_units={record['unit'] for (_,p),record in records.items() if p in reach_affected and record['unit'] in potential}|overlapping
+    reach_units=(ts_units & set(potential)) | {record['unit'] for (_,p),record in records.items() if p in reach_affected and record['unit'] in potential}|overlapping
     for consumer in every:
         if not literal[consumer]:continue
         if consumer in leaf:reach_units.update(o for o in map(owner_of,outside_dependents[consumer]) if o in potential)
@@ -251,6 +255,15 @@ def artifact_kind(path,data):
 
 def _reference_tokens(path):
     pure=PurePosixPath(path);tokens=[pure.name.encode()]
+    if path.endswith(DOCUMENT_SUFFIXES):
+        # A reference to a different file in the same runbook directory does
+        # not read this document. Keep direct references and literal directory
+        # loads (including join segments) without matching sibling filenames.
+        for directory in {pure.parent.as_posix(), pure.parent.name} - {"", "."}:
+            tokens.extend(directory.encode() + b"/" + wildcard for wildcard in (b"*", b"?", b"["))
+            for quote in (b'"', b"'", b"`"):
+                tokens.extend(quote + name.encode() + quote for name in (directory, directory + "/"))
+        return tokens
     if pure.parent.name:
         directory=pure.parent.name.encode()
         tokens+=[directory+b'/',b'"'+directory,b"'"+directory]
@@ -374,8 +387,11 @@ def _referencing_many(scan,paths,stage='inventory-references'):
     Facts (#25): the whole answer is keyed by the tokens and every captured source hash;
     otherwise each distinct blob is answered from its stored reference runs, so only new
     or changed blobs are read. Both are keyed by their producing code's digest."""
+    return _references_by_tokens(scan, {path:_reference_tokens(path) for path in paths}, stage)
+
+
+def _references_by_tokens(scan, wanted, stage='inventory-references'):
     import al_analysis_index as index
-    wanted={path:_reference_tokens(path) for path in paths}
     if not wanted:return {}
     batches=[(files,[p for p in files if p.endswith(SOURCE_SUFFIXES)]) for files in (scan.files,scan.base)]
     total=sum(len(sources) for _,sources in batches)
@@ -489,11 +505,13 @@ def analyze(facts, scan):
     def compute():
         fresh = copy.deepcopy(facts)
         count = len(fresh['enumeration']['gaps'])
+        rules_before = set(scan.rules)
         dependencies = _analyze(fresh, scan)
-        return {'dependencies': dependencies, 'enumeration_gap_delta': fresh['enumeration']['gaps'][count:],
+        return {'dependencies': dependencies, 'rule_delta': sorted(scan.rules - rules_before), 'enumeration_gap_delta': fresh['enumeration']['gaps'][count:],
                 'consumed_policy_selection': 'policy_selection' in facts and 'policy_selection' not in fresh}
     result = GRAPHS.get_or_compute('import-graph', key, compute)
     facts['enumeration']['gaps'].extend(result['enumeration_gap_delta'])
+    scan.rules.update(result['rule_delta'])
     if result['consumed_policy_selection']:
         facts.pop('policy_selection', None)
     return result['dependencies']

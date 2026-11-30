@@ -40,6 +40,13 @@ stage's report is saved, only the supervisor may replace that unsaved attempt
 through the explicit packet replacement operation. A saved report and an
 accepted fresh-stage attempt are never replaced for comparison.
 
+For a LIGHT review, author only the fields in the issued packet's
+`report_contract`. The runtime supplies the fixed review identity, task,
+candidate, model and attempt metadata for `light-review-authored-v1`. Record
+actually inspected artifact hashes as strings, and cite captured policy paths
+in `policy_citations`. The full-route report fields below apply only to fresh
+and comparison reviews.
+
 Every fixed resolution needs a rationale, concrete locations and current PASS
 evidence. The runtime stores an immutable `resolution_validation` receipt bound
 to both report hashes and the validated evidence; a bare `status: fixed` field
@@ -88,6 +95,8 @@ when its situation arises. Those rules bind you exactly as if they were written 
 - **Classify the remaining implementation work** — when you assess or reassess the route.
 - **Portable investigation** — before final classification or planning.
 - **Coverage obligations** — when discovery, coverage or a required check is incomplete.
+  In LIGHT, use the packet's coverage disposition. Carry advisory gaps as unverified notes;
+  mandatory gaps and independently identified applicable required checks still block.
 - **Agent communication** — progress checkpoints, early questions, your final handoff record.
 
 ## Named report outputs

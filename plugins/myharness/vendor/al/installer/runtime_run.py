@@ -74,7 +74,8 @@ def run(repository, platform, session, argv, *, existing_run=False, private_sess
             raise ValueError("session is supplied only by the trusted run launcher")
     if "AL_RUNTIME_DIR" in os.environ:
         raise ValueError("new pinned runs do not accept an alternate runtime directory")
-    if existing_run and (session is None or argv[0] in {"start", "clear"}):
+    native_inbox = platform == "claude" and argv[:2] == ["inbox", "put"]
+    if existing_run and ((session is None and not native_inbox) or argv[0] in {"start", "clear"}):
         raise ValueError("existing-run requires explicit initialized session and non-start operation")
     if private_session and (existing_run or argv[0] != "start" or "--handoff" not in argv):
         raise ValueError("session-directory applies only to new supervisor Harness starts")

@@ -91,6 +91,28 @@ def contract(scan):
     return None if problems else data
 
 
+def _literal_pnpm_units(scan, facts):
+    path = "pnpm-workspace.yaml"
+    if path not in scan.files:
+        return set()
+    from al_package_checks import _pnpm_metadata
+
+    try:
+        patterns = _pnpm_metadata(scan.text(path, rule=True)).get("packages", [])
+        if not isinstance(patterns, list) or not all(isinstance(pattern, str) for pattern in patterns):
+            raise ValueError("workspace packages must be a literal list")
+        if any(pattern.startswith("!") for pattern in patterns):
+            raise ValueError("workspace exclusions require a supported selection closure")
+        members = {safe(pattern) for pattern in patterns
+                   if not any(char in pattern for char in "*?[]{}")}
+    except (ValueError, TypeError, AttributeError) as exc:
+        facts["enumeration"]["gaps"].append(gap("unsupported-workspace", path, str(exc)))
+        return set()
+    return {member for member in members if member != "." and member + "/package.json" in scan.files
+            and not any(within(opaque, member) for opaque in scan.opaque)}
+
+
+
 def observe(scan):
     facts=P.observation(scan);facts['enumeration']['boundaries'].append(CONTRACT)
     data=contract(scan)
@@ -99,7 +121,7 @@ def observe(scan):
     roots=data.get('service_roots',['services'])
     service=lambda path:any(path==r or path.startswith(r.rstrip('/')+'/') for r in roots)
     independent=set(data.get('independent_languages',[]));check=data.get('architecture_check')
-    for path in sorted((P.candidates(scan,nested=True)|set(declared))-containers):
+    for path in sorted((P.candidates(scan,nested=True)|set(declared)|_literal_pnpm_units(scan,facts))-containers):
         unit_declaration=declared.get(path,{})
         if path in declared and not any(within(path,p) for p in [*scan.files,*scan.members]):
             facts['enumeration']['gaps'].append(gap('contract-unit-missing',CONTRACT,'declared unit is absent: '+path,path));continue
