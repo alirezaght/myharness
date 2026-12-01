@@ -44,6 +44,22 @@ The current session owns implementation, tests and repairs. It uses familiar edi
 
 The old LIGHT, STANDARD and COMPLEX paths remain controls until the replacement proves itself for each workload. The long-term design has one execution loop. Risk and evidence requirements explain why a particular task receives more scrutiny.
 
+### Proposed role models
+
+The main writer uses the developer’s selected session model. The following specialist defaults reflect the local Codex catalog on 1 December 2026. Preserve role permissions and explicit reasoning effort when upgrading.
+
+| Optional role | Codex | Claude Code |
+| --- | --- | --- |
+| Architect / independent reviewer | `gpt-6.2-astra`, medium | `fable`, medium |
+| Designer | `gpt-6.2-astra`, low | `fable`, low |
+| Second Engineer | `gpt-6.2-sol`, medium | `opus`, medium |
+| Builder | `gpt-6-luna`, medium | `sonnet`, medium |
+| Scout | `gpt-6-luna`, low | `sonnet`, low |
+
+For the existing Architect and Designer fallbacks use `gpt-6.2-sol` on Codex and `opus` on Claude, with high effort for Architect and medium for Designer. The local Codex catalog lists Luna at 6. The current native Codex launcher separately pins `gpt-6.1-sol`; source its model from the role policy in any retained launcher. Preserve historical evaluation pins. For each new paired benchmark, record requested and observed model IDs, provider, effort and fallback for every model call, and use the same main-writer model in both arms.
+
+Claude aliases follow provider configuration. Anthropic currently documents Fable 5.2, Opus 5.5 and Sonnet 5.5 on its API. Gateway mappings and account overrides can differ. This is a proposed routing update; confirm actual model identity during host qualification. [Claude Code model configuration](https://code.claude.com/docs/en/model-config)
+
 ## 3. Keep the interview, challenge every question
 
 The current interview already inspects the repository and can import answers from reviewed sources. Preserve that strength and the developer’s access to a full interview and dashboard. Replace a mandatory sequence of steps with a decision about whether another question would change the result. [Current interview entry point](../.claude/commands/harness.md)
