@@ -152,6 +152,83 @@ def query_knowledge(
     ).to_dict()
 
 
+def native_packet(controller, repository, task_id, text):
+    """Offer a small, cited packet from an opted-in commit index to the active writer."""
+    from harness.knowledge.commit_sources import resolve_commit
+    from harness.knowledge.models import MAX_SOURCE_BYTES, QueryLimits, digest
+    from harness.knowledge.sources import read_source
+
+    scope = current_operator_scope(controller.conn, repository, task_id=task_id)
+    cursor = controller.conn.execute(
+        "SELECT c.head,c.mode,p.active_snapshot_id FROM knowledge_projects p "
+        "JOIN knowledge_snapshot_cursor c ON c.snapshot_id=p.active_snapshot_id "
+        "WHERE p.project_id=?",
+        (scope.project_id,),
+    ).fetchone()
+    if not cursor:
+        return {"status": "not-indexed", "items": []}
+    if cursor["mode"] != "commit" or resolve_commit(repository, "HEAD") != cursor["head"]:
+        return {"status": "stale", "items": []}
+    request = ContextRequest(
+        text,
+        limits=QueryLimits(bytes=8192, assertions=5, examined_edges=80),
+    )
+    bundle = query(controller.conn, scope, request).to_dict()
+    if bundle["snapshot_id"] != cursor["active_snapshot_id"]:
+        return {"status": "stale", "items": []}
+    items = []
+    hashes = {}
+    if bundle.get("conflicts") or bundle.get("ambiguities"):
+        return {
+            "status": "needs-source-review",
+            "items": [],
+            "conflicts": bundle["conflicts"],
+            "ambiguities": bundle.get("ambiguities", []),
+        }
+    for assertion in bundle["assertions"]:
+        if assertion["derivation_parents"] or assertion["applicability"].get("historical"):
+            continue
+        refs = [c for c in bundle["citations"] if c["assertion_id"] == assertion["assertion_id"]]
+        for ref in refs:
+            path = ref["locator"]
+            if path not in hashes:
+                try:
+                    hashes[path] = digest(read_source(repository, path, MAX_SOURCE_BYTES))
+                except (OSError, ValueError):
+                    hashes[path] = None
+        if refs and all(hashes[c["locator"]] == c["content_sha256"] for c in refs):
+            items.append(
+                {
+                    "text": assertion["text"],
+                    "relation": assertion["predicate"],
+                    "origin": assertion["origin"],
+                    "verification": assertion["verification"],
+                    "applicability": assertion["applicability"],
+                    "citations": [
+                        {k: c[k] for k in ("locator", "start_byte", "end_byte", "content_sha256")}
+                        for c in refs
+                    ],
+                }
+            )
+    active = controller.conn.execute(
+        "SELECT active_snapshot_id,policy_generation FROM knowledge_projects WHERE project_id=?",
+        (scope.project_id,),
+    ).fetchone()
+    if (
+        not active
+        or active["active_snapshot_id"] != cursor["active_snapshot_id"]
+        or active["policy_generation"] != scope.policy_generation
+        or resolve_commit(repository, "HEAD") != cursor["head"]
+    ):
+        return {"status": "stale", "items": []}
+    return {
+        "status": "available" if items else "no-current-evidence",
+        "commit": cursor["head"],
+        "bundle_hash": bundle["bundle_hash"],
+        "items": items,
+    }
+
+
 def explain_knowledge(controller, repository, bundle_hash, assertion_id, *, task_id=None):
     return explain(
         controller.conn,
@@ -179,6 +256,7 @@ def add_knowledge_parser(subparsers):
         "inspect",
         "refresh",
         "query",
+        "native-packet",
         "explain",
         "export",
         "grant",
@@ -193,7 +271,9 @@ def add_knowledge_parser(subparsers):
         action.add_argument(
             "task_id", help="Harness task whose investigated repository is selected"
         )
-        if name == "query":
+        if name == "native-packet":
+            action.add_argument("text", nargs="+")
+        elif name == "query":
             action.add_argument("text", nargs="*", help="search the selected knowledge snapshot")
             action.add_argument("--entity", action="append", default=[])
             action.add_argument("--as-of", dest="snapshot_id")
@@ -333,6 +413,8 @@ def cmd_knowledge(args: argparse.Namespace) -> int:
                 al_session=args.al_session,
                 al_platform=args.al_platform,
             )
+        elif args.knowledge_action == "native-packet":
+            result = native_packet(controller, repository, args.task_id, " ".join(args.text))
         elif args.knowledge_action == "query":
             result = query_knowledge(
                 controller,

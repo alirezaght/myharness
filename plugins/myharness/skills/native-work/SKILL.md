@@ -5,6 +5,33 @@ description: Use the active writer and an independent local HTTP verifier with a
 
 Work directly in this conversation once the scope and edit permissions are clear. Keep the selected model. Make the first authorized edit without dispatching a planner or specialist. Follow any mandatory repository workflow. If the task lacks an acceptance contract, clarify the intended behavior with the owner.
 
+## Edit and test together
+
+For a shell-authorized edit, submit the edit and test as one shell command with `set -e`. Use a literal unified patch with `git apply --recount -` (or a scoped replacement that asserts its preimage), followed by the actual test command. On Codex, send this whole command to one exec_command call. The shell's exit status gates the test. The apply_patch tool has a different result format. First add the regression test and run it against the original code in that same call. Read its failing assertion before the next change. Then make the fix and run the test in one call. Repeat for subsequent edits and run the required suite. Keep the edit and test visible to host permissions. If a dedicated Edit tool is required, apply the edit with that tool and verify the intended change and run the test in the same model request when supported. A required approval takes precedence over batching.
+
+On Claude, use one Bash call for a shell-authorized change. Run the literal patch, checkpoint invalidation for a bound task, and authorized test command in order. Keep the edit and test visible to host permission checks. If host policy requires a dedicated Edit tool or a separate approval, take that path and run the test immediately afterward. Preserve stdout, stderr and the exit status.
+
+For example, from the Git root in Claude's Bash tool, substitute the actual unified patch and the project's test command:
+
+```sh
+set -e
+git apply --recount - <<'PATCH'
+<unified patch>
+PATCH
+checkpoint_status=0
+if [ -n "${MYHARNESS_NATIVE_TASK:-}" ]; then
+  python3 "$CLAUDE_PLUGIN_ROOT/scripts/native_events.py" edit-hook || checkpoint_status=$?
+  if [ "$checkpoint_status" -ne 0 ]; then
+    echo "Edit applied. Checkpoint notification failed. Check native status before acceptance." >&2
+  fi
+fi
+python3 -B -m unittest discover
+exit "$checkpoint_status"
+```
+
+
+An existing failing regression test can supply the initial observation. For a documentation or formatting edit, pair it with the relevant repository check.
+
 At the checkpoint, have the operator or external runner execute the packaged verifier against the candidate. Resolve the plugin root two directories above this skill directory. The operator owns the contract, image, installed verifier and evidence directory outside the writer's checkout.
 
 ```sh
@@ -33,3 +60,26 @@ python3 "$PLUGIN_ROOT/scripts/native_shadow.py" --repo "$CANDIDATE" --base "$BAS
 ```
 
 Use full commit IDs. The runner reads committed blobs, so uncommitted edits require the ordinary working-copy verifier. The external contract may include a `shadow` object with `roots` mapping every scenario to its component source files, `always` listing mandatory scenarios, and `external` listing Python module roots supplied by the pinned image. Map shared startup behavior to every dependent scenario. Unsupported or unmapped changes select the full contract. The runner executes all scenarios once. A full-reference failure fails the audit. If a changed input was absent from the staged service, a passing reference yields INCOMPLETE (exit 4). Include the input in the contract before interpreting coverage. Inspect `missed_failing_gates` before using any estimate of work that could be omitted. Repository CI and approval requirements still apply.
+
+## Events and independent review
+
+The external runner can schedule a frozen checkpoint on either host. For a terminal-only operator, run
+
+```sh
+python3 "$PLUGIN_ROOT/scripts/native_events.py" enqueue --repo "$REPO" --task "$TASK" \
+  --base "$BASE_COMMIT" --candidate "$CANDIDATE_COMMIT" --contract "$CONTRACT" --image "$IMAGE_ID"
+```
+
+The operator owns the state directory outside the writer checkout and the trusted contract. Its optional `review_paths` array contains repository-relative glob patterns that require independent review. An operator can add patterns with repeatable `--review-path`. Set `MYHARNESS_NATIVE_TASK` for the relevant conversation if session notices are wanted. Each host's SessionStart hook announces a new receipt once. Claude's edit hook invalidates the old generation. With no hook, use `status --repo "$REPO" --task "$TASK"` to check the actual HEAD and working tree. A dirty checkout or a different commit makes a successful result stale. For Python verification in the writer checkout, use `python3 -B -m unittest discover` or set `PYTHONDONTWRITEBYTECODE=1` in the test process so imports do not create untracked bytecode during a checkpoint. Notifications contain no approval or source content.
+
+One worker per task executes at most 32 scenarios per checkpoint. A replacement cancels remaining scenarios at the next scenario boundary. An in-flight scenario can finish within its verifier timeout. `cancel --expect GENERATION` stops a generation; `work` recovers the latest queued or interrupted verification. Superseded receipts cannot replace newer work.
+
+When status reports REVIEW_REQUIRED, the operator can run `review --repo "$REPO" --task "$TASK" --expect GENERATION --provider codex|claude`. The specialist receives the external expectations and bounded source from the two commits. Codex uses a tool-free OpenAI Responses request with the operator's API credential; Claude uses its minimal CLI with tools and MCP disabled. An unavailable reviewer or timeout keeps the obligation open. REVIEWED is specialist advice; protected acceptance uses the repository's existing sign-off procedure.
+
+## Optional Knowledge pilot
+
+For either direct or native work, use the same authorized repository and task. Knowledge is off unless the operator has explicitly indexed it. `harness knowledge refresh TASK --commit HEAD` opts into cold indexing. `harness knowledge native-packet TASK "specific question"` returns bounded, directly cited assertions. The packet rechecks the commit and cited working files and reports conflicts or missing evidence. Read the indicated source before acting. Existing `knowledge consumers` can trace module or endpoint consumers when authorized code facts are available. Keep Knowledge off for a fresh independent reviewer unless a governed review packet explicitly grants access. Never put hidden tests or the unseen maintenance request into a writer's index.
+
+## Rollout
+
+An explicit native pilot can run on a supported fixture. For default selection use `native_events.py route --provider codex|claude --workload local|multi-component|security-sensitive|long-running`. Follow the existing workflow for every unqualified combination. The rollout record and the external verifier cannot grant deployment permission or waive required CI.

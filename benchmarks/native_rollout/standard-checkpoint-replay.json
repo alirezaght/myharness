@@ -1,0 +1,88 @@
+{
+  "writer": "Git checkout of the original frozen build commit",
+  "model_calls": 0,
+  "model_tokens": 0,
+  "builds": {
+    "native": {
+      "base": "91e04ac35eef265939fefbd3586bb685e6eb0a88",
+      "commit": "4824df17dbe2ad6829a09f5023f65f3446f507ec",
+      "checks": {
+        "connector-suite": {
+          "exit_code": 0,
+          "seconds": 5.868,
+          "passed_tests": 593
+        },
+        "connector-types": {
+          "exit_code": 0,
+          "seconds": 2.334
+        },
+        "user-listing-service-provider": {
+          "exit_code": 1,
+          "seconds": 23.208,
+          "failed_tests": 1,
+          "passed_tests": 1
+        },
+        "user-listing-service-component": {
+          "exit_code": 1,
+          "seconds": 11.48,
+          "failed_tests": 2,
+          "passed_tests": 20
+        },
+        "user-profile-service-provider": {
+          "exit_code": 0,
+          "seconds": 16.293,
+          "passed_tests": 3
+        },
+        "user-profile-service-component": {
+          "exit_code": 0,
+          "seconds": 5.652,
+          "passed_tests": 14
+        }
+      },
+      "setup_seconds": 13.956821458064951,
+      "overlap_seconds": 0.19677516596857458,
+      "writer_seconds": 0.19677516596857458,
+      "after_writer_seconds": 81.3135698750848
+    },
+    "direct": {
+      "base": "91e04ac35eef265939fefbd3586bb685e6eb0a88",
+      "commit": "74469eed683ffa21c08c359cd6ce290fb7cf7d32",
+      "checks": {
+        "connector-suite": {
+          "exit_code": 0,
+          "seconds": 5.863,
+          "passed_tests": 596
+        },
+        "connector-types": {
+          "exit_code": 0,
+          "seconds": 2.547
+        },
+        "user-listing-service-provider": {
+          "exit_code": 0,
+          "seconds": 22.648,
+          "passed_tests": 2
+        },
+        "user-listing-service-component": {
+          "exit_code": 1,
+          "seconds": 11.398,
+          "failed_tests": 2,
+          "passed_tests": 20
+        },
+        "user-profile-service-provider": {
+          "exit_code": 0,
+          "seconds": 16.647,
+          "passed_tests": 3
+        },
+        "user-profile-service-component": {
+          "exit_code": 0,
+          "seconds": 5.677,
+          "passed_tests": 14
+        }
+      },
+      "setup_seconds": 13.223664916935377,
+      "overlap_seconds": 0.1751628750935197,
+      "writer_seconds": 0.1751628750935197,
+      "after_writer_seconds": 80.19843908399343
+    }
+  }
+}

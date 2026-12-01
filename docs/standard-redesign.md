@@ -148,7 +148,7 @@ Keep model calls, dependency installation, whole-repository scans and synchronou
 
 ## 8. Implementation and migration after approval
 
-Follow the [GitHub redesign tracker](https://github.com/alirezaght/myharness/issues/184) for progress. Implementation and evidence are linked from [milestone 1](https://github.com/alirezaght/myharness/issues/233), [milestone 2](https://github.com/alirezaght/myharness/issues/235), and [milestone 3](https://github.com/alirezaght/myharness/issues/237).
+Follow the [GitHub redesign tracker](https://github.com/alirezaght/myharness/issues/184) for progress. Implementation and evidence are linked from [milestone 1](https://github.com/alirezaght/myharness/issues/233), [milestone 2](https://github.com/alirezaght/myharness/issues/235), [milestone 3](https://github.com/alirezaght/myharness/issues/237), [milestone 4 — host events and review](https://github.com/alirezaght/myharness/issues/239), [milestone 5 — Knowledge pilot](https://github.com/alirezaght/myharness/issues/222), and [milestone 6 — rollout qualification](https://github.com/alirezaght/myharness/issues/240).
 
 1. **Prove the smallest useful loop on both hosts.** Run the ordinary native writer against the wrong-item fixture. Permit the first authorized edit with zero optional model dispatches. Have the external verifier test two distinct IDs, deliver a failed assertion to the same writer, and verify the repair. Repeat for guest access to a restricted record.
 2. **Add the adaptive interview and checkpoint.** Reuse current decisions and interview import. Test a fully specified request, a genuinely ambiguous request, changed authorization, and resume after an answer.
@@ -156,6 +156,19 @@ Follow the [GitHub redesign tracker](https://github.com/alirezaght/myharness/iss
 4. **Wire host events and risk-specific review.** Add idempotent notifications, cancellation, bounded work and explicit CLI recovery. Test a specialist timeout and a missing hook. Keep evidence independent of the writer.
 5. **Pilot Knowledge separately.** Start with cited decisions and symbol-to-consumer navigation. Run cold/warm, index-on/off comparisons. Promote only capabilities that improve outcomes after accounting for their cost.
 6. **Roll out per workload and host.** One shared policy/verifier implementation, thin host adapters, and an explicit fallback to the current governed route. Preserve existing pins and histories. Remove obsolete prompts, duplicated orchestration and role stages after parity. Make release contingent on verified results and disclose outstanding limitations.
+
+### What remains before release
+
+The native writer, adaptive interview, shadow verifier, event worker, risk-review adapter, opt-in Knowledge packet and fallback controls are implemented on the [stacked review branches](https://github.com/alirezaght/myharness/pull/241). The remaining decisions depend on evidence.
+
+| Area | Remaining work |
+|---|---|
+| Host parity | Complete the live Claude wrong-item and guest-access proof. Local Claude command and adapter tests cover their execution contracts. [#233](https://github.com/alirezaght/myharness/issues/233) |
+| Check selection | Keep running the full reference. Resolve missed checks from incomplete dependency mappings and demonstrate coverage before allowing selected checks to replace it. [#237](https://github.com/alirezaght/myharness/issues/237) |
+| Hooks and specialist review | Qualify a live specialist on a risk class and measure foreground contention with multiple active tasks. Timeout or missing credentials must keep the obligation open. [#239](https://github.com/alirezaght/myharness/issues/239) |
+| Knowledge | Complete the original empty-start LIGHT/direct ablation. Keep retrieval opt-in until it improves outcomes including indexing and retrieval cost. [#222](https://github.com/alirezaght/myharness/issues/222) |
+| Rollout | The [original multi-component STANDARD comparison](../benchmarks/native_rollout/STANDARD.md) saved tokens but missed the speed goal. Qualify representative authorization changes and long-running maintenance/recovery. Review elapsed time, all-role usage and quality per host and workload. [#223](https://github.com/alirezaght/myharness/issues/223) · [#240](https://github.com/alirezaght/myharness/issues/240) |
+| Delivery | Integrate the reviewed stack into main, retain the governed fallback for unqualified routes, and run release verification. Retire duplicated stages only for routes with demonstrated parity. |
 
 ## 9. Benchmark and release decision
 

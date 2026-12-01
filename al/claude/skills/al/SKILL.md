@@ -53,8 +53,9 @@ bounded repairs. Name the uncertainty before consulting another role. Split out 
 Builder only for disjoint work with independent verification. Reuse accepted interview
 decisions. Return new product choices through the protected owner question. After the
 protected start, run the plugin's `scripts/standard.py --platform HOST --session SESSION`
-with Python from the task repository. The native driver handles planning overlap,
-the Engineer and fresh review. Follow the emitted stop for any remaining owner action.
+with Python from the task repository. The driver overlaps planning and returns the next protected stop. For an explicitly
+selected persistent STANDARD writer pilot, add `--drive-work` to continue the Engineer
+and fresh review. Follow the emitted stop for any remaining owner action.
 On a fresh host taking over a pending STANDARD writer, first run protected
 `step --resume-writer DISPATCH` to refresh its checkpoint and recheck its locked
 base setup. Resolve missing prerequisites from gate status and retain the issued writer identity.
