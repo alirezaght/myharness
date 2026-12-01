@@ -73,7 +73,15 @@ def writer(repo, prompt, output, label, *, resume=None):
     args = (
         ["codex", "exec"]
         + (["resume"] if resume else [])
-        + ["--json", "-m", MODEL, "-c", 'model_reasoning_effort="medium"']
+        + [
+            "--json",
+            "-m",
+            MODEL,
+            "-c",
+            'model_reasoning_effort="medium"',
+            "-c",
+            'shell_environment_policy.set.PYTHONDONTWRITEBYTECODE="1"',
+        ]
     )
     args += [resume] if resume else ["-s", "workspace-write"]
     args.append("-")
@@ -326,7 +334,8 @@ def run(args):
     }
     for phase, request in [("build", BUILD), ("maintenance", MAINTENANCE)]:
         for trial in range(1, args.trials + 1):
-            arms = ARMS if trial % 2 else tuple(reversed(ARMS))
+            cohort = ("direct-off", "native-off") if args.plain_pair else ARMS
+            arms = cohort if trial % 2 else tuple(reversed(cohort))
             for arm in arms:
                 if (trial, arm, phase) in finished:
                     continue
@@ -388,12 +397,16 @@ def run(args):
                     "Do not inspect other directories, "
                     "delegate, use other skills, install packages, edit Git history, "
                     "or access the network. "
-                    "Run your delivered tests with python3 -m unittest discover.\n"
+                    "Run your delivered tests with python3 -B -m unittest discover.\n"
                     + request
                     + extra
                 )
+                prepared = time.monotonic()
                 turns = [writer(repo, prompt, out, "writer")]
+                freeze_start = time.monotonic()
                 candidate = freeze(repo, phase)
+                frozen = time.monotonic()
+                freeze_seconds = frozen - freeze_start
                 review_ok = None
                 state = None
                 if native and turns[0]["ok"]:
@@ -420,7 +433,9 @@ def run(args):
                                 resume=turns[0]["thread"],
                             )
                         )
+                        freeze_start = time.monotonic()
                         candidate = freeze(repo, phase + " repair")
+                        freeze_seconds += time.monotonic() - freeze_start
                         state = checkpoint(
                             repo,
                             out,
@@ -465,6 +480,19 @@ def run(args):
                     and review_ok is not False,
                 )
                 row["accepted_seconds"] = round(time.monotonic() - started, 3)
+                row["stage_seconds"] = {
+                    "setup": round(prepared - started, 3),
+                    "writer": round(sum(t["seconds"] for t in turns), 3),
+                    "freeze": round(freeze_seconds, 3),
+                    "checkpoint": round(
+                        delivery
+                        - (prepared - started)
+                        - freeze_seconds
+                        - sum(t["seconds"] for t in turns),
+                        3,
+                    ),
+                    "common_grade": round(row["accepted_seconds"] - delivery, 3),
+                }
                 row["usage_complete"] = all(t["ok"] for t in turns)
                 specialist = (state or {}).get("review")
                 if specialist:
@@ -487,6 +515,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--image", required=True)
+    parser.add_argument(
+        "--plain-pair", action="store_true", help="compare only direct and native without Knowledge"
+    )
     parser.add_argument("--trials", type=int, default=2)
     parser.add_argument(
         "--resume",

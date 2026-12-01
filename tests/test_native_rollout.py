@@ -71,3 +71,46 @@ def test_usage_gaps_or_invalid_mutation_cannot_qualify():
     data[-1]["mutation_caught"] = "false"
     with pytest.raises(ValueError):
         qualify.summarize(data, "direct", "native", 2)
+
+
+def test_plain_request_attribution_rejects_missing_or_mismatched_usage(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[1] / "benchmarks/native_rollout")
+    )
+    from plain_attribution import reconcile
+
+    usage = {"input_tokens": 40, "cached_input_tokens": 30, "output_tokens": 2}
+    (tmp_path / "writer.jsonl").write_text(
+        "\n".join(
+            map(
+                json.dumps,
+                [
+                    {"type": "thread.started", "thread_id": "trial"},
+                    {"type": "turn.completed", "usage": usage},
+                ],
+            )
+        )
+    )
+    logs = tmp_path / "sessions/2026/12/01"
+    logs.mkdir(parents=True)
+    (logs / "rollout-trial.jsonl").write_text(
+        json.dumps(
+            {
+                "type": "token_usage_record",
+                "payload": {"usage": usage},
+            }
+        )
+    )
+    row = {"input": 40, "cached": 30, "output": 2, "usage_complete": False}
+    assert reconcile(row, tmp_path, tmp_path / "sessions")["requests"] == [usage]
+    assert row["usage_complete"] and not row["recorded_usage_complete"]
+    row["cached"] = 31
+    with pytest.raises(ValueError, match="meters disagree"):
+        reconcile(row, tmp_path, tmp_path / "sessions")
+    (tmp_path / "writer.jsonl").write_text(
+        json.dumps({"type": "thread.started", "thread_id": "trial"})
+    )
+    with pytest.raises(ValueError, match="incomplete"):
+        reconcile(row, tmp_path, tmp_path / "sessions")

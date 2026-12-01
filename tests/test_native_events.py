@@ -1,6 +1,7 @@
 import importlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -188,3 +189,18 @@ def test_claude_block_prevents_review_completion(job, monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", cli)
     assert events.review(repo, "task", 1, "claude", 1)["status"] == "BLOCK"
+
+
+def test_bytecode_free_python_verification_preserves_live_checkpoint(job):
+    events, _, repo, enqueue, _ = job
+    enqueue()
+    events.work(repo, "task")
+    folder = events.directory(repo, "task")
+    subprocess.run(
+        [sys.executable, "-B", "-c", "from demo.export import answer; assert answer == 42"],
+        cwd=repo,
+        check=True,
+    )
+    assert events.live_status(repo, folder)["status"] == "REVIEW_REQUIRED"
+    (repo / "untracked_source.py").write_text("answer = 43")
+    assert events.live_status(repo, folder)["status"] == "STALE"
