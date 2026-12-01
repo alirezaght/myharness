@@ -1,11 +1,15 @@
 """Fresh terminal-approved workspace bytes, separate from tagged releases."""
 
+from contextvars import ContextVar
 from pathlib import Path
 
 from .registry import canonical, digest
 from .terminal_source import _context, query_environment, terminal_source
 from .validator_observation import target_inventory
 from .validator_origin import capture, safe
+
+
+operator_readiness_digest = ContextVar("operator_readiness_digest", default=None)
 
 
 def approval_binding(proof):
@@ -65,7 +69,9 @@ def capture_source(source, *, session, run, platform):
         raise ValueError("workspace source is not the trusted validator origin repository")
     environment = query_environment()
     before = target_inventory(root, environment)
-    proof = terminal_source(root, session=session, run=run, platform=platform)
+    anchor = operator_readiness_digest.get()
+    options = {"readiness_digest": anchor} if anchor is not None else {}
+    proof = terminal_source(root, session=session, run=run, platform=platform, **options)
     if proof["repository"] != str(root):
         raise ValueError("foreign workspace terminal source")
     files, contents = capture_files(root, proof["source"]["files"])
@@ -85,6 +91,8 @@ def capture_source(source, *, session, run, platform):
         "content_digest": digest(canonical(files)),
         "validator_binding": context["expected"],
     }
+    if anchor is not None:
+        body["readiness_observation_digest"] = anchor
     return dict(body, digest=digest(canonical(body))), contents
 
 
@@ -97,6 +105,8 @@ def revalidate_source(source):
         != digest(canonical({k: v for k, v in source.items() if k != "digest"}))
     ):
         raise ValueError("invalid approved workspace source binding")
+    if source.get("readiness_observation_digest") != operator_readiness_digest.get():
+        raise ValueError("workspace source differs from operator readiness digest")
     approval = source["approval"]
     # Platform is read from a fresh source proof request, not guessed from a saved artifact.
     platform = source.get("platform")

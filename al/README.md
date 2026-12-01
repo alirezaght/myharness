@@ -268,7 +268,8 @@ For an unpinned Codex v1 run reviewed under the released historical Architect po
 `observation_digest` from the operator-verified `compatibility-readiness` receipt outside the target.
 Supply it to the installed `alctl source-proof` with `--readiness-observation-digest DIGEST` alongside
 the ordinary repository, platform, session and run arguments. Verify the digest from the operator's
-independent record. The original issuer installation can then be removed while its verified retained
+independent record. Supply that same option to each workspace installer command (plan, apply and
+verify) when installing from this historical run. The original issuer installation can then be removed while its verified retained
 capture and evidence stay available. A missing or mismatched digest leaves the historical approval
 unverified. Modern protected pins and current repository checks retain their ordinary validation.
 

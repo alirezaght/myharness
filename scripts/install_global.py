@@ -19,6 +19,7 @@ def main(argv=None):
     from al.installer.registry import digest
     from al.installer.validator_origin import capture, decode
     from al.installer.workspace import apply_workspace, plan_workspace, verify_workspace
+    from al.installer.workspace_source import operator_readiness_digest
 
     parser = argparse.ArgumentParser(
         description="Prepare and install a terminal-approved workspace globally."
@@ -33,9 +34,14 @@ def main(argv=None):
             help="exact request (plan) or registered manifest (apply/verify)",
         )
         p.add_argument("--sha256", required=True)
+        p.add_argument(
+            "--readiness-observation-digest",
+            help="operator-retained historical Codex readiness digest",
+        )
         if command == "plan":
             p.add_argument("--source", required=True)
     args = parser.parse_args(argv)
+    token = operator_readiness_digest.set(args.readiness_observation_digest)
     try:
         raw, _ = capture(args.file)
         if digest(raw) != args.sha256:
@@ -51,6 +57,8 @@ def main(argv=None):
     except (ValueError, OSError, TypeError, KeyError) as exc:
         print(json.dumps({"status": "refused", "error": str(exc)}, sort_keys=True))
         return 2
+    finally:
+        operator_readiness_digest.reset(token)
 
 
 if __name__ == "__main__":

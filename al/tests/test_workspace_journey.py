@@ -20,8 +20,10 @@ def test_guarded_terminal_source_installs_and_verifies_both_global_platforms(tmp
     assert value["activity"]["profile"] == "ordinary-terminal-v1"
     assert value["target"]["platforms"] == ["codex", "claude"]
     assert "historical" not in value["activity"]
+    flow.workspace("apply", manifest, omit_anchor=True)
     assert not (flow.global_home / ".local/bin/harness").exists()
     assert json.loads(flow.workspace("apply", manifest).stdout)["status"] == "updated"
+    flow.workspace("verify", manifest, omit_anchor=True)
     assert json.loads(flow.workspace("verify", manifest).stdout)["status"] == "verified"
     assert (
         state.read_bytes() == before_state

@@ -113,7 +113,7 @@ testpaths = ["tests"]
         self.command(["git", "add", "-f", ".claude/commands/harness.md"])
         self.command(["git", "commit", "-qm", "disposable complete workspace inputs"])
 
-    def workspace(self, command, file):
+    def workspace(self, command, file, *, omit_anchor=False):
         argv = list(
             map(
                 str,
@@ -130,6 +130,7 @@ testpaths = ["tests"]
                     file,
                     "--sha256",
                     digest(Path(file).read_bytes()),
+                    *(self.terminal_anchor() if not omit_anchor and getattr(self, "readiness_digest", None) else []),
                     *(["--source", self.repo] if command == "plan" else []),
                 ],
             )
@@ -137,7 +138,7 @@ testpaths = ["tests"]
         profile = self._new_profile()
         if profile is not None:
             argv[4:4] = ["-m", "cProfile", "-o", str(profile)]
-        directory = self.artifacts / ("workspace-" + command)
+        directory = self.artifacts / ("workspace-" + command + ("-missing-anchor" if omit_anchor else ""))
         directory.mkdir()
         log = directory / "output.log"
         # This full-source diagnostic is not a <=360s suite result. Ownership,
@@ -170,7 +171,11 @@ testpaths = ["tests"]
             }
         )
         (self.artifacts / "transcript.json").write_text(json.dumps(self.transcript, indent=2))
-        assert result.returncode == 0, (command, result.stdout[-2500:])
+        if omit_anchor:
+            assert result.returncode == 2, result.stdout[-2500:]
+            assert "operator readiness digest" in json.loads(result.stdout)["error"]
+        else:
+            assert result.returncode == 0, (command, result.stdout[-2500:])
         return result
 
     def plan(self):
