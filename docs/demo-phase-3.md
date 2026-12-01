@@ -16,7 +16,7 @@ establish native provider authentication or delegation. For a real host run,
 use `scripts/smoke_phase3_native.py --host claude|codex --timeout 3000`; it
 reaches an approved AL result on both hosts in 13–25 minutes.
 
-The output below is pinned by `tests/test_demo_phase3.py`:
+Example output from the executable demo follows.
 
 <!-- DEMO OUTPUT START -->
 ```text

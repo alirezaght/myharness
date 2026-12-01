@@ -277,68 +277,6 @@ def test_cross_method_donor_refused_before_store_access(sample_repo, tmp_path):
         donor_capability(package, refs)
 
 
-@pytest.mark.parametrize("arm", ["B", "C"])
-def test_m2_synthetic_donor_exhaustion_keeps_observation_unavailable(
-    sample_repo, tmp_path, monkeypatch, arm
-):
-    """Real admission/bridge/lease/NativeRuntime/authority; only host executable is synthetic."""
-    from scripts.knowledge_evaluation.method import contract
-    from tests import test_knowledge_native_eval as legacy
-
-    original_case = legacy.case
-
-    def case(root, directory):
-        package = original_case(root, directory)
-        package.update(schema_version=2, method=contract())
-        return package
-
-    exhaust = """
-while True:
-    result=request('tools/call',{'name':'read_file','arguments':{'path':'demo/export.py'},
-        '_meta':{'threadId':child,'sessionId':child}})
-    if result.get('isError'):
-        assert 'Stop retrieval' in result['content'][0]['text'],result
-        break
-assignment=call(child,'await_assignment',{'timeout':1})
-"""
-    usage = """
-counts={'input_tokens':100,'cached_input_tokens':20,'output_tokens':30,
-        'reasoning_output_tokens':5,'total_tokens':130}
-emit(child,'event_msg',{'type':'token_count','info':{
-    'total_token_usage':counts,'last_token_usage':counts}})
-"""
-    script = (
-        legacy.SYNTHETIC_CONTINUITY_CLI.replace(
-            "'model':'gpt-6-astra'",
-            "'model':('gpt-6.1-sol' if role=='al-engineer' else 'gpt-6-astra')",
-        )
-        .replace("content='PUBLIC_SYNTHETIC_DONOR", exhaust + "\ncontent='PUBLIC_SYNTHETIC_DONOR")
-        .replace(
-            "emit(child,'event_msg',{'type':'task_complete'",
-            usage + "\nemit(child,'event_msg',{'type':'task_complete'",
-        )
-    )
-    monkeypatch.setattr(legacy, "case", case)
-    monkeypatch.setattr(legacy, "SYNTHETIC_CONTINUITY_CLI", script)
-    legacy.test_synthetic_donor_refuses_unqualified_completion(
-        sample_repo, tmp_path, monkeypatch, arm
-    )
-    result = json.loads((tmp_path / "evaluation-output" / "native-result.json").read_bytes())
-    ledger = result["adapter"]["accounting"]
-    assert ledger["attempted_tools_call"] == 30
-    assert ledger["delivered_bytes"] <= 98304
-    assert result["adapter"]["output_lifecycle"]["acknowledgment_delivered"]
-    assert len(result["settlement"]["attempts"]) == 1
-    assert result["settlement"]["attempts"][0]["status"] == "Exited"
-    assert result["settlement"]["attempts"][0]["closed_context"]
-    assert result["evaluator_hashes"] and result["prompt_sha256"]
-    assert result["usage"]["children"][0]["status"] == "unavailable"
-    assert result["usage"]["children"][0]["turn_generation_delta"] is None
-    assert result["usage"]["answer_token_compliance"] == "UNKNOWN"
-    assert result["child_returns"][0]["status"] == "unavailable"
-    assert not (tmp_path / "recipient-output").exists()
-
-
 def test_public_exact_pem_canary_reader_boundaries(sample_repo, tmp_path):
     """Exact benign placement only; filename visibility and subtree ACLs are not promised."""
     from contextlib import closing

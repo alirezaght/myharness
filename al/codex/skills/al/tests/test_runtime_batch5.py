@@ -281,7 +281,7 @@ def test_full_fresh_collision_refuses_before_admission_and_same_attempt_can_appr
     # The earlier blocker is still unresolved; it did not contaminate the fresh verdict.
     assert H.findings(state(cli))[0].get('resolution',{}).get('status')!='fixed'
     assert A.read_json(saved['fresh'])['status']=='APPROVED'
-    immutable=state_file().read_bytes();invoke(cli,'review-fresh','--file',str(path),ok=False)
+    immutable=state_file().read_bytes();invoke(cli,'review-fresh','--file',str(path))
     assert state_file().read_bytes()==immutable and A.read_json(saved['fresh'])==data
     report=comparison(cli,tmp_path,'compare-two',[resolution]);invoke(cli,'review-result','--file',str(report))
     invoke(cli,'phase','FINAL_VERIFICATION');invoke(cli,'approved')

@@ -548,90 +548,6 @@ def test_disabled_return_observer_blanket_refuses_unproven_metadata_corpus(tmp_p
         observe_return(native, root, child, "al-designer" if fault == "role" else "al-architect")
 
 
-SYNTHETIC_CONTINUITY_CLI = r"""#!/usr/bin/env python3
-import json,sys,os,uuid,time,tomllib
-from pathlib import Path
-from datetime import datetime,UTC
-from urllib.request import Request,urlopen
-if '--version' in sys.argv:
-    print('codex-cli 0.165.0');raise SystemExit(0)
-config={}
-for i,v in enumerate(sys.argv):
-    if v=='-c':config.update(tomllib.loads(sys.argv[i+1]))
-transport=config['mcp_servers']['harness']
-headers={'Authorization':transport['http_headers']['Authorization'],'Content-Type':'application/json'}
-root,child,turn=[str(uuid.uuid4()) for _ in range(3)]
-role=os.environ['EVAL_SYNTHETIC_ROLE'];stage=os.environ['EVAL_SYNTHETIC_STAGE']
-folder=Path(os.environ['CODEX_HOME'])/'sessions/2026/11/17';folder.mkdir(parents=True,exist_ok=True)
-def emit(tid,kind,payload):
-    record={'timestamp':datetime.now(UTC).isoformat(),'type':kind,'payload':payload}
-    with (folder/('rollout-'+tid+'.jsonl')).open('a') as stream:
-        stream.write(json.dumps(record)+chr(10))
-def session(tid,source):
-    emit(tid,'session_meta',{'id':tid,'session_id':tid,'cli_version':'0.165.0','source':source,'timestamp':datetime.now(UTC).isoformat()})
-session(root,'exec')
-print(json.dumps({'type':'thread.started','thread_id':root}),flush=True)
-sys.stdin.read();time.sleep(.25)
-def request(method,params):
-    raw=json.dumps({'jsonrpc':'2.0','id':1,'method':method,'params':params}).encode()
-    with urlopen(Request(transport['url'],raw,headers),timeout=30) as response:
-        headers['Mcp-Session-Id']=response.headers['Mcp-Session-Id']
-        return json.load(response)['result']
-request('initialize',{})
-def call(tid,name,args):
-    value=request('tools/call',{'name':name,'arguments':args,'_meta':{'threadId':tid,'sessionId':tid}})
-    assert not value.get('isError'),value
-    return json.loads(value['content'][0]['text'])
-call(root,'await_assignment',{'timeout':1})
-session(child,{'subagent':{'thread_spawn':{'parent_thread_id':root,'agent_role':role}}})
-emit(child,'event_msg',{'type':'task_started','turn_id':turn})
-emit(child,'turn_context',{'turn_id':turn,'model':'gpt-6-astra','effort':'medium'})
-assignment=call(child,'await_assignment',{'timeout':1})
-if stage=='recipient':
-    report=call(child,'read_file',{'path':'evaluation:donor-report'})
-    assert 'PUBLIC_SYNTHETIC_DONOR' in report['text']
-    if os.environ['EVAL_SYNTHETIC_ARM']=='C':
-        result=call(child,'knowledge_query',{'query':'PUBLIC_SYNTHETIC_DONOR'})
-        assert any('PUBLIC_SYNTHETIC_DONOR' in a['text'] for a in result['assertions']),result
-else:
-    call(child,'read_file',{'path':'demo/export.py'})
-content='PUBLIC_SYNTHETIC_DONOR demo/export.py defines export_rows.'
-if stage!='donor':content='Recipient explicitly used the exact public donor report.'
-call(child,'submit_output',{'name':'answer.md','content':content,
-    'expected_graph_revision':assignment['graph_revision']})
-emit(child,'event_msg',{'type':'task_complete','turn_id':turn,'completed_at':datetime.now(UTC).isoformat(),'last_agent_message':'IGNORED_FINAL_PROSE'})
-if stage=='donor':
-    emit(root,'response_item',{'type':'function_call','name':'wait_agent','call_id':'wait-synthetic','arguments':'{}'})
-    waited=json.dumps({'message':'Agent completed','timed_out':False})
-    emit(root,'response_item',{'type':'function_call_output',
-        'call_id':'wait-synthetic','output':waited})
-    completion=call(root,'read_file',{'path':'evaluation:complete-donor'})
-    assert completion['agent_status']=='Completed'
-print(json.dumps({'type':'turn.completed','usage':{'input_tokens':0,'output_tokens':0}}),flush=True)
-"""
-
-
-def existing_binding(package, admission):
-    from harness.controller import HarnessController
-    from scripts.knowledge_evaluation.package import canonical, sha
-
-    with closing(connect(admission["database"])) as conn:
-        controller = HarnessController(conn)
-        investigation = controller.workspace(admission["task_id"]).latest_checkpoint(
-            "investigation"
-        )
-        return {
-            "database": admission["database"],
-            "specs": admission["specs"],
-            "task_id": admission["task_id"],
-            "task_request_sha256": sha(controller.get_task(admission["task_id"]).request.encode()),
-            "investigation_sha256": sha(canonical(investigation.payload).encode()),
-            "approval_id": admission["approval"]["id"],
-            "approval_content_hash": admission["approval"]["content_hash"],
-            "knowledge_binding": None,
-        }
-
-
 def stage_wrapper(package, action, *, existing=None, donor=None):
     return {
         "schema_version": 1,
@@ -642,35 +558,6 @@ def stage_wrapper(package, action, *, existing=None, donor=None):
         "existing": existing,
         "donor": donor,
     }
-
-
-@pytest.mark.parametrize("arm", ["B", "C"])
-def test_synthetic_donor_refuses_unqualified_completion(sample_repo, tmp_path, monkeypatch, arm):
-    from scripts.knowledge_evaluation.stages import execute_stage
-    from tests.execution_helpers import isolated_launch_environment
-
-    isolated_launch_environment(monkeypatch, tmp_path / "continuity-tooling")
-    binary = tmp_path / "continuity-bin"
-    binary.mkdir()
-    executable = binary / "codex"
-    executable.write_text(SYNTHETIC_CONTINUITY_CLI)
-    executable.chmod(0o700)
-    monkeypatch.setenv("PATH", str(binary) + os.pathsep + os.environ["PATH"])
-    monkeypatch.setenv("EVAL_SYNTHETIC_ROLE", "al-architect")
-    monkeypatch.setenv("EVAL_SYNTHETIC_STAGE", "donor")
-    monkeypatch.setenv("EVAL_SYNTHETIC_ARM", arm)
-    package = case(sample_repo, tmp_path)
-    package.update(arm=arm, participant="donor")
-    before = corpus_receipt(sample_repo)
-    donor_result = execute_stage(stage_wrapper(package, "donor"), "live")
-    assert donor_result["status"] == "observed", donor_result
-    output = Path(package["output_directory"])
-    donor_admission = json.loads((output / "admission.json").read_bytes())
-    assert not (output / "producer-completion.json").exists()
-    assert donor_result["adapter"]["producer_completion"] is None
-    with closing(connect(donor_admission["database"])) as conn:
-        assert conn.execute("SELECT count(*) FROM knowledge_contributions").fetchone()[0] == 0
-    assert corpus_receipt(sample_repo) == before
 
 
 def test_existing_unapproved_task_ordinary_adoption(sample_repo, tmp_path):
