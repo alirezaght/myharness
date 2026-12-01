@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import re
 from collections import defaultdict
 from pathlib import Path
 from statistics import median
@@ -39,6 +40,19 @@ def summarize(rows, reference, candidate, expected_trials):
     }
     if len(cohorts) != 1 or "null" in cohorts:
         reasons.add("missing or inconsistent benchmark cohort")
+    else:
+        cohort = json.loads(next(iter(cohorts)))
+        cfg = cohort.get("settings", {})
+        if (
+            cohort.get("host") != "codex"
+            or not cohort.get("workload")
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}", cohort.get("image", ""))
+            or len(cohort.get("contracts", [])) != 2
+            or not all(re.fullmatch(r"[0-9a-f]{64}", c) for c in cohort["contracts"])
+            or cfg.get("effort") != "medium"
+            or any(cfg.get("model") != r["model"] for p in grouped.values() for r in p.values())
+        ):
+            reasons.add("unverified cohort identity")
     for trial in range(1, expected_trials + 1):
         pair = [grouped[(arm, trial)] for arm in (reference, candidate)]
         if any(set(phases) != {"build", "maintenance"} for phases in pair):
@@ -71,6 +85,8 @@ def summarize(rows, reference, candidate, expected_trials):
                 reasons.add("missing acceptance duration")
             totals["tokens"] = totals["input"] + totals["output"]
             totals["uncached_plus_output"] = totals["tokens"] - totals["cached"]
+            if any(r["seconds"] <= 0 or r["input"] + r["output"] <= 0 for r in phases.values()):
+                reasons.add("phase lacks positive duration or usage")
             measurements.append(dict(ok=ok, **totals))
         base, option = measurements
         if not base["ok"] or not option["ok"]:
@@ -112,6 +128,7 @@ if __name__ == "__main__":
     rows = [json.loads(line) for line in args.rows.read_text().splitlines()]
     pairs = [
         ("direct-off", "native-off"),
+        ("direct-off", "native-on"),
         ("direct-off", "direct-on"),
         ("native-off", "native-on"),
         ("direct-on", "native-on"),

@@ -5,6 +5,7 @@ import hashlib
 import json
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 from paired import SCRIPTS, contract, evaluate, frozen_tests, git
@@ -14,18 +15,50 @@ from native_shadow import read_tree  # noqa: E402
 
 
 def session_settings(transcript, sessions):
-    first = json.loads(transcript.open().readline())
-    thread = first.get("thread_id")
+    with transcript.open() as stream:
+        thread = json.loads(stream.readline()).get("thread_id")
     if not thread or not sessions:
-        return None
+        return None, None
     for log in sessions.glob("*/*/*/*-" + thread + ".jsonl"):
+        observed, start, latency = None, None, None
         with log.open() as stream:
             for line in stream:
                 item = json.loads(line)
-                if item.get("type") == "turn_context":
-                    ctx = item["payload"]
-                    return {"model": ctx.get("model"), "effort": ctx.get("effort")}
-    return None
+                ctx = item["payload"]
+                stamp = datetime.fromisoformat(item["timestamp"].replace("Z", "+00:00"))
+                if item["type"] == "session_meta":
+                    start = stamp
+                elif item["type"] == "turn_context":
+                    observed = {"model": ctx.get("model"), "effort": ctx.get("effort")}
+                elif (
+                    ctx.get("type") == "item_completed"
+                    and ctx["item"].get("type") == "FileChange"
+                    and ctx["item"].get("status") == "completed"
+                    and latency is None
+                    and start
+                ):
+                    latency = round((stamp - start).total_seconds(), 3)
+        return observed, latency
+    return None, None
+
+
+def validation_probes():
+    rejected = [
+        {"path": "/items/2", "method": "PATCH", "body": {"delta": delta}, "status": 400}
+        for delta in ("1", 1.5, None, False)
+    ]
+    rejected.append(
+        {"path": "/items/missing", "method": "PATCH", "body": {"delta": 1}, "status": 404}
+    )
+    rejected.extend(
+        {"path": f"/items/{i}", "status": 200, "fields": {"quantity": 2}} for i in [1, 2]
+    )
+    return {
+        "sources": ["stock.py", "service.py"],
+        "command": ["python", "-B", "service.py"],
+        "port": 8080,
+        "scenarios": {"invalid and unknown leave both records intact": rejected},
+    }
 
 
 def audit_row(row, root, image, sessions):
@@ -40,11 +73,15 @@ def audit_row(row, root, image, sessions):
         for name, blob in files.items():
             (Path(temp) / name).write_bytes(blob)
         check = evaluate(Path(temp), spec, image)
+        with tempfile.TemporaryDirectory() as external:
+            probe = Path(external) / "extra.json"
+            probe.write_text(json.dumps(validation_probes()))
+            row["extra_validation"] = evaluate(Path(temp), probe, image)["verdict"]
     original = out / "hidden.json"
     if original.exists() and json.loads(original.read_bytes()) != check:
         raise ValueError("regraded Git tree differs from original HTTP evidence")
     n, passed, killed = frozen_tests(repo, row["tree"], row["base"], image)
-    observed = session_settings(out / "writer.jsonl", sessions)
+    observed, row["first_observed_patch_s"] = session_settings(out / "writer.jsonl", sessions)
     row["cohort"] = {
         "host": "codex",
         "image": image,
@@ -74,12 +111,18 @@ def audit_row(row, root, image, sessions):
         else:
             row["usage_complete"] = False
         row["specialist_usage"] = usage
+    row["initial_scoring_passed"] = row["passed"]
     row.update(
         tests=n,
         mutation_caught=killed,
         http=check["verdict"],
         authored_tests_pass=passed,
-        passed=row["passed"] and passed and killed and check["verdict"] == "PASS",
+        passed=row["usage_complete"]
+        and row["checkpoint"] in {None, "REVIEWED", "PASS"}
+        and row.get("review") is not False
+        and passed
+        and killed
+        and check["verdict"] == row["extra_validation"] == "PASS",
     )
     if observed != {"model": row["model"], "effort": "medium"}:
         row["cohort"] = None

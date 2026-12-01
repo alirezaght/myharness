@@ -1,0 +1,21 @@
+# Native rollout qualification
+
+The inventory fixture models two records with the same display name, independent stable IDs, and equal initial quantities. A writer repairs a wrong-item update, then a fresh session extends that exact committed build to support withdrawals without underflow. The fixture has a Python domain module and a local HTTP adapter. It supplies evidence for the small-correction workload.
+
+Each repetition has five arms. Direct and native writers each run with and without cited Knowledge. The fifth arm adds an independent review obligation on the maintenance change. Every arm receives the same build and maintenance instructions and uses the same writer model, effort, local dependency state and external HTTP contract. The native arms run the packaged interview and checkpoint commands. The Knowledge arms index the starting commit and put the serialized packet into the writer prompt. All builds freeze before maintenance starts. The second repetition reverses arm order.
+
+To reproduce with Codex logged in and Docker available, select a pinned local image built from the sibling native verifier Dockerfile. The paired run starts real, potentially billable sessions. A live Codex specialist also requires an operator OpenAI API credential.
+
+```sh
+python3 benchmarks/native_rollout/paired.py --image "$IMAGE_ID" --output "$NEW_OUTPUT" --trials 2
+python3 benchmarks/native_rollout/audit.py "$NEW_OUTPUT" --image "$IMAGE_ID" \
+  --sessions "$HOME/.codex/sessions" --output "$NEW_OUTPUT/audited.jsonl"
+python3 benchmarks/native_rollout/qualify.py "$NEW_OUTPUT/audited.jsonl" --trials 2
+python3 benchmarks/native_rollout/measure_pilot.py
+```
+
+The raw output contains per-turn logs, frozen Git objects, operator contracts and receipts. Keep it outside every writer checkout. The audit reruns HTTP checks from recorded Git blobs, runs the candidate's tests on the candidate and the previous domain implementation in read-only network-isolated containers, and checks session model and effort. The authored tests must pass on the delivered code and detect the regression through an assertion failure or the specific old-code rejection of a valid withdrawal. The external HTTP evaluator supplies separate evidence.
+
+Delivery time ends after the writer and any required native checks or specialist attempt. Acceptance time includes common external grading and mutation testing. For the December 1 run the audit estimates that interval from phase directory creation through the saved grading artifact, including disposable checkout setup. Input tokens include cached input. Total tokens count input and output once. Missing provider usage and incomplete attempts prevent qualification. Raw failure rows are retained. The screen checks paired median acceptance time within 5% of direct, lower tokens, and successful behavior and mutation checks. A passing numerical screen still needs a quality review and representative workload evidence before release.
+
+[Trial results](RESULTS.md) · [Blinded quality review](QUALITY.md) · [Audited per-phase measurements](results.jsonl) · [Knowledge and hook timings](pilot.json) · [Single-process scaling measurements](scale.json)

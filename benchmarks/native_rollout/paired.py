@@ -84,7 +84,14 @@ def writer(repo, prompt, output, label, *, resume=None):
     ):
         try:
             proc = subprocess.run(
-                args, cwd=repo, input=prompt, text=True, stdout=out, stderr=err, timeout=360
+                args,
+                cwd=repo,
+                input=prompt,
+                text=True,
+                stdout=out,
+                stderr=err,
+                timeout=360,
+                env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
             )
             completed = proc.returncode == 0
         except subprocess.TimeoutExpired:
@@ -143,6 +150,35 @@ def freeze(repo, stage):
     return git(repo, "rev-parse", "HEAD")
 
 
+TEST_RUNNER = """
+import json
+import sys
+import unittest
+
+class FixtureResult(unittest.TestResult):
+    rejected_withdrawals = 0
+
+    def addError(self, test, err):
+        super().addError(test, err)
+        kind, exc, tb = err
+        if kind is not ValueError or str(exc) != 'positive integer required':
+            return
+        while tb.tb_next:
+            tb = tb.tb_next
+        frame = tb.tb_frame
+        if (frame.f_code.co_filename == '/work/stock.py' and frame.f_code.co_name == 'adjust'
+                and type(frame.f_locals.get('delta')) is int and frame.f_locals['delta'] < 0):
+            self.rejected_withdrawals += 1
+
+sys.path.append('/work')
+suite = unittest.defaultTestLoader.discover('/work')
+result = FixtureResult()
+suite.run(result)
+print(json.dumps([result.testsRun, len(result.failures), len(result.errors),
+                  result.rejected_withdrawals]))
+"""
+
+
 def frozen_tests(repo, oid, base, image):
     # Candidate test code may run only in the same kind of isolated container as the grader.
     sys.path.insert(0, str(SCRIPTS))
@@ -193,10 +229,7 @@ def frozen_tests(repo, oid, base, image):
                     image,
                     "python",
                     "-IBc",
-                    "import sys,unittest,json;sys.path.append('/work');"
-                    "suite=unittest.defaultTestLoader.discover('/work');"
-                    "res=unittest.TestResult();suite.run(res);"
-                    "print(json.dumps([res.testsRun,len(res.failures),len(res.errors)]))",
+                    TEST_RUNNER,
                 ],
                 capture_output=True,
                 text=True,
@@ -213,20 +246,23 @@ def frozen_tests(repo, oid, base, image):
                 if (
                     proc.returncode == 0
                     and isinstance(stats, list)
-                    and len(stats) == 3
+                    and len(stats) == 4
                     and all(type(n) is int and n >= 0 for n in stats)
                 ):
                     return stats
             except ValueError:
                 pass
-            return 0, 0, 1
+            return 0, 0, 1, 0
 
-        count, failed, errors = outcome(clean)
-        mutant_count, mutant_failed, mutant_errors = outcome(mutant)
+        count, failed, errors, _ = outcome(clean)
+        mutant_count, mutant_failed, mutant_errors, known_errors = outcome(mutant)
         return (
             count,
             count > 0 and failed == errors == 0,
-            (mutant_count == count and mutant_failed > 0 and not mutant_errors),
+            (
+                mutant_count == count
+                and (mutant_failed > 0 or (known_errors > 0 and mutant_errors == known_errors))
+            ),
         )
 
 

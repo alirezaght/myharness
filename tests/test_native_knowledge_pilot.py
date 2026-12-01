@@ -50,3 +50,16 @@ def test_conflicting_context_is_returned_without_assertions(controller, sample_r
         "conflicts": [conflict],
         "ambiguities": [],
     }
+
+
+def test_empty_checkout_uses_unindexed_path_without_resolving_head(controller, tmp_path):
+    import subprocess
+
+    repo = tmp_path / "empty"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    task = controller.create_task("Empty inventory fixture", "trivial").id
+    assert native_packet(controller, repo, task, "inventory") == {
+        "status": "not-indexed",
+        "items": [],
+    }
