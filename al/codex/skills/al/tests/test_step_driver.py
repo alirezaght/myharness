@@ -54,9 +54,9 @@ def step(cli, *args, ok=True):
     return code, out, err
 
 
-def package(tmp_path, spec=SPEC):
+def package(tmp_path, spec=SPEC, criteria=("AC-01",)):
     value = {"original_request": spec, "accepted_spec": spec, "acceptance": {"text": spec, "source": "owner"},
-             "constraints": [], "ticket": {"present": False, "reason": "none"}, "criteria": ["AC-01"],
+             "constraints": [], "ticket": {"present": False, "reason": "none"}, "criteria": list(criteria),
              "invariants": []}
     path = tmp_path / "package.json"
     path.write_text(json.dumps(value))
@@ -79,11 +79,11 @@ def plan_gates(cli, tmp_path, repo):
 
 
 def begin(cli, tmp_path, repo, route="light", classification=None, writers=None, reason="small, fully specified helper",
-          gates=True):
-    invoke(cli, "start", "--package-file", str(package(tmp_path)))
+          gates=True, criteria=("AC-01",)):
+    invoke(cli, "start", "--package-file", str(package(tmp_path, criteria=criteria)))
     if gates:
         plan_gates(cli, tmp_path, repo)
-    args = ["--start", "--package-file", str(package(tmp_path)), "--spec-status", "SPEC_READY", "--route", route,
+    args = ["--start", "--package-file", str(package(tmp_path, criteria=criteria)), "--spec-status", "SPEC_READY", "--route", route,
             "--reason", reason, "--writer-plan", str(writer_plan(tmp_path, writers))]
     if classification:
         args += ["--classification", classification]
@@ -886,6 +886,141 @@ def test_the_architect_uses_the_inbox_only_in_the_conversations_own_run(monkeypa
     assert not al_step._inbox_available({"native_conversation_id": None}) and not al_step._inbox_available({})
     monkeypatch.setattr(al_step, "_platform", lambda: CAPTURE_HOST)
     assert not al_step._inbox_available({"native_conversation_id": "c1"})
+
+
+
+# ---------------------------------------------------------------- the first light report (#207)
+
+ITEMISED = ("AC-01: It returns the integer quantity for a numeric string.",
+            "AC-02: It raises ValueError for a negative quantity.")
+
+
+def skeleton_of(prompt):
+    text = Path(prompt).read_text()
+    block = text.split("## Your report (light-review-authored-v1)", 1)[1].split("```json", 1)[1].split("```", 1)[0]
+    return text, json.loads(block)
+
+
+def test_the_first_light_report_built_from_the_prompt_is_accepted_in_one_round(cli, tmp_path, repo, monkeypatch):
+    claude_host(monkeypatch)
+    stop, out = begin(cli, tmp_path, repo, criteria=ITEMISED)
+    writer = only(stop, "writer")
+    (repo / "svc/app.py").write_text(GOOD)
+    review = only(deliver(cli, tmp_path, writer, writer_result(), "agent-eng")[0], "review-light")
+    st = state(cli)
+    text, skeleton = skeleton_of(review["prompt"])
+    packet_ref = st["review"]["packets"]["light"]
+    import al_light_review as V
+    assert skeleton["kind"] == V.AUTHORED_KIND and set(skeleton) == set(V.AUTHORED_FIELDS)
+    assert skeleton["packet_hash"] == packet_ref["sha256"] and skeleton["inspected_artifacts"] == []
+    assert skeleton["prior_resolutions"] == [] and "criteria" not in skeleton
+    evidence = [e["id"] for e in st["evidence"]["entries"] if e["area"] == "suite" and e["status"] == "PASS"]
+    # The accepted values and rules are stated up front.
+    assert "AC-01, AC-02 or the full text of:" in text and ITEMISED[0] in text and evidence[-1] in text
+    assert "exact substring of the task package" in text and "needs its own requirement" in text
+    assert "has at least one inspected location" in text
+    # An Architect following the prompt: criteria by their IDs, prose rows unlinked, one counterexample row.
+    report = dict(skeleton, invocation_id="arch-1", inspected_artifacts=[packet_ref["sha256"]],
+                  status="APPROVED", findings=[], requirements=[
+        {"id": "R-1", "text": REQUIREMENTS[0][1], "status": "SATISFIED", "rationale": "Defined in the service.",
+         "locations": ["svc/app.py:1"], "evidence": evidence[-1:]},
+        {"id": "R-2", "criterion": "AC-01", "text": "It returns the integer quantity for a numeric string.",
+         "status": "SATISFIED", "rationale": "int() parses it.", "locations": ["svc/app.py:2"], "evidence": evidence[-1:]},
+        {"id": "R-3", "criterion": "AC-02", "text": "It raises ValueError for a negative quantity.",
+         "status": "SATISFIED", "rationale": "Negative values raise.", "locations": ["svc/app.py:4"], "evidence": evidence[-1:]}],
+        counterexample_search=[{"requirement_ids": ["R-1", "R-2", "R-3"], "scenario": "A negative quantity accepted.",
+                                "inspected_locations": ["svc/app.py:3"], "evidence": evidence[-1:], "result": "none_found",
+                                "rationale": "The branch raises."}])
+    loaded_state = loaded(cli)
+    authored = report
+    report = V._assemble(loaded_state, authored)
+    assert V.validate(loaded_state, report) == (0, 0)
+    # Each refusal names what is accepted.
+    for change, needle in (
+            ({"requirements": [dict(report["requirements"][1], criterion="AC-09")] + report["requirements"][::2]},
+             "accepted: AC-01, AC-02 (or a criterion's full text)"),
+            ({"findings": [{"id": "F-1", "source": "AC-9", "severity": "NON_BLOCKING", "description": "x"}]},
+             "accepted: AC-01, AC-02"),
+            ({"criteria": []}, "accepted fields: candidate_hash"),
+            ({"counterexample_search": [dict(report["counterexample_search"][0], inspected_locations=[])]},
+             "counterexample row 1 (R-1, R-2, R-3) inspected_locations needs at least one location"),
+            ({"counterexample_search": [dict(report["counterexample_search"][0], requirement_ids=["R-1", "R-9"])]},
+             "references unknown requirement(s) R-9; accepted: R-1, R-2, R-3"),
+            ({"requirements": [dict(report["requirements"][0], evidence=["E999"])] + report["requirements"][1:]},
+             "evidence must list passing ledger ids; accepted: " + evidence[-1][:1]),
+            ({"requirements": [report["requirements"][0], dict(report["requirements"][1], criterion=[]),
+                               report["requirements"][2]]}, "links unknown criterion []")):
+        assert needle in refusal(V.validate, loaded_state, dict(report, **change)), needle
+    # A finding may name a criterion by its ID; the itemised-criterion rule stays.
+    noted = dict(report, findings=[{"id": "F-1", "source": "AC-02", "severity": "NON_BLOCKING", "description": "Fine."}])
+    assert V.validate(loaded_state, noted) == (0, 1)
+    assert "needs its own requirement quoting it" in refusal(V.validate, loaded_state, dict(
+        report, requirements=[report["requirements"][0], dict(report["requirements"][1], criterion="AC-01",
+                                                                 text="parse_quantity helper"),
+                              report["requirements"][2]]))
+    stop, out = deliver(cli, tmp_path, review, authored, "arch-1")
+    assert stop["stop"] == "DONE" and stop["outcome"] == "approved", stop
+
+
+def test_criteria_are_named_by_full_text_or_an_unambiguous_leading_id():
+    import al_light_review as V
+    criteria = ["AC-01: one thing", "AC-02 - another thing", "AC-03 \u2013 third", "plain words criterion", "AC-04"]
+    assert V.criterion_ids(criteria) == {"AC-01": criteria[0], "AC-02": criteria[1], "AC-03": criteria[2]}
+    assert V.resolve("AC-02", criteria) == criteria[1] and V.resolve(criteria[0], criteria) == criteria[0]
+    assert V.resolve("AC-04", criteria) == "AC-04" and V.resolve("AC-09", criteria) == "AC-09"
+    # Ambiguous or colliding IDs name nothing.
+    assert V.criterion_ids(["AC-1: a b", "AC-1: c d"]) == {}
+    assert V.criterion_ids(["AC-1: a b", "AC-1"]) == {}
+    assert V.resolve([], criteria) == [] and V.resolve({}, criteria) == {}
+    assert V.accepted_criteria(["AC-1: one thing", "AC-1: another thing"]) == "'AC-1: one thing', 'AC-1: another thing'"
+
+
+def test_light_resolutions_keep_historical_source_identity_when_ids_collide():
+    import al_light_review as V
+    earlier = [{"id": "F1", "source": "R-1", "severity": "BLOCKING", "description": "Missing behavior."}]
+    resolution = {"id": "F1", "source": "R-1", "status": "unresolved", "rationale": "Still missing."}
+    assert V._resolutions({}, {"prior_resolutions": [resolution]}, [], earlier) == 1
+    # A criterion may have ID R-1, but its full text cannot replace the requirement's identity.
+    assert "matching source" in refusal(V._resolutions, {}, {"prior_resolutions": [
+        dict(resolution, source="R-1: criterion text words")]}, [], earlier)
+    assert "historical finding changed source identity" in refusal(V._findings, {
+        "findings": [dict(earlier[0], source="R-1: criterion text words")]},
+        {"R-1", "R-1: criterion text words"}, earlier)
+
+
+def test_valid_light_evidence_checks_only_the_linked_entries(monkeypatch):
+    import al_light_review as V
+    entries = [{"id": "E1"}, {"id": "E2"}]
+    seen = []
+
+    def verdict(st, entry):
+        seen.append(entry["id"])
+        return ("VALID", "") if entry["id"] == "E1" else ("STALE", "changed")
+
+    monkeypatch.setattr(V.L, "entry_verdict", verdict)
+    st = {"evidence": {"entries": entries}}
+    V._evidence(st, ["E1"], "requirement R1")
+    assert seen == ["E1"]
+    assert "accepted: E1" in refusal(V._evidence, st, ["E2"], "requirement R1")
+
+
+def test_a_writer_that_used_the_inbox_needs_no_result_file(cli, tmp_path, repo, run_state, monkeypatch):
+    issued = writer_state(run_state, cli, tmp_path, repo)
+    first = only(issued, "writer")
+    assert "needs no --result" in issued["then"]
+    (repo / "svc/app.py").write_text(GOOD)
+    raw = json.dumps(writer_result())
+    code, out, err = inbox_put(cli, monkeypatch, attempt_of(first), "al-engineer", raw + "\n")
+    assert code == 0, out + err
+    # The same result as a file (heredoc newline aside) is accepted, not a conflict.
+    same = tmp_path / "same.json"
+    same.write_text(raw)
+    import al_step
+    st = loaded(cli)
+    assert al_step._result_bytes(st, al_step._find(st, first["id"]), al_step._Args(result=str(same)))[0] == (raw + "\n").encode()
+    # `step` with no --result consumes the stored result.
+    stop, out = step(cli, "--dispatch", first["id"], "--agent-id", "agent-eng")
+    assert only(stop, "review-light")
 
 
 def test_host_runs_routine_steps_and_returns_product_correction():

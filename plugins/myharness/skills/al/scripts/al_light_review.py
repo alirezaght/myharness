@@ -21,6 +21,7 @@ import al_scope as S
 import al_store
 import al_task
 import al_traceability as T
+import al_ledger as L
 from al_schema import refuse
 
 STAGE = "light"
@@ -67,6 +68,19 @@ CONTRACT = {
                "The runtime fills in review identity, task, candidate, model and attempt fields.",
     "policy_citations": "Optional: use paths from repository_review_rules.sources. Keep these out of "
                         "implementation locations and passing ledger evidence.",
+    "rules": ["exactly the report fields above, nothing else (no `criteria` or `invariants` sections); "
+              "`prior_resolutions` is present even when empty ([])",
+              "a requirement's `criterion` and a finding's `source` may name a criterion by its full text or by its "
+              "leading ID (`AC-01` for 'AC-01: ...'); a finding's `source` may also be a requirement id or invariant",
+              "`text` is an exact substring of the task package (spec, criteria or amendments); markdown backticks, "
+              "emphasis and whitespace are ignored",
+              "a criterion written as text ('AC-01: ...') needs its own requirement linked to it whose `text` quotes "
+              "part of that criterion",
+              "when reraising or resolving an earlier finding, retain its original `source` verbatim; "
+              "criterion aliases do not change historical source identity",
+              "`locations` are repository paths `path` or `path:line` that exist; `evidence` lists passing ledger ids",
+              "every SATISFIED or UNSATISFIED requirement appears in some counterexample row; NOT_APPLICABLE ones need "
+              "none; every counterexample row has at least one inspected location"],
 }
 
 
@@ -243,6 +257,47 @@ def covered(statement, quotes):
     return sum(marks) >= COVERAGE * len(statement)
 
 
+CRITERION_ID = re.compile(r"\s*([A-Za-z][A-Za-z0-9_.]*(?:-[A-Za-z0-9_.]+)*)\s*(?::|\s-\s|\s\u2013\s|\s\u2014\s)\s*\S")
+
+
+def criterion_ids(criteria):
+    """{leading ID: full criterion} for criteria written as 'ID: text' or 'ID - text', unambiguous only."""
+    found = {}
+    for criterion in criteria:
+        match = CRITERION_ID.match(criterion)
+        if match and len(criterion.split()) > 1:
+            found.setdefault(match.group(1), []).append(criterion)
+    return {key: values[0] for key, values in found.items() if len(values) == 1 and key not in criteria}
+
+
+def resolve(value, criteria):
+    """The criterion `value` names (its full text or its unambiguous leading ID), else `value` itself."""
+    if not isinstance(value, str) or value in criteria:
+        return value
+    return criterion_ids(criteria).get(value, value)
+
+
+def accepted_criteria(criteria):
+    ids = criterion_ids(criteria)
+    short = {full: key for key, full in ids.items()}
+    return ", ".join(short.get(c, repr(c)) for c in criteria)
+
+
+def _locations(items, where):
+    if not isinstance(items, list) or not items:
+        refuse(where + " needs at least one location (`path` or `path:line` of a repository file)")
+    T.locations(items)
+
+
+def _evidence(st, ids, where):
+    try:
+        T.evidence(st, ids)
+    except SystemExit:
+        passing = sorted(e["id"] for e in st["evidence"]["entries"]
+                         if L.entry_verdict(st, e)[0] == "VALID")
+        refuse(where + " evidence must list passing ledger ids; accepted: " + (", ".join(passing) or "none yet"))
+
+
 def _requirements(st, report, current):
     rows = report["requirements"]
     if not isinstance(rows, list) or not rows:
@@ -277,11 +332,12 @@ def _requirements(st, report, current):
         if quote in quotes:
             refuse(where + " repeats another requirement's text")
         quotes.add(quote)
-        if "criterion" in row and row["criterion"] not in criteria:
-            refuse(where + " links unknown criterion " + repr(row["criterion"]))
+        if "criterion" in row and resolve(row["criterion"], criteria) not in criteria:
+            refuse(where + " links unknown criterion " + repr(row["criterion"]) + "; accepted: "
+                   + accepted_criteria(criteria) + " (or a criterion's full text)")
         if applicable:
-            T.locations(row["locations"])
-            T.evidence(st, row["evidence"])
+            _locations(row["locations"], where)
+            _evidence(st, row["evidence"], where)
         ids.append(row["id"])
     if len(ids) != len(set(ids)):
         refuse("duplicate light requirement IDs")
@@ -299,16 +355,21 @@ def _requirements(st, report, current):
         if missed:
             refuse("the itemised requirements do not cover every statement of the specification; missing: "
                    + "; ".join(repr(m[:60]) for m in missed[:5]))
-    linked = {row.get("criterion") for row in rows if row["status"] != "NOT_APPLICABLE"}
+    linked = {resolve(row.get("criterion"), criteria) for row in rows if row["status"] != "NOT_APPLICABLE"}
     uncovered = [c for c in criteria if c not in linked]
     if uncovered:
+        names = criterion_ids(criteria)
+        short = {full: key for key, full in names.items()}
         refuse("the light review must cover every task package criterion; link each with `criterion`: "
-               + ", ".join(uncovered))
+               + ", ".join(short.get(c, c) for c in uncovered))
     for criterion in criteria:
         if len(criterion.split()) > 1 and not any(
-                row.get("criterion") == criterion and row["status"] != "NOT_APPLICABLE"
+                resolve(row.get("criterion"), criteria) == criterion and row["status"] != "NOT_APPLICABLE"
                 and canon(row["text"]) in canon(criterion) for row in rows):
-            refuse("itemised package criterion " + repr(criterion[:60]) + " needs its own requirement quoting it")
+            aliases = {full: key for key, full in criterion_ids(criteria).items()}
+            refuse("itemised package criterion " + repr(criterion[:60]) + " needs its own requirement quoting it: "
+                   "a row with `criterion` " + repr(aliases.get(criterion, criterion))
+                   + " whose `text` is part of the criterion's own text: " + repr(criterion))
     return ids
 
 
@@ -327,12 +388,14 @@ def _findings(report, anchors, earlier):
                    (" (unknown: " + ", ".join(unknown) + ")" if unknown else ""))
         J.text(finding["id"], "light finding id")
         if finding["source"] not in anchors:
-            refuse("light finding " + finding["id"] + " source must be a requirement id, criterion or invariant")
+            refuse("light finding " + finding["id"] + " source " + repr(finding["source"]) + " must be a requirement "
+                   "id, criterion or invariant; accepted: " + ", ".join(sorted(a for a in anchors if len(a) < 40))
+                   + " (or a criterion's full text)")
         if finding["severity"] not in {"BLOCKING", "NON_BLOCKING"}:
             refuse("light finding " + finding["id"] + " severity must be BLOCKING or NON_BLOCKING")
         J.text(finding["description"], "light finding description")
         if "locations" in finding:
-            T.locations(finding["locations"])
+            _locations(finding["locations"], "light finding " + finding["id"])
     ids = [f["id"] for f in findings]
     if len(ids) != len(set(ids)):
         refuse("duplicate light finding IDs")
@@ -354,8 +417,8 @@ def _resolutions(st, report, findings, earlier):
         if r.get("source") != known[r["id"]]["source"] or not r.get("rationale"):
             refuse("prior resolution lacks matching source/rationale")
         if r["status"] == "fixed":
-            T.locations(r.get("locations"))
-            T.evidence(st, r.get("evidence"))
+            _locations(r.get("locations"), "prior resolution " + str(r["id"]))
+            _evidence(st, r.get("evidence"), "prior resolution " + str(r["id"]))
     unresolved = 0
     for finding in earlier:
         if finding["severity"] != "BLOCKING" or finding.get("resolution", {}).get("status") == "fixed":
@@ -376,18 +439,20 @@ def _counterexamples(st, report, ids, findings):
     if not isinstance(rows, list) or not rows:
         refuse("light review requires a counterexample search over the requirements")
     covered = set()
-    for row in rows:
+    for index, row in enumerate(rows):
         J.closed(row, COUNTEREXAMPLE, "light counterexample search")
         names = J.strings(row["requirement_ids"], "counterexample requirement ids", nonempty=True)
+        where = "counterexample row " + str(index + 1) + " (" + ", ".join(names) + ")"
         if not set(names) <= set(ids):
-            refuse("counterexample search references an unknown requirement")
+            refuse(where + " references unknown requirement(s) " + ", ".join(sorted(set(names) - set(ids)))
+                   + "; accepted: " + ", ".join(ids))
         covered.update(names)
         J.text(row["scenario"], "counterexample scenario")
         J.text(row["rationale"], "counterexample rationale")
-        T.locations(row["inspected_locations"])
+        _locations(row["inspected_locations"], where + " inspected_locations")
         J.strings(row["evidence"], "counterexample evidence")
         if row["evidence"]:
-            T.evidence(st, row["evidence"])
+            _evidence(st, row["evidence"], where)
         if row["result"] not in {"found", "none_found", "blocked"}:
             refuse("unknown counterexample result")
         if row["result"] != "none_found":
@@ -448,7 +513,9 @@ def validate(st, report):
     missing, unknown = sorted(REPORT - set(report)), sorted(set(report) - REPORT - OPTIONAL)
     if missing or unknown:
         refuse("light review report fields: " + "; ".join(
-            (["missing " + ", ".join(missing)] if missing else []) + (["unexpected " + ", ".join(unknown)] if unknown else [])))
+            (["missing " + ", ".join(missing)] if missing else []) + (["unexpected " + ", ".join(unknown)] if unknown else []))
+            + "; accepted fields: " + ", ".join(sorted(REPORT)) + " (optional: " + ", ".join(sorted(OPTIONAL))
+            + "); `prior_resolutions` is [] when there is nothing to resolve")
     if (report["schema_version"] != 1 or report["kind"] != "light-review-v1" or report["stage"] != STAGE
             or report["review_id"] != r["id"] or report["reviewer_role"] != "al-architect"):
         refuse("light review report schema/identity/role mismatch")
@@ -477,7 +544,8 @@ def validate(st, report):
     if r.get("light_authority") != expected or packet_value.get("light_authority") != expected:
         refuse("light review authority changed")
     ids = _requirements(st, report, current["value"])
-    anchors = set(ids) | set(current["value"]["criteria"]) | set(current["value"]["invariants"])
+    anchors = (set(ids) | set(current["value"]["criteria"]) | set(current["value"]["invariants"])
+               | set(criterion_ids(current["value"]["criteria"])))
     earlier = prior(st, before=r["id"])
     findings = _findings(report, anchors, earlier)
     if report["status"] not in {"APPROVED", "CHANGES_REQUIRED"}:
@@ -495,6 +563,36 @@ def validate(st, report):
     if report["status"] == "APPROVED" and blocking:
         refuse("contradictory review verdict")
     return blocking, notes
+
+
+# ---------------------------------------------------------------- the first report, pre-filled
+
+def guide(st):
+    """Render the authored contract without attesting to inspections or judgments."""
+    r = st["review"]
+    ref = r["packets"][STAGE]
+    value = A.read_json(ref)
+    authority = Light.authority(st)["value"]
+    earlier = open_blocking(st, before=r["id"])
+    skeleton = {
+        "kind": AUTHORED_KIND, "invocation_id": "FILL: your invocation identifier",
+        "packet_hash": ref["sha256"], "inspected_artifacts": [],
+        "requirements": [{"id": "R-01", "criterion": "FILL: a criterion ID or text (optional for prose rows)",
+                          "text": "FILL: exact quote from the task package", "status": "FILL: requirement status",
+                          "rationale": "FILL", "locations": ["FILL: path:line"], "evidence": ["FILL: passing ledger id"]}],
+        "findings": [],
+        "prior_resolutions": [{"id": f["id"], "source": f["source"], "status": "FILL: fixed|unresolved|deferred|disputed",
+                               "rationale": "FILL"} for f in earlier],
+        "counterexample_search": [{"requirement_ids": ["R-01"], "scenario": "FILL", "inspected_locations": ["FILL: path:line"],
+                                   "evidence": ["FILL: passing ledger id, or []"], "result": "FILL: found|none_found|blocked", "rationale": "FILL"}],
+        "status": "FILL: APPROVED|CHANGES_REQUIRED",
+    }
+    passing = value.get("candidate_evidence_ids", [])
+    return {"skeleton": skeleton, "criteria": authority["criteria"], "criterion_ids": sorted(criterion_ids(authority["criteria"])),
+            "invariants": authority["invariants"], "passing_evidence": passing,
+            "rules": [CONTRACT[key] for key in ("requirements", "findings", "prior_resolutions", "counterexample_search")]
+                     + CONTRACT["rules"],
+            "prior_findings": [f["id"] + " (" + f["source"] + ")" for f in earlier]}
 
 
 # ---------------------------------------------------------------- result
