@@ -1,6 +1,7 @@
 """Closed data-only profiles for new attribution and gate reservation records."""
 
 import hashlib
+import re
 import stat
 from pathlib import Path
 
@@ -195,7 +196,8 @@ def validate(value, provenance):
         if attribution is None:
             raise ValueError("writer attribution without start snapshot")
         reference(writer["contribution_before"], "task-contribution-admission-v1")
-    manifests = {ref["sha256"] for ref in value.get("gate_manifests", [])}
+    manifests = {ref["sha256"]: ref for ref in value.get("gate_manifests", [])}
+    manifest_bases = {}
     for entry in value.get("evidence", {}).get("entries", []):
         for field, stem in [("execution_receipt", "execution-receipt"), ("execution_association", "execution-association")]:
             if field in entry:
@@ -204,6 +206,8 @@ def validate(value, provenance):
                     raise ValueError("unknown execution record kind")
                 reference(entry[field], kind)
         if "gate_reservation" not in entry:
+            if "base_input" in entry:
+                raise ValueError("base input without a gate reservation")
             continue
         reservation = entry["gate_reservation"]
         if (
@@ -218,3 +222,19 @@ def validate(value, provenance):
             or entry.get("gate_manifest", reservation["manifest"]) != reservation["manifest"]
         ):
             raise ValueError("malformed gate destination reservation")
+        if "base_input" in entry:
+            key = reservation["manifest"]
+            if reservation["stage"] != "base" or not isinstance(entry["base_input"], str) or not re.fullmatch(
+                r"(?:[a-f0-9]{40}|[a-f0-9]{64})", entry["base_input"]
+            ):
+                raise ValueError("invalid frozen base input")
+            if key not in manifest_bases:
+                ref = manifests[key]
+                reference(ref, "gate-manifest")
+                with Path(ref["stored_path"]).open("rb") as stream:
+                    raw = stream.read(64 * 1024 * 1024 + 1)
+                if len(raw) > 64 * 1024 * 1024 or hashlib.sha256(raw).hexdigest() != key:
+                    raise ValueError("changed base gate manifest")
+                manifest_bases[key] = P.decode(raw)["base_oid"]
+            if entry["base_input"] != manifest_bases[key]:
+                raise ValueError("frozen base input disagrees with gate manifest")

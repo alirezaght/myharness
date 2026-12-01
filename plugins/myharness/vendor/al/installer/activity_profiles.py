@@ -165,7 +165,7 @@ def _ledger(value, *, modern):
     if type(evidence.get('seq')) is not int or evidence['seq'] < len(entries):raise ValueError('invalid evidence sequence')
     seen = set()
     for entry in entries:
-        if (not isinstance(entry, dict) or set(entry) - ENTRY_KEYS or not re.fullmatch(r'E[1-9][0-9]*', entry.get('id', ''))
+        if (not isinstance(entry, dict) or set(entry) - (ENTRY_KEYS | {'base_input'} if modern else ENTRY_KEYS) or not re.fullmatch(r'E[1-9][0-9]*', entry.get('id', ''))
                 or entry['id'] in seen or entry.get('status') not in {'RUNNING', 'PASS', 'FAIL', 'EMPTY', 'INFRA', 'TORN'}
                 or not isinstance(entry.get('argv'), list)):
             raise ValueError('malformed historical evidence entry')

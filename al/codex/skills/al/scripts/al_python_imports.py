@@ -30,6 +30,11 @@ def _analyze(facts,scan):
     scope=PathScope(scan.paths)
     from al_ts_workspace import reverse_reach
     ts_modules, ts_units, ts_python = reverse_reach(scan, _references_by_tokens, units)
+    # Add directly touched or resolved TS-dependent package checks. An unrelated
+    # uncertain Python import must not expand the gate set to every JS package.
+    package_units = {profile['unit'] for profile in facts['checks'].get('package_scripts', [])}
+    touched = {unit for unit in package_units if unit != '.' and scope.overlaps(unit)}
+    potential = sorted(set(potential) | touched | (package_units & ts_units))
     for path in sorted(set(scan.files)|set(scan.base)|set(scan.paths)):
         if path in ts_modules or path.endswith('.py') or not path.endswith(SOURCE_SUFFIXES) or not scope.overlaps(path):continue
         owners_for_path=[u for u in units.values() if within(u['path'],path)]
@@ -135,6 +140,9 @@ def _analyze(facts,scan):
     # dependents are observed once; an unowned dependent keeps the conservative fallback.
     outside=sorted({c for row in artifacts for c in row['consumers'] if owner_of(c) is None})
     outside_dependents=_referencing_many(scan,outside)
+    consumer_paths = {path for row in artifacts for path in row['consumers']}
+    consumer_paths.update(path for paths in outside_dependents.values() for path in paths)
+    potential = sorted(set(potential) | (package_units & {owner_of(path) for path in consumer_paths}))
     leaf=set()
     for consumer in outside:
         dependents=outside_dependents[consumer]

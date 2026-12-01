@@ -121,12 +121,14 @@ def observe(scan):
     roots=data.get('service_roots',['services'])
     service=lambda path:any(path==r or path.startswith(r.rstrip('/')+'/') for r in roots)
     independent=set(data.get('independent_languages',[]));check=data.get('architecture_check')
-    for path in sorted((P.candidates(scan,nested=True)|set(declared)|_literal_pnpm_units(scan,facts))-containers):
+    literal_packages = _literal_pnpm_units(scan, facts)
+    for path in sorted((P.candidates(scan,nested=True)|set(declared)|literal_packages)-containers):
         unit_declaration=declared.get(path,{})
         if path in declared and not any(within(path,p) for p in [*scan.files,*scan.members]):
             facts['enumeration']['gaps'].append(gap('contract-unit-missing',CONTRACT,'declared unit is absent: '+path,path));continue
         before=len(facts['units'])
-        P.add_unit(scan,facts,path,role=unit_declaration.get('role'),language=unit_declaration.get('language'))
+        P.add_unit(scan,facts,path,role=unit_declaration.get('role'),language=unit_declaration.get('language'),
+                   package_checks=path in literal_packages)
         if len(facts['units'])==before:continue
         unit=facts['units'][-1];unit['roles']=[unit_declaration['role']] if 'role' in unit_declaration else []
         if unit['roles'] and set(unit['languages'])<=independent:unit['independent']=True

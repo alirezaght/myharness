@@ -107,8 +107,16 @@ def test_contract_adapter_discovers_explicit_nested_pnpm_tooling_gate(cli, repo,
         'units': [{'path': 'services/a'}, {'path': 'services/b'}, {'path': 'packages/shared'}],
     }))
     put(repo, 'package.json', json.dumps({'name': 'workspace', 'packageManager': 'pnpm@10.0.0'}))
-    put(repo, 'pnpm-workspace.yaml', f'packages:\n  - {tooling}\n')
-    put(repo, 'pnpm-lock.yaml', f'lockfileVersion: "9.0"\nimporters:\n  .: {{}}\n  {tooling}: {{}}\n')
+    artifact = tooling + '/src/architecture-model.json'
+    reader = 'docs/reader'
+    put(repo, artifact, '{}')
+    put(repo, reader + '/package.json', json.dumps({'name': 'reader', 'scripts': {'lint': 'node --check index.js'}}))
+    put(repo, reader + '/index.js', f'const model = require("fs").readFileSync("{artifact}");')
+    idle = 'docs/independent'
+    put(repo, idle + '/package.json', json.dumps({'name': 'unrelated', 'scripts': {'lint': 'node --check index.js'}}))
+    put(repo, idle + '/index.js', 'export const value = 2;\n')
+    put(repo, 'pnpm-workspace.yaml', f'packages:\n  - {tooling}\n  - {idle}\n  - {reader}\n')
+    put(repo, 'pnpm-lock.yaml', f'lockfileVersion: "9.0"\nimporters:\n  .: {{}}\n  {tooling}: {{}}\n  {idle}: {{}}\n  {reader}: {{}}\n')
     put(repo, tooling + '/package.json', json.dumps({
         'name': 'architecture-checks', 'scripts': {'lint': 'node --check src/model.js'},
     }))
@@ -117,11 +125,16 @@ def test_contract_adapter_discovers_explicit_nested_pnpm_tooling_gate(cli, repo,
     _git(repo, 'commit', '-qm', 'literal nested pnpm tooling package')
     start(cli)
     _, manifest = discover(cli, tmp_path, [source])
-    assert manifest['repository_facts']['adapter']['id'] == 'contract'
+    assert manifest['service_coverage']['adapter']['id'] == 'contract'
     assert tooling in manifest['units']
+    assert idle not in manifest['service_coverage']['assessment']['selected_services']
     gate, = [g for g in manifest['gates'] if g.get('package_script', {}).get('unit') == tooling]
     assert gate['cwd'] == tooling and gate['argv'] == ['pnpm', 'run', 'lint']
     assert gate['source']['path'] == tooling + '/package.json'
+    _, data_manifest = discover(cli, tmp_path, [artifact])
+    selected = {g['package_script']['unit'] for g in data_manifest['gates'] if 'package_script' in g}
+    assert {tooling, reader} <= selected
+    assert idle not in selected
 
 
 

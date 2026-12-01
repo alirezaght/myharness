@@ -56,13 +56,21 @@ def drive_work(step, complete, stop, component):
     submitted = set()
     writers = set()
     reviewers = {}
-    while len(submitted) < 32 and stop.get("stop") == "DISPATCH" and len(stop.get("dispatches", [])) == 1:
+    while (
+        len(submitted) < 32
+        and stop.get("stop") == "DISPATCH"
+        and len(stop.get("dispatches", [])) == 1
+    ):
         dispatch = stop["dispatches"][0]
         identifier = dispatch.get("id", "")
-        if (dispatch.get("route") != "full" or dispatch.get("classification") != "STANDARD"
-                or not re.fullmatch(r"D[1-9]\d*", identifier)
-                or identifier in submitted or dispatch.get("requires_supervision")
-                or dispatch.get("resume_dispatch")):
+        if (
+            dispatch.get("route") != "full"
+            or dispatch.get("classification") != "STANDARD"
+            or not re.fullmatch(r"D[1-9]\d*", identifier)
+            or identifier in submitted
+            or dispatch.get("requires_supervision")
+            or dispatch.get("resume_dispatch")
+        ):
             break
         stage = dispatch["stage"]
         role = dispatch["role"]
@@ -70,9 +78,13 @@ def drive_work(step, complete, stop, component):
         if role == "al-engineer" and stage in {"writer", "observations"}:
             if warm and warm not in writers:
                 break
-        elif (role != "al-architect" or stage not in {"review-fresh", "review-compare"}
-              or (warm and reviewers.get(warm) != stage)
-              or not dispatch.get("fresh") or dispatch.get("inbox")):
+        elif (
+            role != "al-architect"
+            or stage not in {"review-fresh", "review-compare"}
+            or (warm and reviewers.get(warm) != stage)
+            or not dispatch.get("fresh")
+            or dispatch.get("inbox")
+        ):
             break
         areas = dispatch.get("component_areas", []) if stage == "writer" else []
         if areas:
@@ -102,8 +114,12 @@ def drive_work(step, complete, stop, component):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--planning-only", action="store_true", help="return after the planning join (default)")
-    mode.add_argument("--drive-work", action="store_true", help="opt into the persistent writer and review pilot")
+    mode.add_argument(
+        "--planning-only", action="store_true", help="return after the planning join (default)"
+    )
+    mode.add_argument(
+        "--drive-work", action="store_true", help="opt into the persistent writer and review pilot"
+    )
     parser.add_argument("--session", required=True)
     parser.add_argument("--platform", required=True, choices=("claude", "codex"))
     parser.add_argument("--repository", type=Path, default=Path.cwd())
@@ -138,10 +154,17 @@ def main():
         # under its reservation lock. A refusal or failure stays visible for the final barrier.
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", area):
             raise HostStop("invalid protected evidence area")
-        proc = subprocess.run([*launcher[:-2], "evidence", "run", "--area", area],
-                              cwd=root, capture_output=True, text=True)
-        print(f"Component {area} (exit {proc.returncode}): "
-              + (proc.stdout + proc.stderr).strip()[-1500:], file=sys.stderr)
+        proc = subprocess.run(
+            [*launcher[:-2], "evidence", "run", "--area", area],
+            cwd=root,
+            capture_output=True,
+            text=True,
+        )
+        print(
+            f"Component {area} (exit {proc.returncode}): "
+            + (proc.stdout + proc.stderr).strip()[-1500:],
+            file=sys.stderr,
+        )
 
     try:
         host = native_host(args.platform, root)

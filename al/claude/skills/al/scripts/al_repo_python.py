@@ -116,7 +116,7 @@ def owned_children(scan,facts,path):
     return sorted(children)
 
 
-def add_unit(scan,facts,path,role=None,language=None,*,children=()):
+def add_unit(scan,facts,path,role=None,language=None,*,children=(),package_checks=False):
     safe(path);prefix='' if path=='.' else path+'/'
     config_path=prefix+'pyproject.toml';config=toml(scan,config_path)
     witnesses=source_witnesses(scan,children) if path=='.' and config_path not in scan.files and config_path not in scan.base else []
@@ -204,9 +204,9 @@ def add_unit(scan,facts,path,role=None,language=None,*,children=()):
     if config:facts['enumeration']['declarations'].append(config_path)
     if role or path=='.' or path.startswith(('services/','apps/')):
         if 'python' in languages:checks(scan,facts,unit,config)
-        if 'javascript' in languages:
-            import al_package_checks
-            al_package_checks.observe(scan,facts,unit)
+    if 'javascript' in languages and (package_checks or role or path=='.' or path.startswith(('services/','apps/'))):
+        import al_package_checks
+        al_package_checks.observe(scan,facts,unit)
     return unit
 
 

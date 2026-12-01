@@ -104,13 +104,14 @@ def test_actual_public_attribution_contribution_reconciliation_and_reservation_p
     assert all(e['gate_reservation'] for e in state['evidence']['entries'])
 
 
-@pytest.mark.parametrize('damage', ['unknown-registry', 'foreign-reservation', 'writer-reference', 'preparation-reference', 'blob-mode', 'blob-bytes'])
+@pytest.mark.parametrize('damage', ['unknown-registry', 'foreign-reservation', 'wrong-base-input', 'writer-reference', 'preparation-reference', 'blob-mode', 'blob-bytes'])
 def test_new_workflow_metadata_drift_stays_unknown(workflow_case, damage):
     path = workflow_case['state_path'];raw = path.read_bytes();mode = path.stat().st_mode & 0o777
     state = json.loads(raw);restore = None
     try:
         if damage == 'unknown-registry':state['task_attribution']['live_lease'] = {'pid': os.getpid()}
         elif damage == 'foreign-reservation':state['evidence']['entries'][0]['gate_reservation']['manifest'] = 'f' * 64
+        elif damage == 'wrong-base-input':state['evidence']['entries'][0]['base_input'] = 'f' * 40
         elif damage == 'writer-reference':state['writers']['repair']['contribution_before']['kind'] = 'task-source-content-v1'
         elif damage == 'preparation-reference':state['verification_preparations'][0]['kind'] = 'task-content-capture-v1'
         else:

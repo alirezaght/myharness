@@ -100,8 +100,15 @@ def test_writer_component_feedback_and_independent_review(tmp_path):
         {"stage": "review-fresh", "role": "al-architect", "fresh": True, "resume": "D3-reviewer"},
         {"stage": "review-compare", "role": "al-architect", "fresh": True},
     ]
+
     def stop(index):
-        return {"stop": "DISPATCH", "dispatches": [dict(rows[index], route="full", classification="STANDARD", id=f"D{index+1}")]}
+        return {
+            "stop": "DISPATCH",
+            "dispatches": [
+                dict(rows[index], route="full", classification="STANDARD", id=f"D{index + 1}")
+            ],
+        }
+
     submitted = []
 
     def step(argv):
@@ -122,7 +129,13 @@ def test_writer_component_feedback_and_independent_review(tmp_path):
         assert edited.wait(5)
 
     assert drive(step, complete, stop(0), component) == {"stop": "ASK"}
-    assert [argv[3] for argv in submitted] == ["writer", "writer", "D3-reviewer", "D3-reviewer", "D5-reviewer"]
+    assert [argv[3] for argv in submitted] == [
+        "writer",
+        "writer",
+        "D3-reviewer",
+        "D3-reviewer",
+        "D5-reviewer",
+    ]
     for classification in ("SMALL", "COMPLEX", None):
         blocked = stop(0)
         blocked["dispatches"][0]["classification"] = classification
