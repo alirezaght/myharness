@@ -89,6 +89,22 @@ class ClaudeHost:
         return identity, str(result) if result.is_file() else None
 
 
+def native_host(platform, root):
+    executable = shutil.which(platform)
+    if not executable:
+        raise HostStop(f"{platform} CLI is required")
+    if platform == "codex":
+        from codex_light_host import CodexHost
+        return CodexHost(executable, root, PLUGIN, parse_report)
+    return ClaudeHost(executable, root)
+
+
+def step_launcher(platform, root, session):
+    return [sys.executable, str(PLUGIN / "scripts/alctl"), "run", "--repository", str(root),
+            "--platform", platform, "--session", session, "--existing-run", "--",
+            "step", "--host-dispatch"]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--session", required=True, help="existing protected run")
@@ -99,16 +115,11 @@ def main():
     if args.recover_dispatch and (args.platform != "codex" or not re.fullmatch(r"D[1-9]\d*", args.recover_dispatch)):
         parser.error("--recover-dispatch requires Codex and an issued dispatch ID")
     root = args.repository.resolve()
-    executable = shutil.which(args.platform)
-    if not executable:
-        parser.error(f"{args.platform} CLI is required")
-    if args.platform == "codex":
-        from codex_light_host import CodexHost
-        host = CodexHost(executable, root, PLUGIN, parse_report)
-    else:
-        host = ClaudeHost(executable, root)
-    launcher = [sys.executable, str(PLUGIN / "scripts/alctl"), "run", "--repository", str(root),
-                "--platform", args.platform, "--session", args.session, "--existing-run", "--", "step", "--host-dispatch"]
+    try:
+        host = native_host(args.platform, root)
+    except HostStop as exc:
+        parser.error(str(exc))
+    launcher = step_launcher(args.platform, root, args.session)
 
     def step(argv):
         proc = subprocess.run([*launcher, *argv], cwd=root, capture_output=True, text=True)

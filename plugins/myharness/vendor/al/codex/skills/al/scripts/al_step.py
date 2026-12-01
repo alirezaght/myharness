@@ -1209,7 +1209,8 @@ def _dispatch_planning(parent, sid, output):
             + " (the issued packet, its content, authoring view and `report_template`). Read it in full, inspect the "
             "repository, and author the complete architect-planning-report-v1 from the template.")
     with _edit(sid) as st:
-        record = new_dispatch(st, sid, role="al-architect", stage="planning", body=body, packet_attempt=attempt)
+        record = new_dispatch(st, sid, role="al-architect", stage="planning", body=body, packet_attempt=attempt,
+                              capture="final-message" if getattr(parent, "host_dispatch", False) else None)
     return _dispatch_stop([record])
 
 

@@ -712,6 +712,20 @@ def test_standard_planning_overlaps_resumable_baseline_without_admitting_writes(
     assert "outstanding STANDARD" in str(code) + err
 
 
+def test_host_driven_planning_uses_native_report_even_with_a_conversation_inbox(
+        cli, tmp_path, repo, monkeypatch):
+    import al_step
+    monkeypatch.setattr(al_step, "_inbox_available", lambda st: True)
+    source = package(tmp_path)
+    invoke(cli, "start", "--package-file", str(source))
+    stop, _ = step(cli, "--start", "--host-dispatch", "--package-file", str(source),
+                   "--spec-status", "SPEC_READY", "--route", "full", "--classification", "STANDARD",
+                   "--reason", "Ordinary feature with existing patterns", "--writer-plan", str(writer_plan(tmp_path)))
+    planning = only(stop, "planning")
+    assert planning["capture"] == "final-message" and planning["inbox"] is None
+    assert planning["parallel_step"] == ["step", "--baseline-for", planning["id"]]
+
+
 def test_standard_parallel_step_executes_a_required_base_gate_before_admission(cli, repo, tmp_path):
     stop, _ = begin(cli, tmp_path, repo, route="full", classification="STANDARD")
     planning = only(stop, "planning")
