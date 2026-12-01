@@ -1,6 +1,6 @@
-# myharness redesign for approval
+# myharness redesign
 
-**Proposed on 1 December 2026. Scope: the whole product, on Codex and Claude Code.** Approval is pending. This document replaces the earlier STANDARD-only proposal. The frozen 0.1.91 experiment remains a control. Implementation of this replacement, rollout, and release are separate decisions.
+**Proposed on 1 December 2026. Scope: the whole product, on Codex and Claude Code.** The owner approved the architecture and migration sequence. This document replaces the earlier STANDARD-only proposal. The frozen 0.1.91 experiment remains a control. Implementation of this replacement, rollout, and release are separate decisions.
 
 **Recommendation.** Keep the developer in one native coding conversation. Make myharness responsible for three things the model benefits from receiving externally: a faithful record of decisions, reproducible feedback on the code it actually changed, and evidence for accepting or rejecting the result. Add a specialist only when someone can name the question or independently owned deliverable that justifies its cost.
 
@@ -148,6 +148,8 @@ Keep model calls, dependency installation, whole-repository scans and synchronou
 
 ## 8. Implementation and migration after approval
 
+Follow the [GitHub redesign tracker](https://github.com/alirezaght/myharness/issues/184) for progress. Implementation and evidence are linked from [milestone 1](https://github.com/alirezaght/myharness/issues/233), [milestone 2](https://github.com/alirezaght/myharness/issues/235), and [milestone 3](https://github.com/alirezaght/myharness/issues/237).
+
 1. **Prove the smallest useful loop on both hosts.** Run the ordinary native writer against the wrong-item fixture. Permit the first authorized edit with zero optional model dispatches. Have the external verifier test two distinct IDs, deliver a failed assertion to the same writer, and verify the repair. Repeat for guest access to a restricted record.
 2. **Add the adaptive interview and checkpoint.** Reuse current decisions and interview import. Test a fully specified request, a genuinely ambiguous request, changed authorization, and resume after an answer.
 3. **Run change-based selection in shadow mode.** Keep the existing final suite as a reference. Measure missed defects, redundant gates, repeated setup work and latency. Exercise a multi-component contract and an unknown dependency before promoting selection.
@@ -171,4 +173,4 @@ Anthropic’s long-running-agent work uses executable behaviors and handoff arti
 
 Anthropic also recommends familiar tools, deliberate boundaries and removing scaffolding as model capabilities improve. The proposed native-writer default and measured ablations are our application of those principles. [Three patterns for harnessing Claude’s intelligence](https://claude.com/resources/articles/harnessing-claudes-intelligence)
 
-**Approval requested:** the architecture and migration sequence above, beginning with milestone 1 on Codex and Claude Code. Knowledge is a named later pilot. Production default changes and release follow the promotion criteria.
+The owner approved implementation starting with milestone 1. Production default changes and release follow the promotion criteria.

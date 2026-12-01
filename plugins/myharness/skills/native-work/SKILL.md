@@ -22,3 +22,14 @@ Use `harness native open TASK --scope S --authorization A --example E --next-act
 If different answers would change behavior or acceptance, add one `--question Q`. Use the original question text for accepted interview answers and repeat `--decision DEC-ID` for applicable task-bound decisions. Check their scope. Import reviewed material through the existing context import and review-package approval path. An unresolved conflict produces ASK. For permission, or a required sign-off, always use `--kind authority --question Q` and wait for an explicit owner response. An ASK names the single pending_question. Ask it once in the current conversation. Record the actual reply with `native answer TASK --scope S --authorization A --expect ID --answer TEXT --source OWNER_MESSAGE`. Authority answers additionally require `--permission allow|deny`. HOLD stops dependent work.
 
 On resume use `native resume TASK --scope S --authorization A` with the current owner instructions. On STALE, inspect the changes and open a replacement with `--expect ID`, restating applicable material questions and inputs. Use the same version check for progress updates. Record last verified behavior, receipt reference, outstanding failures and next action at handoff. A checkpoint helps the writer recover context. Existing access controls, protected acceptance, and mandatory approvals still apply.
+
+## Shadow check selection
+
+For a frozen Git candidate, an operator can compare predicted gates with the complete HTTP contract on both hosts. Run from a trusted plugin installation.
+
+```sh
+python3 "$PLUGIN_ROOT/scripts/native_shadow.py" --repo "$CANDIDATE" --base "$BASE_COMMIT" \
+  --candidate "$CANDIDATE_COMMIT" --contract "$CONTRACT" --image "$IMAGE_ID"
+```
+
+Use full commit IDs. The runner reads committed blobs, so uncommitted edits require the ordinary working-copy verifier. The external contract may include a `shadow` object with `roots` mapping every scenario to its component source files, `always` listing mandatory scenarios, and `external` listing Python module roots supplied by the pinned image. Map shared startup behavior to every dependent scenario. Unsupported or unmapped changes select the full contract. The runner executes all scenarios once. A full-reference failure fails the audit. If a changed input was absent from the staged service, a passing reference yields INCOMPLETE (exit 4). Include the input in the contract before interpreting coverage. Inspect `missed_failing_gates` before using any estimate of work that could be omitted. Repository CI and approval requirements still apply.
