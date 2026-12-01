@@ -89,7 +89,7 @@ def test_show_spawn_reflects_a_fallback_switch(cli):
     code, out, err = cli("show", "--spawn", "al-architect")
     assert code == 0
     assert out.strip() == (
-        "agent_type=al-architect-fallback model=gpt-6.1-sol "
+        "agent_type=al-architect-fallback model=gpt-6.2-sol "
         "reasoning_effort=high fork_turns=none"
     )
 

@@ -759,9 +759,8 @@ def test_manifests_hooks_and_marketplace_agree():
     market = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
     [entry] = market["plugins"]
     assert entry["name"] == "myharness" and (ROOT / entry["source"]).resolve() == PLUGIN.resolve()
-    # Claude loads the generated AL and Harness skills and the AL roles; Codex only the status skill.
-    assert sorted(p.name for p in (PLUGIN / "skills").iterdir()) == ["al", "harness", "myharness"]
-    assert sorted(p.name for p in (PLUGIN / codex["skills"]).iterdir()) == ["myharness"]
+    assert sorted(p.name for p in (PLUGIN / "skills").iterdir()) == ["al", "harness", "myharness", "native-work"]
+    assert sorted(p.name for p in (PLUGIN / codex["skills"]).iterdir()) == ["myharness", "native-work"]
     assert sorted(p.stem for p in (PLUGIN / "agents").iterdir()) == [
         "al-architect",
         "al-architect-fallback",

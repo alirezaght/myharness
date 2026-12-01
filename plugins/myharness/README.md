@@ -199,5 +199,5 @@ can deliver its final report through the native host. With the planning dispatch
 `python3 <plugin-root>/scripts/standard.py --platform codex --session <protected-session>`
 or use `--platform claude`. The plugin runs the issued Architect and baseline concurrently,
 joins the checks, and submits the native identity and authored report through the protected
-step driver. It continues the Engineer, focused component checks and fresh review, then prints the next protected stop. Use `--planning-only` for the original planning join. For a conversation-bound inbox, a warm correction,
+step driver. By default it returns the next protected stop after the planning join. An explicit `--drive-work` opts into the persistent Engineer, focused component checks and fresh review. For a conversation-bound inbox, a warm correction,
 or an interrupted launch, continue through the issued native handoff and retained receipts.

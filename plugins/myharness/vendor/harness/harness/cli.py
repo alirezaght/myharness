@@ -97,6 +97,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     register(subparsers)
     add_dashboard_parser(subparsers)
+    from harness.native_interview import add_native_parser
+
+    add_native_parser(subparsers)
     add_interview_parser(subparsers)
     add_design_parser(subparsers)
     add_decision_parser(subparsers)

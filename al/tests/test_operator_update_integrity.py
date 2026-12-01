@@ -109,7 +109,7 @@ def test_authority_mutations_cannot_be_reviewed_in(projection_data, kind):
     new, after = copy.deepcopy(old), dict(contents)
     name = 'codex/agents/al-architect.toml'
     raw = after[name]
-    if kind == 'model': raw = raw.replace(b'gpt-6-astra', b'other-model', 1)
+    if kind == 'model': raw = raw.replace(b'gpt-6.2-astra', b'other-model', 1)
     elif kind == 'effort': raw = raw.replace(b'"medium"', b'"high"', 1)
     elif kind == 'sandbox': raw = raw.replace(b'"read-only"', b'"workspace-write"', 1)
     elif kind == 'extra-key': raw = b'future_permission = true\n' + raw

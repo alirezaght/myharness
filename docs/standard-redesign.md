@@ -1,6 +1,6 @@
-# myharness redesign for approval
+# myharness redesign
 
-**Proposed on 1 December 2026. Scope: the whole product, on Codex and Claude Code.** Approval is pending. This document replaces the earlier STANDARD-only proposal. The frozen 0.1.91 experiment remains a control. Implementation of this replacement, rollout, and release are separate decisions.
+**Proposed on 1 December 2026. Scope: the whole product, on Codex and Claude Code.** The owner approved the architecture and migration sequence. This document replaces the earlier STANDARD-only proposal. The frozen 0.1.91 experiment remains a control. Implementation of this replacement, rollout, and release are separate decisions.
 
 **Recommendation.** Keep the developer in one native coding conversation. Make myharness responsible for three things the model benefits from receiving externally: a faithful record of decisions, reproducible feedback on the code it actually changed, and evidence for accepting or rejecting the result. Add a specialist only when someone can name the question or independently owned deliverable that justifies its cost.
 
@@ -148,12 +148,27 @@ Keep model calls, dependency installation, whole-repository scans and synchronou
 
 ## 8. Implementation and migration after approval
 
+Follow the [GitHub redesign tracker](https://github.com/alirezaght/myharness/issues/184) for progress. Implementation and evidence are linked from [milestone 1](https://github.com/alirezaght/myharness/issues/233), [milestone 2](https://github.com/alirezaght/myharness/issues/235), [milestone 3](https://github.com/alirezaght/myharness/issues/237), [milestone 4 — host events and review](https://github.com/alirezaght/myharness/issues/239), [milestone 5 — Knowledge pilot](https://github.com/alirezaght/myharness/issues/222), and [milestone 6 — rollout qualification](https://github.com/alirezaght/myharness/issues/240).
+
 1. **Prove the smallest useful loop on both hosts.** Run the ordinary native writer against the wrong-item fixture. Permit the first authorized edit with zero optional model dispatches. Have the external verifier test two distinct IDs, deliver a failed assertion to the same writer, and verify the repair. Repeat for guest access to a restricted record.
 2. **Add the adaptive interview and checkpoint.** Reuse current decisions and interview import. Test a fully specified request, a genuinely ambiguous request, changed authorization, and resume after an answer.
 3. **Run change-based selection in shadow mode.** Keep the existing final suite as a reference. Measure missed defects, redundant gates, repeated setup work and latency. Exercise a multi-component contract and an unknown dependency before promoting selection.
 4. **Wire host events and risk-specific review.** Add idempotent notifications, cancellation, bounded work and explicit CLI recovery. Test a specialist timeout and a missing hook. Keep evidence independent of the writer.
 5. **Pilot Knowledge separately.** Start with cited decisions and symbol-to-consumer navigation. Run cold/warm, index-on/off comparisons. Promote only capabilities that improve outcomes after accounting for their cost.
 6. **Roll out per workload and host.** One shared policy/verifier implementation, thin host adapters, and an explicit fallback to the current governed route. Preserve existing pins and histories. Remove obsolete prompts, duplicated orchestration and role stages after parity. Make release contingent on verified results and disclose outstanding limitations.
+
+### What remains before release
+
+The native writer, adaptive interview, shadow verifier, event worker, risk-review adapter, opt-in Knowledge packet and fallback controls are implemented on the [stacked review branches](https://github.com/alirezaght/myharness/pull/241). The remaining decisions depend on evidence.
+
+| Area | Remaining work |
+|---|---|
+| Host parity | Complete the live Claude wrong-item and guest-access proof. Local Claude command and adapter tests cover their execution contracts. [#233](https://github.com/alirezaght/myharness/issues/233) |
+| Check selection | Keep running the full reference. Resolve missed checks from incomplete dependency mappings and demonstrate coverage before allowing selected checks to replace it. [#237](https://github.com/alirezaght/myharness/issues/237) |
+| Hooks and specialist review | Qualify a live specialist on a risk class and measure foreground contention with multiple active tasks. Timeout or missing credentials must keep the obligation open. [#239](https://github.com/alirezaght/myharness/issues/239) |
+| Knowledge | Complete the original empty-start LIGHT/direct ablation. Keep retrieval opt-in until it improves outcomes including indexing and retrieval cost. [#222](https://github.com/alirezaght/myharness/issues/222) |
+| Rollout | The [original multi-component STANDARD comparison](../benchmarks/native_rollout/STANDARD.md) saved tokens but missed the speed goal. Qualify representative authorization changes and long-running maintenance/recovery. Review elapsed time, all-role usage and quality per host and workload. [#223](https://github.com/alirezaght/myharness/issues/223) · [#240](https://github.com/alirezaght/myharness/issues/240) |
+| Delivery | Integrate the reviewed stack into main, retain the governed fallback for unqualified routes, and run release verification. Retire duplicated stages only for routes with demonstrated parity. |
 
 ## 9. Benchmark and release decision
 
@@ -171,4 +186,4 @@ Anthropic’s long-running-agent work uses executable behaviors and handoff arti
 
 Anthropic also recommends familiar tools, deliberate boundaries and removing scaffolding as model capabilities improve. The proposed native-writer default and measured ablations are our application of those principles. [Three patterns for harnessing Claude’s intelligence](https://claude.com/resources/articles/harnessing-claudes-intelligence)
 
-**Approval requested:** the architecture and migration sequence above, beginning with milestone 1 on Codex and Claude Code. Knowledge is a named later pilot. Production default changes and release follow the promotion criteria.
+The owner approved implementation starting with milestone 1. Production default changes and release follow the promotion criteria.

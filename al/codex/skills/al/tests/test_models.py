@@ -11,9 +11,9 @@ import al_models  # noqa: E402
 def test_resolve_returns_spec_table_slots_for_every_role_and_aux():
     st = al_models.initial_state()
     cases = {
-        "al-architect": ("astra", "gpt-6-astra", "medium", "read-only"),
-        "al-designer": ("astra", "gpt-6-astra", "low", "read-only"),
-        "al-engineer": ("sol", "gpt-6.1-sol", "medium", "workspace-write"),
+        "al-architect": ("astra", "gpt-6.2-astra", "medium", "read-only"),
+        "al-designer": ("astra", "gpt-6.2-astra", "low", "read-only"),
+        "al-engineer": ("sol", "gpt-6.2-sol", "medium", "workspace-write"),
         "al-builder": ("luna", "gpt-6-luna", "medium", "workspace-write"),
         "al-scout": ("luna", "gpt-6-luna", "low", "read-only"),
     }
@@ -39,7 +39,7 @@ def test_mark_unavailable_astra_switches_architect_and_designer_together():
     ]
     assert al_models.tier(st, "al-architect") == "fallback"
     assert al_models.tier(st, "al-designer") == "fallback"
-    assert al_models.resolve(st, "al-architect")["slug"] == "gpt-6.1-sol"
+    assert al_models.resolve(st, "al-architect")["slug"] == "gpt-6.2-sol"
     # untouched: al-engineer was already primary/sol, never part of the switch
     assert al_models.tier(st, "al-engineer") == "primary"
 

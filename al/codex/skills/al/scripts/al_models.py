@@ -34,7 +34,7 @@ import time
 ROLES = ["al-architect", "al-designer", "al-engineer", "al-builder"]
 
 RO, RW = "read-only", "workspace-write"
-ASTRA, SOL, LUNA = "gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna"
+ASTRA, SOL, LUNA = "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"
 
 
 def _slot(agent_type, model, slug, effort, sandbox):

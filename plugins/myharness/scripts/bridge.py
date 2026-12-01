@@ -801,6 +801,13 @@ def hook(host):
         if host == "claude":
             problems, context = plugin_session(deadline)
             lines.extend(problems)
+        if os.environ.get("MYHARNESS_NATIVE_TASK"):
+            with contextlib.suppress(OSError, ValueError, ImportError, subprocess.SubprocessError):
+                from native_events import notice
+
+                checkpoint = notice(Path.cwd().resolve(), host)
+                if checkpoint:
+                    lines.append("- " + checkpoint)
         emit(host, lines, context)
     except Exception:  # the session must start whatever happens here
         with contextlib.suppress(Exception):

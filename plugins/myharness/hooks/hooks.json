@@ -23,6 +23,18 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"${MYHARNESS_NATIVE_TASK:-}\" ]; then python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/native_events.py\" edit-hook; fi",
+            "timeout": 3
+          }
+        ]
+      }
     ]
   }
 }
