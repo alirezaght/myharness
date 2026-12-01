@@ -330,14 +330,27 @@ def _launcher(st, sid):
             "--session", sid, "--existing-run", "--"]
 
 
-def inbox_command(st, sid, attempt, role):
+def _role_launcher(st, sid, role):
+    """The launcher prefix a dispatched role runs. A read-only role names no session (its guard
+    refuses one: it could name another run) and no --existing-run (the launcher requires an explicit
+    session for that, #207): its command resolves the conversation's own run, as the supervisor's do."""
     argv = _launcher(st, sid)
     if role in READ_ONLY:
-        # The read-only guard refuses --session (it could name another run): the role's command
-        # resolves the conversation's own run, which is this run when it was started natively.
-        i = argv.index("--session")
-        del argv[i:i + 2]
-    return shlex.join(argv + ["inbox", "put", "--attempt", attempt, "--role", role]) + " <<'AL_RESULT'"
+        for flag, width in (("--session", 2), ("--existing-run", 1)):
+            i = argv.index(flag)
+            del argv[i:i + width]
+    return argv
+
+
+def inbox_command(st, sid, attempt, role):
+    return shlex.join(_role_launcher(st, sid, role) + ["inbox", "put", "--attempt", attempt, "--role", role]) + " <<'AL_RESULT'"
+
+
+def messaging_commands(st, sid, role):
+    """The exact progress and blocking-question commands a dispatched role may run (design decision 6)."""
+    prefix = _role_launcher(st, sid, role)
+    return (shlex.join(prefix + ["progress", "--note", "WHAT IS DONE", "--role", role]),
+            shlex.join(prefix + ["ask", "--blocking", "--question", "THE QUESTION", "--role", role]))
 
 
 def _inbox_available(st):
@@ -413,6 +426,9 @@ def new_dispatch(st, sid, *, role, stage, body, writer=None, packet_attempt=None
     else:
         lines += ["Store your complete result with this exact command (the result between the markers):", "",
                   command, "<your result>", "AL_RESULT", ""]
+        progress, ask = messaging_commands(st, sid, role)
+        lines += ["Report a milestone, or ask the owner a blocking question (keep working on what it does not affect), "
+                  "with exactly these forms (replace the quoted text):", "", progress, ask, ""]
         if role in WRITER_ROLES:
             lines += ["You may instead write it to " + str(result) + "."]
     prompt.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -440,8 +456,9 @@ def _dispatch_stop(records):
                     if key in d} | {k: d[k] for k in ("writer", "resume", "resume_dispatch", "capture",
                                           "requires_supervision", "parallel_step") if d.get(k)})
     names = " ".join(d["id"] for d in records)
-    submit = ("submit `step --result <result> --dispatch <id> --agent-id <host agent id>` "
-              "(or `step --dispatch <id> --agent-id <id>` after its `inbox put`) for " + names)
+    submit = ("submit `step --dispatch <id> --agent-id <host agent id>` for " + names
+              + ": an agent that stored its result with `inbox put` needs no --result (step consumes the inbox); "
+              "otherwise add `--result <result>`")
     if len(records) == 1 and records[0].get("parallel_step"):
         then = ("launch the Architect with the issued prompt, run `" + shlex.join(records[0]["parallel_step"])
                 + "` on this same run while it drafts, join the baseline operation, then " + submit)
@@ -649,10 +666,13 @@ def _result_bytes(st, d, a):
     entry = al_inbox.stored(st, d["attempt"])
     if a.result:
         raw = Path(a.result).read_bytes()
-        if entry and A.read(entry["artifact"]) != raw:
+        if entry and A.read(entry["artifact"]).strip() != raw.strip():
             refuse("conflicting results for " + d["id"] + ": the inbox already holds a different result for its "
-                   "attempt; a stored result is never overridden")
-        return raw, (entry["artifact"]["stored_path"] if entry else a.result)
+                   "attempt; a stored result is never overridden. An agent that ran `inbox put` needs no --result: "
+                   "run `step --dispatch " + d["id"] + " --agent-id ID`")
+        if entry:  # the same result (up to surrounding whitespace): the stored bytes are the result
+            return A.read(entry["artifact"]), entry["artifact"]["stored_path"]
+        return raw, a.result
     if entry:
         return A.read(entry["artifact"]), entry["artifact"]["stored_path"]
     if Path(d["result"]).is_file():
@@ -1238,12 +1258,34 @@ def _dispatch_review(parent, sid, st):
         packet_hash = st["review"]["packets"][stage]["sha256"]
         body += (f" Follow the packet's report_contract and use {packet_hash} as packet_hash. "
                  "Return only the fields listed in that contract.")
+        body += "\n\n" + _light_guide(st)
     with _edit(sid) as st:
         record = new_dispatch(
             st, sid, role="al-architect", stage=name, body=body, packet_attempt=attempt, fresh=True,
             capture="final-message" if stage == "light" and getattr(parent, "host_dispatch", False) else None,
         )
     return _dispatch_stop([record])
+
+
+def _light_guide(st):
+    """The light report's pre-filled skeleton, accepted values and rules (al_light_review.guide)."""
+    import al_light_review
+    g = al_light_review.guide(st)
+    lines = ["## Your report (light-review-authored-v1)", "",
+             "Use the issued packet hash. Record hashes only for artifacts you actually inspected. Replace each FILL and add one "
+             "requirement row per requirement of the specification.", "",
+             "```json", json.dumps(g["skeleton"], indent=1), "```", "",
+             "Accepted values:",
+             "- criteria (`criterion` of a requirement, `source` of a finding): "
+             + (", ".join(g["criterion_ids"]) + " or the full text of:" if g["criterion_ids"] else "the full text of:")]
+    lines += ["  - " + c for c in g["criteria"]]
+    lines += ["- invariants (finding `source`): " + (", ".join(g["invariants"]) or "none"),
+              "- requirement ids: your own (R-01, R-02, ...); a finding's `source` may be one of them",
+              "- evidence (passing ledger ids): " + (", ".join(g["passing_evidence"]) or "none yet"),
+              "- earlier open blocking findings needing a `prior_resolutions` entry: "
+              + (", ".join(g["prior_findings"]) or "none ([])"), "", "Rules:"]
+    lines += ["- " + rule for rule in g["rules"]]
+    return "\n".join(lines)
 
 
 def _test_path():
