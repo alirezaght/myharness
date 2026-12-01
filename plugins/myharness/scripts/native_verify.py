@@ -7,40 +7,54 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import uuid
 from pathlib import Path
 
 # Run from the immutable image with isolated Python. Expectations stay on the host.
 PROBE = """
-import http.client, json, socket, sys, time
+import http.client, json, signal, socket, sys, time
 port = int(sys.argv[1])
 requests = json.load(sys.stdin)
-deadline = time.monotonic() + 10
-while True:
-    try:
-        socket.create_connection(('127.0.0.1', port), 1).close()
-        break
-    except OSError:
-        if time.monotonic() >= deadline:
-            print(json.dumps([{"error": "service did not listen"}] * len(requests)))
-            sys.exit(0)
-        time.sleep(.05)
+class BudgetExpired(Exception):
+    pass
+
+def stop(signum, frame):
+    raise BudgetExpired()
+
 responses = []
-for step in requests:
-    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
-    try:
-        body = json.dumps(step['body']) if 'body' in step else None
-        headers = {'Content-Type': 'application/json'}
-        conn.request(step.get('method', 'GET'), step['path'], body, headers)
-        response = conn.getresponse()
-        data = response.read(65537)
-        if len(data) > 65536: raise ValueError('oversized response')
-        responses.append([response.status, data.decode('utf-8')])
-    except (OSError, ValueError, http.client.HTTPException) as error:
-        responses.append({"error": type(error).__name__})
-    finally:
-        conn.close()
+signal.signal(signal.SIGALRM, stop)
+try:
+    signal.setitimer(signal.ITIMER_REAL, float(sys.argv[2]))
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            socket.create_connection(('127.0.0.1', port), 1).close()
+            break
+        except OSError:
+            if time.monotonic() >= deadline:
+                print(json.dumps([{"error": "service did not listen"}] * len(requests)))
+                sys.exit(0)
+            time.sleep(.05)
+    for step in requests:
+        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+        try:
+            body = json.dumps(step['body']) if 'body' in step else None
+            headers = {'Content-Type': 'application/json'}
+            conn.request(step.get('method', 'GET'), step['path'], body, headers)
+            response = conn.getresponse()
+            data = response.read(65537)
+            if len(data) > 65536: raise ValueError('oversized response')
+            responses.append([response.status, data.decode('utf-8')])
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            responses.append({"error": type(error).__name__})
+        finally:
+            conn.close()
+except BudgetExpired:
+    responses.extend([{"error": "scenario deadline exceeded"}] * (len(requests) - len(responses)))
+finally:
+    signal.setitimer(signal.ITIMER_REAL, 0)
 print(json.dumps(responses))
 """
 
@@ -196,6 +210,7 @@ def observe(directory, image, spec, steps):
                 "-c",
                 PROBE,
                 str(spec["port"]),
+                "25",
                 stdin=json.dumps(requests),
             )
         )
@@ -205,7 +220,14 @@ def observe(directory, image, spec, steps):
             return [{"error": "service exited before completing requests"}] * len(steps)
         raise
     finally:
-        docker("rm", "-f", name)
+        primary = sys.exception()
+        try:
+            docker("rm", "-f", name)
+        except (OSError, subprocess.SubprocessError) as cleanup:
+            if primary is None:
+                raise
+            primary.add_note(f"Container cleanup also failed: {cleanup}")
+            raise primary from cleanup
 
 
 def verify(workspace, contract, image):
@@ -250,6 +272,7 @@ def main():
     except subprocess.CalledProcessError as error:
         receipt = {
             "verdict": "ERROR",
+            "notes": getattr(error, "__notes__", []),
             "error": (
                 error.stderr or error.stdout or f"Docker {error.cmd[1]} exited {error.returncode}"
             )[-1500:],

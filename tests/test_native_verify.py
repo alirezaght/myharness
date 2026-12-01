@@ -49,3 +49,47 @@ def test_updated_source_invalidates_passing_observation(tmp_path, monkeypatch):
     monkeypatch.setattr(verifier, "observe", edit_after_snapshot)
     result = verifier.verify(root, contract, "sha256:" + "0" * 64)
     assert result["verdict"] == "STALE"
+
+
+def test_scenario_deadline_produces_failure_observations():
+    import json
+    import socket
+    import subprocess
+    import sys
+
+    # An open listener that never replies stalls both HTTP requests.
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        run = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                "-c",
+                verifier.PROBE,
+                str(listener.getsockname()[1]),
+                "0.15",
+            ],
+            input=json.dumps([{"path": "/"}] * 2),
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+    assert json.loads(run.stdout) == [{"error": "scenario deadline exceeded"}] * 2
+
+
+def test_cleanup_failure_preserves_docker_start_error(monkeypatch, tmp_path):
+    import subprocess
+
+    def fake_docker(command, *_args, **_kwargs):
+        if command in {"start", "rm"}:
+            raise subprocess.CalledProcessError(1, ["docker", command], stderr=command)
+        return "created"
+
+    monkeypatch.setattr(verifier, "docker", fake_docker)
+    with pytest.raises(subprocess.CalledProcessError) as raised:
+        verifier.observe(tmp_path, "image", {"command": ["server"]}, [])
+    assert raised.value.stderr == "start"
+    assert "cleanup" in raised.value.__notes__[0]
