@@ -56,3 +56,18 @@ Both connector checkpoints were green. Running the changed service tests against
 The first attempt to collect listing component and contract tests together hit the existing duplicate pytest plugin registration. Separate runs above use the same frozen commits and preserve that failure in the measurements. The title failures do not demonstrate unauthorized listing access. They do mean the native build failed to deliver a passing provider contract, and direct failed to exercise its intended authorization cases. Rollout should retain verification of touched provider contracts and their authorization cases, run in parallel with other work where possible. A faster connector-only checkpoint cannot establish multi-service quality.
 
 [Per-phase measurements, frozen revision pins and independent grading](standard-batched-results.json)
+
+## Overlapping verifier setup with the writer
+
+For this trusted STANDARD fixture, launch the writer through the [checkpoint runner](standard_checkpoint.py). The writer command must start from a clean fixture checkout and commit its delivery before exiting. Give each phase a new evidence directory outside that checkout. The operator needs the fixture's dependencies in the local pnpm and uv caches and access to disposable local test containers.
+
+```sh
+python3 benchmarks/native_rollout/standard_checkpoint.py \
+  --repo "$fixture_checkout" --output "$phase_evidence" -- "$writer_command"
+```
+
+The runner prepares a separate checkout and locked JavaScript and Python dependencies while the writer works. Once the writer exits, it pins the delivered revision, verifies its ancestry, validates the installation on that revision, and runs the connector suite and type-check. Changes to the connector, shared packages or Pacts select both known providers. Provider-local changes select the corresponding service. Each selected provider runs its contract and authorization component tests in separate pytest processes. A failed gate returns a failing checkpoint while allowing the other gates to finish. The receipt records the commit, actual overlap, post-writer time, and individual gate results.
+
+We replayed the two original frozen build commits using Git checkout as the writer command. Both previously passed the connector checkpoint. The expanded checkpoint rejected both. On native, the listing provider contract and two listing authorization cases failed on title expectations. On direct, two listing authorization cases failed because the test helper was missing. The profile contract and component gates passed for both builds in these isolated runs. The separate aggregate profile-suite failure reported above remains part of the original evidence.
+
+The replay measures verification on delivered code. Its very short Git writer cannot measure how much setup overlaps actual model work or establish a new end-to-end speed or token result. This runner covers the original fixture's two provider edges. [Replay timings and gate receipts](standard-checkpoint-replay.json)
