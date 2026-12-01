@@ -156,3 +156,38 @@ loads the Claude-only AL and Harness skills.
 `claude plugin uninstall myharness@myharness` and `codex plugin remove myharness@myharness` remove the plugin.
 Global Harness and AL installs stay. Remove them with `uv tool uninstall harness` and the `alctl` commands in
 `al/INSTALL.md`. The plugin's private launchers live in `~/.local/state/myharness-plugin/` and can be deleted.
+
+### Routine LIGHT handoffs on Claude
+
+After starting a protected Claude LIGHT run, the plugin can drive routine
+Engineer and independent Architect handoffs through Claude Code's named-agent
+CLI. From the repository, run
+`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/light.py" --session <protected-session>`.
+The AL step driver still owns evidence, validation and approval. The command
+returns at owner input, product corrections or operational refusals. Use the
+normal handoff for a role or permission the CLI cannot provide.
+
+Each native launch records its intended session ID and provider result next to
+the dispatch, including reported token usage. A repeated or interrupted launch
+requires inspection before it is resumed. Saved result files alone do not
+authenticate an independent review. This command supports the Claude host.
+
+### Routine LIGHT handoffs on Codex
+
+To drive an existing protected Codex LIGHT run, use
+`python3 "${PLUGIN_ROOT}/scripts/light.py" --platform codex --session <protected-session>`.
+Codex exposes named native roles through its collaboration tool. A small isolated
+launcher session calls that tool and waits. The driver validates the single
+spawn, native parent and child identities, role model, effort, sandbox, and
+completion record before returning the result to protected AL. Count launcher
+model usage alongside the roles. This uses a launcher model call for native
+dispatch and waiting because the app-server does not expose a named-role launch
+request.
+
+The Architect runs from a read-only launcher with no escalations. Routine
+report-format retries reuse the same authenticated Architect through its existing
+launcher. After a fresh launch completes, an interrupted delivery can be retried
+with `--recover-dispatch D<n>`. Recovery checks the original launch journal and
+the provider transcripts, and uses the protected inbox for a writer. Incomplete
+or warm launches and product decisions require native supervision. Keep the
+original launch and completion records for recovery.

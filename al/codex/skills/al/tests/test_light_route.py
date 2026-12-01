@@ -126,6 +126,7 @@ def test_light_happy_path_reaches_approved_without_planning_or_comparison(cli, t
     assert packet["kind"] == "light-review-packet-v1" and packet["knowledge"]["items"] == []
     assert packet["candidate"]["diff"] and packet["criteria"] == ["AC-01"]
     assert "behavior" not in packet
+    assert packet["coverage"] == {"blockers": [], "notes": []}
     code, out, err = submit(cli, tmp_path, light_report(cli))
     assert "next: `approved`" in out
     code, out, err = invoke(cli, "approved")
@@ -156,6 +157,41 @@ def planned_state(run_state, cli, tmp_path, repo):
 def packet_state(run_state, cli, tmp_path, repo):
     """A light run whose R1 light packet is issued (stage light)."""
     run_state("light-packet", lambda: to_review(cli, tmp_path, repo))
+
+
+def test_authored_review_assembles_only_fixed_fields_and_keeps_proof(cli, tmp_path, repo, run_state):
+    from al_light_review import AUTHORED_FIELDS, AUTHORED_KIND
+
+    packet_state(run_state, cli, tmp_path, repo)
+    legacy = light_report(cli)
+    report = {key: legacy[key] for key in AUTHORED_FIELDS}
+    report["kind"] = AUTHORED_KIND
+    invalid = dict(report, criteria=["AC-01"], inspected_artifacts=[{"sha256": report["packet_hash"]}])
+    del invalid["invocation_id"]
+    invalid["requirements"] = [dict(report["requirements"][0], evidence=[], locations=[])]
+    error, _, _ = submit(cli, tmp_path, invalid, ok=False)
+    assert "criteria: unexpected field" in error
+    assert "inspected_artifacts: expected array of strings" in error
+    assert "invocation_id: required" in error
+    assert "requirements[0].evidence: expected one or more strings" in error
+    assert "requirements[0].locations: expected one or more strings" in error
+    error, _, _ = submit(cli, tmp_path, dict(report, packet_hash="0" * 64), ok=False)
+    assert "does not match the issued packet" in error
+    error, _, _ = submit(cli, tmp_path, dict(report, inspected_artifacts=[]), ok=False)
+    assert "requires inspected packet provenance" in error
+    error, _, _ = submit(cli, tmp_path, dict(report, policy_citations=["unissued.md"]), ok=False)
+    assert "policy_citations must name paths captured" in error
+
+    submit(cli, tmp_path, report)
+    _, out, _ = submit(cli, tmp_path, report)
+    assert "identical resubmission" in out
+    review = state(cli)["review"]
+    canonical = json.loads(Path(review["light"]["stored_path"]).read_bytes())
+    original = json.loads(Path(review["light_authored"]["stored_path"]).read_bytes())
+    assert original == report
+    assert {key: canonical[key] for key in legacy} == legacy
+    invoke(cli, "approved")
+    assert state(cli)["status"] == "APPROVED"
 
 
 def reviewed_state(run_state, cli, tmp_path, repo):
@@ -803,3 +839,23 @@ def test_a_carried_blocker_left_unresolved_deferred_or_disputed_still_blocks(cli
         assert "contradictory review verdict" in refusal(Review.validate, st, light_report(cli, prior_resolutions=[kept])), status
         assert Review.validate(st, light_report(cli, prior_resolutions=[kept], status="CHANGES_REQUIRED")) == (1, 0), status
     assert "requires an explicit prior resolution" in refusal(Review.validate, st, light_report(cli))
+
+
+def test_light_packet_carries_advisory_coverage_as_unverified(run_state, cli, tmp_path, repo, monkeypatch):
+    import al_light_review as LightReview
+    import al_service_coverage as Coverage
+
+    packet_state(run_state, cli, tmp_path, repo)
+    # Deliver the same policy decision as gates status for a manifest with a missing binding.
+    coverage = {"assessment": {"gaps": [
+        {"code": "missing-check", "unit": ".", "path": ".", "reason": "no executable binding"}
+    ]}}
+    monkeypatch.setattr(Coverage, "coverage_notes", lambda _: Coverage.notes(coverage))
+    st = loaded(cli)
+    review = st["review"]
+    prior_packet = json.loads(Path(review["packets"]["light"]["stored_path"]).read_bytes())
+    packet = LightReview.packet(st, st["session_id"], review, prior_packet["attempt"])
+    assert packet["coverage"]["blockers"] == []
+    assert packet["coverage"]["notes"] == [
+        "coverage unverified (in the change's scope; AL could not establish this check): missing-check: . no executable binding"
+    ]

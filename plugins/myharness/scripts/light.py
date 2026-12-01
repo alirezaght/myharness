@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Drive a protected LIGHT run through native Codex or Claude role handoffs."""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import uuid
+
+# The installed plugin is an immutable payload.
+sys.dont_write_bytecode = True
+PLUGIN = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PLUGIN / "skills/al/scripts"))
+from al_step_host import drive_light
+
+
+class HostStop(Exception):
+    """The host cannot safely finish this dispatch automatically."""
+
+
+def parse_report(text):
+    text = text.strip()
+    fenced = re.fullmatch(r"```(?:json)?\s*\n(.*?)\n```", text, re.DOTALL)
+    raw = fenced[1] if fenced else text
+    if not isinstance(json.loads(raw), dict):
+        raise HostStop("the Architect did not return a JSON report object")
+    return raw
+
+
+class ClaudeHost:
+    def __init__(self, executable, root):
+        self.executable = executable
+        self.root = root
+        self.completed = {}
+
+    def complete(self, dispatch):
+        if not re.fullmatch(r"D[1-9]\d*", dispatch["id"]):
+            raise HostStop("invalid protected dispatch identifier")
+        prompt = Path(dispatch["prompt"])
+        result = Path(dispatch["result"])
+        journal = prompt.parent / (dispatch["id"] + "-claude-launch.json")
+        receipt = prompt.parent / (dispatch["id"] + "-claude-result.json")
+        architect = dispatch["role"] == "al-architect"
+        if architect and dispatch.get("inbox"):
+            raise HostStop("conversation-bound Architect inbox delivery requires native handoff")
+        warm = dispatch.get("resume")
+        if warm and self.completed.get(warm) != dispatch["role"]:
+            raise HostStop("the warm session has no authenticated receipt in this invocation")
+        if journal.exists() or receipt.exists():
+            raise HostStop(f"{dispatch['id']} was interrupted or is active. Inspect {journal} before resuming.")
+        if result.exists():
+            raise HostStop("a dispatch result already exists outside this host invocation")
+        identity = warm or str(uuid.uuid4())
+        with journal.open("x", encoding="utf-8") as stream:
+            json.dump({"session_id": identity, "role": dispatch["role"], "dispatch": dispatch["id"]}, stream)
+        role = dispatch["agent"].split(":")[-1]
+        if role not in ({"al-architect", "al-architect-fallback"} if architect else {"al-engineer"}):
+            raise HostStop("the issued host role is unsupported")
+        args = [self.executable, "-p", "--output-format", "json", "--plugin-dir", str(PLUGIN),
+                "--agent", "myharness:" + role,
+                "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
+        args.extend(["--resume", identity] if warm else ["--session-id", identity])
+        args.extend(["--tools", "Read,Glob,Grep" if architect else "Read,Glob,Grep,Edit,Write,Bash"])
+        instruction = "Your instructions are in " + str(prompt)
+        if architect:
+            instruction += "\nReturn the complete report as your final JSON block."
+        run = subprocess.run([*args, "--", instruction], cwd=self.root, capture_output=True, text=True)
+        data = json.loads(run.stdout)
+        if not isinstance(data, dict):
+            raise HostStop("Claude returned an unsupported native result")
+        data["_al_role"] = dispatch["role"]
+        data["_al_exit"] = run.returncode
+        temporary = receipt.with_suffix(".tmp")
+        with temporary.open("x", encoding="utf-8") as stream:
+            json.dump(data, stream)
+        temporary.replace(receipt)
+        if (data.get("session_id") != identity or run.returncode != 0
+                or data.get("is_error") or data.get("permission_denials")):
+            raise HostStop(f"Claude did not complete {dispatch['id']}. Inspect {receipt}.")
+        self.completed[identity] = dispatch["role"]
+        if architect:
+            authored = parse_report(data["result"])
+            with result.open("x", encoding="utf-8") as stream:
+                stream.write(authored)
+            return identity, str(result)
+        return identity, str(result) if result.is_file() else None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--session", required=True, help="existing protected run")
+    parser.add_argument("--platform", choices=("claude", "codex"), default="claude")
+    parser.add_argument("--repository", type=Path, default=Path.cwd())
+    parser.add_argument("--recover-dispatch", metavar="ID", help="recover a completed Codex handoff")
+    args = parser.parse_args()
+    if args.recover_dispatch and (args.platform != "codex" or not re.fullmatch(r"D[1-9]\d*", args.recover_dispatch)):
+        parser.error("--recover-dispatch requires Codex and an issued dispatch ID")
+    root = args.repository.resolve()
+    executable = shutil.which(args.platform)
+    if not executable:
+        parser.error(f"{args.platform} CLI is required")
+    if args.platform == "codex":
+        from codex_light_host import CodexHost
+        host = CodexHost(executable, root, PLUGIN, parse_report)
+    else:
+        host = ClaudeHost(executable, root)
+    launcher = [sys.executable, str(PLUGIN / "scripts/alctl"), "run", "--repository", str(root),
+                "--platform", args.platform, "--session", args.session, "--existing-run", "--", "step", "--host-dispatch"]
+
+    def step(argv):
+        proc = subprocess.run([*launcher, *argv], cwd=root, capture_output=True, text=True)
+        sys.stdout.write(proc.stdout)
+        sys.stderr.write(proc.stderr)
+        stops = [line.removeprefix("AL-STEP ") for line in proc.stdout.splitlines()
+                 if line.startswith("AL-STEP ")]
+        if proc.returncode or len(stops) != 1:
+            raise HostStop("the protected launcher did not issue a single step stop")
+        return json.loads(stops[0])
+
+    try:
+        initial = step([])
+        recover = args.recover_dispatch
+        if recover and (initial["stop"] != "DISPATCH" or len(initial["dispatches"]) != 1
+                        or initial["dispatches"][0]["id"] != recover):
+            raise HostStop("the requested recovery dispatch is not pending")
+
+        def complete(dispatch):
+            if dispatch["id"] == recover:
+                return host.complete(dispatch, recover=True)
+            return host.complete(dispatch)
+
+        stop = drive_light(step, complete, initial, recover=recover)
+        if recover and stop == initial:
+            raise HostStop("the requested dispatch still requires supervision")
+    except (HostStop, ValueError, OSError, KeyError, TypeError, IndexError) as exc:
+        print(f"AL LIGHT stopped: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

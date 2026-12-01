@@ -810,6 +810,14 @@ def hook(host):
 
 def status(as_json):
     state = load()
+    if plugin_version():
+        state["script"] = str(Path(__file__).resolve())
+        for item in state.get("notices", []):
+            identifier = item.get("id", "")
+            if identifier.startswith("take-over:"):
+                item["text"] = take_over_text(identifier.split(":", 1)[1], "Harness")
+            elif identifier.startswith("take-over-alctl:"):
+                item["text"] = take_over_text(identifier.split(":", 1)[1], "alctl")
     if as_json:
         print(json.dumps(state, indent=2, sort_keys=True))
         return 0

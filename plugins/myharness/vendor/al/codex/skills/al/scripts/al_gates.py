@@ -561,6 +561,9 @@ def cmd_run(a,sid):
     with contextlib.ExitStack() as stack:
         for g in selected:
             if g['applicability']=='NOT_APPLICABLE': continue
+            timeout = a.timeout if a.timeout is not None else (1200 if g['category']=='pre-commit' else 300)
+            if g['category']=='pre-commit':
+                print(f"AL · running {g['id']} with a {timeout:g} s deadline", flush=True)
             env_fingerprint=L.scope_fingerprint([],g['env_names'])
             context={'stage':a.stage,'manifest':ref,'gate':g['id']}
             if resume:context.update(resume=True,explicit=bool(a.id),retry_failed=retry_failed)
@@ -605,9 +608,10 @@ def cmd_run(a,sid):
                         raise CandidateChanged('source candidate changed between gates')
                     if checkout is None:
                         checkout=stack.enter_context(al_checkouts.materialize(st,a.stage,base=m['base_oid']))
-                        pinned=checkout['capture']['fingerprint'] if pinned is None else pinned
-                        if checkout['capture']['fingerprint']!=pinned:
-                            raise CandidateChanged('source candidate changed during rebuild')
+                        if a.stage=='candidate':
+                            pinned=checkout['capture']['fingerprint'] if pinned is None else pinned
+                            if checkout['capture']['fingerprint']!=pinned:
+                                raise CandidateChanged('source candidate changed during rebuild')
                         initial=R.scratch_state(checkout['root'])
                     current=al_store.load(sid)
                     if current['run_id']!=st['run_id'] or current['gate_manifests'][-1]['sha256']!=ref or manifest(current)!=m:
@@ -630,7 +634,7 @@ def cmd_run(a,sid):
                             if g.get('package_script'):
                                 import al_package_checks
                                 al_package_checks.prepare_setup(root,g['package_script'])
-                            al_check_setup.execute(root,g['cwd'],owner,log,a.timeout,entry['setup'],argv=g['argv'],
+                            al_check_setup.execute(root,g['cwd'],owner,log,timeout,entry['setup'],argv=g['argv'],
                                 **({'package_root':g['package_script']['manager']['cwd'],'private_output':private_output} if g.get('package_script') else {}))
                         finally:E._commit(sid,entry)
                         # Setup output belongs to the disposable checkout; hooks are checked
@@ -643,7 +647,7 @@ def cmd_run(a,sid):
                     entry['execution_stage']='check'
                     cwd=al_checkouts.gate_cwd(root,g['cwd'])
                     fp=checkout['capture']['fingerprint'] if a.stage=='candidate' else m['base_oid']
-                    key=R.execution_key(st,m,ref,g,a.stage,checkout['capture'],env_fingerprint,a.timeout)
+                    key=R.execution_key(st,m,ref,g,a.stage,checkout['capture'],env_fingerprint,timeout)
                     entry['execution_key']=key
                     # Declared review-hook state is produced fresh by each execution, never by a receipt.
                     if 'task_attribution' in current and g['execution_kind']=='local' and not g.get('review_state') and not g.get('package_script'):
@@ -651,7 +655,7 @@ def cmd_run(a,sid):
                         import al_verification_prepare as Preparation
                         try:
                             preparation=Preparation.prepare(current,gate=g['id'],stage=a.stage)
-                            projection=Receipts.project_execution(current,preparation['spec'],checkout,preparation,a.timeout)
+                            projection=Receipts.project_execution(current,preparation['spec'],checkout,preparation,timeout)
                         except ValueError:
                             preparation=projection=None
                         if projection is not None:
@@ -666,13 +670,13 @@ def cmd_run(a,sid):
                         status='PASS';code=0
                     elif g['execution_kind']=='remote':
                         from al_remote_gates import execute_remote
-                        status,code,provenance=execute_remote(st,g,a.stage,log,a.timeout,sid,entry,owner)
+                        status,code,provenance=execute_remote(st,g,a.stage,log,timeout,sid,entry,owner)
                         entry['remote_provenance']=provenance
                     elif g.get('package_script'):
                         import al_package_checks
                         proc=owner.spawn(g['argv'],cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
                         entry['pid']=proc.pid;E._commit(sid,entry)
-                        code,raw,output=inspect_call(owner,log,'capture',private_output.run,proc,a.timeout)
+                        code,raw,output=inspect_call(owner,log,'capture',private_output.run,proc,timeout)
                         result=inspect_call(owner,log,'parse',al_package_checks.observed_result,g['package_script'],code,raw,output);del raw
                         entry['package_script_result']=result;entry['counts']=result['counts']
                         tools_after=inspect_call(owner,log,'recheck',al_package_checks.runtime_tools,root,g['package_script'])
@@ -709,9 +713,9 @@ def cmd_run(a,sid):
                                 entry['pid']=proc.pid
                                 if g['category']=='pre-commit':entry['hook_status']='RUNNING'
                                 E._commit(sid,entry)
-                                try: code=proc.wait(timeout=a.timeout)
+                                try: code=proc.wait(timeout=timeout)
                                 except subprocess.TimeoutExpired:
-                                    code=stop(proc); status='INFRA'; note=f'timeout after {a.timeout:g} s'
+                                    code=stop(proc); status='INFRA'; note=f'timeout after {timeout:g} s'
                                     out.write(('\nAL: '+note+'\n').encode());out.flush()
                                 else:
                                     status='PASS' if code==0 else ('INFRA' if code in {126,127} else 'FAIL')
@@ -740,7 +744,7 @@ def cmd_run(a,sid):
                     if dirty=='FAIL' and status=='PASS':
                         report='package checkout drift; raw path details suppressed' if g.get('package_script') else '\n'.join(R.drift_report(before_state,after_state))
                         status='FAIL';log.write_bytes(log.read_bytes()+('\nGenerated/checkout metadata drift detected\n'+report+'\n').encode())
-                    if S.capture_candidate(st)['fingerprint']!=checkout['capture']['fingerprint']:
+                    if a.stage=='candidate' and S.capture_candidate(st)['fingerprint']!=checkout['capture']['fingerprint']:
                         status='TORN';note='source candidate changed during gate execution'
                 except InspectionError as exc:
                     entry['package_failure']=exc.metadata
@@ -799,6 +803,24 @@ def cmd_run(a,sid):
                     previous=next((e for e in current['evidence']['entries'] if e['id']==entry['id']),None)
                     if entry['status']=='PASS' and current['gate_manifests'][-1]['sha256']!=ref:entry.update(status='INFRA',exit=126,note='gate manifest changed before finalization')
                     if current['run_id']!=entry['run'] or not previous or previous.get('reservation')!=entry.get('reservation'):refuse('gate reservation changed before finalization')
+                    observation = entry.get('process_observation') or {}
+                    if (reason and not owner.spawn_attempted and entry.get('pid') is None
+                            and observation.get('mode') == 'local' and observation.get('owner')
+                            and observation.get('children') == [] and 'reconciliation' not in entry):
+                        proof = {'schema_version': 1, 'kind': 'gate-prelaunch-settlement-v1',
+                                 'run': entry['run'], 'entry': entry['id'], 'reservation': entry['reservation'],
+                                 'owner': observation['owner'], 'log_sha256': entry['log_sha256'], 'reason': reason}
+                        settlement = A.snapshot_bytes(
+                            sid, json.dumps(proof, sort_keys=True).encode(), proof['kind'], 'gate owner')
+                        original = {'schema_version': 1, 'entry': entry, 'contract': None}
+                        saved_observation = A.snapshot_bytes(
+                            sid, json.dumps(original, sort_keys=True).encode(), 'check-observation-v1', 'gate owner')
+                        entry['reconciliation'] = {
+                            'schema_version': 1, 'reason': 'the original gate owner cancelled before launching a check',
+                            'artifact': settlement, 'observation': saved_observation,
+                        }
+                    if reason and 'reconciliation' in entry:
+                        entry['note'] = 'interrupted check explicitly reconciled'
                     if entry['status']=='PASS':
                         try:A.read(current['gate_manifests'][-1])
                         except (OSError,ValueError,SystemExit):entry.update(status='INFRA',exit=126,note='gate manifest artifact unavailable at finalization')
@@ -827,7 +849,7 @@ def cmd_run(a,sid):
                     runs.append({'gate':g['id'],'stage':a.stage,'manifest':ref,'fingerprint':fp,'evidence':entry['id'],'execution_kind':g['execution_kind'],'env_fingerprint':env_fingerprint,'sources':g.get('sources',[])})
                     if entry.get('reuse') and entry['status']=='PASS' and R.reuse_gaps(current,entry):
                         entry.update(status='INFRA',exit=126,note='reuse provenance invalid at finalization')
-                    if entry['status']=='PASS' and S.capture_candidate(st)['fingerprint']!=pinned:
+                    if a.stage=='candidate' and entry['status']=='PASS' and S.capture_candidate(st)['fingerprint']!=pinned:
                         entry.update(status='TORN',note='source candidate changed before finalization')
                     if entry['status']=='PASS' and env_fingerprint!=L.scope_fingerprint([],g['env_names']):
                         entry.update(status='TORN',note='environment changed before finalization')
@@ -845,9 +867,12 @@ def cmd_run(a,sid):
     failed=[r for r in results if r['status']!='PASS' and not r.get('accepted')]
     if failed:
         print('AL · '+str(len(failed))+' gate(s) did not pass: '+', '.join(r['gate']+' '+r['status']+' ('+r['evidence']+')' for r in failed))
+    if resume and not a.id:
+        if not report():raise SystemExit(1)
+    elif failed:
         if resume:report()
         raise SystemExit(1)
-    if resume and not report():raise SystemExit(1)
+    elif resume and not report():raise SystemExit(1)
 
 def register(sub):
     children=sub.add_parser('gates').add_subparsers(dest='action',required=True)
@@ -859,7 +884,7 @@ def register(sub):
     p=children.add_parser('plan'); p.add_argument('--file',required=True)
     p.add_argument('--output',metavar='FILE',help='write the accepted manifest JSON atomically to FILE and print a one-line summary instead')
     p.set_defaults(fn=cmd_gates)
-    p=children.add_parser('run'); p.add_argument('--stage',choices=['base','candidate'],required=True); p.add_argument('--id'); p.add_argument('--resume',action='store_true'); p.add_argument('--retry-failed',action='store_true'); p.add_argument('--no-cache',action='store_true',help='neither reuse nor record action-cache results for these gates'); p.add_argument('--timeout',type=float,default=300); p.add_argument('--recovery-file',dest='operation_recovery_file'); p.set_defaults(fn=cmd_run)
+    p=children.add_parser('run'); p.add_argument('--stage',choices=['base','candidate'],required=True); p.add_argument('--id'); p.add_argument('--resume',action='store_true'); p.add_argument('--retry-failed',action='store_true'); p.add_argument('--no-cache',action='store_true',help='neither reuse nor record action-cache results for these gates'); p.add_argument('--timeout',type=float,help='seconds per gate (default: 1200 for pre-commit, 300 otherwise)'); p.add_argument('--recovery-file',dest='operation_recovery_file'); p.set_defaults(fn=cmd_run)
     p=children.add_parser('decision'); p.add_argument('--id',required=True); p.add_argument('--action',dest='decision',choices=['fix','stop','defer','exception'],required=True); p.add_argument('--source',required=True); p.add_argument('--reason',required=True); p.set_defaults(fn=cmd_gates)
     children.add_parser('status').set_defaults(fn=cmd_gates)
     __import__('al_ci_evidence').register(children,cmd_gates)

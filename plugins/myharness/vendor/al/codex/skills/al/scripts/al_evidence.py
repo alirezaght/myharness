@@ -15,6 +15,7 @@ still valid, and refuse to advance on evidence that is missing or stale.
 The state script stays observational: these commands run exactly the argv they
 are given and never edit code, tests or git.
 """
+import argparse
 import os
 import json
 import re
@@ -176,7 +177,11 @@ def _create(sid, expected_run, *, gate_context=None, own_writer=None, **fields):
         entry = L.new_entry(st, **fields)
         if provisional:
             entry["provisional"] = {"writers": provisional, "note": al_writers.provisional_note(provisional)}
-        if destination is not None: entry['gate_reservation'] = destination
+        if destination is not None:
+            entry['gate_reservation'] = destination
+            if destination['stage'] == 'base':
+                from al_gates import manifest
+                entry['base_input'] = manifest(st)['base_oid']
         entry["reservation"] = secrets.token_hex(16)
         entry["fp_before"] = _fingerprint(entry)
         entry["inputs_before"] = L.inputs_fingerprint(entry)
@@ -226,6 +231,8 @@ def concurrent_checks(entries, entry):
 
 def _fingerprint(entry):
     try:
+        if entry.get("base_input"):
+            return L.baseline_fingerprint(entry)
         return L.scope_fingerprint(entry["scope"], entry["env"], entry.get("sources", []), entry["cwd"]) if entry["scope"] else None
     except L.FingerprintError as exc:
         entry["fingerprint_error"] = str(exc)
@@ -819,12 +826,18 @@ def cmd_evidence_validate(a, sid):
     print(f"AL · {len(claims)} evidence claim(s) match the ledger")
 
 
+class _AccumulateScope(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        previous = getattr(namespace, self.dest, None)
+        setattr(namespace, self.dest, previous + "," + values if previous is not None else values)
+
+
 def register(sub):
     from al_behavior_observation_items import SCOPE_GUIDANCE
 
     def common(p):
         p.add_argument("--area", required=True); p.add_argument("--kind", default="test", choices=L.KINDS[:-1])
-        p.add_argument("--tier"); p.add_argument("--cwd"); p.add_argument("--scope", help=SCOPE_GUIDANCE)
+        p.add_argument("--tier"); p.add_argument("--cwd"); p.add_argument("--scope", action=_AccumulateScope, help=SCOPE_GUIDANCE)
         p.add_argument("--sources-file")
         p.add_argument("--storage-file")
         p.add_argument("--recipe", choices=['harness-nonbrowser-v1'])

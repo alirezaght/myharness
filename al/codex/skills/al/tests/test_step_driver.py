@@ -677,6 +677,28 @@ def test_step_start_records_only_the_sessions_own_judgments(cli, tmp_path, repo)
 
 # ---------------------------------------------------------------- review fixes
 
+def test_owner_can_expand_full_writer_scope_during_planning(cli, tmp_path, repo):
+    planning = only(begin(cli, tmp_path, repo, route="full", classification="STANDARD")[0], "planning")
+    before = state(cli)
+    plan = writer_plan(tmp_path, [{"id": "engineer", "role": "al-engineer", "files": ["svc/app.py", "docs/new.md"],
+                                   "task": "Implement the quantity parser and document it."}])
+    code, _, _ = step(cli, "--writer-plan", str(plan), ok=False)
+    assert "--owner and --reason" in str(code)
+    assert state(cli)["step"]["plan"] == before["step"]["plan"]
+    again, _ = step(cli, "--writer-plan", str(plan), "--owner", "--reason", "Architect identified the documentation scope")
+    assert only(again, "planning")["id"] == planning["id"]
+    result, _ = deliver(cli, tmp_path, planning, planning_report(planning), "arch-plan")
+    writer = only(result, "writer")
+    after = state(cli)
+    assert after["writers"][writer["writer"]]["files"] == ["svc/app.py", "docs/new.md"]
+    assert after["step"]["plan_amendments"][-1]["previous"] == before["step"]["plan"]
+    assert before["gate_manifests"][0] in after["gate_manifests"]
+    latest = json.loads(Path(after["gate_manifests"][-1]["stored_path"]).read_bytes())
+    assert "docs/new.md" in latest["paths"] or "docs" in latest["paths"]
+    code, _, _ = step(cli, "--writer-plan", str(plan), "--owner", "--reason", "Too late", ok=False)
+    assert "before writer admission" in str(code)
+
+
 def test_a_blocking_question_from_the_planning_architect_is_the_next_input(cli, tmp_path, repo):
     stop, out = begin(cli, tmp_path, repo, route="full", classification="STANDARD", writers=FULL_WRITERS[:1],
                       reason="an ordinary feature", gates=False)
@@ -875,7 +897,7 @@ ITEMISED = ("AC-01: It returns the integer quantity for a numeric string.",
 
 def skeleton_of(prompt):
     text = Path(prompt).read_text()
-    block = text.split("## Your report (light-review-v1)", 1)[1].split("```json", 1)[1].split("```", 1)[0]
+    block = text.split("## Your report (light-review-authored-v1)", 1)[1].split("```json", 1)[1].split("```", 1)[0]
     return text, json.loads(block)
 
 
@@ -888,12 +910,9 @@ def test_the_first_light_report_built_from_the_prompt_is_accepted_in_one_round(c
     st = state(cli)
     text, skeleton = skeleton_of(review["prompt"])
     packet_ref = st["review"]["packets"]["light"]
-    # Every binding field is pre-filled, the packet hash included (the packet cannot carry its own hash).
-    assert skeleton["packet_hash"] == packet_ref["sha256"] and skeleton["inspected_artifacts"] == [packet_ref["sha256"]]
-    packet = json.loads(Path(packet_ref["stored_path"]).read_bytes())
-    assert (skeleton["review_id"], skeleton["attempt_id"], skeleton["model"], skeleton["candidate_hash"],
-            skeleton["task_hash"]) == (st["review"]["id"], packet["attempt"]["attempt_id"], packet["attempt"]["model"],
-                                       packet["candidate_hash"], packet["task_hash"])
+    import al_light_review as V
+    assert skeleton["kind"] == V.AUTHORED_KIND and set(skeleton) == set(V.AUTHORED_FIELDS)
+    assert skeleton["packet_hash"] == packet_ref["sha256"] and skeleton["inspected_artifacts"] == []
     assert skeleton["prior_resolutions"] == [] and "criteria" not in skeleton
     evidence = [e["id"] for e in st["evidence"]["entries"] if e["area"] == "suite" and e["status"] == "PASS"]
     # The accepted values and rules are stated up front.
@@ -901,7 +920,8 @@ def test_the_first_light_report_built_from_the_prompt_is_accepted_in_one_round(c
     assert "exact substring of the task package" in text and "needs its own requirement" in text
     assert "has at least one inspected location" in text
     # An Architect following the prompt: criteria by their IDs, prose rows unlinked, one counterexample row.
-    report = dict(skeleton, status="APPROVED", findings=[], requirements=[
+    report = dict(skeleton, invocation_id="arch-1", inspected_artifacts=[packet_ref["sha256"]],
+                  status="APPROVED", findings=[], requirements=[
         {"id": "R-1", "text": REQUIREMENTS[0][1], "status": "SATISFIED", "rationale": "Defined in the service.",
          "locations": ["svc/app.py:1"], "evidence": evidence[-1:]},
         {"id": "R-2", "criterion": "AC-01", "text": "It returns the integer quantity for a numeric string.",
@@ -911,8 +931,9 @@ def test_the_first_light_report_built_from_the_prompt_is_accepted_in_one_round(c
         counterexample_search=[{"requirement_ids": ["R-1", "R-2", "R-3"], "scenario": "A negative quantity accepted.",
                                 "inspected_locations": ["svc/app.py:3"], "evidence": evidence[-1:], "result": "none_found",
                                 "rationale": "The branch raises."}])
-    import al_light_review as V
     loaded_state = loaded(cli)
+    authored = report
+    report = V._assemble(loaded_state, authored)
     assert V.validate(loaded_state, report) == (0, 0)
     # Each refusal names what is accepted.
     for change, needle in (
@@ -937,7 +958,7 @@ def test_the_first_light_report_built_from_the_prompt_is_accepted_in_one_round(c
         report, requirements=[report["requirements"][0], dict(report["requirements"][1], criterion="AC-01",
                                                                  text="parse_quantity helper"),
                               report["requirements"][2]]))
-    stop, out = deliver(cli, tmp_path, review, report, "arch-1")
+    stop, out = deliver(cli, tmp_path, review, authored, "arch-1")
     assert stop["stop"] == "DONE" and stop["outcome"] == "approved", stop
 
 
@@ -1000,3 +1021,86 @@ def test_a_writer_that_used_the_inbox_needs_no_result_file(cli, tmp_path, repo, 
     # `step` with no --result consumes the stored result.
     stop, out = step(cli, "--dispatch", first["id"], "--agent-id", "agent-eng")
     assert only(stop, "review-light")
+
+
+def test_host_runs_routine_steps_and_returns_product_correction():
+    from al_step_host import drive_light
+
+    def stop(identifier, role, stage, **fields):
+        return {"stop": "DISPATCH", "dispatches": [
+            {"id": identifier, "role": role, "stage": stage, "route": "light", **fields}
+        ]}
+
+    writer = stop("D1", "al-engineer", "writer")
+    reviewer = stop("D2", "al-architect", "review-light", fresh=True)
+    correction = stop("D3", "al-engineer", "writer", requires_supervision=True)
+    outcomes = iter((reviewer, correction))
+    delivered = []
+
+    def step(argv):
+        delivered.append(argv)
+        return next(outcomes)
+
+    def complete(dispatch):
+        return "native-" + dispatch["id"], (
+            "review.json" if dispatch["role"] == "al-architect" else None
+        )
+
+    assert drive_light(step, complete, writer) == correction
+    assert delivered == [
+        ["--dispatch", "D1", "--agent-id", "native-D1"],
+        ["--dispatch", "D2", "--agent-id", "native-D2", "--result", "review.json"],
+    ]
+
+
+def test_recovery_only_delivers_the_explicit_pending_inbox():
+    from al_step_host import drive_light
+
+    dispatch = {"id": "D1", "role": "al-engineer", "stage": "writer", "route": "light",
+                "requires_supervision": True, "stored_inbox": True}
+    pending = {"stop": "DISPATCH", "dispatches": [dispatch]}
+    stopped = {"stop": "WAIT"}
+    deliveries = []
+
+    def step(argv):
+        deliveries.append(argv)
+        return stopped
+
+    def complete(issued):
+        assert issued == dispatch
+        return "native-writer", None
+
+    assert drive_light(step, complete, pending) == pending
+    assert drive_light(step, complete, pending, recover="D2") == pending
+    assert drive_light(step, complete, pending, recover="D1") == stopped
+    assert deliveries == [["--dispatch", "D1", "--agent-id", "native-writer"]]
+
+
+def test_host_returns_repeated_dispatch_without_submitting_twice():
+    from al_step_host import drive_light
+
+    dispatch = {"id": "D1", "role": "al-engineer", "stage": "writer", "route": "light"}
+    pending = {"stop": "DISPATCH", "dispatches": [dispatch]}
+    deliveries = []
+
+    def complete(issued):
+        deliveries.append(issued)
+        return "native-D1", None
+
+    assert drive_light(lambda _: pending, complete, pending) == pending
+    assert deliveries == [dispatch]
+
+
+def test_host_dispatch_leaves_a_pending_inbox_for_native_delivery(cli, tmp_path, repo, run_state, monkeypatch):
+    first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
+    raw = json.dumps(writer_result(first["writer"], ["svc/app.py"]))
+    code, _, err = inbox_put(cli, monkeypatch, attempt_of(first), "al-engineer", raw)
+    assert code == 0, err
+    stop, _ = step(cli, "--host-dispatch")
+    pending = only(stop, "writer")
+    assert pending["id"] == first["id"] and pending["requires_supervision"] is True
+    claude_host(monkeypatch)
+    (repo / "svc/app.py").write_text(GOOD)
+    stop, _ = step(cli, "--host-dispatch", "--dispatch", first["id"], "--agent-id", "native-writer")
+    review = only(stop, "review-light")
+    assert review["capture"] == "final-message" and review["inbox"] is None

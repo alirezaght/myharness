@@ -30,6 +30,7 @@ class Owner:
         self.log=log;self.proc=None;self.reason=None;self.defer=False;self.stopped=False
         self.token=secrets.token_hex(32);self.spawned_at=None
         self.entry=None;self.drain_cancelled_output=True
+        self.spawn_attempted=False
 
     def __enter__(self):
         self.previous={number:signal.signal(number,self.signal) for number in SIGNALS}
@@ -46,6 +47,7 @@ class Owner:
         if self.proc is not None and not self.completion().get('complete'):
             if self.reason:raise KeyboardInterrupt('gate cancelled: '+self.reason)
             raise OSError('previous gate child cleanup is unresolved')
+        self.spawn_attempted=True
         self.defer=True;self.stopped=False;self.proc=None
         try:
             self.spawned_at=time.time()

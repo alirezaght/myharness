@@ -98,6 +98,33 @@ def test_pnpm_workspace_membership_lock_and_manager_are_sourced(repo):
     assert {'package.json','pnpm-lock.yaml','pnpm-workspace.yaml','apps/web/package.json'}<={r['path'] for r in profile['manager']['inputs']}
 
 
+def test_contract_adapter_discovers_explicit_nested_pnpm_tooling_gate(cli, repo, tmp_path):
+    seed(repo)
+    tooling = "docs/architecture/likec4"
+    source = tooling + "/src/model.js"
+    put(repo, '.al/repository.json', json.dumps({
+        'schema_version': 1, 'kind': 'al-repository-contract-v1',
+        'units': [{'path': 'services/a'}, {'path': 'services/b'}, {'path': 'packages/shared'}],
+    }))
+    put(repo, 'package.json', json.dumps({'name': 'workspace', 'packageManager': 'pnpm@10.0.0'}))
+    put(repo, 'pnpm-workspace.yaml', f'packages:\n  - {tooling}\n')
+    put(repo, 'pnpm-lock.yaml', f'lockfileVersion: "9.0"\nimporters:\n  .: {{}}\n  {tooling}: {{}}\n')
+    put(repo, tooling + '/package.json', json.dumps({
+        'name': 'architecture-checks', 'scripts': {'lint': 'node --check src/model.js'},
+    }))
+    put(repo, source, 'export const model = 1;\n')
+    _git(repo, 'add', '.')
+    _git(repo, 'commit', '-qm', 'literal nested pnpm tooling package')
+    start(cli)
+    _, manifest = discover(cli, tmp_path, [source])
+    assert manifest['repository_facts']['adapter']['id'] == 'contract'
+    assert tooling in manifest['units']
+    gate, = [g for g in manifest['gates'] if g.get('package_script', {}).get('unit') == tooling]
+    assert gate['cwd'] == tooling and gate['argv'] == ['pnpm', 'run', 'lint']
+    assert gate['source']['path'] == tooling + '/package.json'
+
+
+
 @pytest.mark.parametrize('command,tool,config,expected',[
     ('node --check src/app.js',None,{},'SUPPORTED'),('node --test',None,{},'SUPPORTED'),
     ('tsc --noEmit','typescript',{'tsconfig.json':'{"compilerOptions":{"strict":true}}'},'SUPPORTED'),

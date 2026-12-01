@@ -431,7 +431,7 @@ def new_dispatch(st, sid, *, role, stage, body, writer=None, packet_attempt=None
             lines += ["You may instead write it to " + str(result) + "."]
     prompt.write_text("\n".join(lines) + "\n", encoding="utf-8")
     record = {"id": did, "role": role, "agent": _agent(st, role), "stage": stage, "attempt": attempt,
-              "own_attempt": True, "prompt": str(prompt), "result": str(result),
+              "own_attempt": True, "route": _route(st), "prompt": str(prompt), "result": str(result),
               "inbox": None if capture == "final-message" else command,
               "status": "issued", "fresh": bool(fresh), "at": time.time(), "cycle": step.get("cycle", 0)
               if cycle is None else cycle}
@@ -439,6 +439,8 @@ def new_dispatch(st, sid, *, role, stage, body, writer=None, packet_attempt=None
                        ("packet_attempt", packet_attempt)):
         if value:
             record[key] = value
+    if stage == "writer" and st.get("phase") == "CORRECTION":
+        record["requires_supervision"] = True
     _dispatches(st).append(record)
     return record
 
@@ -446,8 +448,9 @@ def new_dispatch(st, sid, *, role, stage, body, writer=None, packet_attempt=None
 def _dispatch_stop(records):
     out = []
     for d in records:
-        out.append({key: d[key] for key in ("id", "role", "agent", "stage", "prompt", "result", "inbox", "fresh")
-                    if key in d} | {k: d[k] for k in ("writer", "resume", "resume_dispatch", "capture") if d.get(k)})
+        out.append({key: d[key] for key in ("id", "role", "agent", "stage", "route", "prompt", "result", "inbox", "fresh")
+                    if key in d} | {k: d[k] for k in ("writer", "resume", "resume_dispatch", "capture",
+                                          "requires_supervision") if d.get(k)})
     names = " ".join(d["id"] for d in records)
     then = ("run each agent in-session with \"Your instructions are in <prompt>\", then `step --dispatch <id> "
             "--agent-id <host agent id>` for " + names + ": an agent that stored its result with `inbox put` needs no "
@@ -538,6 +541,17 @@ def _writer_body(parent, st, sid, writer, *, extra=""):
 
 # ---------------------------------------------------------------- --start
 
+def _read_writer_plan(filename, route, classification):
+    try:
+        raw = json.loads(Path(filename).read_bytes())
+    except (OSError, ValueError) as exc:
+        refuse("--writer-plan must be a readable JSON file: " + str(exc))
+    plan, problems = parse_plan(raw, route, classification)
+    if problems:
+        refuse("writer plan: " + "; ".join(problems))
+    return plan
+
+
 def cmd_start(parent, sid, a):
     st = _load(sid)
     if st.get("step"):
@@ -555,13 +569,7 @@ def cmd_start(parent, sid, a):
         refuse("the light route is for small tasks; use --route full for " + str(a.classification))
     if not (a.reason or "").strip() and a.spec_status == "SPEC_READY":
         refuse("step --start needs --reason: why the classification and route fit this task")
-    try:
-        raw = json.loads(Path(a.writer_plan).read_bytes())
-    except (OSError, ValueError) as exc:
-        refuse("--writer-plan must be a readable JSON file: " + str(exc))
-    plan, problems = parse_plan(raw, a.route, a.classification)
-    if problems:
-        refuse("writer plan: " + "; ".join(problems))
+    plan = _read_writer_plan(a.writer_plan, a.route, a.classification)
     if st.get("spec_status") != a.spec_status:
         ok, out, why = run(parent, sid, ["spec-gate", a.spec_status] + (["--reason", a.spec_reason] if a.spec_reason else []))
         # SPEC_BLOCKED records the verdict and exits 8; only the recorded verdict counts.
@@ -575,6 +583,32 @@ def cmd_start(parent, sid, a):
         st["step"] = {"schema_version": 1, "kind": "al-step-v1", "route": a.route, "plan": ref, "dispatches": [],
                       "seq": 0, "cycle": 0, "results": {}, "started_at": time.time()}
     _line("writer plan recorded (" + ", ".join(w["id"] + "=" + w["role"] for w in plan["writers"]) + ")")
+
+
+def amend_writer_plan(sid, a):
+    """The owner may refine preliminary full-route ownership before writer admission."""
+    if not a.owner or not (a.reason or "").strip():
+        refuse("amending the writer plan requires --owner and --reason")
+    with _edit(sid) as st:
+        step = st.get("step")
+        if (not step or _route(st) != "full" or st["status"] != "RUNNING"
+                or st["phase"] not in ("PLANNING", "PSEUDOCODE", "IMPLEMENTATION")
+                or st["writers"] or any(d["stage"] == "writer" for d in _dispatches(st))):
+            refuse("writer plan can only be amended on a running full route before writer admission")
+        plan = _read_writer_plan(a.writer_plan, "full", st["classification"])
+        old = step["plan"]
+        current = _plan(st)
+        if plan == current:
+            return
+        added = sorted(set(plan_paths(plan)) - set(plan_paths(current)))
+        ref = A.snapshot_bytes(sid, json.dumps(plan, sort_keys=True).encode(), PLAN_KIND, a.writer_plan)
+        step.setdefault("plan_amendments", []).append({
+            "previous": old, "replacement": ref, "reason": a.reason.strip(), "at": time.time(),
+        })
+        step["plan"] = ref
+        if added:
+            step["plan_gate_paths"] = sorted(set(step.get("plan_gate_paths", [])) | set(added))
+    _line("writer scope amendment recorded")
 
 
 def _classify(parent, sid, a, plan):
@@ -957,6 +991,8 @@ def decide(st):
     import al_light
     if al_light.escalated(st) and not step.get("escalation"):
         return "call", "escalated"
+    if step.get("plan_gate_paths"):
+        return "call", "discover-amended-scope"
     if not st.get("gate_manifests"):
         return "call", "discover"
     import al_gates as G
@@ -1077,6 +1113,24 @@ def _call(parent, sid, name):
                 return _refusal(parent, sid, ["gates", "plan"], why)
         _line("gates discovered over " + str(len(plan_paths(_plan(st)))) + " planned path(s)")
         return None
+    if name == "discover-amended-scope":
+        pending = st["step"]["plan_gate_paths"]
+        revision = st["step"]["plan"]["sha256"]
+        path = _dir(sid) / ("writer-scope-" + revision + ".json")
+        manifests = st.get("gate_manifests", [])
+        if not manifests or manifests[-1].get("source") != str(path):
+            path.write_text(json.dumps(pending if manifests else plan_paths(_plan(st))))
+            argv = ["gates", "discover", "--paths-file", str(path)]
+            if manifests:
+                argv += ["--extend", "current"]
+            ok, _, why = run(parent, sid, argv)
+            if not ok:
+                return _refusal(parent, sid, argv, why)
+        with _edit(sid) as st:
+            if st["step"]["plan"]["sha256"] == revision and st.get("gate_manifests", [])[-1].get("source") == str(path):
+                st["step"].pop("plan_gate_paths", None)
+        _line("gate discovery extended to the amended writer scope")
+        return None
     if name == "gates-operational":
         import al_gates as G
         gaps = G.gate_gaps(st, "base")
@@ -1179,12 +1233,17 @@ def _dispatch_review(parent, sid, st):
             "fresh": "MODE: REVIEW (fresh: an independent review of the candidate against the specification)",
             "compare": "MODE: REVIEW (comparison: a separate invocation from the fresh review)"}[stage]
     body = (mode + "\nYour review packet is " + str(packet) + ". Inspect only that packet, the artifacts it references and "
-            "the repository, and return the complete report its stage requires.\nThe packet's own hash (your "
-            "`packet_hash`, and an `inspected_artifacts` entry): " + st["review"]["packets"][stage]["sha256"])
+            "the repository, and return the complete report its stage requires.")
     if stage == "light":
+        packet_hash = st["review"]["packets"][stage]["sha256"]
+        body += (f" Follow the packet's report_contract and use {packet_hash} as packet_hash. "
+                 "Return only the fields listed in that contract.")
         body += "\n\n" + _light_guide(st)
     with _edit(sid) as st:
-        record = new_dispatch(st, sid, role="al-architect", stage=name, body=body, packet_attempt=attempt, fresh=True)
+        record = new_dispatch(
+            st, sid, role="al-architect", stage=name, body=body, packet_attempt=attempt, fresh=True,
+            capture="final-message" if stage == "light" and getattr(parent, "host_dispatch", False) else None,
+        )
     return _dispatch_stop([record])
 
 
@@ -1192,8 +1251,8 @@ def _light_guide(st):
     """The light report's pre-filled skeleton, accepted values and rules (al_light_review.guide)."""
     import al_light_review
     g = al_light_review.guide(st)
-    lines = ["## Your report (light-review-v1)", "",
-             "Start from this skeleton: every binding field is already filled; replace each FILL and add one "
+    lines = ["## Your report (light-review-authored-v1)", "",
+             "Use the issued packet hash. Record hashes only for artifacts you actually inspected. Replace each FILL and add one "
              "requirement row per requirement of the specification.", "",
              "```json", json.dumps(g["skeleton"], indent=1), "```", "",
              "Accepted values:",
@@ -1371,9 +1430,16 @@ def _reissue(parent, sid, st):
     pending = issued(st)
     # A fresh or comparison result waits for `step --dispatch ID --agent-id ID`: independence is checked.
     stored = [d for d in pending if al_inbox.stored(st, d["attempt"]) and d["stage"] not in INDEPENDENT]
-    if stored:
+    if stored and not getattr(parent, "host_dispatch", False):
         return "consume", stored[0]["id"]
-    return _dispatch_stop(pending)
+    stop = _dispatch_stop(pending)
+    if getattr(parent, "host_dispatch", False):
+        for dispatch in stop["dispatches"]:
+            if any(d["id"] == dispatch["id"] for d in stored):
+                if not dispatch.get("requires_supervision"):
+                    dispatch["stored_inbox"] = True
+                dispatch["requires_supervision"] = True
+    return stop
 
 
 def _unblock(parent, sid, st):
@@ -1522,19 +1588,22 @@ def answer(parent, sid, text):
 def cmd_step(a, sid):
     if a.start:
         cmd_start(a, sid, a)
-    elif a.answer is not None:
-        answer(a, sid, a.answer)
-    elif a.result or a.dispatch or a.agent_id:
-        st = _load(sid)
-        if not st.get("step"):
-            refuse("this run has no step record; `step --start ...` first")
-        stop = consume(a, sid, a)
-        if stop:
-            _emit(stop)
-            return
-    elif not _load(sid).get("step"):
-        refuse("this run has no step record; `step --start --package-file F --spec-status S --route light|full "
-               "--writer-plan PLAN --reason TEXT` first")
+    else:
+        if a.writer_plan:
+            amend_writer_plan(sid, a)
+        if a.answer is not None:
+            answer(a, sid, a.answer)
+        elif a.result or a.dispatch or a.agent_id:
+            st = _load(sid)
+            if not st.get("step"):
+                refuse("this run has no step record; `step --start ...` first")
+            stop = consume(a, sid, a)
+            if stop:
+                _emit(stop)
+                return
+        elif not _load(sid).get("step"):
+            refuse("this run has no step record; `step --start --package-file F --spec-status S --route light|full "
+                   "--writer-plan PLAN --reason TEXT` first")
     _emit(advance(a, sid))
 
 
@@ -1557,4 +1626,6 @@ def register(sub):
     p.add_argument("--dispatch", help="the dispatch the result is for (several may be pending)")
     p.add_argument("--agent-id", help="the agent id the host returned for the dispatch")
     p.add_argument("--answer", help="the owner's answer to the open INPUT question")
+    p.add_argument("--host-dispatch", action="store_true",
+                   help="require an explicit native delivery for pending inbox results")
     p.set_defaults(fn=cmd_step)

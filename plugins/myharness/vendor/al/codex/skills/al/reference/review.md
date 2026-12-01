@@ -162,11 +162,15 @@ earlier light findings (`prior_findings`, `reserved_finding_ids`), the reserved 
 slot (bounded, cited by reference and revision; empty until #57 fills it) and the
 `report_contract`.
 
-The report (`light-review-v1`, closed) has `schema_version` 1, `kind`, `stage` `light`,
-`review_id`, `reviewer_role` `al-architect`, `model`, `invocation_id`, `candidate_hash`,
-`task_hash`, `packet_hash`, `inspected_artifacts` (with the packet hash), `requirements`,
-`findings`, `prior_resolutions`, `counterexample_search` and `status`
-(`APPROVED|CHANGES_REQUIRED`). The task package's criteria are often only IDs, so the
+Author a closed `light-review-authored-v1` object using the packet's `report_contract`.
+Include the issued packet's hash, your invocation ID, the hashes of artifacts actually
+inspected, requirements, findings, prior resolutions, counterexample search, and verdict.
+Use `policy_citations` for paths captured under `repository_review_rules.sources`.
+Implementation locations and passing ledger evidence have separate fields.
+
+The runtime records the authored bytes and assembles the canonical `light-review-v1` report
+from the immutable packet and attempt. Legacy canonical submissions remain accepted.
+The task package's criteria are often only IDs, so the
 reviewer **itemises the specification's requirements itself**:
 
 - each requirement row has `id`, the exact `text` quoted from the task package (whitespace

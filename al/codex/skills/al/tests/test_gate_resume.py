@@ -43,6 +43,59 @@ def report(output):
     raise AssertionError(output[-2000:])
 
 
+@pytest.mark.parametrize(("extra", "timeout"), [([], 1200), (["--timeout", "450"], 450)])
+def test_ready_baseline_retains_unqualified_hook_without_a_refusal(cli, repo, tmp_path, monkeypatch, extra, timeout):
+    import al_check_setup
+
+    hook = repo / ".husky/pre-commit"
+    hook.parent.mkdir()
+    hook.write_text("pnpm lint\n")
+    start(cli, repo)
+    manifest(cli, tmp_path, [sys.executable, "-c", "print('passed')"])
+    seen = []
+
+    def unqualified(root, cwd, owner, log, deadline, records, argv=None, **kwargs):
+        seen.append(deadline)
+        raise al_check_setup.SetupError("unqualified authored install lifecycle")
+
+    monkeypatch.setattr(al_check_setup, "execute", unqualified)
+    _, output, _ = invoke(cli, "gates", "run", "--stage", "base", "--resume", *extra)
+    result = report(output)
+    assert seen == [timeout] and result["stage_ready"]
+    assert result["unverified"] == ["hook"] and not result["blocked"]
+    entries = [e for e in cli.state()["evidence"]["entries"] if e["area"] == "gate-base-hook"]
+    assert len(entries) == 1 and entries[0]["status"] == "INFRA"
+    assert entries[0]["hook_status"] == "NOT_RUN"
+
+
+def test_cancel_before_check_launch_retains_failure_and_allows_resume(cli, repo, tmp_path, monkeypatch):
+    import al_checkouts
+    from al_writers import operation_gaps
+    from al_ledger import entry_verdict
+
+    start(cli, repo)
+    manifest(cli, tmp_path, [sys.executable, "-c", "print('resumed gate')"])
+    def cancel_before_launch(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(al_checkouts, "materialize", cancel_before_launch)
+        with pytest.raises(KeyboardInterrupt):
+            cli("gates", "run", "--stage", "base", "--id", "boundary", "--no-cache")
+    state = cli.state()
+    entry, = [e for e in state["evidence"]["entries"] if e["area"] == "gate-base-boundary"]
+    assert entry["status"] == "INFRA" and entry["exit"] == 130 and entry["interrupted"]
+    assert entry["pid"] is None and entry["process_observation"]["children"] == []
+    receipt = json.loads(Path(entry["reconciliation"]["artifact"]["stored_path"]).read_bytes())
+    assert receipt["reservation"] == entry["reservation"] and receipt["log_sha256"] == entry["log_sha256"]
+    assert not operation_gaps(state)
+    assert entry_verdict(state, entry)[0] == "INFRA"
+    _, output, _ = invoke(cli, "gates", "run", "--stage", "base", "--resume", "--no-cache")
+    assert report(output)["stage_ready"]
+    attempts = [e for e in cli.state()["evidence"]["entries"] if e["area"] == "gate-base-boundary"]
+    assert [e["status"] for e in attempts] == ["INFRA", "PASS"]
+
+
 def test_failed_middle_resumes_only_missing_and_requires_explicit_failed_retry(cli, repo, tmp_path):
     markers, release = prepare(cli, repo, tmp_path)
     # A blocking failure fails the stage but the remaining gates still run (issue #33).
@@ -93,6 +146,37 @@ def test_baseline_fix_decision_is_preserved_without_synthesizing_pass(cli, repo,
     state = cli.state()
     attempts = [e for e in state['evidence']['entries'] if e['area'] == 'gate-base-middle']
     assert len(attempts) == 1 and attempts[0]['status'] == 'FAIL' and markers[1].read_text() == 'x'
+
+
+@pytest.mark.parametrize(("stage", "expected"), [("base", "PASS"), ("candidate", "TORN")])
+def test_candidate_edit_during_isolated_gate_only_tears_candidate(cli, repo, tmp_path, state_file, cli_process,
+                                                                    stage, expected):
+    markers, release = prepare(cli, repo, tmp_path, slow=True)
+    area = "gate-" + stage + "-middle"
+    process = cli_process("gates", "run", "--stage", stage, "--id", "middle")
+    try:
+        wait_running(state_file, area, process=process)
+        deadline = time.monotonic() + 5
+        while not markers[1].exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert markers[1].read_text() == "x"
+        changed = repo / "svc/app.py"
+        changed.write_text(changed.read_text() + "\n# Candidate-owned edit\n")
+    finally:
+        release.write_text("fixture can exit")
+        process.communicate(timeout=10)
+    entry, = [e for e in cli.state()["evidence"]["entries"] if e["area"] == area]
+    assert entry["status"] == expected
+    assert (process.returncode == 0) == (expected == "PASS")
+    if stage == "base":
+        import al_ledger
+        assert entry["fp_before"] == entry["fp_after"]
+        assert al_ledger.entry_verdict(cli.state(), entry)[0] == "STALE"
+        legacy = {key: value for key, value in entry.items() if key != "base_input"}
+        legacy["fp_before"] = legacy["fp_after"] = al_ledger.scope_fingerprint(
+            legacy["scope"], legacy["env"], legacy["sources"], legacy["cwd"])
+        assert al_ledger.assess(legacy)[0] == "STALE"
+    assert "Candidate-owned edit" in changed.read_text()
 
 
 def test_atomic_recheck_rejects_running_destination_without_new_reservation(cli, repo, tmp_path, state_file, cli_process):

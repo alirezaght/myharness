@@ -29,7 +29,7 @@ NO_FINDINGS = {"blocking": 0, "nonblocking": 0, "core": 0, "tests": 0, "both": 0
 REPORT = {"schema_version", "kind", "stage", "review_id", "reviewer_role", "model", "invocation_id",
           "candidate_hash", "task_hash", "packet_hash", "inspected_artifacts", "requirements", "findings",
           "prior_resolutions", "counterexample_search", "status"}
-OPTIONAL = {"attempt_id", "effort", "policy_digest", "blocking", "nonblocking", "summary"}
+OPTIONAL = {"attempt_id", "effort", "policy_digest", "blocking", "nonblocking", "summary", "policy_citations"}
 REQUIREMENT = {"id", "text", "status", "rationale", "locations", "evidence"}
 FINDING = {"id", "source", "severity", "description"}
 COUNTEREXAMPLE = {"requirement_ids", "scenario", "inspected_locations", "evidence", "result", "rationale"}
@@ -37,11 +37,21 @@ STATUSES = {"SATISFIED", "UNSATISFIED", "NOT_APPLICABLE"}
 COVERAGE = 0.8  # the share of a statement its quotes must carry
 MAX_NA_RATIONALE = 200
 MIN_QUOTE = 8
+AUTHORED_KIND = "light-review-authored-v1"
+AUTHORED_FIELDS = {
+    "kind": "string", "packet_hash": "string", "invocation_id": "string", "status": "string",
+    "inspected_artifacts": "array of strings", "requirements": "array of objects", "findings": "array of objects",
+    "prior_resolutions": "array of objects", "counterexample_search": "array of objects",
+}
+AUTHORED_OPTIONAL = {"policy_citations": "array of strings"}
 CONTRACT = {
-    "kind": "light-review-v1",
+    "kind": AUTHORED_KIND,
+    "required_fields": AUTHORED_FIELDS,
+    "optional_fields": AUTHORED_OPTIONAL,
     "requirements": "itemise every requirement of the specification yourself: one row per requirement with "
                     "`id`, the exact `text` quoted from the task package, `status` SATISFIED|UNSATISFIED, "
-                    "`rationale`, `locations` (path:line) and `evidence` (passing ledger ids); link each task "
+                    "`rationale`, at least one implementation `locations` entry (path:line), and at least one "
+                    "`evidence` ID from candidate_evidence_ids for every SATISFIED or UNSATISFIED row; link each task "
                     "package criterion with `criterion`; a catch-all row is refused; the rows together must "
                     "cover every statement of the specification. A statement that is not a requirement (meta "
                     "prose) is covered by a NOT_APPLICABLE row with a one-line `rationale` and no "
@@ -52,9 +62,12 @@ CONTRACT = {
                          "fixed|unresolved|deferred|disputed, `rationale`, and for fixed `locations` and `evidence`",
     "counterexample_search": "rows of `requirement_ids`, `scenario`, `inspected_locations`, `evidence`, "
                              "`result` found|none_found|blocked, `rationale`, covering every requirement",
-    "identity": "schema_version 1, kind light-review-v1, stage light, review_id, reviewer_role al-architect, "
-                "model, invocation_id, candidate_hash, task_hash and packet_hash from this packet, "
-                "inspected_artifacts including the packet hash; status APPROVED|CHANGES_REQUIRED",
+    "binding": "Use the SHA-256 of the issued packet bytes as packet_hash and include its digest among "
+               "the inspected_artifacts only after inspecting it. Use hashes of actual inspections as "
+               "strings. Supply your invocation_id and status APPROVED|CHANGES_REQUIRED. "
+               "The runtime fills in review identity, task, candidate, model and attempt fields.",
+    "policy_citations": "Optional: use paths from repository_review_rules.sources. Keep these out of "
+                        "implementation locations and passing ledger evidence.",
     "rules": ["exactly the report fields above, nothing else (no `criteria` or `invariants` sections); "
               "`prior_resolutions` is present even when empty ([])",
               "a requirement's `criterion` and a finding's `source` may name a criterion by its full text or by its "
@@ -133,15 +146,22 @@ def packet(st, sid, r, binding):
     from al_action_cache import annotate_packet
     from al_gates import unverified
     from al_rework_recovery_contract import lineage
+    from al_service_coverage import admission_gaps, coverage_notes
     import al_review_rules
     earlier = prior(st, before=r["id"])
+    import al_ledger as L
+    candidate_evidence = [entry["id"] for entry in st["evidence"]["entries"]
+                          if entry["status"] == "PASS" and entry.get("gate_stage") != "base"
+                          and L.entry_verdict(st, entry)[0] == "VALID"]
     data = {"attempt": binding, "schema_version": 1, "kind": "light-review-packet-v1", "route": "light",
             "review_id": r["id"], "stage": STAGE, "candidate_hash": r["candidate"]["fingerprint"],
             "task_hash": r["task_hash"], "light_authority": r["light_authority"],
             "criteria": Light.authority(st)["value"]["criteria"],
             "task_package": A.read_json(st["task_package"]), "amendments": st["amendments"],
-            "candidate": r["candidate"], "evidence": st["evidence"], "gates": st.get("gate_manifests", []),
+            "candidate": r["candidate"], "evidence": st["evidence"], "candidate_evidence_ids": candidate_evidence,
+            "gates": st.get("gate_manifests", []),
             "escapes": st.get("escapes", []), "unverified": unverified(st),
+            "coverage": {"blockers": admission_gaps(st), "notes": coverage_notes(st)},
             "prior_findings": earlier, "reserved_finding_ids": sorted({f["id"] for f in earlier}),
             "limits": {"files": Light.MAX_FILES, "lines": Light.MAX_LINES, "lines_scope": "outside test files",
                        "test_lines": Light.MAX_TEST_LINES, "measured": r.get("size")},
@@ -445,6 +465,42 @@ def _counterexamples(st, report, ids, findings):
         refuse("counterexample search omits requirement(s): " + ", ".join(sorted(required - covered)))
 
 
+def _field_type(value, expected):
+    if expected == "string":
+        return isinstance(value, str) and bool(value.strip())
+    item_type = str if expected == "array of strings" else dict
+    return isinstance(value, list) and all(isinstance(item, item_type) for item in value)
+
+
+def _assemble(st, authored):
+    fields = AUTHORED_FIELDS | AUTHORED_OPTIONAL
+    errors = [f"{key}: required" for key in sorted(AUTHORED_FIELDS.keys() - authored.keys())]
+    for key, value in authored.items():
+        if key not in fields:
+            errors.append(f"{key}: unexpected field")
+        elif not _field_type(value, fields[key]):
+            errors.append(f"{key}: expected {fields[key]}")
+    if _field_type(authored.get("requirements"), AUTHORED_FIELDS["requirements"]):
+        for index, row in enumerate(authored["requirements"]):
+            if row.get("status") in ("SATISFIED", "UNSATISFIED"):
+                for key in ("locations", "evidence"):
+                    items = row.get(key)
+                    if not items or not _field_type(items, "array of strings"):
+                        errors.append(f"requirements[{index}].{key}: expected one or more strings")
+    if errors:
+        refuse("light authored report fields: " + "; ".join(errors))
+    packet_ref = st["review"]["packets"].get(STAGE)
+    if not packet_ref or authored["packet_hash"] != packet_ref["sha256"]:
+        refuse("light authored report packet_hash: does not match the issued packet")
+    packet = A.read_json(packet_ref)
+    attempt = packet["attempt"]
+    return authored | {
+        "schema_version": 1, "kind": "light-review-v1", "stage": STAGE,
+        "review_id": packet["review_id"], "reviewer_role": attempt["role"],
+        "candidate_hash": packet["candidate_hash"], "task_hash": packet["task_hash"],
+    } | {key: attempt[key] for key in ("model", "attempt_id", "effort", "policy_digest")}
+
+
 def validate(st, report):
     """(blocking, notes) of a light review report, or a refusal naming the first problem."""
     r = st["review"]
@@ -468,12 +524,18 @@ def validate(st, report):
         refuse("report hashes do not match packet")
     from al_rework_recovery_contract import lineage, required_hashes
     inspected = report["inspected_artifacts"]
-    if not isinstance(inspected, list) or packet_ref["sha256"] not in inspected:
+    if (not isinstance(inspected, list) or not all(isinstance(item, str) for item in inspected)
+            or packet_ref["sha256"] not in inspected):
         refuse("report requires inspected packet provenance")
     if packet_value.get("rework_recovery_lineage") != lineage(st):
         refuse("review recovery lineage changed")
     if not required_hashes(st) <= set(inspected):
         refuse("review did not inspect recovery decisions/receipts")
+    if "policy_citations" in report:
+        paths = {rule["path"] for rule in packet_value.get("repository_review_rules", {}).get("sources", [])}
+        cited = report["policy_citations"]
+        if not _field_type(cited, AUTHORED_OPTIONAL["policy_citations"]) or any(path not in paths for path in cited):
+            refuse("policy_citations must name paths captured in the issued packet")
     J.text(report["invocation_id"], "light review invocation_id")
     J.text(report["model"], "light review model")
     B.validate(st, report, STAGE, packet_ref)
@@ -506,33 +568,26 @@ def validate(st, report):
 # ---------------------------------------------------------------- the first report, pre-filled
 
 def guide(st):
-    """What the light reviewer must echo and may use, for its dispatch prompt: a report skeleton with
-    every binding field filled (packet_hash included; the packet cannot carry its own hash), the exact
-    accepted values and the rules the validator applies."""
+    """Render the authored contract without attesting to inspections or judgments."""
     r = st["review"]
     ref = r["packets"][STAGE]
     value = A.read_json(ref)
-    attempt = value["attempt"]
     authority = Light.authority(st)["value"]
-    from al_rework_recovery_contract import required_hashes
-    earlier = [f for f in open_blocking(st, before=r["id"])]
+    earlier = open_blocking(st, before=r["id"])
     skeleton = {
-        "schema_version": 1, "kind": "light-review-v1", "stage": STAGE, "review_id": r["id"],
-        "reviewer_role": "al-architect", "model": attempt["model"], "invocation_id": r["id"] + "-light-" + attempt["attempt_id"][:8],
-        "attempt_id": attempt["attempt_id"], "effort": attempt["effort"], "policy_digest": attempt["policy_digest"],
-        "candidate_hash": value["candidate_hash"], "task_hash": value["task_hash"], "packet_hash": ref["sha256"],
-        "inspected_artifacts": sorted({ref["sha256"]} | required_hashes(st)),
+        "kind": AUTHORED_KIND, "invocation_id": "FILL: your invocation identifier",
+        "packet_hash": ref["sha256"], "inspected_artifacts": [],
         "requirements": [{"id": "R-01", "criterion": "FILL: a criterion ID or text (optional for prose rows)",
-                          "text": "FILL: exact quote from the task package", "status": "SATISFIED",
+                          "text": "FILL: exact quote from the task package", "status": "FILL: requirement status",
                           "rationale": "FILL", "locations": ["FILL: path:line"], "evidence": ["FILL: passing ledger id"]}],
         "findings": [],
         "prior_resolutions": [{"id": f["id"], "source": f["source"], "status": "FILL: fixed|unresolved|deferred|disputed",
                                "rationale": "FILL"} for f in earlier],
         "counterexample_search": [{"requirement_ids": ["R-01"], "scenario": "FILL", "inspected_locations": ["FILL: path:line"],
-                                   "evidence": ["FILL: passing ledger id, or []"], "result": "none_found", "rationale": "FILL"}],
+                                   "evidence": ["FILL: passing ledger id, or []"], "result": "FILL: found|none_found|blocked", "rationale": "FILL"}],
         "status": "FILL: APPROVED|CHANGES_REQUIRED",
     }
-    passing = sorted(e["id"] for e in st["evidence"]["entries"] if L.entry_verdict(st, e)[0] == "VALID")
+    passing = value.get("candidate_evidence_ids", [])
     return {"skeleton": skeleton, "criteria": authority["criteria"], "criterion_ids": sorted(criterion_ids(authority["criteria"])),
             "invariants": authority["invariants"], "passing_evidence": passing,
             "rules": [CONTRACT[key] for key in ("requirements", "findings", "prior_resolutions", "counterexample_search")]
@@ -551,7 +606,8 @@ def save(a, sid, st):
         refuse("count-only review results cannot approve; provide structured --file")
     if r.get("light") and st["phase"] == "REVIEW":
         try:
-            same = Path(a.file).read_bytes() == A.read(r["light"])
+            submitted = r.get("light_authored", r["light"])
+            same = Path(a.file).read_bytes() == A.read(submitted)
         except OSError:
             same = False
         if same and r["candidate"]["fingerprint"] == S.capture_candidate(st)["fingerprint"]:
@@ -563,10 +619,16 @@ def save(a, sid, st):
         refuse("candidate changed during review")
     raw = Path(a.file).read_bytes()
     data = J.loads(raw)
+    authored = isinstance(data, dict) and data.get("kind") == AUTHORED_KIND
+    if authored:
+        data = _assemble(st, data)
     blocking, notes = validate(st, data)
     binding = B.validate(st, data, STAGE, r["packets"][STAGE])
     if binding["model"] in st.get("unavailable_models", []):
         refuse("issued attempt unavailable; replace the unsaved stage explicitly")
+    if authored:
+        r["light_authored"] = A.snapshot_bytes(sid, raw, AUTHORED_KIND, a.file)
+        raw = json.dumps(data, sort_keys=True).encode()
     ref = A.snapshot_bytes(sid, raw, "architect-light-review", a.file)
     requirements = J.snapshot(sid, data["requirements"], "light-requirements-v1")
     r["light"] = ref

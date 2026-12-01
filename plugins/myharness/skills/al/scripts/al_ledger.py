@@ -58,6 +58,7 @@ PYTEST_NODE_STATUS_RE = re.compile(
     r"(?:\s+\[\s*\d+%\])?\s*$", re.I)
 # File/suite-level summaries ("Test Files  2 passed", "Test Suites: 1 passed") say
 # nothing about how many tests ran; AL's own log header is not runner output.
+LINTER_LOCATION_RE = re.compile(r"(?:^|:\s)\s*\d+:\d+\s+(?:error|warning)\b", re.I)
 NOT_TEST_COUNT_RE = re.compile(r"\bTest (?:Files|Suites)\b")  # anywhere: Turbo prefixes lines
 
 
@@ -198,6 +199,16 @@ def scope_fingerprint(scope, env_names=(), sources=(), cwd='.'):
         return context.get_or_compute('fingerprint',[scope,list(env_names),sources,cwd,environment,policy,current_scheme()],lambda:_scope_fingerprint(scope,env_names,sources,cwd))
 
 
+def baseline_fingerprint(entry):
+    """Fingerprint a selected scope of the immutable base commit, separately from candidate evidence."""
+    oid = entry["base_input"]
+    if not isinstance(oid, str) or not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", oid):
+        raise FingerprintError("invalid pinned base input")
+    _git_bytes("cat-file", "-e", oid + "^{commit}")
+    inputs = ["pinned-base", oid, sorted(entry["scope"]), entry["cwd"], entry.get("sources", [])]
+    return _env_digest(hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()), entry["env"])
+
+
 def _scope_fingerprint(scope, env_names=(), sources=(), cwd='.'):
 
     root = al_store.REPO_ROOT
@@ -335,6 +346,8 @@ def parse_counts(text):
             if status in ('FAILED', 'ERROR'):
                 key = 'failed' if status == 'FAILED' else 'error'
                 worst[key] = max(worst.get(key, 0), 1)
+            continue
+        if LINTER_LOCATION_RE.search(line):
             continue
         summary_lines.append(line)
         suite_line = bool(NOT_TEST_COUNT_RE.search(line))
@@ -577,6 +590,8 @@ def assess(e):
             # diagnostic still cannot support a pass; retain the original receipt.
             problem = RunnerOutput.output_problem(raw)
             if problem:return 'INFRA', problem
+    if e.get("base_input") or e.get("gate_stage") == "base":
+        return "STALE", "this gate ran against the pinned base; candidate evidence requires its own result"
     try:
         now = scope_fingerprint(e["scope"], e.get("env"), e.get("sources", []), e.get("cwd", "."))
     except FingerprintError as exc:

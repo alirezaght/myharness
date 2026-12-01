@@ -20,8 +20,10 @@ whose plugins cannot ship agents, it still installs Harness and AL globally.
 ## Find the bridge script
 
 Use `${CLAUDE_PLUGIN_ROOT}/scripts/bridge.py` when that path exists. Otherwise (for example in Codex), read the
-`script` field of `~/.local/state/myharness-bridge/status.json`. If neither exists yet, the plugin has not run
-its first check: start a new session.
+`script` field of `~/.local/state/myharness-bridge/status.json`. When the recorded bridge has been
+evicted, use `scripts/bridge.py` from the active installed plugin version under
+`~/.codex/plugins/cache/myharness/myharness/`. Confirm its version from that copy's plugin manifest.
+A new session can refresh the status record.
 
 ## Status
 
