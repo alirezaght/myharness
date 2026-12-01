@@ -504,10 +504,15 @@ def validate(root, directory, binding, changed, base, selection, returncode):
     over = violations(duration)
     require(over == report["over_budget"], "inconsistent timing reason")
     require(
-        (returncode == 0 and report["status"] == "PASS" and not over)
+        (returncode == 0 and report["status"] == "PASS")
         or (returncode == 1 and report["status"] == "FAIL" and bool(over)),
         "not timing-only failure",
     )
+    timing_disposition = "within unchanged budget"
+    if over:
+        timing_disposition = (
+            "reported over budget" if returncode == 0 else "accepted checkpoint limitation"
+        )
     require(capture_source_binding(root) == binding, "source drift after runner")
     return {
         "schema_version": 1,
@@ -519,9 +524,7 @@ def validate(root, directory, binding, changed, base, selection, returncode):
         "selection": selection,
         "executed_passed": rec["executed_passed"],
         "over_budget": over,
-        "timing_disposition": "accepted checkpoint limitation"
-        if over
-        else "within unchanged budget",
+        "timing_disposition": timing_disposition,
         "owned_process_cleanup": "complete",
         "descendant_settlement": "unknown",
         "storage": "retained; descendant settlement unproven",

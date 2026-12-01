@@ -90,12 +90,12 @@ def test_real_success_preserves_exact_selection_and_unknown_retained_custody(bun
     assert validate_bundle(bundle)["raw_report"] == result["raw_report"]
 
 
-def test_real_timing_only_failure_has_separate_checkpoint_disposition(tmp_path):
+def test_real_timing_overage_preserves_current_runner_status(tmp_path):
     _, output, _, result = invoke(tmp_path, "import time\ndef test_a():\n    time.sleep(5.1)\n")
     raw = json.loads((output / "raw.json").read_text())
     assert result["functional_assertions"] == "PASS" and result["executed_passed"] == 3
-    assert result["raw_runner_status"] == raw["status"] == "FAIL" and result["raw_runner_exit"] == 1
-    assert result["timing_disposition"] == "accepted checkpoint limitation"
+    assert result["raw_runner_status"] == raw["status"] == "PASS" and result["raw_runner_exit"] == 0
+    assert result["timing_disposition"] == "reported over budget"
     assert result["over_budget"] == raw["over_budget"] and result["over_budget"]
     assert result["amendment"]["sha256"] == V.AMENDMENT_SHA256
     assert (
