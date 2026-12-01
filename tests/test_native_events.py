@@ -1,0 +1,190 @@
+import importlib
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "plugins/myharness/scripts"
+IMAGE = "sha256:" + "0" * 64
+
+
+@pytest.fixture
+def job(tmp_path, monkeypatch, sample_repo):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    monkeypatch.setenv("MYHARNESS_NATIVE_STATE", str(tmp_path / "operator"))
+    events = importlib.import_module("native_events")
+    shadow = importlib.import_module("native_shadow")
+    previous = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=sample_repo, text=True
+    ).strip()
+    path = sample_repo / "demo/export.py"
+    path.write_text("answer=42")
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=t@example.org",
+            "commit",
+            "-qam",
+            "change",
+        ],
+        cwd=sample_repo,
+        check=True,
+    )
+    candidate = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=sample_repo, text=True
+    ).strip()
+    contract = tmp_path / "contract.json"
+    contract.write_text(
+        json.dumps(
+            {
+                "sources": ["demo/export.py"],
+                "command": ["python", "demo/export.py"],
+                "port": 8080,
+                "scenarios": {"check": [{"path": "/", "status": 200}]},
+                "review_paths": ["demo/*"],
+            }
+        )
+    )
+
+    def enqueue(base=previous):
+        return events.enqueue(sample_repo, "task", base, candidate, contract, IMAGE, [])
+
+    def audit(repo, base, candidate, trusted, image, before_case):
+        before_case()
+        return {
+            "operator_contract_sha256": events.hashlib.sha256(trusted.read_bytes()).hexdigest(),
+            "changed_paths": ["demo/export.py"],
+            "verdict": "PASS",
+        }
+
+    monkeypatch.setattr(shadow, "audit", audit)
+    return events, shadow, sample_repo, enqueue, candidate
+
+
+def test_duplicate_checkpoint_notifies_once_per_host_and_timeout_stays_open(job, monkeypatch):
+    events, _, repo, enqueue, _ = job
+    assert enqueue()["generation"] == enqueue()["generation"] == 1
+    assert events.work(repo, "task")["status"] == "REVIEW_REQUIRED"
+    for host in ("codex", "claude"):
+        assert "receipt available" in events.notice(repo / "demo", host, "task")
+        assert events.notice(repo, host, "task") is None
+
+    def timeout(*args, **kwargs):
+        raise TimeoutError("provider deadline")
+
+    monkeypatch.setattr(events, "codex_packet", timeout)
+    result = events.review(repo, "task", 1, "codex", 1)
+    assert result["status"] == "REVIEW_REQUIRED"
+    assert result["review"]["result"] == "UNAVAILABLE"
+
+
+def test_supersession_and_explicit_recovery_after_missing_hook(job, monkeypatch):
+    events, shadow, repo, enqueue, candidate = job
+    first = enqueue()
+    original = shadow.audit
+
+    def supersede(repo, base, oid, contract, image, before_case):
+        if base != candidate:
+            enqueue(base=candidate)
+        return original(repo, base, oid, contract, image, before_case)
+
+    monkeypatch.setattr(shadow, "audit", supersede)
+    assert events.work(repo, "task")["generation"] == first["generation"] + 1
+    folder = events.directory(repo, "task")
+    assert not (folder / "1.receipt.json").exists()
+    (repo / "demo/export.py").write_text("dirty")
+    assert events.live_status(repo, folder)["status"] == "STALE"
+    with pytest.raises(ValueError, match="superseded"):
+        events.cancel(folder, first["generation"])
+
+
+def test_cancel_before_worker_does_no_work(job, monkeypatch):
+    events, shadow, repo, enqueue, _ = job
+    checkpoint = enqueue()
+    events.cancel(events.directory(repo, "task"), checkpoint["generation"])
+    monkeypatch.setattr(shadow, "audit", lambda *a, **kw: pytest.fail("cancelled work ran"))
+    assert events.work(repo, "task")["status"] == "CANCELLED"
+
+
+def test_unqualified_workloads_and_missing_credentials_do_not_get_promoted(job, monkeypatch):
+    events, _, repo, enqueue, _ = job
+    for host in ("codex", "claude"):
+        for workload in ("local", "multi-component", "security-sensitive", "long-running"):
+            assert events.route(host, workload)["route"] == "existing-workflow"
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    enqueue()
+    events.work(repo, "task")
+    assert events.review(repo, "task", 1, "codex", 1)["status"] == "REVIEW_REQUIRED"
+
+
+def test_tool_free_response_is_advice_and_postreview_edit_is_stale(job, monkeypatch):
+    events, _, repo, enqueue, _ = job
+    enqueue()
+    events.work(repo, "task")
+    monkeypatch.setattr(
+        events, "codex_packet", lambda prompt, timeout: ("PASS", {"output_tokens": 1})
+    )
+    reviewed = events.review(repo, "task", 1, "codex", 5)
+    assert reviewed["status"] == "REVIEWED" and reviewed["receipt"]["verdict"] == "PASS"
+    (repo / "demo/export.py").write_text("later edit")
+    assert events.live_status(repo, events.directory(repo, "task"))["status"] == "STALE"
+
+
+def test_codex_review_request_has_no_tools_and_preserves_usage(job, monkeypatch):
+    events, _, _, _, _ = job
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    sent = {}
+
+    class Connection:
+        def __init__(self, host, timeout):
+            assert host == "api.openai.com" and timeout == 5
+
+        def request(self, method, endpoint, body, headers):
+            assert method == "POST" and endpoint == "/v1/responses"
+            sent.update(json.loads(body))
+
+        def getresponse(self):
+            return self
+
+        status = 200
+
+        def read(self, size):
+            return json.dumps(
+                {
+                    "status": "completed",
+                    "usage": {"output_tokens": 2},
+                    "output": [
+                        {"type": "message", "content": [{"type": "output_text", "text": "BLOCK"}]}
+                    ],
+                }
+            ).encode()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(events.http.client, "HTTPSConnection", Connection)
+    assert events.codex_packet("review a frozen change", 5) == ("BLOCK", {"output_tokens": 2})
+    assert sent["tools"] == [] and sent["tool_choice"] == "none" and sent["store"] is False
+
+
+def test_claude_block_prevents_review_completion(job, monkeypatch):
+    events, _, repo, enqueue, _ = job
+    enqueue()
+    events.work(repo, "task")
+    original = subprocess.run
+
+    def cli(argv, *args, **kwargs):
+        if argv[0] != "claude":
+            return original(argv, *args, **kwargs)
+        assert argv[argv.index("--tools") + 1] == ""
+        assert "--strict-mcp-config" in argv and "--bare" in argv
+        return subprocess.CompletedProcess(
+            argv, 0, json.dumps({"result": "ownership mismatch\nBLOCK"})
+        )
+
+    monkeypatch.setattr(subprocess, "run", cli)
+    assert events.review(repo, "task", 1, "claude", 1)["status"] == "BLOCK"

@@ -33,3 +33,26 @@ python3 "$PLUGIN_ROOT/scripts/native_shadow.py" --repo "$CANDIDATE" --base "$BAS
 ```
 
 Use full commit IDs. The runner reads committed blobs, so uncommitted edits require the ordinary working-copy verifier. The external contract may include a `shadow` object with `roots` mapping every scenario to its component source files, `always` listing mandatory scenarios, and `external` listing Python module roots supplied by the pinned image. Map shared startup behavior to every dependent scenario. Unsupported or unmapped changes select the full contract. The runner executes all scenarios once. A full-reference failure fails the audit. If a changed input was absent from the staged service, a passing reference yields INCOMPLETE (exit 4). Include the input in the contract before interpreting coverage. Inspect `missed_failing_gates` before using any estimate of work that could be omitted. Repository CI and approval requirements still apply.
+
+## Events and independent review
+
+The external runner can schedule a frozen checkpoint on either host. For a terminal-only operator, run
+
+```sh
+python3 "$PLUGIN_ROOT/scripts/native_events.py" enqueue --repo "$REPO" --task "$TASK" \
+  --base "$BASE_COMMIT" --candidate "$CANDIDATE_COMMIT" --contract "$CONTRACT" --image "$IMAGE_ID"
+```
+
+The operator owns the state directory outside the writer checkout and the trusted contract. Its optional `review_paths` array contains repository-relative glob patterns that require independent review. An operator can add patterns with repeatable `--review-path`. Set `MYHARNESS_NATIVE_TASK` for the relevant conversation if session notices are wanted. Each host's SessionStart hook announces a new receipt once. Claude's edit hook invalidates the old generation. With no hook, use `status --repo "$REPO" --task "$TASK"` to check the actual HEAD and working tree. A dirty checkout or a different commit makes a successful result stale. Notifications contain no approval or source content.
+
+One worker per task executes at most 32 scenarios per checkpoint. A replacement cancels remaining scenarios at the next scenario boundary. An in-flight scenario can finish within its verifier timeout. `cancel --expect GENERATION` stops a generation; `work` recovers the latest queued or interrupted verification. Superseded receipts cannot replace newer work.
+
+When status reports REVIEW_REQUIRED, the operator can run `review --repo "$REPO" --task "$TASK" --expect GENERATION --provider codex|claude`. The specialist receives the external expectations and bounded source from the two commits. Codex uses a tool-free OpenAI Responses request with the operator's API credential; Claude uses its minimal CLI with tools and MCP disabled. An unavailable reviewer or timeout keeps the obligation open. REVIEWED is specialist advice; protected acceptance uses the repository's existing sign-off procedure.
+
+## Optional Knowledge pilot
+
+For either direct or native work, use the same authorized repository and task. Knowledge is off unless the operator has explicitly indexed it. `harness knowledge refresh TASK --commit HEAD` opts into cold indexing. `harness knowledge native-packet TASK "specific question"` returns bounded, directly cited assertions. The packet rechecks the commit and cited working files and reports conflicts or missing evidence. Read the indicated source before acting. Existing `knowledge consumers` can trace module or endpoint consumers when authorized code facts are available. Keep Knowledge off for a fresh independent reviewer unless a governed review packet explicitly grants access. Never put hidden tests or the unseen maintenance request into a writer's index.
+
+## Rollout
+
+An explicit native pilot can run on a supported fixture. For default selection use `native_events.py route --provider codex|claude --workload local|multi-component|security-sensitive|long-running`. Follow the existing workflow for every unqualified combination. The rollout record and the external verifier cannot grant deployment permission or waive required CI.

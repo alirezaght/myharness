@@ -148,7 +148,7 @@ Keep model calls, dependency installation, whole-repository scans and synchronou
 
 ## 8. Implementation and migration after approval
 
-Follow the [GitHub redesign tracker](https://github.com/alirezaght/myharness/issues/184) for progress. Implementation and evidence are linked from [milestone 1](https://github.com/alirezaght/myharness/issues/233), [milestone 2](https://github.com/alirezaght/myharness/issues/235), and [milestone 3](https://github.com/alirezaght/myharness/issues/237).
+Follow the [GitHub redesign tracker](https://github.com/alirezaght/myharness/issues/184) for progress. Implementation and evidence are linked from [milestone 1](https://github.com/alirezaght/myharness/issues/233), [milestone 2](https://github.com/alirezaght/myharness/issues/235), [milestone 3](https://github.com/alirezaght/myharness/issues/237), [milestone 4 — host events and review](https://github.com/alirezaght/myharness/issues/239), [milestone 5 — Knowledge pilot](https://github.com/alirezaght/myharness/issues/222), and [milestone 6 — rollout qualification](https://github.com/alirezaght/myharness/issues/240).
 
 1. **Prove the smallest useful loop on both hosts.** Run the ordinary native writer against the wrong-item fixture. Permit the first authorized edit with zero optional model dispatches. Have the external verifier test two distinct IDs, deliver a failed assertion to the same writer, and verify the repair. Repeat for guest access to a restricted record.
 2. **Add the adaptive interview and checkpoint.** Reuse current decisions and interview import. Test a fully specified request, a genuinely ambiguous request, changed authorization, and resume after an answer.

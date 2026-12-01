@@ -173,7 +173,7 @@ def compare(cases, selected):
     }
 
 
-def audit(repo, base, candidate, contract, image):
+def audit(repo, base, candidate, contract, image, *, before_case=None):
     started = time.monotonic()
     if (
         Path(os.fsdecode(git(repo, "rev-parse", "--show-toplevel")).rstrip("\n")).resolve()
@@ -232,7 +232,7 @@ def audit(repo, base, candidate, contract, image):
         else:
             data_for_run = data
         trusted.write_bytes(data_for_run)
-        receipt = verifier.verify(frozen, trusted, image, profile=True)
+        receipt = verifier.verify(frozen, trusted, image, profile=True, before_case=before_case)
     return {
         **receipt,
         "reference_verdict": receipt["verdict"],

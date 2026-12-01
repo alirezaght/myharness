@@ -236,7 +236,7 @@ def observe(directory, image, spec, steps, metrics=None):
             raise primary from cleanup
 
 
-def verify(workspace, contract, image, *, profile=False):
+def verify(workspace, contract, image, *, profile=False, before_case=None):
     if contract.resolve().is_relative_to(workspace.resolve()):
         raise ValueError("contract must come from outside the writer checkout")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
@@ -251,6 +251,8 @@ def verify(workspace, contract, image, *, profile=False):
         revision = snapshot(workspace, spec["sources"], directory)
         cases = []
         for name, steps in spec["scenarios"].items():
+            if before_case is not None:
+                before_case()
             timing = {}
             started = time.monotonic()
             observations = (
