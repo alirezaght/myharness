@@ -21,7 +21,12 @@ jobs:
         with:
           python-version: "3.13"
       - name: Check generated plugin
-        run: python scripts/build_plugin.py --check
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            python scripts/build_plugin.py --check --version "$GITHUB_REF_NAME"
+          else
+            python scripts/build_plugin.py --check
+          fi
       - name: Check tagged AL payload
         if: github.ref_type == 'tag'
         run: python al/release_verify.py --check-release --source . --version "$GITHUB_REF_NAME"
