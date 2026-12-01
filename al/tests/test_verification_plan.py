@@ -274,3 +274,12 @@ def test_storage_integrity_refusal_is_not_reclassified_as_permission(tmp_path, m
     with pytest.raises(StorageError) as failure:
         plan.verification_storage_manager()
     assert failure.value is denied
+
+
+def test_release_worker_only_inherits_approved_linux_image(tmp_path, monkeypatch):
+    from al.verification_plan import LINUX_INOTIFY_IMAGE
+    monkeypatch.setenv('AL_TEST_LINUX_IMAGE', 'sha256:' + '0'*64)
+    with pytest.raises(ValueError, match='approved Linux verification image'):
+        environment(tmp_path, tmp_path/'invalid')
+    monkeypatch.setenv('AL_TEST_LINUX_IMAGE', LINUX_INOTIFY_IMAGE)
+    assert environment(tmp_path, tmp_path/'valid')['AL_TEST_LINUX_IMAGE'] == LINUX_INOTIFY_IMAGE

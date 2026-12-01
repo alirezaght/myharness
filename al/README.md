@@ -260,3 +260,20 @@ publication use the existing storage finalizer. These allocations make benchmark
 scratch attributable; they do not adopt historical directories or the active
 native build cache. The storage warning and admission free-space reserve are
 not a live-operation quota.
+
+
+### Historical Codex source proofs
+
+For an unpinned Codex v1 run reviewed under the released historical Architect policy, retain the
+`observation_digest` from the operator-verified `compatibility-readiness` receipt outside the target.
+Supply it to the installed `alctl source-proof` with `--readiness-observation-digest DIGEST` alongside
+the ordinary repository, platform, session and run arguments. Verify the digest from the operator's
+independent record. The original issuer installation can then be removed while its verified retained
+capture and evidence stay available. A missing or mismatched digest leaves the historical approval
+unverified. Modern protected pins and current repository checks retain their ordinary validation.
+
+
+On a macOS release host, set `AL_TEST_LINUX_IMAGE` to the approved local content ID in
+`al/verification_plan.py` (arm64 Python 3.13, pytest 8.4.2 and Git). The release worker runs each Linux
+inotify variant against that same source in a network-isolated container and requires a native
+passing result. Native Linux hosts execute the inotify cases directly.

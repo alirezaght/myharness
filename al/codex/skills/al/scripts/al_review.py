@@ -23,7 +23,7 @@ import al_review_behavior as Behavior
 
 NO_FINDINGS={'blocking':0,'nonblocking':0,'core':0,'tests':0,'both':0}
 
-def review_gaps(st):
+def review_gaps(st, *, issuer_policy=None):
     import al_light
     if al_light.active(st):
         import al_light_review
@@ -35,7 +35,7 @@ def review_gaps(st):
         Behavior.validate_review_lineage(st,r)
         fresh=A.read_json(r['fresh']); comparison=A.read_json(r['comparison'])
         if Behavior.enabled(st) and any(row['result']=='blocked' for row in fresh['counterexample_search']):return ['independent fresh counterexample assessment remains blocked']
-        validate_report(st,fresh,'fresh'); validate_report(st,comparison,'compare')
+        validate_report(st,fresh,'fresh',issuer_policy=issuer_policy); validate_report(st,comparison,'compare',issuer_policy=issuer_policy)
         blocking,_=T.validate(st,comparison,T.obligations(prior_findings(st),fresh['findings'],fresh=True))
         al_assessments.validate(comparison,r['candidate'])
         if blocking: return ['latest review has blocking findings']
@@ -57,7 +57,7 @@ def started_without_observations(st):
 
 
 @S.decision
-def approval_gaps(st):
+def approval_gaps(st, *, issuer_policy=None):
     from al_service_coverage import admission_gaps
     from al_acceptance import completion_gaps
     import al_light
@@ -65,7 +65,7 @@ def approval_gaps(st):
         # The light route (#184): the shared guards, then the light review, authority and limits
         # in place of behaviour observations and the fresh/comparison review.
         return completion_gaps(st)+admission_gaps(st,current=True)+S.unresolved_index_gaps(S.capture_candidate(st))+S.child_content_gaps(S.capture_candidate(st))+operation_gaps(st)+workflow_gaps(st)+L.gaps(st,'broad')+candidate_gaps(st)+al_light.approval_gaps(st)
-    return completion_gaps(st)+admission_gaps(st,current=True)+S.unresolved_index_gaps(S.capture_candidate(st))+S.child_content_gaps(S.capture_candidate(st))+operation_gaps(st)+workflow_gaps(st)+L.gaps(st,'broad')+candidate_gaps(st)+behavior_gaps(st)+review_gaps(st)+started_without_observations(st)
+    return completion_gaps(st)+admission_gaps(st,current=True)+S.unresolved_index_gaps(S.capture_candidate(st))+S.child_content_gaps(S.capture_candidate(st))+operation_gaps(st)+workflow_gaps(st)+L.gaps(st,'broad')+candidate_gaps(st)+behavior_gaps(st)+review_gaps(st,issuer_policy=issuer_policy)+started_without_observations(st)
 
 def prior_findings(st):
     return al_review_history.findings(st)
@@ -232,7 +232,7 @@ def cmd_packet(a,sid):
     if a.output: Path(a.output).write_bytes(raw)
     print(_render_packet(ref,data))
 
-def validate_report(st,report,stage):
+def validate_report(st,report,stage, *, issuer_policy=None):
     r=st['review']; packet=r['packets'].get(stage)
     if not packet: refuse('review packet must be captured before report')
     A.read(packet)
@@ -243,7 +243,7 @@ def validate_report(st,report,stage):
     Behavior.validate_report(st,report,stage,packet_value)
     if report.get('schema_version')!=(2 if Behavior.enabled(st) else 1) or report.get('stage')!=stage or report.get('review_id')!=r['id'] or report.get('reviewer_role')!='al-architect': refuse('review report schema/identity/role mismatch')
     if report.get('candidate_hash')!=r['candidate']['fingerprint'] or report.get('task_hash')!=(packet_value['task_hash'] if Behavior.enabled(st) else r['task_hash']) or report.get('packet_hash')!=packet['sha256']: refuse('report hashes do not match packet')
-    B.validate(st,report,stage,packet)
+    B.validate(st,report,stage,packet,issuer_policy=issuer_policy)
     if not report.get('invocation_id') or not report.get('model') or packet['sha256'] not in report.get('inspected_artifacts',[]): refuse('report requires invocation/model and inspected packet provenance')
     if stage=='compare':
         fresh=A.read_json(r['fresh'])

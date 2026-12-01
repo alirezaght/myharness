@@ -21,6 +21,8 @@ costs roughly $10–15 in cost-weighted tokens.
 `reference/` is a correct solution. It proves the hidden tests can be satisfied, and the probe's
 base and candidate are derived from it.
 
+The inventory quality grade runs the delivered suite unchanged on the clean implementation and under three public-API mutations. Each mutation preserves the success response while omitting the selected update, changing another record, or doing both. A separate hidden case establishes that the mutation is observable. A passing grade requires a delivered assertion to fail under each activated mutation. This applies equally to direct, LIGHT and full runs. Historical reports predate this grade.
+
 ## Running
 
 ```sh

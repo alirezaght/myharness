@@ -88,6 +88,8 @@ def evidence_block(st, sid, writer_id, areas):
     lines = [BEGIN, 'EVIDENCE — authoritative writer bindings',
              'Writer: ' + writer_id + ' · role: ' + writer['role'] + ' · phase: ' + writer['phase'],
              'Ownership: ' + json.dumps(writer['files']),
+             'Implement the assigned behavior and regression tests in the listed paths. For an update by ID, '
+             'exercise a non-first record and read back both the selected and unselected records.',
              'Repository: ' + st['identity']['root'], 'Platform: ' + platform, 'AL session: ' + sid, 'AL run: ' + st['run_id'],
              'Run every reported check through the ledger; never run bare checks and claim evidence.',
              'Native launcher commands (run from the repository root):']

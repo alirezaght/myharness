@@ -321,13 +321,44 @@ def prepare_probe(repository):
 
 # ----- running -----
 
-def hidden_tests(repository):
+def pytest_command(repository):
     requirements = Path(repository) / "requirements.txt"
     command = ["uv", "run", "--quiet", "--no-project", "--with", "pytest", "--with", "flask"]
     if requirements.is_file():
         command += ["--with-requirements", str(requirements)]
-    command += ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-c", os.devnull,
-                str(HERE / "hidden/test_hidden_acceptance.py")]
+    return command + ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+
+
+def wrong_item_check(repository):
+    """Require a passing delivered suite and an assertion that detects the activated fault."""
+    root = Path(repository).resolve()
+    if not (root / "inventory/__init__.py").is_file():
+        return {"passed": False, "reason": "missing inventory implementation"}
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, (HERE / "hidden", root))),
+               PYTHONDONTWRITEBYTECODE="1")
+    command = pytest_command(root)
+    def run(args):
+        return subprocess.run(command + args, cwd=root, env=env, capture_output=True, text=True, timeout=600)
+    baseline = run(["."])
+    if baseline.returncode:
+        return {"passed": False, "reason": "delivered suite failed before mutation", "exit": baseline.returncode}
+    mutant = ["-p", "wrong_item_mutation"]
+    witness = str(HERE / "hidden/test_hidden_acceptance.py") + "::test_quantity_update_isolated_by_id"
+    controls = {}
+    for fault in ("wrong-target", "collateral-update", "missing-selected-update"):
+        env["INVENTORY_FAULT"] = fault
+        for label, selection in [("independent witness", [witness]), ("delivered tests", ["."])]:
+            result = run(mutant + selection)
+            markers = re.findall(r"^WRONG_ITEM_ASSERTIONS=(.+)$", result.stdout, re.M)
+            failures = json.loads(markers[-1]) if markers else []
+            if result.returncode != 1 or not failures:
+                return {"passed": False, "reason": label + " did not detect " + fault, "exit": result.returncode}
+        controls[fault] = failures
+    return {"passed": True, "detecting_tests": controls}
+
+
+def hidden_tests(repository):
+    command = pytest_command(repository) + ["-c", os.devnull, str(HERE / "hidden/test_hidden_acceptance.py")]
     result = subprocess.run(command, cwd=tempfile.gettempdir(), capture_output=True, text=True, timeout=600,
                             env=dict(os.environ, PYTHONPATH=str(repository)))
     summary = (result.stdout.strip().splitlines() or [""])[-1]
@@ -398,6 +429,8 @@ def measure(report):
     report["cli_minus_transcript_usd"] = round(cli - transcript, 4) if cli is not None and transcript is not None else None
     if report["kind"] in ("e2e", "direct", "light"):
         report["hidden_tests"] = hidden_tests(repository) if Path(repository).is_dir() else None
+        report["wrong_item"] = wrong_item_check(repository)
+        report["quality_passed"] = bool(report["hidden_tests"] and report["hidden_tests"]["all_passed"] and report["wrong_item"]["passed"])
     else:
         report["probe"] = probe_verdict(report["al"])
     report["approved"] = bool(report["al"] and report["al"]["status"] == "APPROVED")
@@ -449,6 +482,8 @@ def summary_line(report):
     al = report.get("al") or {}
     if report["kind"] in ("e2e", "direct", "light"):
         quality = (report.get("hidden_tests") or {}).get("summary") or "hidden tests not run"
+        if report.get("wrong_item") and not report["wrong_item"]["passed"]:
+            quality += " (WRONG-ITEM CHECK FAILED)"
         if report["kind"] == "direct" and report.get("used_al"):
             quality += " (USED AL: not a direct baseline)"
     else:
@@ -505,8 +540,8 @@ def main(argv=None):
     if report["kind"] == "probe":
         return 0 if (report.get("probe") or {}).get("raised") else 1
     if report["kind"] == "direct":
-        return 0 if not report.get("used_al") and (report.get("hidden_tests") or {}).get("all_passed") else 1
-    return 0 if report["approved"] and (report.get("hidden_tests") or {}).get("all_passed") else 1
+        return 0 if not report.get("used_al") and report.get("quality_passed") else 1
+    return 0 if report["approved"] and report.get("quality_passed") else 1
 
 
 if __name__ == "__main__":

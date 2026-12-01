@@ -73,6 +73,8 @@ def parser():
         if name not in {'source-proof','planning-proof'}:
             proof.add_argument('--issuer-binding',required=True)
             proof.add_argument('--issuer-binding-sha256',required=True)
+        if name=='source-proof':
+            proof.add_argument('--readiness-observation-digest', help='operator-retained compatibility-readiness digest for a historical Codex issuer')
         if name=='replan-proof':
             proof.add_argument('--proposal');proof.add_argument('--proposal-sha256')
         if name=='compatibility-readiness':
@@ -212,7 +214,8 @@ def main(argv=None):
         if args.command in {'source-proof','planning-proof'}:
             from .terminal_source import terminal_source,planning_source
             query=terminal_source if args.command=='source-proof' else planning_source
-            result = query(args.repository, session=args.session, run=args.run, platform=args.platform)
+            extra = {'readiness_digest': args.readiness_observation_digest} if args.command=='source-proof' else {}
+            result = query(args.repository, session=args.session, run=args.run, platform=args.platform, **extra)
             print(json.dumps(result, sort_keys=True))
             return 0
         if args.command in {'replan-proof','compatibility-readiness'}:

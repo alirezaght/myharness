@@ -14,6 +14,9 @@ import uuid
 from al.verification_profile import digest, read_json, write_json
 from al.verification_isolation import isolation_current, chunk_size
 
+# Reviewed local arm64 Python 3.13 / pytest 8.4.2 / Git Linux verification image.
+LINUX_INOTIFY_IMAGE = 'sha256:c2950bb67b33ecbd7df3250e2be953f24f447aa87a5327f066d98e653e959f05'
+
 SUITES = {'installer': ('.', 'al/tests'), 'codex': ('al/codex/skills/al', 'tests'), 'claude': ('al/claude/skills/al', 'tests')}
 PLATFORM_BOUNDARIES = ('cli', 'execution', 'evidence', 'runtime', 'hook', 'recovery', 'gate', 'review', 'native', 'session', 'config', 'role', 'resource', 'parity', 'consistency', 'docs')
 
@@ -23,6 +26,11 @@ def environment(root, home, *, profile=False, cache_mode='cold'):
     for name in ('tmp', 'home', 'runtime', 'distribution', 'harness'):(home / name).mkdir(parents=True, exist_ok=True)
     allowed = ('PATH', 'SYSTEMROOT', 'COMSPEC', 'LANG', 'LC_ALL', 'SDKROOT')
     env = {name: os.environ[name] for name in allowed if name in os.environ}
+    linux_image = os.environ.get('AL_TEST_LINUX_IMAGE')
+    if linux_image is not None:
+        if linux_image != LINUX_INOTIFY_IMAGE:
+            raise ValueError('AL_TEST_LINUX_IMAGE requires the approved Linux verification image')
+        env['AL_TEST_LINUX_IMAGE'] = linux_image
     go_executable = os.environ.get('AL_TEST_GO_EXECUTABLE')
     if go_executable is not None:
         valid = bool(go_executable) and len(os.fsencode(go_executable)) <= 4096
@@ -215,7 +223,7 @@ def build_plan(collections, declarations, *, tier, changed_paths, binding):
         assignments.append({'id': q, 'suite': suite, 'node': {k: v for k, v in node.items() if k != 'suite'},
                             'group': group, 'serialization_group': None if isolated else 'unclassified-external-resource'})
     return {'schema_version': 1, 'run_id': uuid.uuid4().hex, 'tier': tier, 'source_binding': binding,
-            'environment_binding': {'python': sys.version, 'executable': sys.executable, 'pytest': {s: c['pytest_version'] for s, c in collections.items()},
+            'environment_binding': {'linux_test_image': os.environ.get('AL_TEST_LINUX_IMAGE'), 'python': sys.version, 'executable': sys.executable, 'pytest': {s: c['pytest_version'] for s, c in collections.items()},
                                     'isolation_version': 1, 'inherited_pytest_addopts_ignored': bool(os.environ.get('PYTEST_ADDOPTS'))},
             'collection_digest': digest({s: c['nodes'] for s, c in collections.items()}), 'declarations_digest': digest(declarations), 'isolation_closure_current': closure_current,
             'collected_obligations': sorted(all_nodes), 'execution_assignments': assignments, 'shared_equivalents': equivalents,

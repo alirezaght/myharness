@@ -157,3 +157,64 @@ def evaluate_operation(args,captured):
         if Store.state_path(args.session).read_bytes()!=before or Scope.capture_candidate(state)['fingerprint']!=candidate['fingerprint']:
             raise ValueError('current-policy state/candidate changed during observation')
         return result
+
+
+def released_architect_policy(closure):
+    """Recognize the complete public Codex v1 distribution, including file modes."""
+    if digest(canonical(closure)) != '84719aa5dc37ac0c6502a9953cf727f4188f26a66c43a69d1c7ced6f964fae6b':
+        return None
+    return {'display': 'AL-Architect',
+            'primary': {'agent_type': 'al-architect', 'model': 'astra', 'slug': 'gpt-6-astra',
+                        'effort': 'medium', 'sandbox': 'read-only'},
+            'fallback': {'agent_type': 'al-architect-fallback', 'model': 'sol', 'slug': 'gpt-6.1-sol',
+                         'effort': 'high', 'sandbox': 'read-only'}}
+
+
+def terminal_architect_policy(state, repository, session, run, task_hash, candidate, runtime, trusted_digest):
+    """Read historical policy as bundled data only after validating the issuer and readiness receipt."""
+    area = 'current-policy-readiness'
+    entries = [e for e in state['evidence']['entries'] if e['area'] == area]
+    if not entries:
+        return None
+    entry = entries[-1]
+    argv = state['evidence']['plan'].get(area, {}).get('argv', [])
+    if (len(argv) < 2 or argv[1] != 'compatibility-readiness' or entry['argv'] != argv
+            or entry['status'] != 'PASS' or entry['exit'] != 0 or entry['run'] != run):
+        return None
+    flags = argv[2::2]
+    if len(argv) % 2 or len(set(flags)) != len(flags):
+        return None
+    options = dict(zip(flags, argv[3::2]))
+    if (options.get('--platform'), options.get('--self-area'), options.get('--repository'),
+        options.get('--session'), options.get('--run')) != ('codex', area, str(repository), session, run):
+        return None
+    issuer = binding(options['--issuer-binding'], options['--issuer-binding-sha256'], repository, session, run, 'codex')
+    provenance = artifact(Path(issuer['root'])/'provenance.json', issuer['provenance_sha256'])
+    closure = dict(provenance['closure'])
+    del closure['provenance/supervisor-invocation.json']
+    policy = released_architect_policy(closure)
+    if not policy:
+        return None
+    path = Path(entry['log'])
+    if not path.resolve(strict=True).is_relative_to(runtime.resolve(strict=True)):
+        raise ValueError('legacy readiness log outside run storage')
+    raw, _ = capture(path)
+    import al_ledger as ledger
+    if ledger.file_sha(path) != entry['log_sha256']:
+        raise ValueError('legacy readiness evidence changed')
+    records = [decode(line) for line in raw.splitlines() if line.startswith(b'{')]
+    if len(records) != 1:
+        raise ValueError('expected one legacy readiness receipt')
+    proof = records[0]
+    claimed = proof.pop('observation_digest')
+    expected = {'schema_version': 1, 'kind': 'al-current-policy-readiness-proof',
+                'platform': 'codex', 'repository': str(repository), 'session_id': session, 'run_id': run,
+                'task_hash': task_hash, 'candidate_fingerprint': candidate, 'base_oid': state['identity']['merge_base'],
+                'stored_manifest_digest': state['gate_manifests'][-1]['sha256'], 'issuer_capture_digest': issuer['capture_digest']}
+    if claimed != trusted_digest or claimed != digest(canonical(proof)) or any(proof.get(k) != v for k, v in expected.items()):
+        raise ValueError('legacy readiness subject differs')
+    reservation = proof['reservation_observation']
+    if (reservation['entry_id'] != entry['id'] or reservation['area'] != area or
+            any(reservation[k] != entry[k] for k in ('reservation', 'pid', 'owner_pid'))):
+        raise ValueError('legacy readiness reservation differs')
+    return policy

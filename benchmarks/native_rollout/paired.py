@@ -28,7 +28,7 @@ MAINTENANCE = (
 ARMS = ("direct-off", "native-on", "direct-on", "native-off", "native-review")
 
 WRITER_INSTRUCTIONS = (
-    "Work directly as the sole writer inside this disposable Git checkout. "
+    "Work directly as the sole writer inside this disposable Git checkout. You own the implementation, tests and requested documentation here. "
     "Do not inspect other directories, "
     "delegate, use other skills, install packages, edit Git history, "
     "or access the network. "

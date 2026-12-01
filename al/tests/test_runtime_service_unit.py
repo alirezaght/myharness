@@ -383,7 +383,6 @@ raise SystemExit(service.execute(prepared))
         assert "possible partial effects" in result.stderr
 
 
-@pytest.mark.skipif(not sys.platform.startswith('linux'), reason='native Linux inotify backend')
 @pytest.mark.parametrize('external_git_dir', [False, True], ids=['nested-dot-git', 'external-git-dir'])
 def test_linux_worktree_observes_source_git_inputs_and_cookie(tmp_path, monkeypatch, external_git_dir):
     import selectors
@@ -391,6 +390,26 @@ def test_linux_worktree_observes_source_git_inputs_and_cookie(tmp_path, monkeypa
     import time
     from types import SimpleNamespace
     from al.installer import runtime_service as R
+
+    if not sys.platform.startswith('linux'):
+        import re
+        image = os.environ.get('AL_TEST_LINUX_IMAGE')
+        if not image:
+            pytest.skip('native Linux inotify backend requires Linux or AL_TEST_LINUX_IMAGE')
+        from al.verification_plan import LINUX_INOTIFY_IMAGE
+        assert image == LINUX_INOTIFY_IMAGE, 'approved Linux test image required'
+        root = Path(__file__).resolve().parents[2]
+        variant = 'external-git-dir' if external_git_dir else 'nested-dot-git'
+        node = f'al/tests/test_runtime_service_unit.py::test_linux_worktree_observes_source_git_inputs_and_cookie[{variant}]'
+        child = subprocess.run([
+            'docker','run','--rm','--pull=never','--network=none','--read-only','--cap-drop=ALL',
+            '--security-opt=no-new-privileges','--user','65534:65534','--tmpfs','/tmp:rw,exec,nosuid',
+            '--mount',f'type=bind,source={root},target=/repo,readonly','-w','/repo',
+            '-e','HOME=/tmp','-e','PYTHONDONTWRITEBYTECODE=1','-e','PYTEST_DISABLE_PLUGIN_AUTOLOAD=1',
+            '--entrypoint','/usr/local/bin/python3',image,'-m','pytest','-q',
+            '-p','no:cacheprovider',node], capture_output=True, text=True, timeout=90)
+        assert child.returncode == 0 and re.search(r'\b1 passed\b', child.stdout), child.stdout + child.stderr
+        return
 
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'codex/skills/al/scripts'))
     root = tmp_path / 'repo'

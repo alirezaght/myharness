@@ -38,15 +38,16 @@ def issue(st,sid,stage,replace=False):
     return binding,True
 
 
-def validate(st,report,stage,packet):
+def validate(st,report,stage,packet, *, issuer_policy=None):
+    policy=M.POLICY[ROLE] if issuer_policy is None else issuer_policy
     r=st['review'];ref=r.get('attempts',{}).get(stage)
     if not ref:refuse('review stage has no immutable model attempt')
     binding=A.read_json(ref);contents=A.read_json(packet)
-    if contents.get('attempt')!=binding or binding['stage']!=stage or binding['role']!=ROLE or binding['policy_digest']!=policy_digest():refuse('review attempt/policy provenance mismatch')
-    approved=[s for s in (M.POLICY[ROLE]['primary'],M.POLICY[ROLE]['fallback']) if s]
+    if contents.get('attempt')!=binding or binding['stage']!=stage or binding['role']!=ROLE or binding['policy_digest']!=A.digest(json.dumps(policy,sort_keys=True).encode()):refuse('review attempt/policy provenance mismatch')
+    approved=[s for s in (policy['primary'],policy['fallback']) if s]
     if not any(slot_fields(binding)==slot_fields(s) for s in approved):refuse('unapproved review model binding')
     fallback=binding['fallback_event_reference']
-    if slot_fields(binding)!=slot_fields(M.POLICY[ROLE]['primary']):
+    if slot_fields(binding)!=slot_fields(policy['primary']):
         saved=A.read_json(fallback) if fallback else None
         if not saved or saved not in st.get('model_fallbacks',[]) or saved['role']!=ROLE or saved['to']!=M.label(binding):refuse('fallback event provenance invalid')
     elif fallback is not None:refuse('primary review cannot claim fallback provenance')

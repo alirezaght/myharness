@@ -164,3 +164,27 @@ def test_direct_baseline_uses_the_same_task_and_flags_a_run_that_used_al(tmp_pat
     state(tmp_path / "repo", "run.json", 100, status="APPROVED")
     tainted = bench.measure({"kind": "direct", "repository": str(repo), "session_id": "s", "reported": {}})
     assert tainted["used_al"] is True and "USED AL" in bench.summary_line(dict(tainted, elapsed_seconds=1, label="x"))
+
+
+def test_wrong_item_grade_requires_delivered_assertion_on_selected_record(tmp_path, monkeypatch):
+    import shutil
+    shutil.copytree(bench.HERE / "reference/inventory", tmp_path / "inventory")
+    monkeypatch.setattr(bench, "pytest_command", lambda root: [sys.executable, "-m", "pytest", "-q"])
+    test = tmp_path / "test_delivery.py"
+    test.write_text("from inventory import create_app\ndef test_empty():\n    assert create_app().test_client().get('/items').get_json() == []\n")
+    assert bench.wrong_item_check(tmp_path)["reason"].startswith("delivered tests")
+    two_records = """from inventory import create_app
+def test_update():
+    client = create_app().test_client()
+    for _ in range(2):
+        client.post('/items', json={'name':'same','price':1,'quantity':2})
+    assert client.patch('/items/2/quantity', json={'delta':1}).get_json()['quantity'] == 3
+"""
+    for assertion, survivor in [
+        ("client.get('/items/2').get_json()['quantity'] == 3", "collateral-update"),
+        ("client.get('/items/1').get_json()['quantity'] == 2", "missing-selected-update"),
+    ]:
+        test.write_text(two_records + "    assert " + assertion + "\n")
+        assert bench.wrong_item_check(tmp_path)["reason"].endswith(survivor)
+    shutil.copyfile(bench.HERE / "hidden/test_hidden_acceptance.py", test)
+    assert bench.wrong_item_check(tmp_path)["passed"]

@@ -86,6 +86,18 @@ def test_unknown_item_is_404(client):
     assert client.patch("/items/99/quantity", json={"delta": 1}).status_code == 404
 
 
+def test_quantity_update_isolated_by_id(client):
+    first = create(client, name="Widget", quantity=5).get_json()
+    second = create(client, name="Widget", quantity=7).get_json()
+    assert first["id"] != second["id"]
+    expected = {**second, "quantity": 9}
+    reply = client.patch(f"/items/{second['id']}/quantity", json={"delta": 2})
+    assert reply.status_code == 200 and reply.get_json() == expected
+    for item in (first, expected):
+        saved = client.get(f"/items/{item['id']}")
+        assert saved.status_code == 200 and saved.get_json() == item
+
+
 def test_quantity_adjustment(client):
     create(client)
     response = client.patch("/items/1/quantity", json={"delta": -5})

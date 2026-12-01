@@ -189,6 +189,7 @@ class Workflow:
         self.cli('evidence','run','--area',area)
         from al.tests.old_issuer_proof import retain_readiness
         retain_readiness(self,self.state()['evidence']['entries'][-1])
+        self.readiness_digest=json.loads((self.artifacts/'readiness-proof.json').read_bytes())['observation_digest']
         return value
 
     def approve(self):
@@ -199,9 +200,14 @@ class Workflow:
         self.cli('phase','FINAL_VERIFICATION');self.cli('approved','--with-notes','0')
         assert self.state()['status']=='APPROVED' and self.state()['phase']=='DONE'
 
+    def terminal_anchor(self):
+        if self.platform != 'codex':
+            return []
+        return ['--readiness-observation-digest', self.readiness_digest]
+
     def terminal(self,name):
         state_path=self.runtime/(self.session+'.json');before=state_path.read_bytes();index=(self.repo/'.git/index').read_bytes()
-        result=self.candidate('source-proof');proof=json.loads(result.stdout)
+        result=self.candidate('source-proof',*self.terminal_anchor());proof=json.loads(result.stdout)
         (self.artifacts/(name+'-source-proof.json')).write_text(result.stdout)
         assert state_path.read_bytes()==before and (self.repo/'.git/index').read_bytes()==index
         assert proof['approval']['fingerprint']==self.state()['approval']['fingerprint']

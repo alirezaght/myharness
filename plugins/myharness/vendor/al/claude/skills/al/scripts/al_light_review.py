@@ -79,6 +79,9 @@ CONTRACT = {
               "when reraising or resolving an earlier finding, retain its original `source` verbatim; "
               "criterion aliases do not change historical source identity",
               "`locations` are repository paths `path` or `path:line` that exist; `evidence` lists passing ledger ids",
+              "For an update addressed by record ID, inspect the delivered test that reads the selected record and "
+              "an unaffected peer after the update. A success response alone cannot establish persisted isolation. "
+              "Record a finding if this regression would survive the delivered suite.",
               "every SATISFIED or UNSATISFIED requirement appears in some counterexample row; NOT_APPLICABLE ones need "
               "none; every counterexample row has at least one inspected location"],
 }

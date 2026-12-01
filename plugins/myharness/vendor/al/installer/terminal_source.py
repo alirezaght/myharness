@@ -52,15 +52,15 @@ def query_environment():
                        GIT_CONFIG_KEY_1='core.fsmonitor', GIT_CONFIG_VALUE_1='false')
     return environment
 
-def terminal_source(repository, *, session, run, platform):
-    return _source_query(repository, session=session, run=run, platform=platform, operation='terminal')
+def terminal_source(repository, *, session, run, platform, readiness_digest=None):
+    return _source_query(repository, session=session, run=run, platform=platform, operation='terminal', readiness_digest=readiness_digest)
 
 
 def planning_source(repository, *, session, run, platform):
     return _source_query(repository, session=session, run=run, platform=platform, operation='planning')
 
 
-def _source_query(repository, *, session, run, platform, operation):
+def _source_query(repository, *, session, run, platform, operation, readiness_digest=None):
     repository = safe(Path(repository).resolve())
     if platform not in {'codex','claude'} or not session or not run:
         raise ValueError('explicit terminal source identity required')
@@ -71,6 +71,10 @@ def _source_query(repository, *, session, run, platform, operation):
     pin_context=capture_run_pin(captured,repository,session,run,platform)
     caller_environment=capture_environment() if pin_context else None
     request=dict(_request(captured),run_pin_context=pin_context,caller_environment=caller_environment)
+    if readiness_digest is not None:
+        if operation != 'terminal' or platform != 'codex' or pin_context or not re.fullmatch('[0-9a-f]{64}', readiness_digest):
+            raise ValueError('historical readiness requires an unpinned Codex terminal query and trusted observation digest')
+        request['historical_readiness_digest'] = readiness_digest
     inventory_before=target_inventory(repository,environment)
     argv = [sys.executable,'-I','-S','-B','-c',CHILD,'--repository',str(repository),
             '--session',session,'--run',run,'--platform',platform,'--operation',operation]
@@ -88,6 +92,8 @@ def _source_query(repository, *, session, run, platform, operation):
         raise ValueError('terminal validator response identity mismatch')
     if any(value.get('validator',{}).get(key)!=item for key,item in before.items()):
         raise ValueError('terminal validator closure/origin response mismatch')
+    if value['validator'].get('historical_readiness_digest') != readiness_digest:
+        raise ValueError('terminal readiness observation binding mismatch')
     _validate_proof(value,captured,platform,pin_context,caller_environment,operation=operation)
     if validator_binding()!=before:raise ValueError('trusted terminal validator changed during query')
     if capture_run_pin(captured,repository,session,run,platform)!=pin_context:

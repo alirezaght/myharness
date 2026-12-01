@@ -71,12 +71,48 @@ def terminal_refusals(flow):
     targets={'stale-review':Path(state['review']['comparison']['stored_path']),
              'stale-evidence':Path(evidence['log']),'candidate':flow.repo/'svc/app.py',
              'issuer-capture':Path(flow.binding['root'])/'provenance.json'}
+    if flow.platform == 'codex':
+        # The retained issuer selects the historical review policy only after the
+        # signed-for bytes, subject and native readiness evidence agree.
+        for args in ([], ['--readiness-observation-digest','0'*64]):
+            assert flow.candidate('source-proof',*args,allow=True).returncode != 0
+        targets['terminal-issuer'] = Path(flow.binding['root'])/'provenance.json'
+        targets['terminal-binding'] = flow.binding_file
+        entry = next(e for e in state['evidence']['entries'] if e['area']=='current-policy-readiness')
+        targets['terminal-readiness'] = Path(entry['log'])
     for kind,target in targets.items():
         before=target.read_bytes()
         try:
             target.write_bytes(before+b'\n')
             if kind=='issuer-capture':result=readiness(flow)
-            else:result=flow.candidate('source-proof',allow=True)
+            else:result=flow.candidate('source-proof',*flow.terminal_anchor(),allow=True)
             assert result.returncode!=0,kind+': stale proof accepted'
             assert path.read_bytes()==original and (flow.repo/'.git/index').read_bytes()==index
         finally:target.write_bytes(before)
+
+
+def rewritten_readiness_refused(flow):
+    """The log, claimant hash and observation agree; the independent owner anchor does not."""
+    if flow.platform != 'codex':
+        return
+    path = flow.runtime/(flow.session+'.json')
+    before = path.read_bytes()
+    state = json.loads(before)
+    entry = next(e for e in state['evidence']['entries'] if e['area']=='current-policy-readiness')
+    log = Path(entry['log'])
+    raw = log.read_bytes()
+    line = next(line for line in raw.splitlines() if line.startswith(b'{'))
+    proof = json.loads(line)
+    proof.pop('observation_digest')
+    proof['state_sha256'] = '0'*64
+    proof['observation_digest'] = hashlib.sha256(canonical(proof)).hexdigest()
+    changed = raw.replace(line, canonical(proof))
+    entry['log_sha256'] = hashlib.sha256(b'\0-' + changed).hexdigest()
+    try:
+        log.write_bytes(changed)
+        path.write_bytes(canonical(state))
+        result = flow.candidate('source-proof',*flow.terminal_anchor(),allow=True)
+        assert result.returncode != 0 and 'legacy readiness subject differs' in result.stdout, result.stdout[-1500:]
+    finally:
+        log.write_bytes(raw)
+        path.write_bytes(before)

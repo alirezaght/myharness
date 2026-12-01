@@ -50,6 +50,16 @@ def evaluate(session, run, repository):
         # An old issuer's evidence fingerprints are judged by the scheme that issuer recorded them with.
         import al_ledger as ledger
         gaps = ledger.issuer_gaps(lambda: completion_gaps(state) + review.approval_gaps(state))
+        context = sys.modules.get('_al_validator_context')
+        trusted = context.request.get('historical_readiness_digest') if context else None
+        if (trusted and getattr(context, 'legacy_readonly', None) and not context.request.get('run_pin_context')
+                and any('review attempt/policy provenance mismatch' in gap for gap in gaps)):
+            from installer.current_policy import terminal_architect_policy
+            policy = terminal_architect_policy(state, repository, session, run, task.task_hash(state),
+                                               candidate['fingerprint'], path.parent, trusted)
+            if policy:
+                context.verified_readiness = trusted
+                gaps = ledger.issuer_gaps(lambda: completion_gaps(state) + review.approval_gaps(state, issuer_policy=policy))
         # A terminal source proof applies current repository policy even to an old issuer.
         # The issuer's historical review cannot supply newly required coverage declarations.
         if state.get('gate_manifests'):
@@ -151,6 +161,8 @@ def main(argv=None):
             read_set={str(path):None if item is None else {'metadata':list(item[0]),'sha256':item[1]} for path,item in readonly.reads.items()},
             resource_bindings={name:{'identity':resources.resource_identity(name),'sha256':origin.digest(resources.resource_bytes(name))}
                                for name in ('al_architecture_check.py',)})
+        if getattr(context, 'verified_readiness', None):
+            result['validator']['historical_readiness_digest'] = context.verified_readiness
         if pin_context is not None:
             result['validator']['run_pin_context_digest']=origin.digest(origin.canonical(pin_context))
             result['validator']['caller_environment_digest']=origin.digest(origin.canonical(context.request['caller_environment']))
