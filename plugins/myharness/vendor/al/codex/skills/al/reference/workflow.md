@@ -608,6 +608,12 @@ step --writer-plan <amended-plan.json> --owner --reason TEXT
 step --answer TEXT
 ```
 
+On STANDARD, start the issued planning Architect and run the dispatch's `parallel_step`
+arguments with the same protected launcher and session while it drafts. Wait for the baseline
+operation before submitting the report. The operation resumes recorded gates and leaves planning
+and writer admission to the normal step driver. If parallel execution is unavailable, submit the
+report normally; the driver still settles required base checks before admitting the plan.
+
 `step --start` takes the session's judgments and records them through `spec-gate` and
 `classify`; it never makes them. The package file must be the run's own task package
 (the protected launcher mints the run with `start`). The writer plan is

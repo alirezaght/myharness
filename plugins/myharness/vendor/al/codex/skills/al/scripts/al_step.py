@@ -23,8 +23,10 @@ its recovery command. A tooling question never becomes INPUT to the owner.
 
 The fine-grained commands stay; `al step` resumes from whatever state they leave."""
 import contextlib
+import fcntl
 import io
 import json
+import os
 import re
 import shlex
 import sys
@@ -423,6 +425,8 @@ def new_dispatch(st, sid, *, role, stage, body, writer=None, packet_attempt=None
                        ("packet_attempt", packet_attempt)):
         if value:
             record[key] = value
+    if stage == "planning" and st.get("classification") == "STANDARD":
+        record["parallel_step"] = ["step", "--baseline-for", did]
     if stage == "writer" and st.get("phase") == "CORRECTION":
         record["requires_supervision"] = True
     _dispatches(st).append(record)
@@ -434,11 +438,15 @@ def _dispatch_stop(records):
     for d in records:
         out.append({key: d[key] for key in ("id", "role", "agent", "stage", "route", "prompt", "result", "inbox", "fresh")
                     if key in d} | {k: d[k] for k in ("writer", "resume", "resume_dispatch", "capture",
-                                          "requires_supervision") if d.get(k)})
+                                          "requires_supervision", "parallel_step") if d.get(k)})
     names = " ".join(d["id"] for d in records)
-    then = ("run each agent in-session with \"Your instructions are in <prompt>\", then `step --result <result> "
-            "--dispatch <id> --agent-id <host agent id>` (or `step --dispatch <id> --agent-id <id>` after its "
-            "`inbox put`) for " + names)
+    submit = ("submit `step --result <result> --dispatch <id> --agent-id <host agent id>` "
+              "(or `step --dispatch <id> --agent-id <id>` after its `inbox put`) for " + names)
+    if len(records) == 1 and records[0].get("parallel_step"):
+        then = ("launch the Architect with the issued prompt, run `" + shlex.join(records[0]["parallel_step"])
+                + "` on this same run while it drafts, join the baseline operation, then " + submit)
+    else:
+        then = 'run each agent in-session with "Your instructions are in <prompt>", then ' + submit
     if any(d.get("capture") for d in records):
         then += ("; for a `capture: final-message` dispatch, save the agent's final block verbatim to its result "
                  "path first")
@@ -972,6 +980,11 @@ def decide(st):
     import al_light
     if al_light.escalated(st) and not step.get("escalation"):
         return "call", "escalated"
+    # Draft before discovery. Admission below still waits for the current plan's base evidence.
+    if (_route(st) == "full" and st.get("classification") == "STANDARD" and st["phase"] == "PLANNING"
+            and (st.get("proof_admission") or {}).get("status") == "pending"
+            and not st.get("review") and not (st.get("planning_authorship") or {}).get("report")):
+        return "call", "planning-packet"
     if step.get("plan_gate_paths"):
         return "call", "discover-amended-scope"
     if not st.get("gate_manifests"):
@@ -1075,6 +1088,21 @@ def _summary(st):
 
 # ---------------------------------------------------------------- internal actions
 
+def _discover(parent, sid, st):
+    path = _dir(sid) / "gate-paths.json"
+    path.write_text(json.dumps(plan_paths(_plan(st))))
+    manifest = _dir(sid) / "gate-manifest.json"
+    ok, out, why = run(parent, sid, ["gates", "discover", "--paths-file", str(path), "--output", str(manifest)])
+    if not ok:
+        return False, ["gates", "discover"], why
+    if not _load(sid).get("gate_manifests"):
+        ok, out, why = run(parent, sid, ["gates", "plan", "--file", str(manifest)])
+        if not ok:
+            return False, ["gates", "plan"], why
+    _line("gates discovered over " + str(len(plan_paths(_plan(st)))) + " planned path(s)")
+    return True, [], ""
+
+
 def _call(parent, sid, name):
     st = _load(sid)
     if name == "reissue":
@@ -1082,18 +1110,8 @@ def _call(parent, sid, name):
     if name == "unblock":
         return _unblock(parent, sid, st)
     if name == "discover":
-        path = _dir(sid) / "gate-paths.json"
-        path.write_text(json.dumps(plan_paths(_plan(st))))
-        manifest = _dir(sid) / "gate-manifest.json"
-        ok, out, why = run(parent, sid, ["gates", "discover", "--paths-file", str(path), "--output", str(manifest)])
-        if not ok:
-            return _refusal(parent, sid, ["gates", "discover"], why)
-        if not _load(sid).get("gate_manifests"):
-            ok, out, why = run(parent, sid, ["gates", "plan", "--file", str(manifest)])
-            if not ok:
-                return _refusal(parent, sid, ["gates", "plan"], why)
-        _line("gates discovered over " + str(len(plan_paths(_plan(st)))) + " planned path(s)")
-        return None
+        ok, argv, why = _discover(parent, sid, st)
+        return None if ok else _refusal(parent, sid, argv, why)
     if name == "discover-amended-scope":
         pending = st["step"]["plan_gate_paths"]
         revision = st["step"]["plan"]["sha256"]
@@ -1544,7 +1562,45 @@ def answer(parent, sid, text):
     _line("answer to " + questions[0]["id"] + " recorded")
 
 
+def _baseline_for(parent, sid, dispatch_id):
+    """Run only base verification; the regular step driver owns planning and any recovery."""
+    st = _load(sid)
+    pending = issued(st) if st.get("step") else []
+    if (st["status"] != "RUNNING" or st["phase"] != "PLANNING" or not any(
+            d["id"] == dispatch_id and d.get("parallel_step") == ["step", "--baseline-for", dispatch_id]
+            for d in pending)):
+        refuse("baseline operation requires its outstanding STANDARD planning dispatch")
+    if not st.get("gate_manifests"):
+        ok, argv, why = _discover(parent, sid, st)
+        if not ok:
+            refuse(shlex.join(argv) + " refused: " + why)
+    argv = ["gates", "run", "--stage", "base", "--resume"]
+    ok, output, why = run(parent, sid, argv)
+    # This is the original gate report, including unverified and blocked obligations.
+    print(output.rstrip())
+    if not ok:
+        refuse("baseline verification incomplete: " + why)
+
+
 def cmd_step(a, sid):
+    # The per-command state locks are intentionally released during a check. Serialize
+    # step drivers separately so two hosts cannot both discover and replace a manifest.
+    path = _dir(sid) / "driver.lock"
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "r+b") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            refuse("another step operation is running; join it and retry this step")
+        _step_locked(a, sid)
+
+
+def _step_locked(a, sid):
+    if a.baseline_for:
+        if a.start or a.answer is not None or a.result or a.dispatch or a.agent_id or a.writer_plan:
+            refuse("--baseline-for runs independently of start, answers, results and plan changes")
+        _baseline_for(a, sid, a.baseline_for)
+        return
     if a.start:
         cmd_start(a, sid, a)
     else:
@@ -1585,6 +1641,7 @@ def register(sub):
     p.add_argument("--dispatch", help="the dispatch the result is for (several may be pending)")
     p.add_argument("--agent-id", help="the agent id the host returned for the dispatch")
     p.add_argument("--answer", help="the owner's answer to the open INPUT question")
+    p.add_argument("--baseline-for", metavar="DISPATCH", help="run resumable base checks alongside this STANDARD planning dispatch")
     p.add_argument("--host-dispatch", action="store_true",
                    help="require an explicit native delivery for pending inbox results")
     p.set_defaults(fn=cmd_step)

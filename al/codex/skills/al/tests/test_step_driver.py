@@ -677,6 +677,54 @@ def test_step_start_records_only_the_sessions_own_judgments(cli, tmp_path, repo)
 
 # ---------------------------------------------------------------- review fixes
 
+def test_standard_planning_overlaps_resumable_baseline_without_admitting_writes(
+        cli, tmp_path, repo, monkeypatch, cli_process):
+    import al_step
+    stop, _ = begin(cli, tmp_path, repo, route="full", classification="STANDARD", gates=False)
+    planning = only(stop, "planning")
+    assert not state(cli).get("gate_manifests")
+    baseline = planning["parallel_step"]
+    assert baseline == ["step", "--baseline-for", planning["id"]]
+    code, _, err = cli("step", "--baseline-for", "D999")
+    assert "outstanding STANDARD" in str(code) + err
+    discover = al_step._discover
+
+    def retry_during_discovery(parent, sid, st):
+        child = cli_process(*baseline)
+        stdout, stderr = child.communicate(timeout=20)
+        assert child.returncode != 0 and "another step operation is running" in stdout + stderr
+        return discover(parent, sid, st)
+
+    with monkeypatch.context() as racing:
+        racing.setattr(al_step, "_discover", retry_during_discovery)
+        invoke(cli, *baseline)
+    checked = state(cli)
+    assert len(checked["gate_manifests"]) == 1
+    runs = checked.get("gate_runs", [])
+    assert all(r["stage"] == "base" for r in runs)
+    assert checked["proof_admission"]["status"] == "pending" and not checked["writers"]
+    invoke(cli, *baseline)
+    assert state(cli).get("gate_runs", []) == runs
+    assert only(step(cli)[0], "planning")["id"] == planning["id"]
+    result, _ = deliver(cli, tmp_path, planning, planning_report(planning), "arch-plan")
+    assert only(result, "writer") and state(cli)["proof_admission"]["status"] == "admitted"
+    code, _, err = cli(*baseline)
+    assert "outstanding STANDARD" in str(code) + err
+
+
+def test_standard_parallel_step_executes_a_required_base_gate_before_admission(cli, repo, tmp_path):
+    stop, _ = begin(cli, tmp_path, repo, route="full", classification="STANDARD")
+    planning = only(stop, "planning")
+    assert not state(cli).get("gate_runs")
+    invoke(cli, *planning["parallel_step"])
+    st = state(cli)
+    passed = {e["id"] for e in st["evidence"]["entries"] if e["status"] == "PASS"}
+    assert any(r["stage"] == "base" and r["evidence"] in passed for r in st["gate_runs"])
+    assert st["proof_admission"]["status"] == "pending" and not st["writers"]
+    result, _ = deliver(cli, tmp_path, planning, planning_report(planning), "arch-plan")
+    assert only(result, "writer") and state(cli)["proof_admission"]["status"] == "admitted"
+
+
 def test_owner_can_expand_full_writer_scope_during_planning(cli, tmp_path, repo):
     planning = only(begin(cli, tmp_path, repo, route="full", classification="STANDARD")[0], "planning")
     before = state(cli)
