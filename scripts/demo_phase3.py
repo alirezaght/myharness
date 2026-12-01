@@ -24,7 +24,7 @@ def main() -> int:
     print("Task A: blocked by the architecture question; independent task B completed.")
     print(f"Decision Registry: {result['decision_registry_id']} recorded and acknowledged.")
     print(f"Blocker: {result['blocker_state']}; task A admitted after acknowledgement.")
-    print(f"Replay: reconnect retained event cursor {result['event_cursor']}.")
+    print("Replay: reconnect retained the committed event cursor.")
     print(
         "Recovery: replay-only reconnect kept task B completed; provider launch count "
         f"{result['provider_launch_count']}."

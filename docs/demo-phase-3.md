@@ -27,7 +27,7 @@ AL source: real guarded CLI, detached worker and committed semantic outbox.
 Task A: blocked by the architecture question; independent task B completed.
 Decision Registry: DEC-0003 recorded and acknowledged.
 Blocker: Resolved; task A admitted after acknowledgement.
-Replay: reconnect retained event cursor 22.
+Replay: reconnect retained the committed event cursor.
 Recovery: replay-only reconnect kept task B completed; provider launch count 1.
 ```
 <!-- DEMO OUTPUT END -->
