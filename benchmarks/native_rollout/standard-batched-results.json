@@ -1,0 +1,533 @@
+{
+  "fixture_base": "91e04ac35eef265939fefbd3586bb685e6eb0a88",
+  "protocol_sha256": "030d6cd79899661b40925123b832457a2ca60adc2222dfcb33b3052db9b7d00c",
+  "build_request_sha256": "bea09abf8817e3e1101d6737523d29428f782f5b8b1d2f3d43ee3e487fb47cf0",
+  "maintenance_request_sha256": "07631965fdd8e7dafdf2ddbba7565e6ff56ff3a2f74be18cd76156025d1f3c3a",
+  "hidden_test_sha256": {
+    "benchmark-maintenance.test.ts": "e0f4cf89de9e3619a27b2de6a8a6281ff217a72fc767c0b3be3a7e50719d6245",
+    "benchmark-load.test.ts": "7c3aba5ceb2bf94cf9514c23a42ee592309621d534dd3dde638a338bb493b426",
+    "benchmark-initial.test.ts": "952c08565c0f0e6fe443e0e0b6741f2460e515d7af4bf624feb8185a990189d7"
+  },
+  "phases": [
+    {
+      "arm": "direct",
+      "stage": "build",
+      "base": "91e04ac35eef265939fefbd3586bb685e6eb0a88",
+      "commit": "74469eed683ffa21c08c359cd6ce290fb7cf7d32",
+      "model": "gpt-6.2-sol",
+      "calls_and_tokens": {
+        "calls": 107,
+        "input_tokens": 23460472,
+        "cached_input_tokens": 23102848,
+        "output_tokens": 61470,
+        "uncached_input": 357624,
+        "total": 23521942
+      },
+      "writer_seconds": 1965.332,
+      "delivery_seconds": 1965.559,
+      "native_setup_seconds": 0.0,
+      "native_checkpoint_seconds": 0,
+      "native_checkpoints": [],
+      "all_turns_completed": true,
+      "writer_turns": 1,
+      "wall_seconds": 1965.629,
+      "wall_minus_monotonic_seconds": 0.07,
+      "observed_stream_retries": 1,
+      "quality": {
+        "hidden": {
+          "rc": 0,
+          "seconds": 2.022,
+          "passed": 3,
+          "failed": 0,
+          "skipped": 0
+        },
+        "suite": {
+          "rc": 0,
+          "seconds": 5.494,
+          "passed": 596,
+          "failed": 0,
+          "skipped": 0
+        },
+        "types": {
+          "rc": 0,
+          "seconds": 2.266
+        },
+        "load": {
+          "rc": 0,
+          "seconds": 1.248,
+          "requests": 40,
+          "concurrency": 8,
+          "p50_ms": 15.653666000000044,
+          "p95_ms": 18.92425000000003
+        },
+        "grade_seconds": 11.03210287494585,
+        "mutation_witness": {
+          "rc": 1,
+          "seconds": 1.143,
+          "passed": 2,
+          "failed": 1,
+          "skipped": 0
+        },
+        "mutation_delivered": {
+          "rc": 1,
+          "seconds": 3.663,
+          "passed": 588,
+          "failed": 8,
+          "skipped": 0
+        },
+        "grading_tree_unchanged": true,
+        "sealed_tests_unchanged": true
+      },
+      "extra_quality": {
+        "user-listing-service": {
+          "files": 2,
+          "seconds": 6.821,
+          "rc": 1,
+          "totals": []
+        },
+        "user-profile-service": {
+          "files": 3,
+          "seconds": 18.86,
+          "rc": 1,
+          "totals": [
+            [
+              "1",
+              "failed"
+            ],
+            [
+              "21",
+              "passed"
+            ]
+          ]
+        },
+        "web-unit": {
+          "rc": 0,
+          "seconds": 9.997,
+          "passed": 12992,
+          "failed": 0,
+          "skipped": 0
+        },
+        "web-types": {
+          "rc": 0,
+          "seconds": 46.491
+        }
+      },
+      "changed_files": 69
+    },
+    {
+      "arm": "native",
+      "stage": "build",
+      "base": "91e04ac35eef265939fefbd3586bb685e6eb0a88",
+      "commit": "4824df17dbe2ad6829a09f5023f65f3446f507ec",
+      "model": "gpt-6.2-sol",
+      "calls_and_tokens": {
+        "calls": 95,
+        "input_tokens": 19312216,
+        "cached_input_tokens": 18994432,
+        "output_tokens": 68799,
+        "uncached_input": 317784,
+        "total": 19381015
+      },
+      "writer_seconds": 1966.675,
+      "delivery_seconds": 1991.719,
+      "native_setup_seconds": 0.789,
+      "native_checkpoint_seconds": 24.007,
+      "native_checkpoints": [
+        {
+          "commit": "4824df17dbe2ad6829a09f5023f65f3446f507ec",
+          "suite": 0,
+          "types": 0
+        }
+      ],
+      "all_turns_completed": true,
+      "writer_turns": 1,
+      "wall_seconds": 2114.387,
+      "wall_minus_monotonic_seconds": 122.668,
+      "observed_stream_retries": 2,
+      "quality": {
+        "hidden": {
+          "rc": 0,
+          "seconds": 1.967,
+          "passed": 3,
+          "failed": 0,
+          "skipped": 0
+        },
+        "suite": {
+          "rc": 0,
+          "seconds": 5.15,
+          "passed": 593,
+          "failed": 0,
+          "skipped": 0
+        },
+        "types": {
+          "rc": 0,
+          "seconds": 2.307
+        },
+        "load": {
+          "rc": 0,
+          "seconds": 1.256,
+          "requests": 40,
+          "concurrency": 8,
+          "p50_ms": 17.39383399999997,
+          "p95_ms": 20.171290999999997
+        },
+        "grade_seconds": 10.681173374992795,
+        "mutation_witness": {
+          "rc": 1,
+          "seconds": 1.26,
+          "passed": 2,
+          "failed": 1,
+          "skipped": 0
+        },
+        "mutation_delivered": {
+          "rc": 1,
+          "seconds": 4.119,
+          "passed": 585,
+          "failed": 8,
+          "skipped": 0
+        },
+        "grading_tree_unchanged": true,
+        "sealed_tests_unchanged": true
+      },
+      "extra_quality": {
+        "user-listing-service": {
+          "files": 2,
+          "seconds": 6.87,
+          "rc": 1,
+          "totals": []
+        },
+        "user-profile-service": {
+          "files": 4,
+          "seconds": 17.951,
+          "rc": 0,
+          "totals": [
+            [
+              "29",
+              "passed"
+            ]
+          ]
+        },
+        "web-unit": {
+          "rc": 0,
+          "seconds": 9.842,
+          "passed": 12993,
+          "failed": 0,
+          "skipped": 0
+        },
+        "web-types": {
+          "rc": 0,
+          "seconds": 47.51
+        }
+      },
+      "changed_files": 75
+    },
+    {
+      "arm": "direct",
+      "stage": "maintenance",
+      "base": "74469eed683ffa21c08c359cd6ce290fb7cf7d32",
+      "commit": "083bb4229bc27487386f75b42b4368e32f74afd4",
+      "model": "gpt-6.2-sol",
+      "calls_and_tokens": {
+        "calls": 16,
+        "input_tokens": 1066290,
+        "cached_input_tokens": 980352,
+        "output_tokens": 4908,
+        "uncached_input": 85938,
+        "total": 1071198
+      },
+      "writer_seconds": 153.851,
+      "delivery_seconds": 154.023,
+      "native_setup_seconds": 0.0,
+      "native_checkpoint_seconds": 0,
+      "native_checkpoints": [],
+      "all_turns_completed": true,
+      "writer_turns": 1,
+      "wall_seconds": 154.043,
+      "wall_minus_monotonic_seconds": 0.02,
+      "observed_stream_retries": 0,
+      "quality": {
+        "hidden": {
+          "rc": 0,
+          "seconds": 2.458,
+          "passed": 9,
+          "failed": 0,
+          "skipped": 0
+        },
+        "suite": {
+          "rc": 0,
+          "seconds": 4.975,
+          "passed": 612,
+          "failed": 0,
+          "skipped": 0
+        },
+        "types": {
+          "rc": 0,
+          "seconds": 2.256
+        },
+        "load": {
+          "rc": 0,
+          "seconds": 1.375,
+          "requests": 40,
+          "concurrency": 8,
+          "p50_ms": 19.153875000000085,
+          "p95_ms": 20.282249999999976
+        },
+        "grade_seconds": 11.064830415998586,
+        "mutation_witness": {
+          "rc": 1,
+          "seconds": 1.152,
+          "passed": 5,
+          "failed": 1,
+          "skipped": 0
+        },
+        "mutation_delivered": {
+          "rc": 1,
+          "seconds": 3.973,
+          "passed": 610,
+          "failed": 2,
+          "skipped": 0
+        },
+        "grading_tree_unchanged": true,
+        "sealed_tests_unchanged": true
+      },
+      "extra_quality": {
+        "user-listing-service": {
+          "files": 2,
+          "seconds": 6.43,
+          "rc": 1,
+          "totals": []
+        },
+        "user-profile-service": {
+          "files": 3,
+          "seconds": 19.718,
+          "rc": 1,
+          "totals": [
+            [
+              "1",
+              "failed"
+            ],
+            [
+              "21",
+              "passed"
+            ]
+          ]
+        },
+        "web-unit": {
+          "rc": 0,
+          "seconds": 9.153,
+          "passed": 12992,
+          "failed": 0,
+          "skipped": 0
+        },
+        "web-types": {
+          "rc": 0,
+          "seconds": 47.009
+        }
+      },
+      "changed_files": 6
+    },
+    {
+      "arm": "native",
+      "stage": "maintenance",
+      "base": "4824df17dbe2ad6829a09f5023f65f3446f507ec",
+      "commit": "b832f798ce405f6775007f52976fe394130fbab5",
+      "model": "gpt-6.2-sol",
+      "calls_and_tokens": {
+        "calls": 19,
+        "input_tokens": 1397379,
+        "cached_input_tokens": 1309824,
+        "output_tokens": 6771,
+        "uncached_input": 87555,
+        "total": 1404150
+      },
+      "writer_seconds": 180.542,
+      "delivery_seconds": 205.349,
+      "native_setup_seconds": 0.655,
+      "native_checkpoint_seconds": 23.973,
+      "native_checkpoints": [
+        {
+          "commit": "b832f798ce405f6775007f52976fe394130fbab5",
+          "suite": 0,
+          "types": 0
+        }
+      ],
+      "all_turns_completed": true,
+      "writer_turns": 1,
+      "wall_seconds": 205.37,
+      "wall_minus_monotonic_seconds": 0.021,
+      "observed_stream_retries": 0,
+      "quality": {
+        "hidden": {
+          "rc": 0,
+          "seconds": 1.995,
+          "passed": 9,
+          "failed": 0,
+          "skipped": 0
+        },
+        "suite": {
+          "rc": 0,
+          "seconds": 4.782,
+          "passed": 605,
+          "failed": 0,
+          "skipped": 0
+        },
+        "types": {
+          "rc": 0,
+          "seconds": 2.343
+        },
+        "load": {
+          "rc": 0,
+          "seconds": 1.251,
+          "requests": 40,
+          "concurrency": 8,
+          "p50_ms": 17.338250000000016,
+          "p95_ms": 19.16933400000005
+        },
+        "grade_seconds": 10.3724877089262,
+        "mutation_witness": {
+          "rc": 1,
+          "seconds": 1.142,
+          "passed": 5,
+          "failed": 1,
+          "skipped": 0
+        },
+        "mutation_delivered": {
+          "rc": 1,
+          "seconds": 3.77,
+          "passed": 603,
+          "failed": 2,
+          "skipped": 0
+        },
+        "grading_tree_unchanged": true,
+        "sealed_tests_unchanged": true
+      },
+      "extra_quality": {
+        "user-listing-service": {
+          "files": 2,
+          "seconds": 6.136,
+          "rc": 1,
+          "totals": []
+        },
+        "user-profile-service": {
+          "files": 4,
+          "seconds": 17.334,
+          "rc": 0,
+          "totals": [
+            [
+              "29",
+              "passed"
+            ]
+          ]
+        },
+        "web-unit": {
+          "rc": 0,
+          "seconds": 9.009,
+          "passed": 12993,
+          "failed": 0,
+          "skipped": 0
+        },
+        "web-types": {
+          "rc": 0,
+          "seconds": 46.391
+        }
+      },
+      "changed_files": 6
+    }
+  ],
+  "isolated_service_checks": {
+    "baseline": {
+      "user-listing-service-provider": {
+        "rc": 0,
+        "counts": [
+          [
+            "2",
+            "passed"
+          ]
+        ]
+      },
+      "user-profile-service-provider": {
+        "rc": 0,
+        "counts": [
+          [
+            "3",
+            "passed"
+          ]
+        ]
+      }
+    },
+    "direct-build": {
+      "user-listing-service-provider": {
+        "rc": 0,
+        "counts": [
+          [
+            "2",
+            "passed"
+          ]
+        ]
+      },
+      "user-listing-service-component": {
+        "rc": 1,
+        "counts": [
+          [
+            "2",
+            "failed"
+          ],
+          [
+            "20",
+            "passed"
+          ]
+        ]
+      },
+      "user-profile-service-provider": {
+        "rc": 0,
+        "counts": [
+          [
+            "3",
+            "passed"
+          ]
+        ]
+      }
+    },
+    "native-build": {
+      "user-listing-service-provider": {
+        "rc": 1,
+        "counts": [
+          [
+            "1",
+            "failed"
+          ],
+          [
+            "1",
+            "passed"
+          ]
+        ]
+      },
+      "user-listing-service-component": {
+        "rc": 1,
+        "counts": [
+          [
+            "2",
+            "failed"
+          ],
+          [
+            "20",
+            "passed"
+          ]
+        ]
+      },
+      "user-profile-service-provider": {
+        "rc": 0,
+        "counts": [
+          [
+            "3",
+            "passed"
+          ]
+        ]
+      }
+    }
+  },
+  "native_listing_provider_repeat": {
+    "failed": 1,
+    "passed": 1
+  }
+}
