@@ -219,8 +219,12 @@ def test_review_start_and_approval_include_unresolved_barrier(repo, monkeypatch)
     st = state(repo)
     monkeypatch.setattr(al_store, 'load', lambda sid: st)
     monkeypatch.setattr(R, 'require_transition', lambda *a: None)
-    for name in ['workflow_gaps', 'candidate_gaps', 'behavior_gaps', 'operation_gaps', 'review_gaps']:
+    for name in ['workflow_gaps', 'candidate_gaps', 'behavior_gaps', 'operation_gaps']:
         monkeypatch.setattr(R, name, lambda st: [])
+    def current_review(st, *, issuer_policy=None):
+        assert issuer_policy is None
+        return []
+    monkeypatch.setattr(R, 'review_gaps', current_review)
     monkeypatch.setattr(R.L, 'gaps', lambda *a: [])
     monkeypatch.setattr(al_service_coverage, 'admission_gaps', lambda *a, **kw: [])
     monkeypatch.setattr(al_acceptance, 'completion_gaps', lambda st: [])
