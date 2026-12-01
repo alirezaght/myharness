@@ -23,3 +23,5 @@ Delivery time ends after the writer and any required native checks or specialist
 For the plain Codex comparison, add `--plain-pair` to the paired command. Run `plain_attribution.py` with the same arguments as `audit.py` to reconcile each provider request with its completed writer turn and capture the stage times. [Repaired checkpoint comparison](PLAIN.md)
 
 Use `--plain-pair --batch-edits` for the native batching trial. The native writer receives the packaged Codex edit/test paragraph. Direct keeps its original prompt. Retain the output directory's protocol manifest. Run `plain_attribution.py` for frozen regrading and request-meter reconciliation, then `batch_trace.py OUTPUT --sessions "$HOME/.codex/sessions"` to inspect observed edit/test groups. Review the underlying commands for compound shell steps. [Batching comparison](BATCHED.md)
+
+[Original multi-component STANDARD build and unseen maintenance comparison](STANDARD.md)
