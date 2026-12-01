@@ -157,6 +157,19 @@ Follow the [GitHub redesign tracker](https://github.com/alirezaght/myharness/iss
 5. **Pilot Knowledge separately.** Start with cited decisions and symbol-to-consumer navigation. Run cold/warm, index-on/off comparisons. Promote only capabilities that improve outcomes after accounting for their cost.
 6. **Roll out per workload and host.** One shared policy/verifier implementation, thin host adapters, and an explicit fallback to the current governed route. Preserve existing pins and histories. Remove obsolete prompts, duplicated orchestration and role stages after parity. Make release contingent on verified results and disclose outstanding limitations.
 
+### What remains before release
+
+The native writer, adaptive interview, shadow verifier, event worker, risk-review adapter, opt-in Knowledge packet and fallback controls are implemented on the [stacked review branches](https://github.com/alirezaght/myharness/pull/241). The remaining decisions depend on evidence.
+
+| Area | Remaining work |
+|---|---|
+| Host parity | Complete the live Claude wrong-item and guest-access proof. Local Claude command and adapter tests cover their execution contracts. [#233](https://github.com/alirezaght/myharness/issues/233) |
+| Check selection | Keep running the full reference. Resolve missed checks from incomplete dependency mappings and demonstrate coverage before allowing selected checks to replace it. [#237](https://github.com/alirezaght/myharness/issues/237) |
+| Hooks and specialist review | Qualify a live specialist on a risk class and measure foreground contention with multiple active tasks. Timeout or missing credentials must keep the obligation open. [#239](https://github.com/alirezaght/myharness/issues/239) |
+| Knowledge | Complete the original empty-start LIGHT/direct ablation. Keep retrieval opt-in until it improves outcomes including indexing and retrieval cost. [#222](https://github.com/alirezaght/myharness/issues/222) |
+| Rollout | Run direct comparisons for the original multi-component STANDARD task, representative authorization changes, and long-running maintenance/recovery. Review elapsed time, all-role usage and quality per host and workload. [#223](https://github.com/alirezaght/myharness/issues/223) · [#240](https://github.com/alirezaght/myharness/issues/240) |
+| Delivery | Integrate the reviewed stack into main, retain the governed fallback for unqualified routes, and run release verification. Retire duplicated stages only for routes with demonstrated parity. |
+
 ## 9. Benchmark and release decision
 
 Compare **direct**, **direct plus the verifier**, and **the same system with conditional independent review**. Use identical frozen repository states, accepted behavior, permissions, model and effort, and dependency-cache conditions. Alternate arm order across repeated trials. Freeze both build outputs before disclosing the same unseen maintenance change. Keep hidden probes outside the writer’s checkout. Record incomplete runs as failures.

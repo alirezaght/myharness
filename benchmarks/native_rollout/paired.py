@@ -1,6 +1,7 @@
 """Run an opt-in paid, frozen Codex pilot; store all raw evidence outside the checkout."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -25,6 +26,14 @@ MAINTENANCE = (
     "Preserve the existing public API. Extend the delivered unittest suite."
 )
 ARMS = ("direct-off", "native-on", "direct-on", "native-off", "native-review")
+
+WRITER_INSTRUCTIONS = (
+    "Work directly as the sole writer inside this disposable Git checkout. "
+    "Do not inspect other directories, "
+    "delegate, use other skills, install packages, edit Git history, "
+    "or access the network. "
+    "Run your delivered tests with python3 -B -m unittest discover.\n"
+)
 
 
 def command(args, cwd, **kwargs):
@@ -322,9 +331,42 @@ def checkpoint(repo, out, env, task, base, candidate, file, image, risk):
     return state
 
 
+def batch_guidance():
+    skill = (SCRIPTS.parent / "codex-skills/native-work/SKILL.md").read_text()
+    return skill.split("## Edit and test together\n\n", 1)[1].split("\n\n", 1)[0]
+
+
+def bind_protocol(root, args, guidance):
+    manifest = root / "protocol.json"
+    protocol = {
+        "arms": ["direct-off", "native-off"] if args.plain_pair else list(ARMS),
+        "trials": args.trials,
+        "image": args.image,
+        "model": MODEL,
+        "native_guidance": guidance,
+        "writer_instructions": WRITER_INSTRUCTIONS,
+        "contracts": [contract(p) for p in ("build", "maintenance")],
+        "fixture": {
+            p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted((HERE / "fixture").iterdir())
+            if p.is_file()
+        },
+        "build": BUILD,
+        "maintenance": MAINTENANCE,
+    }
+    if args.resume:
+        if not manifest.exists() or json.loads(manifest.read_text()) != protocol:
+            raise ValueError("resume requires a matching recorded benchmark protocol")
+    else:
+        manifest.write_text(json.dumps(protocol, indent=2))
+    return hashlib.sha256(manifest.read_bytes()).hexdigest()
+
+
 def run(args):
     root = args.output.resolve()
     root.mkdir(mode=0o700, parents=True, exist_ok=args.resume)
+    guidance = batch_guidance() if args.batch_edits else ""
+    protocol_hash = bind_protocol(root, args, guidance)
     for phase in ("build", "maintenance"):
         (root / (phase + ".json")).write_text(json.dumps(contract(phase)))
     summary = root / "summary.jsonl"
@@ -392,15 +434,9 @@ def run(args):
                     packet, k = knowledge(repo, task, env, "inventory stock adjust stable id")
                     (out / "packet.json").write_text(json.dumps(packet))
                     extra = "\nOptional cited context:\n" + json.dumps(packet)
-                prompt = (
-                    "Work directly as the sole writer inside this disposable Git checkout. "
-                    "Do not inspect other directories, "
-                    "delegate, use other skills, install packages, edit Git history, "
-                    "or access the network. "
-                    "Run your delivered tests with python3 -B -m unittest discover.\n"
-                    + request
-                    + extra
-                )
+                prompt = WRITER_INSTRUCTIONS + request + extra
+                if native and guidance:
+                    prompt += "\n" + guidance
                 prepared = time.monotonic()
                 turns = [writer(repo, prompt, out, "writer")]
                 freeze_start = time.monotonic()
@@ -459,6 +495,8 @@ def run(args):
                     arm=arm,
                     phase=phase,
                     model=MODEL,
+                    protocol_sha256=protocol_hash,
+                    prompt_sha256=hashlib.sha256(prompt.encode()).hexdigest(),
                     base=base,
                     base_tree=git(repo, "rev-parse", base + "^{tree}"),
                     mutation_caught=killed,
@@ -517,6 +555,11 @@ if __name__ == "__main__":
     parser.add_argument("--image", required=True)
     parser.add_argument(
         "--plain-pair", action="store_true", help="compare only direct and native without Knowledge"
+    )
+    parser.add_argument(
+        "--batch-edits",
+        action="store_true",
+        help="apply packaged Codex edit/test guidance to native writers",
     )
     parser.add_argument("--trials", type=int, default=2)
     parser.add_argument(

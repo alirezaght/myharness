@@ -114,3 +114,47 @@ def test_plain_request_attribution_rejects_missing_or_mismatched_usage(tmp_path,
     )
     with pytest.raises(ValueError, match="incomplete"):
         reconcile(row, tmp_path, tmp_path / "sessions")
+
+
+def test_resume_cannot_mix_batching_protocols(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.syspath_prepend(str(path.parent))
+    from paired import batch_guidance, bind_protocol
+
+    args = SimpleNamespace(plain_pair=True, trials=2, image="same", resume=False)
+    guidance = batch_guidance()
+    assert "exec_command" in guidance and "On Claude" not in guidance
+    digest = bind_protocol(tmp_path, args, guidance)
+    args.resume = True
+    assert bind_protocol(tmp_path, args, guidance) == digest
+    with pytest.raises(ValueError, match="matching recorded"):
+        bind_protocol(tmp_path, args, "")
+
+
+def test_trace_preserves_shell_order_and_excludes_patch_payload(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.syspath_prepend(str(path.parent))
+    from batch_trace import inspect
+
+    def trace(cmd):
+        entries = [
+            {"type": "custom_tool_call", "call_id": "id"},
+            {
+                "type": "item_completed",
+                "item": {
+                    "type": "CommandExecution",
+                    "command": ["sh", "-c", cmd],
+                    "aggregated_output": "Ran 1 test in 0.1s\n\nOK\n",
+                    "exit_code": 0,
+                },
+            },
+            {"type": "custom_tool_call_output", "call_id": "id"},
+        ]
+        logfile = tmp_path / "ledger"
+        logfile.write_text("\n".join(json.dumps({"payload": e}) for e in entries))
+        return inspect(logfile)[1]
+
+    assert trace("python3 -B -m unittest discover; git apply -") == [["test passed", "edit"]]
+    assert trace("git apply - <<'PATCH'\npython3 -B -m unittest discover\nPATCH") == [["edit"]]

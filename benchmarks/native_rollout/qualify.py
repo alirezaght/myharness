@@ -35,6 +35,9 @@ def summarize(rows, reference, candidate, expected_trials):
     build_trees = {p["build"]["base_tree"] for p in grouped.values() if "build" in p}
     if len(build_trees) > 1:
         reasons.add("different starting trees across repetitions")
+    protocols = {r.get("protocol_sha256") for phases in grouped.values() for r in phases.values()}
+    if len(protocols) > 1:
+        reasons.add("different writer protocols across repetitions")
     cohorts = {
         json.dumps(r.get("cohort"), sort_keys=True) for p in grouped.values() for r in p.values()
     }

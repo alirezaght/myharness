@@ -5,6 +5,33 @@ description: Use the active writer and an independent local HTTP verifier with a
 
 Work directly in this conversation once the scope and edit permissions are clear. Keep the selected model. Make the first authorized edit without dispatching a planner or specialist. Follow any mandatory repository workflow. If the task lacks an acceptance contract, clarify the intended behavior with the owner.
 
+## Edit and test together
+
+For a shell-authorized edit, submit the edit and test as one shell command with `set -e`. Use a literal unified patch with `git apply --recount -` (or a scoped replacement that asserts its preimage), followed by the actual test command. On Codex, send this whole command to one exec_command call. The shell's exit status gates the test. The apply_patch tool has a different result format. First add the regression test and run it against the original code in that same call. Read its failing assertion before the next change. Then make the fix and run the test in one call. Repeat for subsequent edits and run the required suite. Keep the edit and test visible to host permissions. If a dedicated Edit tool is required, apply the edit with that tool and verify the intended change and run the test in the same model request when supported. A required approval takes precedence over batching.
+
+On Claude, use one Bash call for a shell-authorized change. Run the literal patch, checkpoint invalidation for a bound task, and authorized test command in order. Keep the edit and test visible to host permission checks. If host policy requires a dedicated Edit tool or a separate approval, take that path and run the test immediately afterward. Preserve stdout, stderr and the exit status.
+
+For example, from the Git root in Claude's Bash tool, substitute the actual unified patch and the project's test command:
+
+```sh
+set -e
+git apply --recount - <<'PATCH'
+<unified patch>
+PATCH
+checkpoint_status=0
+if [ -n "${MYHARNESS_NATIVE_TASK:-}" ]; then
+  python3 "$CLAUDE_PLUGIN_ROOT/scripts/native_events.py" edit-hook || checkpoint_status=$?
+  if [ "$checkpoint_status" -ne 0 ]; then
+    echo "Edit applied. Checkpoint notification failed. Check native status before acceptance." >&2
+  fi
+fi
+python3 -B -m unittest discover
+exit "$checkpoint_status"
+```
+
+
+An existing failing regression test can supply the initial observation. For a documentation or formatting edit, pair it with the relevant repository check.
+
 At the checkpoint, have the operator or external runner execute the packaged verifier against the candidate. Resolve the plugin root two directories above this skill directory. The operator owns the contract, image, installed verifier and evidence directory outside the writer's checkout.
 
 ```sh

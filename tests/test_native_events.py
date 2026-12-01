@@ -204,3 +204,71 @@ def test_bytecode_free_python_verification_preserves_live_checkpoint(job):
     assert events.live_status(repo, folder)["status"] == "REVIEW_REQUIRED"
     (repo / "untracked_source.py").write_text("answer = 43")
     assert events.live_status(repo, folder)["status"] == "STALE"
+
+
+def test_claude_batch_runs_the_test_after_edit_and_exposes_each_failure(job, monkeypatch):
+    import os
+
+    events, _, repo, enqueue, _ = job
+    skill = (SCRIPTS.parent / "skills/native-work/SKILL.md").read_text()
+    example = skill.split("set -e\n", 1)[1].split("\n```", 1)[0]
+    monkeypatch.setenv("MYHARNESS_NATIVE_TASK", "task")
+    monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(SCRIPTS.parent))
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    folder = events.directory(repo, "task")
+    enqueue()
+    events.work(repo, "task")
+
+    def invoke(patch):
+        return subprocess.run(
+            ["/bin/bash", "-c", "set -e\n" + example.replace("<unified patch>", patch)],
+            cwd=repo,
+            env=os.environ,
+            capture_output=True,
+            text=True,
+        )
+
+    def newfile(path, lines):
+        return "\n".join(
+            [
+                f"diff --git a/{path} b/{path}",
+                "new file mode 100644",
+                "--- /dev/null",
+                f"+++ b/{path}",
+                f"@@ -0,0 +1,{len(lines)} @@",
+                *["+" + line for line in lines],
+            ]
+        )
+
+    test = newfile(
+        "test_batch.py",
+        [
+            "import unittest",
+            "from demo.export import answer",
+            "class Batch(unittest.TestCase):",
+            "    def test_answer(self):",
+            "        self.assertEqual(answer, 43)",
+        ],
+    )
+    red = invoke(test)
+    assert red.returncode != 0 and "42 != 43" in red.stderr
+    assert json.loads((folder / "queue.json").read_bytes())["status"] == "STALE"
+    rejected = invoke(test)
+    assert rejected.returncode != 0 and "Ran " not in rejected.stderr
+    fix = "\n".join(
+        [
+            "--- a/demo/export.py",
+            "+++ b/demo/export.py",
+            "@@ -1 +1 @@",
+            "-answer=42",
+            "\\ No newline at end of file",
+            "+answer=43",
+        ]
+    )
+    green = invoke(fix)
+    assert green.returncode == 0 and "OK" in green.stderr
+
+    monkeypatch.setenv("MYHARNESS_NATIVE_TASK", "invalid/task")
+    unavailable = invoke(newfile("note.txt", ["changed"]))
+    assert unavailable.returncode != 0 and "notification failed" in unavailable.stderr
+    assert "OK" in unavailable.stderr and (repo / "note.txt").read_text() == "changed\n"
