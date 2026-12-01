@@ -94,12 +94,17 @@ def test_exact_dispatched_architect_inbox_command_runs_through_managed_launcher(
         return subprocess.run(issued, shell=True, cwd=repo, env=environment,
                               capture_output=True, text=True, timeout=60)
 
-    original = execute(env, command.replace(' -- inbox put', ' --existing-run -- inbox put'))
-    assert original.returncode != 0 and 'requires explicit initialized session' in original.stdout + original.stderr
+    progress = next(line for line in Path(dispatch['prompt']).read_text().splitlines()
+                    if ' -- progress --note ' in line)
+    legacy = execute(env, progress.replace(' -- progress ', ' --existing-run -- progress '))
+    assert legacy.returncode != 0 and 'requires explicit initialized session' in legacy.stdout + legacy.stderr
     assert state_path.read_bytes() == state_before
     foreign = execute(dict(env, CLAUDE_SESSION_ID='another-conversation'))
     assert foreign.returncode != 0 and 'no active AL run' in foreign.stdout + foreign.stderr
     assert state_path.read_bytes() == state_before
+    milestone = execute(env, progress.replace('WHAT IS DONE', 'Reviewed the documented entry point'))
+    assert milestone.returncode == 0, milestone.stdout + milestone.stderr
+    assert 'Reviewed the documented entry point' in state_path.read_text()
     stored = execute(env)
     assert stored.returncode == 0, stored.stdout[-3000:] + stored.stderr[-3000:]
     after_bytes = state_path.read_bytes()
