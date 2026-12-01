@@ -1,6 +1,6 @@
 ---
 name: native-work
-description: Use the active writer and an independent local HTTP verifier for an authorized, already-specified service change with an operator-provided contract and pinned Docker image.
+description: Use the active writer and an independent local HTTP verifier with adaptive clarification and resumable checkpoints. Verify service changes with an operator-provided contract and pinned Docker image.
 ---
 
 Work directly in this conversation once the scope and edit permissions are clear. Keep the selected model. Make the first authorized edit without dispatching a planner or specialist. Follow any mandatory repository workflow. If the task lacks an acceptance contract, clarify the intended behavior with the owner.
@@ -12,3 +12,13 @@ python3 "$PLUGIN_ROOT/scripts/native_verify.py" --workspace "$CANDIDATE" --contr
 ```
 
 Return the JSON receipt to this same conversation. On FAIL, use the expected and observed behavior to repair the candidate and repeat. On ERROR, resolve the infrastructure problem. On STALE, take a fresh snapshot. PASS covers only the declared service sources and contract. Keep the receipts and delivered tests with the handoff. Release and governed acceptance use their existing approval procedures.
+
+## Adaptive interview and resume
+
+Use the packaged `$PLUGIN_ROOT/scripts/harness` from the task repository. Reuse its Harness task ID or create one with `harness start "<owner request>"`. Inspect the relevant code and compare the requested outcome with the owner's current scope and permission. For a discovery-heavy request or an explicit full interview, use the existing Harness interview/dashboard. Attached planning sessions retain their owner-only workflow.
+
+Use `harness native open TASK --scope S --authorization A --example E --next-action N`. Supply the owner's actual scope and authorization, an observable example, and the next action. Cite relevant dirty inputs with repeatable `--input FILE`. For a fully specified request, start work on READY. Treat a reversible implementation choice as an assumption and label it in `--progress`.
+
+If different answers would change behavior or acceptance, add one `--question Q`. Use the original question text for accepted interview answers and repeat `--decision DEC-ID` for applicable task-bound decisions. Check their scope. Import reviewed material through the existing context import and review-package approval path. An unresolved conflict produces ASK. For permission, or a required sign-off, always use `--kind authority --question Q` and wait for an explicit owner response. An ASK names the single pending_question. Ask it once in the current conversation. Record the actual reply with `native answer TASK --scope S --authorization A --expect ID --answer TEXT --source OWNER_MESSAGE`. Authority answers additionally require `--permission allow|deny`. HOLD stops dependent work.
+
+On resume use `native resume TASK --scope S --authorization A` with the current owner instructions. On STALE, inspect the changes and open a replacement with `--expect ID`, restating applicable material questions and inputs. Use the same version check for progress updates. Record last verified behavior, receipt reference, outstanding failures and next action at handoff. A checkpoint helps the writer recover context. Existing access controls, protected acceptance, and mandatory approvals still apply.
