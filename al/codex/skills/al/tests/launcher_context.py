@@ -282,7 +282,7 @@ def _tracked_source(root, scopes=(".",)):
     return next((n for n in names if (root / n).is_file() and covered(n)), None)
 
 
-def observe_behavior(cli, path=None, line=1, directory=None, compact=False):
+def observe_behavior(cli, path=None, line=1, directory=None, compact=False, scenario_lines=None):
     """Publish one observation per admitted scenario through the public behavior protocol.
 
     Each observation links the scenario to the latest passing evidence and a real,
@@ -338,7 +338,7 @@ def observe_behavior(cli, path=None, line=1, directory=None, compact=False):
                 "exercised_transitions": rows("transition_ids", "transition_id"),
                 "observed_outcomes": rows("outcome_ids", "outcome_id", text=True),
                 "operational_failures": rows("failure_case_ids", "failure_case_id", text=True),
-                "assertion_locations": [{"scenario_item_id": name, "path": path, "line": line,
+                "assertion_locations": [{"scenario_item_id": name, "path": path, "line": (scenario_lines or {}).get(scenario["id"], line),
                                          **({} if compact else {"source_sha256": source})} for name in required],
                 "artifact_refs": [], "limitations": [],
             }

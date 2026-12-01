@@ -10,7 +10,7 @@ import al_assessments
 import al_traceability as T
 from hook_regression_helpers import CATEGORIES,begin,fresh_review,invoke,manifest_for,report_data,save_report
 from batch9_helpers import compare_start
-from launcher_context import admit_planning
+from launcher_context import _reports, admit_planning, observe_behavior
 
 
 def gate_plan(cli,tmp_path,repo,required=False,failure=True):
@@ -105,10 +105,52 @@ def test_wrappers_normalize_paths_and_refuse_unknown_options():
 def test_designer_comparison_requires_pseudocode_and_inspected_typed_hashes(cli,repo,tmp_path,state_file):
     invoke(cli,'start','--spec','Complete the protected comparison protocol: bind inspected pseudocode hashes to the approved plan before comparison.')
     invoke(cli,'spec-gate','SPEC_READY');invoke(cli,'classify','COMPLEX','--designer','yes','--implementers','al-engineer,al-builder','--hard-part','protocol:typed-pseudocode-comparison')
-    gate_plan(cli,tmp_path,repo);invoke(cli,'gates','run','--stage','base');invoke(cli,'phase','PSEUDOCODE');admit_planning(cli);invoke(cli,'phase','IMPLEMENTATION')
+    probe = 'svc/tests/check_admission.py'
+    assertions = """import hashlib, json, sys
+from pathlib import Path
+raw = Path(sys.argv[1]).read_bytes()
+assert hashlib.sha256(raw).hexdigest() == sys.argv[2]
+row = json.loads(raw)
+assert row['unchanged'] and row['refused']['status'] == 'pending' and 'supplied materialized obligation bytes differ' in row['reason']
+admitted = row['accepted']
+assert admitted['status'] == 'admitted' and admitted['authority'] == row['published']
+for key in ('authority', 'packet', 'report', 'obligations'):
+    ref = admitted[key]
+    assert hashlib.sha256(Path(ref['stored_path']).read_bytes()).hexdigest() == ref['sha256']
+assert admitted['report'] != admitted['obligations']
+"""
+    (repo / probe).write_text(assertions)
+    gate_plan(cli.raw,tmp_path,repo);invoke(cli,'gates','run','--stage','base')
+    packet = json.loads(invoke(cli, 'planning', 'packet')[1])
+    report = tmp_path / 'architect.json'
+    report.write_text(json.dumps(_reports().report_for(packet)))
+    obligations = json.loads(invoke(cli, 'planning', 'report', '--file', str(report))[1])['materialized_obligations']
+    bad = tmp_path / 'bad-obligations.json'
+    bad.write_text('{}')
+    before = state_file().read_bytes()
+    code, out, err = invoke(cli, 'planning', 'admit', '--file', str(bad), ok=False)
+    reason = f'{code} {out}{err}'
+    assert 'supplied materialized obligation bytes differ' in reason
+    unchanged = before == state_file().read_bytes()
+    assert unchanged
+    refused = json.loads(invoke(cli, 'show')[1])['proof_admission']
+    published = json.loads(invoke(cli, 'planning', 'admit', '--file', obligations['stored_path'])[1])
+    accepted = json.loads(invoke(cli, 'show')[1])['proof_admission']
+    assert accepted['obligations'] == obligations
+    receipt = tmp_path / 'admission-outcomes.json'
+    receipt.write_text(json.dumps(dict(unchanged=unchanged, reason=reason, refused=refused,
+                                       accepted=accepted, published=published['authority'])))
+    invoke(cli,'phase','PSEUDOCODE');invoke(cli,'phase','IMPLEMENTATION')
     invoke(cli,'phase','FINALIZATION');invoke(cli,'phase','VERIFICATION')
-    invoke(cli,'evidence','plan','--area','unit','--tier','broad','--kind','check','--scope','svc/app.py','--',sys.executable,'-c',"print('verified')")
-    invoke(cli,'evidence','run','--area','unit');fresh_review(cli,tmp_path)
+    invoke(cli,'gates','run','--stage','candidate')
+    invoke(cli,'evidence','plan','--area','unit','--tier','broad','--kind','check','--scope','svc','--',
+           sys.executable,probe,str(receipt),hashlib.sha256(receipt.read_bytes()).hexdigest())
+    invoke(cli,'evidence','run','--area','unit')
+    observe_behavior(cli, path=probe, directory=tmp_path, scenario_lines={
+        'admission-refusal': 6,
+        'admission-success': 8,
+    })
+    fresh_review(cli,tmp_path)
     plan=tmp_path/'only-plan.md';plan.write_text('Approved plan to implement the specified Designer transformation.')
     before=state_file().read_bytes();invoke(cli,'review-compare-start','--plan',str(plan),ok=False)
     assert state_file().read_bytes()==before
