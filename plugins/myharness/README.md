@@ -191,3 +191,13 @@ with `--recover-dispatch D<n>`. Recovery checks the original launch journal and
 the provider transcripts, and uses the protected inbox for a writer. Incomplete
 or warm launches and product decisions require native supervision. Keep the
 original launch and completion records for recovery.
+
+### Overlapping STANDARD planning on Codex and Claude
+
+Start the protected STANDARD run with `step --start --host-dispatch` so the Architect
+can deliver its final report through the native host. With the planning dispatch outstanding, run
+`python3 <plugin-root>/scripts/standard.py --platform codex --session <protected-session>`
+or use `--platform claude`. The plugin runs the issued Architect and baseline concurrently,
+joins the checks, and submits the native identity and authored report through the protected
+step driver. It prints the next step stop. For a conversation-bound inbox, a warm correction,
+or an interrupted launch, continue through the issued native handoff and retained receipts.
