@@ -101,7 +101,9 @@ def drive_work(step, complete, stop, component):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--planning-only", action="store_true", help="return after the planning join")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--planning-only", action="store_true", help="return after the planning join (default)")
+    mode.add_argument("--drive-work", action="store_true", help="opt into the persistent writer and review pilot")
     parser.add_argument("--session", required=True)
     parser.add_argument("--platform", required=True, choices=("claude", "codex"))
     parser.add_argument("--repository", type=Path, default=Path.cwd())
@@ -144,7 +146,7 @@ def main():
     try:
         host = native_host(args.platform, root)
         stop = drive_plan(step, baseline, host.complete)
-        if not args.planning_only:
+        if args.drive_work:
             stop = drive_work(step, host.complete, stop, component)
     except (HostStop, ValueError, OSError, KeyError, TypeError) as exc:
         print(f"STANDARD host stopped: {exc}", file=sys.stderr)

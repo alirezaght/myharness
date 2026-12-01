@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -77,7 +78,8 @@ def snapshot(root, sources, destination=None):
                 child = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | flags, dir_fd=fd)
                 os.close(fd)
                 fd = child
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
+            mode = os.fstat(fd).st_mode
+            if not stat.S_ISREG(mode):
                 raise ValueError("source must be a regular file")
             with os.fdopen(fd, "rb", closefd=False) as stream:
                 data = stream.read(16 * 1024**2 + 1)
@@ -86,12 +88,13 @@ def snapshot(root, sources, destination=None):
         total += len(data)
         if len(data) > 16 * 1024**2 or total > 64 * 1024**2:
             raise ValueError("source size limit exceeded")
-        hashes[name] = digest(data)
+        executable = bool(mode & stat.S_IXUSR)
+        hashes[name] = ["executable", digest(data)] if executable else digest(data)
         if destination:
             target = destination / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
-            target.chmod(0o644)
+            target.chmod(0o755 if executable else 0o644)
     return digest(json.dumps(hashes, sort_keys=True).encode())
 
 
@@ -162,7 +165,8 @@ def docker(*args, stdin=None):
     ).stdout
 
 
-def observe(directory, image, spec, steps):
+def observe(directory, image, spec, steps, metrics=None):
+    started = time.monotonic()
     name = "myharness-verify-" + uuid.uuid4().hex
     docker(
         "create",
@@ -196,6 +200,8 @@ def observe(directory, image, spec, steps):
     )
     try:
         docker("start", name)
+        if metrics is not None:
+            metrics.update(container_starts=1, setup_seconds=time.monotonic() - started)
         requests = [{k: s[k] for k in ("method", "path", "body") if k in s} for s in steps]
         return json.loads(
             docker(
@@ -230,7 +236,7 @@ def observe(directory, image, spec, steps):
             raise primary from cleanup
 
 
-def verify(workspace, contract, image):
+def verify(workspace, contract, image, *, profile=False, before_case=None):
     if contract.resolve().is_relative_to(workspace.resolve()):
         raise ValueError("contract must come from outside the writer checkout")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
@@ -245,10 +251,20 @@ def verify(workspace, contract, image):
         revision = snapshot(workspace, spec["sources"], directory)
         cases = []
         for name, steps in spec["scenarios"].items():
-            issues = failures(steps, observe(directory, image, spec, steps))
-            cases.append(
-                {"name": name, "outcome": "FAIL" if issues else "PASS", "failures": issues}
+            if before_case is not None:
+                before_case()
+            timing = {}
+            started = time.monotonic()
+            observations = (
+                observe(directory, image, spec, steps, timing)
+                if profile
+                else observe(directory, image, spec, steps)
             )
+            issues = failures(steps, observations)
+            case = {"name": name, "outcome": "FAIL" if issues else "PASS", "failures": issues}
+            if profile:
+                case["timing"] = dict(timing, elapsed_seconds=time.monotonic() - started)
+            cases.append(case)
         verdict = "FAIL" if any(case["failures"] for case in cases) else "PASS"
         if revision != snapshot(workspace, spec["sources"]) or data != contract.read_bytes():
             verdict = "STALE"
