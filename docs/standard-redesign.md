@@ -1,12 +1,52 @@
 # myharness execution redesign
 
-**Status, 1 December 2026.** The first rollout targets STANDARD on Codex and Claude Code. The planning overlap and native inbox repairs have merged. The remaining STANDARD implementation is frozen on a candidate branch for comparison with direct Codex usage. The 2× speed target is still unproven. [Candidate cd57eb8](https://github.com/alirezaght/myharness/commit/cd57eb86f992a1447211e2411e62c10264e7c4bc) · [Performance objective #184](https://github.com/alirezaght/myharness/issues/184)
+**Decision proposal, 1 December 2026.** Make the current Codex or Claude Code conversation the implementation session. Move myharness into a separate verification process that observes changes and gives that session evidence. Retire the compulsory role pipeline from the default execution path. Preserve the existing governed route for runs that explicitly require it.
+
+The first STANDARD candidate spent 22m 20s and 12.44M tokens before returning an empty patch. Its planning Architect timed out. Its baseline also attempted 54 gates before the first edit. The direct and maintenance arms of that experiment are still being measured. The candidate is a historical control. [Frozen candidate](https://github.com/alirezaght/myharness/commit/cd57eb86f992a1447211e2411e62c10264e7c4bc) · [Trial evidence](https://github.com/alirezaght/myharness/issues/228#issuecomment-7309338804)
+
+## Replacement architecture
+
+```mermaid
+flowchart LR
+    O["Owner request and existing decisions"] --> W["Current Codex or Claude session edits"]
+    W --> D["Actual diff or component checkpoint"]
+    D --> V["Independent verifier runs affected checks on a snapshot"]
+    V -->|Actionable failure with reproducer| W
+    W -->|Unresolved product choice| O
+    W --> F["Freeze candidate"]
+    F --> E["Verify required outcomes and outstanding risks"]
+    E -->|Material defect| W
+    E -->|Evidence and required sign-offs complete| A["Accept candidate"]
+```
+
+**What leaves the default path.** No model calls for task classification or supervisor polling. No compulsory plan-writing agent, pseudocode handoff, second writer, or pair of Architect reviews. No repository-wide baseline for a list of directories the writer might touch. LIGHT, STANDARD and COMPLEX can remain compatibility settings during migration. The same execution engine can handle all three. Existing explicit owner or repository approval requirements still apply to the actions they protect.
+
+**What runs before the first edit.** Resolve the authorized workspace, accepted request, immutable base revision and explicit approval boundaries. The native session can inspect and edit within those boundaries immediately. A material product ambiguity produces one owner question; any independent authorized work continues. On the frozen fixture, the writer could exercise the guest listing behavior while the verifier prepares its environment.
+
+**What runs alongside edits.** A change to a public response field selects the producer, consuming interfaces, and an executable example of the expected result. The verifier runs these on a snapshot in a prepared environment. Compare a failing check with the base when attribution is needed. Cache valid outcomes against their declared inputs, tools, policy and environment. Coalesce identical setup failures, preserve every affected obligation and invalidate evidence when its inputs change. Send the writer one actionable result with expected behavior, observed behavior, revision and reproduction command.
+
+**What blocks acceptance.** Required behavior, authorization boundaries and repository-mandated checks must be proven on the frozen candidate. An uncertain dependency reach expands verification. Missing required evidence remains visible and blocks approval. Model review has a defined question and a fresh context when the change involves subjective design, an untested invariant, or a material security or architecture risk. A reviewer timeout is an outstanding obligation wherever review is required. Specialists can work on a named uncertainty or an independently verifiable component. The human retains decisions about product intent, permissions and release.
+
+**What persists.** Store the accepted decisions, base and candidate references, last verified behavior, first failing observation and next action. Resume from that bounded checkpoint. Preserve raw evidence outside the model conversation. Future Knowledge can suggest relevant files and previous decisions with source and revision. Stale retrieval carries no authority. Hooks can wake the verifier or surface one pending action on resume. Ordinary edits do not require a hook-triggered model turn.
+
+## Migration and falsification
+
+1. Build the first vertical slice on both hosts: the native writer makes a real edit before any optional model dispatch; an external verifier catches one wrong-item or disclosure regression and returns it to that same session. Use the existing protected evidence mechanisms where they fit.
+2. Run the verifier in observation mode beside the existing final suite. Record which checks it selects, misses, or repeats. Exercise shared contracts, unknown dependencies, dirty worktrees, stale results and failed setup before relying on selection for admission.
+3. Compare direct alone, direct plus the verifier, and the same setup with conditional independent review. Hold the model, task, starting revision and unseen maintenance change fixed. Measure first edit, first useful failure, time to accepted outcome, all-role tokens and escaped defects. Record warm and cold environment costs. Failed builds count as failures.
+4. Enable the new default only after functional parity. Keep the 2× target open until repeated comparisons show at least twice the speed, fewer tokens and equal or better outcomes. If the writer already spends most of its time producing correct code, a verifier alone cannot halve that time. Identify the avoided rework or actual overlap that pays for it.
+
+**Why these choices.** Böckeler distinguishes computational feedback from judgments that need a model or human. Anthropic’s long-running-agent work shows how executable behaviors and handoff artifacts bridge sessions. Its application-building experiment demonstrates the value of independent evaluation when the criteria are concrete. Its later guidance asks which scaffolding can be removed as models improve. The native-writer architecture is our inference for myharness; none of these articles establishes a speedup for this repository. [Böckeler](https://martinfowler.com/articles/harness-engineering.html) · [Long-running agents](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents) · [Long-running applications](https://www.anthropic.com/research/harness-design-long-running-apps) · [Harnessing Claude’s intelligence](https://claude.com/resources/articles/harnessing-claudes-intelligence)
+
+## Historical candidate and benchmark protocol
+
+The following sections document the frozen 0.1.91 experiment.
 
 ## What success means
 
 For the same multi-component build **and** the same unseen maintenance change, finish in at most half the elapsed time of direct usage, consume fewer tokens including all subagents, and deliver equal or better quality. Count both cached input and uncached input plus output. Report failures, retries, incomplete approvals and unmet prerequisites alongside timings. Keep performance issues open while measured targets remain unmet. [Benchmark #223](https://github.com/alirezaght/myharness/issues/223)
 
-## How STANDARD works
+## How the frozen STANDARD candidate works
 
 ```mermaid
 flowchart TD
