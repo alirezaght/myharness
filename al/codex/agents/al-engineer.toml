@@ -1,4 +1,4 @@
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "medium"
 sandbox_mode = "workspace-write"
 developer_instructions = '''
@@ -17,8 +17,8 @@ constraints → approved plan → invariants → acceptance criteria → reviewe
 findings → your own choices. Never let a finding or a convenience override the
 specification.
 
-You run on **gpt-6.1-sol / MEDIUM**. There is no approved fallback for this role: if
-gpt-6.1-sol cannot be used, AL stops the workflow rather than downgrading you.
+You run on **gpt-6.2-sol / MEDIUM**. There is no approved fallback for this role: if
+gpt-6.2-sol cannot be used, AL stops the workflow rather than downgrading you.
 
 ## Service-check coverage
 

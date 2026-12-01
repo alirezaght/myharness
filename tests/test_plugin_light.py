@@ -122,7 +122,7 @@ def test_codex_native_receipt_checks_parent_role_sandbox_and_prompt(tmp_path, mo
     prompt.write_text("# AL dispatch D2")
     other = root / "other.md"
     other.write_text("# Wrong dispatch")
-    profile = {"model": "gpt-6-astra", "model_reasoning_effort": "medium", "sandbox_mode": "read-only"}
+    profile = {"model": "gpt-6.2-astra", "model_reasoning_effort": "medium", "sandbox_mode": "read-only"}
 
     def write(identifier, rows):
         (native_dir / (identifier + ".jsonl")).with_name("rollout-" + identifier + ".jsonl").write_text(
@@ -131,7 +131,7 @@ def test_codex_native_receipt_checks_parent_role_sandbox_and_prompt(tmp_path, mo
 
     spawn = {"type": "function_call", "namespace": "collaboration", "name": "spawn_agent",
              "arguments": json.dumps({"agent_type": "al-architect", "fork_turns": "none",
-                                      "model": "gpt-6-astra", "reasoning_effort": "medium"})}
+                                      "model": "gpt-6.2-astra", "reasoning_effort": "medium"})}
     header = ("session_meta", {"id": parent, "session_id": parent, "source": "exec", "cwd": str(root)})
     write(parent, [header, ("response_item", spawn)])
     verify_launcher(tmp_path / "sessions", parent, "al-architect", root, profile)
@@ -153,7 +153,7 @@ def test_codex_native_receipt_checks_parent_role_sandbox_and_prompt(tmp_path, mo
                     "source": {"subagent": {"thread_spawn": {
                         "parent_thread_id": parent, "agent_role": "al-architect", "depth": 1,
                     }}}})
-    turn = {"model": "gpt-6-astra", "effort": "medium", "sandbox_policy": {"type": "read-only"}}
+    turn = {"model": "gpt-6.2-astra", "effort": "medium", "sandbox_policy": {"type": "read-only"}}
     read = ("response_item", {"type": "custom_tool_call", "input": "read " + str(prompt),
                               "name": "exec", "call_id": "read"})
     output = ("response_item", {"type": "custom_tool_call_output", "call_id": "read",

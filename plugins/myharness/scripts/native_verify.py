@@ -1,0 +1,271 @@
+"""Grade a frozen local service using an operator-owned HTTP contract."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import tempfile
+import uuid
+from pathlib import Path
+
+# Run from the immutable image with isolated Python. Expectations stay on the host.
+PROBE = """
+import http.client, json, socket, sys, time
+port = int(sys.argv[1])
+requests = json.load(sys.stdin)
+deadline = time.monotonic() + 10
+while True:
+    try:
+        socket.create_connection(('127.0.0.1', port), 1).close()
+        break
+    except OSError:
+        if time.monotonic() >= deadline:
+            print(json.dumps([{"error": "service did not listen"}] * len(requests)))
+            sys.exit(0)
+        time.sleep(.05)
+responses = []
+for step in requests:
+    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+    try:
+        body = json.dumps(step['body']) if 'body' in step else None
+        headers = {'Content-Type': 'application/json'}
+        conn.request(step.get('method', 'GET'), step['path'], body, headers)
+        response = conn.getresponse()
+        data = response.read(65537)
+        if len(data) > 65536: raise ValueError('oversized response')
+        responses.append([response.status, data.decode('utf-8')])
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        responses.append({"error": type(error).__name__})
+    finally:
+        conn.close()
+print(json.dumps(responses))
+"""
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def snapshot(root, sources, destination=None):
+    hashes = {}
+    total = 0
+    for name in sorted(sources):
+        parts = name.split("/")
+        if any(part in {"", ".", "..", ".git"} for part in parts) or name in hashes:
+            raise ValueError("invalid or duplicate source path")
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            for index, part in enumerate(parts):
+                flags = os.O_DIRECTORY if index < len(parts) - 1 else os.O_NONBLOCK
+                child = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | flags, dir_fd=fd)
+                os.close(fd)
+                fd = child
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("source must be a regular file")
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                data = stream.read(16 * 1024**2 + 1)
+        finally:
+            os.close(fd)
+        total += len(data)
+        if len(data) > 16 * 1024**2 or total > 64 * 1024**2:
+            raise ValueError("source size limit exceeded")
+        hashes[name] = digest(data)
+        if destination:
+            target = destination / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            target.chmod(0o644)
+    return digest(json.dumps(hashes, sort_keys=True).encode())
+
+
+def validate(spec):
+    if not spec["sources"] or not all(isinstance(n, str) for n in spec["sources"]):
+        raise ValueError("expected named sources")
+    if (
+        not isinstance(spec["command"], list)
+        or not spec["command"]
+        or not all(isinstance(s, str) for s in spec["command"])
+    ):
+        raise ValueError("expected command argv")
+    if not 0 < spec["port"] < 65536 or not spec["scenarios"]:
+        raise ValueError("missing port or scenarios")
+    for steps in spec["scenarios"].values():
+        if not isinstance(steps, list) or not 1 <= len(steps) <= 64:
+            raise ValueError("expected 1–64 requests per scenario")
+        for step in steps:
+            if set(step) - {"method", "path", "body", "status", "fields", "absent_text", "json"}:
+                raise ValueError("unknown contract assertion")
+            if not re.fullmatch(r"/(?!/)[!-~]*", step["path"]) or not 100 <= step["status"] <= 599:
+                raise ValueError("invalid path or expected status")
+            if "fields" in step and not isinstance(step["fields"], dict):
+                raise ValueError("expected named response fields")
+            if "absent_text" in step and not isinstance(step["absent_text"], list):
+                raise ValueError("expected list of excluded strings")
+
+
+def failures(steps, observations):
+    result = []
+    for step, observation in zip(steps, observations, strict=True):
+        request = step.get("method", "GET") + " " + step["path"]
+        if isinstance(observation, dict):
+            result.append({"request": request, "expected": step["status"], "observed": observation})
+            continue
+        status, data = observation
+        expected = {"status": step["status"]}
+        actual = {"status": status}
+        if "json" in step or "fields" in step:
+            try:
+                value = json.loads(data)
+            except ValueError:
+                result.append(
+                    {"request": request, "expected": "valid JSON", "observed": "invalid JSON"}
+                )
+                continue
+            if "json" in step:
+                expected["json"], actual["json"] = step["json"], value
+            if "fields" in step:
+                if not isinstance(value, dict):
+                    result.append(
+                        {"request": request, "expected": "JSON object", "observed": value}
+                    )
+                    continue
+                expected["fields"] = step["fields"]
+                actual["fields"] = {k: value[k] for k in step["fields"] if k in value}
+        if "absent_text" in step:
+            expected["excluded_text_present"] = []
+            actual["excluded_text_present"] = [s for s in step["absent_text"] if s in data]
+        if json.dumps(expected, sort_keys=True) != json.dumps(actual, sort_keys=True):
+            result.append({"request": request, "expected": expected, "observed": actual})
+    return result
+
+
+def docker(*args, stdin=None):
+    return subprocess.run(
+        ["docker", *args], input=stdin, text=True, capture_output=True, timeout=45, check=True
+    ).stdout
+
+
+def observe(directory, image, spec, steps):
+    name = "myharness-verify-" + uuid.uuid4().hex
+    docker(
+        "create",
+        "--name",
+        name,
+        "--network",
+        "none",
+        "--read-only",
+        "--user",
+        "65534:65534",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--pids-limit",
+        "64",
+        "--memory",
+        "256m",
+        "--cpus",
+        "1",
+        "--log-driver",
+        "none",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,size=32m",
+        "--mount",
+        f"type=bind,source={directory},target=/work,readonly",
+        "--workdir",
+        "/work",
+        image,
+        *spec["command"],
+    )
+    try:
+        docker("start", name)
+        requests = [{k: s[k] for k in ("method", "path", "body") if k in s} for s in steps]
+        return json.loads(
+            docker(
+                "exec",
+                "-i",
+                "--user",
+                "65533:65533",
+                name,
+                "python",
+                "-I",
+                "-S",
+                "-c",
+                PROBE,
+                str(spec["port"]),
+                stdin=json.dumps(requests),
+            )
+        )
+    except subprocess.CalledProcessError:
+        state = docker("inspect", "--format", "{{.State.Status}}", name).strip()
+        if state == "exited":
+            return [{"error": "service exited before completing requests"}] * len(steps)
+        raise
+    finally:
+        docker("rm", "-f", name)
+
+
+def verify(workspace, contract, image):
+    if contract.resolve().is_relative_to(workspace.resolve()):
+        raise ValueError("contract must come from outside the writer checkout")
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
+        raise ValueError("use an immutable Docker image ID")
+    data = contract.read_bytes()
+    spec = json.loads(data)
+    validate(spec)
+    with tempfile.TemporaryDirectory() as temp:
+        directory = Path(temp).resolve() / "snapshot"
+        directory.mkdir()
+        directory.chmod(0o755)
+        revision = snapshot(workspace, spec["sources"], directory)
+        cases = []
+        for name, steps in spec["scenarios"].items():
+            issues = failures(steps, observe(directory, image, spec, steps))
+            cases.append(
+                {"name": name, "outcome": "FAIL" if issues else "PASS", "failures": issues}
+            )
+        verdict = "FAIL" if any(case["failures"] for case in cases) else "PASS"
+        if revision != snapshot(workspace, spec["sources"]) or data != contract.read_bytes():
+            verdict = "STALE"
+        return {
+            "verdict": verdict,
+            "snapshot_sha256": revision,
+            "contract_sha256": digest(data),
+            "image": image,
+            "cases": cases,
+        }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workspace", type=Path, required=True)
+    parser.add_argument("--contract", type=Path, required=True)
+    parser.add_argument("--image", required=True)
+    args = parser.parse_args()
+    try:
+        receipt = verify(args.workspace, args.contract, args.image)
+    except subprocess.CalledProcessError as error:
+        receipt = {
+            "verdict": "ERROR",
+            "error": (
+                error.stderr or error.stdout or f"Docker {error.cmd[1]} exited {error.returncode}"
+            )[-1500:],
+        }
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        subprocess.TimeoutExpired,
+    ) as error:
+        receipt = {"verdict": "ERROR", "error": str(error)}
+    print(json.dumps(receipt, indent=2))
+    return {"PASS": 0, "FAIL": 1, "ERROR": 2, "STALE": 3}[receipt["verdict"]]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

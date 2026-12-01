@@ -1,0 +1,19 @@
+{
+  "sources": ["inventory/__init__.py", "service.py"],
+  "command": ["python", "-B", "service.py"],
+  "port": 8080,
+  "scenarios": {
+    "selected item only": [
+      {"method": "POST", "path": "/items", "body": {"name": "same", "quantity": 2, "price": 1}, "status": 201, "fields": {"id": 1}},
+      {"method": "POST", "path": "/items", "body": {"name": "same", "quantity": 2, "price": 1}, "status": 201, "fields": {"id": 2}},
+      {"method": "PATCH", "path": "/items/2/quantity", "body": {"delta": 1}, "status": 200},
+      {"path": "/items/1", "status": 200, "fields": {"id": 1, "quantity": 2}},
+      {"path": "/items/2", "status": 200, "fields": {"id": 2, "quantity": 3}}
+    ],
+    "guest visibility": [
+      {"path": "/public/listings/1", "status": 200, "fields": {"id": 1, "name": "Public listing"}},
+      {"path": "/public/listings/2", "status": 404, "absent_text": ["Member listing"]},
+      {"path": "/public/listings", "status": 200, "json": [{"id": 1, "name": "Public listing", "visibility": "public"}]}
+    ]
+  }
+}

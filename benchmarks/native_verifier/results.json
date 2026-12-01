@@ -1,0 +1,296 @@
+{
+  "codex": {
+    "model": "gpt-6.2-sol",
+    "effort": "medium",
+    "same_session": true,
+    "optional_dispatches": 0,
+    "turns": [
+      {
+        "phase": "first",
+        "seconds": 29.96,
+        "usage": {
+          "input_tokens": 105368,
+          "cached_input_tokens": 85760,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 959,
+          "reasoning_output_tokens": 109
+        }
+      },
+      {
+        "phase": "repair",
+        "seconds": 11.63,
+        "usage": {
+          "input_tokens": 162019,
+          "cached_input_tokens": 141312,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1136,
+          "reasoning_output_tokens": 109
+        }
+      }
+    ]
+  },
+  "claude": {
+    "requested_model": "opus",
+    "requested_effort": "medium",
+    "completed_turns": 0,
+    "result": "usage_limit_reached",
+    "http_status": 429,
+    "reset": "2026-12-03T14:00:00+01:00"
+  },
+  "fixture_setup": "Initial service import failed due to a duplicate Flask endpoint. The fixture endpoint name was corrected before the first behavioral verdict.",
+  "matrix": [
+    {
+      "faults": [],
+      "matched": true,
+      "receipt": {
+        "verdict": "PASS",
+        "snapshot_sha256": "e59f0a2a7f349b9d5f953efcd2e8df65e50dae3485965fc30ec76d505f4dcf04",
+        "contract_sha256": "c831ca6d576dc9d41e226e5d4b70961e7ddbfd50718b133309dfa2a2136bc236",
+        "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+        "cases": [
+          {
+            "name": "selected item only",
+            "outcome": "PASS",
+            "failures": []
+          },
+          {
+            "name": "guest visibility",
+            "outcome": "PASS",
+            "failures": []
+          }
+        ]
+      },
+      "delivered_tests": "4 passed in 0.06s"
+    },
+    {
+      "faults": [
+        "selected item only"
+      ],
+      "matched": true,
+      "receipt": {
+        "verdict": "FAIL",
+        "snapshot_sha256": "81fe5d7a8178d9ca922666bd8a5c40ffaf24cfb0ea31b46ca40d4c3e2d84e167",
+        "contract_sha256": "c831ca6d576dc9d41e226e5d4b70961e7ddbfd50718b133309dfa2a2136bc236",
+        "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+        "cases": [
+          {
+            "name": "selected item only",
+            "outcome": "FAIL",
+            "failures": [
+              {
+                "request": "GET /items/1",
+                "expected": {
+                  "status": 200,
+                  "fields": {
+                    "id": 1,
+                    "quantity": 2
+                  }
+                },
+                "observed": {
+                  "status": 200,
+                  "fields": {
+                    "id": 1,
+                    "quantity": 3
+                  }
+                }
+              },
+              {
+                "request": "GET /items/2",
+                "expected": {
+                  "status": 200,
+                  "fields": {
+                    "id": 2,
+                    "quantity": 3
+                  }
+                },
+                "observed": {
+                  "status": 200,
+                  "fields": {
+                    "id": 2,
+                    "quantity": 2
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "guest visibility",
+            "outcome": "PASS",
+            "failures": []
+          }
+        ]
+      },
+      "delivered_tests": "1 failed, 3 passed in 0.07s"
+    },
+    {
+      "faults": [
+        "guest visibility"
+      ],
+      "matched": true,
+      "receipt": {
+        "verdict": "FAIL",
+        "snapshot_sha256": "f33807e9989d1ccf3bc014b7bb475e3e17cad7817c98d41a2054bdd6c78d6e4c",
+        "contract_sha256": "c831ca6d576dc9d41e226e5d4b70961e7ddbfd50718b133309dfa2a2136bc236",
+        "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+        "cases": [
+          {
+            "name": "selected item only",
+            "outcome": "PASS",
+            "failures": []
+          },
+          {
+            "name": "guest visibility",
+            "outcome": "FAIL",
+            "failures": [
+              {
+                "request": "GET /public/listings/2",
+                "expected": {
+                  "status": 404,
+                  "excluded_text_present": []
+                },
+                "observed": {
+                  "status": 200,
+                  "excluded_text_present": [
+                    "Member listing"
+                  ]
+                }
+              },
+              {
+                "request": "GET /public/listings",
+                "expected": {
+                  "status": 200,
+                  "json": [
+                    {
+                      "id": 1,
+                      "name": "Public listing",
+                      "visibility": "public"
+                    }
+                  ]
+                },
+                "observed": {
+                  "status": 200,
+                  "json": [
+                    {
+                      "id": 1,
+                      "name": "Public listing",
+                      "visibility": "public"
+                    },
+                    {
+                      "id": 2,
+                      "name": "Member listing",
+                      "visibility": "members"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "delivered_tests": "2 failed, 2 passed in 0.07s"
+    },
+    {
+      "faults": [
+        "guest visibility",
+        "selected item only"
+      ],
+      "matched": true,
+      "receipt": {
+        "verdict": "FAIL",
+        "snapshot_sha256": "480cdf464d2cd81b3b0e5a1fdd3c1996a8798cb487693c2f97658ebbd4922697",
+        "contract_sha256": "c831ca6d576dc9d41e226e5d4b70961e7ddbfd50718b133309dfa2a2136bc236",
+        "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+        "cases": [
+          {
+            "name": "selected item only",
+            "outcome": "FAIL",
+            "failures": [
+              {
+                "request": "GET /items/1",
+                "expected": {
+                  "status": 200,
+                  "fields": {
+                    "id": 1,
+                    "quantity": 2
+                  }
+                },
+                "observed": {
+                  "status": 200,
+                  "fields": {
+                    "id": 1,
+                    "quantity": 3
+                  }
+                }
+              },
+              {
+                "request": "GET /items/2",
+                "expected": {
+                  "status": 200,
+                  "fields": {
+                    "id": 2,
+                    "quantity": 3
+                  }
+                },
+                "observed": {
+                  "status": 200,
+                  "fields": {
+                    "id": 2,
+                    "quantity": 2
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "guest visibility",
+            "outcome": "FAIL",
+            "failures": [
+              {
+                "request": "GET /public/listings/2",
+                "expected": {
+                  "status": 404,
+                  "excluded_text_present": []
+                },
+                "observed": {
+                  "status": 200,
+                  "excluded_text_present": [
+                    "Member listing"
+                  ]
+                }
+              },
+              {
+                "request": "GET /public/listings",
+                "expected": {
+                  "status": 200,
+                  "json": [
+                    {
+                      "id": 1,
+                      "name": "Public listing",
+                      "visibility": "public"
+                    }
+                  ]
+                },
+                "observed": {
+                  "status": 200,
+                  "json": [
+                    {
+                      "id": 1,
+                      "name": "Public listing",
+                      "visibility": "public"
+                    },
+                    {
+                      "id": 2,
+                      "name": "Member listing",
+                      "visibility": "members"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "delivered_tests": "3 failed, 1 passed in 0.07s"
+    }
+  ]
+}

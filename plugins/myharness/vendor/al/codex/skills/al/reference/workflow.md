@@ -95,11 +95,11 @@ not grant a writer ownership of the repository root.
   (`"${STATE[@]}" rework` exit 10; see **Rework and the fast path**).
 - Agents (`spawn_agent` `agent_type` → Codex model / reasoning effort, pinned in
   `$HOME/.codex/agents/<agent_type>.toml` and registered in `$HOME/.codex/config.toml`):
-  `al-architect` Astra/MEDIUM (`gpt-6-astra` / `medium`) · `al-designer` Astra/LOW
-  (`gpt-6-astra` / `low`) · `al-engineer` Sol/MEDIUM (`gpt-6.1-sol` / `medium`) ·
+  `al-architect` Astra/MEDIUM (`gpt-6.2-astra` / `medium`) · `al-designer` Astra/LOW
+  (`gpt-6.2-astra` / `low`) · `al-engineer` Sol/MEDIUM (`gpt-6.2-sol` / `medium`) ·
   `al-builder` Luna/MEDIUM (`gpt-6-luna` / `medium`). Fallbacks:
-  `al-architect-fallback` Sol/HIGH (`gpt-6.1-sol` / `high`) · `al-designer-fallback`
-  Sol/MEDIUM (`gpt-6.1-sol` / `medium`) (see **Model policy**). Read-only helper:
+  `al-architect-fallback` Sol/HIGH (`gpt-6.2-sol` / `high`) · `al-designer-fallback`
+  Sol/MEDIUM (`gpt-6.2-sol` / `medium`) (see **Model policy**). Read-only helper:
   `al-scout` Luna/LOW (`gpt-6-luna` / `low`) — an optional accelerator
   with no authority, never a substitute for a role. The single source of truth is
   `$HOME/.codex/skills/al/scripts/al_models.py`; `"${STATE[@]}" show --models` prints it and
@@ -145,9 +145,9 @@ sequential or stop branch, do not argue with it.
 
 | Role | agent_type | Primary | Fallback | If both unusable | Sandbox |
 |---|---|---|---|---|---|
-| AL-Architect | `al-architect` | `gpt-6-astra` Astra/MEDIUM | `al-architect-fallback` `gpt-6.1-sol` Sol/HIGH | STOP | read-only |
-| AL-Designer | `al-designer` | `gpt-6-astra` Astra/LOW | `al-designer-fallback` `gpt-6.1-sol` Sol/MEDIUM | STOP | read-only |
-| AL-Engineer | `al-engineer` | `gpt-6.1-sol` Sol/MEDIUM | none | STOP | workspace-write |
+| AL-Architect | `al-architect` | `gpt-6.2-astra` Astra/MEDIUM | `al-architect-fallback` `gpt-6.2-sol` Sol/HIGH | STOP | read-only |
+| AL-Designer | `al-designer` | `gpt-6.2-astra` Astra/LOW | `al-designer-fallback` `gpt-6.2-sol` Sol/MEDIUM | STOP | read-only |
+| AL-Engineer | `al-engineer` | `gpt-6.2-sol` Sol/MEDIUM | none | STOP | workspace-write |
 | AL-Builder | `al-builder` | `gpt-6-luna` Luna/MEDIUM | none | STOP | workspace-write |
 | AL-Scout (read-only helper) | `al-scout` | `gpt-6-luna` Luna/LOW | none | skip the fan-out | read-only |
 

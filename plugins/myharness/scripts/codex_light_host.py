@@ -195,8 +195,10 @@ class CodexHost:
             return self._deliver(dispatch, profile, events(stdout), entry["started_at"],
                                  elapsed_seconds=None, recover=True)
 
+        with (profile_path.parent / "al-engineer.toml").open("rb") as stream:
+            launcher_model = tomllib.load(stream)["model"]
         args = [self.executable, "exec", "--json", "-C", str(self.root),
-                "-s", profile["sandbox_mode"], "-m", "gpt-6.1-sol",
+                "-s", profile["sandbox_mode"], "-m", launcher_model,
                 "-c", 'model_reasoning_effort="low"',
                 "-c", f"agents.{role}.config_file=" + json.dumps(str(profile_path))]
         if role != "al-engineer":

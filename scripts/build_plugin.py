@@ -176,10 +176,8 @@ def expected_files():
     )
     for path in harness_files():
         put("vendor/harness/" + path.relative_to(ROOT).as_posix(), path.read_bytes(), mode_of(path))
-    put(
-        "codex-skills/myharness/SKILL.md",
-        (PLUGIN / "skills/myharness/SKILL.md").read_bytes(),
-    )
+    for name in ("myharness", "native-work"):
+        put(f"codex-skills/{name}/SKILL.md", (PLUGIN / f"skills/{name}/SKILL.md").read_bytes())
     return files
 
 
