@@ -182,7 +182,9 @@ def test_equivalent_reader_gates_share_checkout_and_one_real_execution(cli, repo
     invoke(cli, 'gates', 'run', '--stage', stage)
     st = json.loads(cli('show')[1]);original, target = associated(st, stage)
     assert len(set(roots)) == 1 and original['pid'] and target['pid'] is None
-    assert target['execution_association'] and L.entry_verdict(st, target)[0] == 'VALID'
+    assert target['execution_association'] and not R.validate_association(st, target)
+    assert not G.gate_gaps(st, stage)
+    assert L.entry_verdict(st, target)[0] == ('STALE' if stage == 'base' else 'VALID')
 
 
 @pytest.mark.parametrize('seam', ['before-save', 'after-save', 'signal-save'])
@@ -247,7 +249,9 @@ def test_cancellation_keeps_exit_130_when_manifest_changes_during_association_sa
     with pytest.raises(KeyboardInterrupt):invoke(cli, 'gates', 'run', '--stage', 'candidate')
     st = state_after_interrupt(cli);entry = st['evidence']['entries'][-1]
     assert fired and entry['status'] == 'INFRA' and entry['exit'] == 130 and entry['interrupted']
-    assert 'cancelled' in entry['note'] and len(boundary_runs(st)) == 2
+    assert 'cancelled before launching' in entry['reconciliation']['reason']
+    assert entry['note'] == 'interrupted check explicitly reconciled'
+    assert len(boundary_runs(st)) == 2
 
 
 @pytest.mark.parametrize('stage', ['base', 'candidate'])
