@@ -89,14 +89,9 @@ def gates(frozen, changed):
     connector = frozen / "apps/assistant-connector"
     yield "connector-suite", connector, ["pnpm", "exec", "vitest", "run"]
     yield "connector-types", connector, ["pnpm", "type-check"]
-    shared = any(
-        p.startswith(("apps/assistant-connector/", "packages/", "pacts/")) or dependency_input(p)
-        for p in changed
-    )
+    # Always execute the complete reference while selection is in shadow mode.
     for service, contract in PROVIDERS.items():
         prefix = f"services/{service}/"
-        if not shared and not any(p.startswith(prefix) for p in changed):
-            continue
         cwd = frozen / prefix
         pytest = ["uv", "run", "--offline", "--frozen", "--extra", "dev", "pytest", "-q"]
         yield service + "-provider", cwd, [*pytest, contract]
@@ -186,10 +181,43 @@ def run(args):
             frozen, "status", "--porcelain", "--untracked-files=normal"
         ):
             raise ValueError(f"{name} changed the frozen tree")
+    planner = (
+        Path(__file__).resolve().parents[2] / "plugins/myharness/scripts/native_provider_plan.py"
+    )
+    catalogue = Path(__file__).with_name("standard-providers.json")
+    prediction = json.loads(
+        subprocess.check_output(
+            [
+                sys.executable,
+                planner,
+                "--repo",
+                source,
+                "--base",
+                base,
+                "--candidate",
+                revision,
+                "--catalogue",
+                catalogue,
+            ]
+        )
+    )
+    missed = [
+        name
+        for name, result in checks.items()
+        if result["exit_code"]
+        and any(
+            name.startswith(provider + "-") and provider not in prediction["providers"]
+            for provider in PROVIDERS
+        )
+    ]
     result = dict(
         base=base,
         commit=revision,
         checks=checks,
+        reference_passed=all(check["exit_code"] == 0 for check in checks.values()),
+        selection_qualified=False,  # Shadow plans never authorize skipping the reference.
+        provider_plan=prediction,
+        missed_provider_failures=missed,
         setup_seconds=setup_end - setup_start,
         overlap_seconds=max(0, min(finished, setup_end) - max(start, setup_start)),
         writer_seconds=finished - start,
