@@ -441,10 +441,33 @@ def new_dispatch(st, sid, *, role, stage, body, writer=None, packet_attempt=None
                        ("packet_attempt", packet_attempt)):
         if value:
             record[key] = value
+    record["classification"] = st.get("classification")
+    if stage == "writer" and st.get("classification") == "STANDARD" and writer:
+        import al_parallel
+        owned = st["writers"][writer]["files"]
+        record["component_start_seq"] = st["evidence"].get("seq", 0)
+        record["component_areas"] = [
+            area for area, spec in st["evidence"]["plan"].items()
+            if valid_id(area) and spec.get("tier") == "focused" and spec.get("scope")
+            and "." not in owned and "." not in spec["scope"] and not spec.get("recipe") and not spec.get("recipe_context")
+            and not al_parallel.shared_state_hits([shlex.join(spec["argv"])])
+            and not al_parallel.overlaps(owned, spec["scope"])
+        ]
     if stage == "planning" and st.get("classification") == "STANDARD":
         record["parallel_step"] = ["step", "--baseline-for", did]
     if stage == "writer" and st.get("phase") == "CORRECTION":
-        record["requires_supervision"] = True
+        # Only the single owner already recorded on this plan can take a bounded
+        # STANDARD review correction automatically. Escalations retain supervision.
+        original = _plan(st)["writers"] if st.get("classification") == "STANDARD" else []
+        owned_retry = (
+            len(original) == 1 and role == original[0]["role"] == "al-engineer"
+            and resume and resume == _warm(st, role, original[0]["id"])
+            and set(st["writers"][writer]["files"]) == set(original[0]["files"])
+            and not st["step"].get("escalation")
+            and 0 < st["correction_iteration"] <= st["max_correction_iterations"]
+        )
+        if not owned_retry:
+            record["requires_supervision"] = True
     _dispatches(st).append(record)
     return record
 
@@ -454,7 +477,7 @@ def _dispatch_stop(records):
     for d in records:
         out.append({key: d[key] for key in ("id", "role", "agent", "stage", "route", "prompt", "result", "inbox", "fresh")
                     if key in d} | {k: d[k] for k in ("writer", "resume", "resume_dispatch", "capture",
-                                          "requires_supervision", "parallel_step") if d.get(k)})
+                                          "classification", "requires_supervision", "parallel_step", "component_areas") if d.get(k)})
     names = " ".join(d["id"] for d in records)
     submit = ("submit `step --dispatch <id> --agent-id <host agent id>` for " + names
               + ": an agent that stored its result with `inbox put` needs no --result (step consumes the inbox); "
@@ -545,6 +568,9 @@ def _writer_body(parent, st, sid, writer, *, extra=""):
         handoff = body + "\n\n" + al_brief.render(al_brief.brief(st, writer["files"]))
         knowledge = al_light.knowledge_block(st)
         handoff += ("\n\n" + knowledge) if knowledge else ""
+        if st.get("classification") == "STANDARD":
+            from al_writer_handoff import restart_checkpoint
+            handoff += "\n\n" + restart_checkpoint(st, sid, writer["files"])[0]
     return handoff + "\n\n" + _contract(st, writer, scenarios)
 
 
@@ -853,6 +879,28 @@ def _consume_writer(parent, sid, d, raw, source, a):
             record = new_dispatch(st, sid, role="al-builder", stage="operational", body=body)
             record["blocked"] = d["id"]
         return _dispatch_stop([record])
+    component_failures = []
+    failures_by_area = {}
+    for area in d.get("component_areas", []):
+        entry = L.latest(st, area, st["evidence"]["plan"].get(area))
+        if (entry and int(entry["id"][1:]) > d.get("component_start_seq", 0)
+                and entry["status"] in {"FAIL", "TORN", "INFRA", "EMPTY"}):
+            failures_by_area[area] = [entry["status"], entry.get("fp_after"), entry["argv"]]
+            command = shlex.join(_launcher(st, sid) + ["evidence", "run", "--area", area])
+            component_failures.append(f"{entry['id']} {area} {entry['status']} at "
+                                      f"{entry.get('fp_after')}: {shlex.join(entry['argv'])}. Replay: {command}" + _tail(sid, area))
+    if component_failures:
+        previous = _find(st, d.get("parent"))
+        with _edit(sid) as current:
+            _find(current, d["id"])["component_failures"] = failures_by_area
+        if previous and previous.get("component_failures") == failures_by_area:
+            with _edit(sid) as current:
+                _find(current, d["id"])["requires_supervision"] = True
+            return _done("stopped", "Repeated component failure on unchanged inputs: " + "; ".join(component_failures),
+                         "Inspect the recorded check and resolve its scope or prerequisite before continuing.")
+        return _redispatch(parent, sid, d, component_failures,
+                           note="Component verification needs attention. Stay within your ownership; "
+                                "report a question for an out-of-scope change")
     for test in value.get("tests") or []:
         argv = ["evidence", "plan", "--area", test["area"], "--tier", test["tier"], "--kind", test.get("kind", "test"),
                 "--scope", ",".join(test["scope"])] + (["--cwd", test["cwd"]] if test.get("cwd") else []) + ["--"] + test["argv"]
@@ -1262,7 +1310,7 @@ def _dispatch_review(parent, sid, st):
     with _edit(sid) as st:
         record = new_dispatch(
             st, sid, role="al-architect", stage=name, body=body, packet_attempt=attempt, fresh=True,
-            capture="final-message" if stage == "light" and getattr(parent, "host_dispatch", False) else None,
+            capture="final-message" if getattr(parent, "host_dispatch", False) else None,
         )
     return _dispatch_stop([record])
 
@@ -1436,7 +1484,7 @@ def _forward(parent, sid, st):
             record = new_dispatch(st2, sid, role=old["role"], stage=old["stage"], writer=old.get("writer"),
                                   body="The owner answered: " + texts + "\nContinue the same work and deliver your "
                                   "complete result. Your original instructions remain in " + old["prompt"] + ".",
-                                  packet_attempt=old.get("packet_attempt"), resume=q.get("agent") or old.get("resume"),
+                                  packet_attempt=old.get("packet_attempt"), resume=q.get("agent") or old.get("agent_id") or old.get("resume"),
                                   parent=old["id"], cycle=old.get("cycle"), fresh=old.get("fresh"))
             record["resume_dispatch"] = old["id"]
         records.append(record)
@@ -1605,6 +1653,45 @@ def answer(parent, sid, text):
     _line("answer to " + questions[0]["id"] + " recorded")
 
 
+def _resume_writer(parent, sid, identifier):
+    """Refresh prerequisites on the protected run before a new host resumes an issued writer."""
+    from al_writer_handoff import restart_checkpoint
+    st = _load(sid)
+    dispatch = _find(st, identifier) if st.get("step") else None
+    if (st["status"] != "RUNNING" or st.get("classification") != "STANDARD" or not dispatch
+            or dispatch["stage"] != "writer" or dispatch["status"] != "issued"):
+        refuse("resume requires the issued STANDARD writer dispatch")
+    writer = st["writers"][dispatch["writer"]]
+    if writer["state"] != "ACTIVE":
+        refuse("resume requires active writer ownership")
+    text, gate = restart_checkpoint(st, sid, writer["files"])
+    print(text)
+    if gate is None:
+        refuse("no current verified setup is available; inspect protected gate status before resume")
+    before = {row["evidence"] for row in st["gate_runs"]}
+    ok, _, reason = run(parent, sid, ["gates", "run", "--stage", "base", "--id", gate, "--no-cache"])
+    if not ok:
+        refuse("restart smoke failed: " + reason)
+    # Other protected commands can finish a writer or change its scope while
+    # the isolated smoke runs. Take a consistent final ownership/evidence view.
+    with al_store.locked(sid):
+        current = al_store.load(sid)
+        active = current.get("writers", {}).get(dispatch["writer"])
+        pending = _find(current, identifier) if current.get("step") else None
+        if (current["run_id"] != st["run_id"] or current["status"] != "RUNNING"
+                or current["phase"] != st["phase"] or pending != dispatch
+                or current["task_package"] != st["task_package"]
+                or not active or active["state"] != "ACTIVE"
+                or active["role"] != writer["role"] or active["files"] != writer["files"]):
+            refuse("writer ownership or dispatch changed during smoke verification")
+        refreshed, checked = restart_checkpoint(current, sid, active["files"])
+        ran = any(row["stage"] == "base" and row["gate"] == gate and row["evidence"] not in before
+                  for row in current.get("gate_runs", []))
+        if not ran or checked != gate:
+            refuse("restart inputs changed during smoke verification")
+        print(refreshed)
+
+
 def _baseline_for(parent, sid, dispatch_id):
     """Run only base verification; the regular step driver owns planning and any recovery."""
     st = _load(sid)
@@ -1639,6 +1726,11 @@ def cmd_step(a, sid):
 
 
 def _step_locked(a, sid):
+    if getattr(a, "resume_writer", None):
+        if a.start or a.baseline_for or a.answer is not None or a.result or a.dispatch or a.agent_id or a.writer_plan:
+            refuse("--resume-writer runs separately from launch, answers and delivery")
+        _resume_writer(a, sid, a.resume_writer)
+        return
     if a.baseline_for:
         if a.start or a.answer is not None or a.result or a.dispatch or a.agent_id or a.writer_plan:
             refuse("--baseline-for runs independently of start, answers, results and plan changes")
@@ -1655,6 +1747,15 @@ def _step_locked(a, sid):
             st = _load(sid)
             if not st.get("step"):
                 refuse("this run has no step record; `step --start ...` first")
+            if getattr(a, "host_dispatch", False) and a.dispatch and a.agent_id and not a.result:
+                import al_comms
+                target = _target(st, a)
+                if (target["stage"] == "writer" and not al_inbox.stored(st, target["attempt"])
+                        and any(q["kind"] == "blocking" for q in al_comms.open_questions(st))):
+                    with _edit(sid) as current:
+                        _find(current, target["id"])["agent_id"] = a.agent_id
+                    _emit(advance(a, sid))
+                    return
             stop = consume(a, sid, a)
             if stop:
                 _emit(stop)
@@ -1684,6 +1785,7 @@ def register(sub):
     p.add_argument("--dispatch", help="the dispatch the result is for (several may be pending)")
     p.add_argument("--agent-id", help="the agent id the host returned for the dispatch")
     p.add_argument("--answer", help="the owner's answer to the open INPUT question")
+    p.add_argument("--resume-writer", metavar="DISPATCH", help="refresh the active writer checkpoint and recheck its verified base setup")
     p.add_argument("--baseline-for", metavar="DISPATCH", help="run resumable base checks alongside this STANDARD planning dispatch")
     p.add_argument("--host-dispatch", action="store_true",
                    help="require an explicit native delivery for pending inbox results")

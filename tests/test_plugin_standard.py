@@ -82,3 +82,54 @@ def test_planning_host_joins_verification_before_submission(
         message = capsys.readouterr().err
         assert "baseline is incomplete" in message
         assert "step --dispatch D3 --agent-id native-plan --result " + str(result) in message
+
+
+def test_writer_component_feedback_and_independent_review(tmp_path):
+    directory = Path(__file__).resolve().parents[1] / "plugins/myharness/scripts"
+    sys.path.insert(0, str(directory))
+    try:
+        drive = runpy.run_path(str(directory / "standard.py"))["drive_work"]
+    finally:
+        sys.path.pop(0)
+    active = threading.Event()
+    edited = threading.Event()
+    rows = [
+        {"stage": "writer", "role": "al-engineer", "component_areas": ["api"]},
+        {"stage": "writer", "role": "al-engineer", "resume": "writer"},
+        {"stage": "review-fresh", "role": "al-architect", "fresh": True},
+        {"stage": "review-fresh", "role": "al-architect", "fresh": True, "resume": "D3-reviewer"},
+        {"stage": "review-compare", "role": "al-architect", "fresh": True},
+    ]
+    def stop(index):
+        return {"stop": "DISPATCH", "dispatches": [dict(rows[index], route="full", classification="STANDARD", id=f"D{index+1}")]}
+    submitted = []
+
+    def step(argv):
+        submitted.append(argv)
+        return stop(len(submitted)) if len(submitted) < len(rows) else {"stop": "ASK"}
+
+    def complete(record):
+        if record["id"] == "D1":
+            assert active.wait(5)
+            edited.set()
+        if record["role"] == "al-engineer":
+            return "writer", None
+        return record.get("resume") or record["id"] + "-reviewer", str(tmp_path / record["id"])
+
+    def component(area):
+        assert area == "api"
+        active.set()
+        assert edited.wait(5)
+
+    assert drive(step, complete, stop(0), component) == {"stop": "ASK"}
+    assert [argv[3] for argv in submitted] == ["writer", "writer", "D3-reviewer", "D3-reviewer", "D5-reviewer"]
+    for classification in ("SMALL", "COMPLEX", None):
+        blocked = stop(0)
+        blocked["dispatches"][0]["classification"] = classification
+        assert drive(step, complete, blocked, component) is blocked
+        assert len(submitted) == 5
+    for field in ("requires_supervision", "resume_dispatch"):
+        blocked = stop(0)
+        blocked["dispatches"][0][field] = True
+        assert drive(step, complete, blocked, component) is blocked
+        assert len(submitted) == 5

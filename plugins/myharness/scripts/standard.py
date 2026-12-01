@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Overlap one pending STANDARD planning dispatch with its protected baseline operation."""
+"""Drive protected STANDARD planning, component feedback, implementation and independent review."""
 
 import argparse
 import json
@@ -51,8 +51,57 @@ def drive_plan(step, baseline, complete):
     return step(delivery)
 
 
+def drive_work(step, complete, stop, component):
+    """Continue the issued writer and independent review until an owner decision is needed."""
+    submitted = set()
+    writers = set()
+    reviewers = {}
+    while len(submitted) < 32 and stop.get("stop") == "DISPATCH" and len(stop.get("dispatches", [])) == 1:
+        dispatch = stop["dispatches"][0]
+        identifier = dispatch.get("id", "")
+        if (dispatch.get("route") != "full" or dispatch.get("classification") != "STANDARD"
+                or not re.fullmatch(r"D[1-9]\d*", identifier)
+                or identifier in submitted or dispatch.get("requires_supervision")
+                or dispatch.get("resume_dispatch")):
+            break
+        stage = dispatch["stage"]
+        role = dispatch["role"]
+        warm = dispatch.get("resume")
+        if role == "al-engineer" and stage in {"writer", "observations"}:
+            if warm and warm not in writers:
+                break
+        elif (role != "al-architect" or stage not in {"review-fresh", "review-compare"}
+              or (warm and reviewers.get(warm) != stage)
+              or not dispatch.get("fresh") or dispatch.get("inbox")):
+            break
+        areas = dispatch.get("component_areas", []) if stage == "writer" else []
+        if areas:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                checks = [pool.submit(component, area) for area in areas]
+                agent, result = complete(dispatch)
+                for check in checks:
+                    check.result()
+        else:
+            agent, result = complete(dispatch)
+        if not isinstance(agent, str) or not agent.strip() or (warm and agent != warm):
+            raise HostStop("native delivery failed to authenticate its assigned agent")
+        if role == "al-engineer":
+            writers.add(agent)
+        elif not result or agent in writers or (not warm and agent in reviewers):
+            raise HostStop("independent Architect delivery requires a fresh identity and report")
+        else:
+            reviewers[agent] = stage
+        delivery = ["--dispatch", identifier, "--agent-id", agent]
+        if result is not None:
+            delivery.extend(["--result", str(result)])
+        submitted.add(identifier)
+        stop = step(delivery)
+    return stop
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--planning-only", action="store_true", help="return after the planning join")
     parser.add_argument("--session", required=True)
     parser.add_argument("--platform", required=True, choices=("claude", "codex"))
     parser.add_argument("--repository", type=Path, default=Path.cwd())
@@ -82,11 +131,23 @@ def main():
         if report.get("kind") != "continuation-report-v1" or report.get("stage_ready") is not True:
             raise HostStop("baseline is incomplete; inspect the protected gate report")
 
+    def component(area):
+        # The protected evidence command rechecks scope, shared state and prerequisites
+        # under its reservation lock. A refusal or failure stays visible for the final barrier.
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", area):
+            raise HostStop("invalid protected evidence area")
+        proc = subprocess.run([*launcher[:-2], "evidence", "run", "--area", area],
+                              cwd=root, capture_output=True, text=True)
+        print(f"Component {area} (exit {proc.returncode}): "
+              + (proc.stdout + proc.stderr).strip()[-1500:], file=sys.stderr)
+
     try:
         host = native_host(args.platform, root)
         stop = drive_plan(step, baseline, host.complete)
+        if not args.planning_only:
+            stop = drive_work(step, host.complete, stop, component)
     except (HostStop, ValueError, OSError, KeyError, TypeError) as exc:
-        print(f"STANDARD planning stopped: {exc}", file=sys.stderr)
+        print(f"STANDARD host stopped: {exc}", file=sys.stderr)
         return 1
     print("AL-STEP " + json.dumps(stop, sort_keys=True))
     return 0

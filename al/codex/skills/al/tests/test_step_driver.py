@@ -1166,3 +1166,101 @@ def test_host_dispatch_leaves_a_pending_inbox_for_native_delivery(cli, tmp_path,
     stop, _ = step(cli, "--host-dispatch", "--dispatch", first["id"], "--agent-id", "native-writer")
     review = only(stop, "review-light")
     assert review["capture"] == "final-message" and review["inbox"] is None
+
+
+def test_component_failure_omitted_from_writer_report_returns_to_its_owner(cli, tmp_path, repo):
+    (repo / "README.md").write_text("Sibling component contract.")
+    planning = only(begin(cli, tmp_path, repo, route="full", classification="STANDARD")[0], "planning")
+    invoke(cli, "evidence", "plan", "--area", "sibling", "--tier", "focused", "--scope", "README.md",
+           "--", "grep", "-F", "required sibling contract", "README.md")
+    stop, _ = deliver(cli, tmp_path, planning, planning_report(planning), "native-planner")
+    writer = only(stop, "writer")
+    assert writer["component_areas"] == ["sibling"]
+    code, out, err = cli("evidence", "run", "--area", "sibling")
+    assert code
+    failed = state(cli)["evidence"]["entries"][-1]
+    assert failed["area"] == "sibling" and failed["status"] == "FAIL", (code, out, err)
+    outcome, _ = deliver(cli, tmp_path, writer, writer_result(observations=drafts_for(cli)), "native-owner")
+    retry = only(outcome, "writer")
+    assert retry["resume"] == "native-owner"
+    prompt = Path(retry["prompt"]).read_text()
+    assert failed["id"] in prompt and "required sibling contract" in prompt
+    assert "--area sibling" in prompt and failed["fp_after"] in prompt
+    code, _, _ = cli("evidence", "run", "--area", "sibling")
+    assert code
+    stopped, _ = deliver(cli, tmp_path, retry, writer_result(observations=drafts_for(cli)), "native-owner")
+    assert stopped["stop"] == "DONE" and "Repeated component failure" in stopped["summary"]
+    assert only(step(cli)[0], "writer")["requires_supervision"]
+
+
+def test_native_owner_question_without_result_returns_input_and_warm_answer(cli, tmp_path, repo):
+    planning = only(begin(cli, tmp_path, repo, route="full", classification="STANDARD")[0], "planning")
+    writer = only(deliver(cli, tmp_path, planning, planning_report(planning), "native-planner")[0], "writer")
+    invoke(cli, "ask", "--blocking", "--role", "al-engineer", "--question", "Is zero valid?")
+    waiting, _ = step(cli, "--host-dispatch", "--dispatch", writer["id"], "--agent-id", "native-owner")
+    assert waiting["stop"] == "INPUT" and waiting["question"] == "Is zero valid?"
+    resumed = only(step(cli, "--answer", "Yes, include zero.")[0], "writer")
+    assert resumed["resume"] == "native-owner" and resumed["resume_dispatch"] == writer["id"]
+    assert "Yes, include zero." in Path(resumed["prompt"]).read_text()
+
+
+
+def test_restart_checkpoint_selects_only_current_gate_and_locked_inputs(monkeypatch, tmp_path):
+    import al_check_setup
+    import al_gates
+    import al_writer_handoff
+    import al_step
+    lock = tmp_path / "package-lock.json"
+    lock.write_text("{}")
+    (tmp_path / "package.json").write_text("{}")
+    recipe = al_check_setup.plan(tmp_path)
+    gate = {"id": "test-api", "cwd": ".", "scope": ["api"]}
+    state = {"identity": {"root": str(tmp_path), "merge_base": "base"},
+             "task_package": {"sha256": "accepted"}, "gate_manifests": [{"sha256": "manifest"}],
+             "gate_runs": [{"gate": gate["id"], "stage": "base", "manifest": "manifest",
+                            "fingerprint": "base", "evidence": "E1"}],
+             "evidence": {"entries": [{"id": "E1", "status": "PASS", "setup": [recipe]}]}}
+    monkeypatch.setattr(al_gates, "manifest", lambda st: {"gates": [gate], "base_oid": "base"})
+    monkeypatch.setattr(al_gates, "gate_result", lambda *args: "valid")
+    monkeypatch.setattr(al_step, "_launcher", lambda st, sid: ["bound-launcher", sid])
+    def checkpoint():
+        return al_writer_handoff.restart_checkpoint(state, "session", ["api/main.js"])[0]
+    assert "npm ci" in checkpoint() and "bound-launcher session gates run" in checkpoint()
+    lock.write_text('{"lockfileVersion":3}')
+    assert "npm ci" not in checkpoint()
+    lock.write_text("{}")
+    state["gate_runs"].append(dict(state["gate_runs"][0], evidence="E2"))
+    state["evidence"]["entries"].append({"id": "E2", "status": "FAIL"})
+    assert "npm ci" not in checkpoint()
+    state["gate_runs"].pop()
+    monkeypatch.setattr(al_gates, "gate_result", lambda *args: "stale")
+    assert "npm ci" not in checkpoint()
+
+
+def test_resume_writer_executes_current_smoke_and_retains_assignment(cli, tmp_path, repo, monkeypatch):
+    planning = only(begin(cli, tmp_path, repo, route="full", classification="STANDARD")[0], "planning")
+    writer = only(deliver(cli, tmp_path, planning, planning_report(planning), "native-planner")[0], "writer")
+    before = state(cli)
+    code, out, err = cli("step", "--resume-writer", writer["id"])
+    assert code == 0, (out, err)
+    after = state(cli)
+    assert "Last verified base smoke" in out
+    new = after["gate_runs"][len(before["gate_runs"]):]
+    assert len(new) == 1 and new[0]["stage"] == "base"
+    assert next(e for e in after["evidence"]["entries"] if e["id"] == new[0]["evidence"])["status"] == "PASS"
+    assert after["step"]["dispatches"] == before["step"]["dispatches"]
+    code, _, _ = cli("step", "--resume-writer", planning["id"])
+    assert code and state(cli)["gate_runs"] == after["gate_runs"]
+    import al_step
+    execute = al_step.run
+
+    def finish_during_smoke(parent, sid, argv):
+        result = execute(parent, sid, argv)
+        if argv[:2] == ["gates", "run"] and result[0]:
+            invoke(cli, "writer", "finish", "--id", writer["writer"], "--outcome", "abandoned")
+        return result
+
+    monkeypatch.setattr(al_step, "run", finish_during_smoke)
+    code, _, err = cli("step", "--resume-writer", writer["id"])
+    assert "ownership or dispatch changed" in str(code) + err
+    assert state(cli)["writers"][writer["writer"]]["state"] == "UNRESOLVED"

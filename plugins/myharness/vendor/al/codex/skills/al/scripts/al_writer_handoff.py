@@ -12,6 +12,73 @@ BEGIN = '<!-- AL MANAGED WRITER EVIDENCE BEGIN -->'
 END = '<!-- AL MANAGED WRITER EVIDENCE END -->'
 
 
+def restart_checkpoint(st, sid, files):
+    """Render one applicable, previously exercised setup and smoke test from pinned receipts."""
+    from al_gates import gate_result, manifest
+    from al_parallel import overlaps
+    from al_step import _launcher
+    from al_ledger import find
+    from al_check_setup import plan
+
+    lines = ["Writer checkpoint · accepted package " + st["task_package"]["sha256"]
+             + " · base " + st["identity"]["merge_base"]]
+    import al_comms
+    latest = al_comms.latest_progress(st)
+    if latest:
+        lines.append("Last recorded milestone: " + al_comms.render_progress(latest))
+    for question in st.get("agent_questions", []):
+        if question.get("state") == "answered":
+            lines.append("Owner decision " + question["id"] + ": " + question["question"]
+                         + " -> " + question["answer"])
+    current = manifest(st)
+    if not current:
+        return "\n".join(lines + ["No gate manifest is available for a setup or smoke check."]), None
+    gates = {gate["id"]: gate for gate in current["gates"]}
+    ref = st["gate_manifests"][-1]["sha256"]
+    root = Path(st["identity"]["root"])
+    seen = set()
+    smoke = None
+    for run in reversed(st.get("gate_runs", [])):
+        gate = gates.get(run["gate"])
+        if (run["manifest"] != ref or not gate or run["stage"] != "base"
+                or run["fingerprint"] != current["base_oid"]
+                or run["gate"] in seen or ("." not in gate["scope"] and not overlaps(files, gate["scope"]))):
+            continue
+        seen.add(run["gate"])
+        entry = find(st, run["evidence"])
+        if not entry or entry["status"] != "PASS" or gate.get("execution_kind") == "remote":
+            continue
+        if gate_result(st, current, gate, "base", current["base_oid"]) != "valid":
+            continue
+        if not entry.get("setup"):
+            if smoke is None:
+                smoke = (gate["id"], entry["id"])
+            continue
+        for row in entry["setup"]:
+            try:
+                if gate.get("package_script"):
+                    from al_package_checks import prepare_setup
+                    recipe = prepare_setup(root, gate["package_script"])
+                else:
+                    recipe = plan(root, gate["cwd"], package_root=row["cwd"])
+            except (OSError, ValueError):
+                continue
+            if not recipe or any(recipe[key] != row.get(key) for key in ("inputs", "argv", "cwd")):
+                continue
+            check = _launcher(st, sid) + ["gates", "run", "--stage", "base", "--id", gate["id"], "--no-cache"]
+            lines += ["Last verified on base: " + entry["id"] + " · " + gate["id"],
+                      "Recorded locked setup in " + row["cwd"] + ": " + shlex.join(row["argv"]),
+                      "To recheck setup and smoke in a managed checkout: " + shlex.join(check),
+                      "Candidate approval requires current candidate evidence."]
+            return "\n".join(lines), gate["id"]
+    if smoke:
+        gate_id, evidence = smoke
+        lines.append("Last verified base smoke: " + gate_id + " · " + evidence
+                     + ". This check has no recorded dependency setup.")
+        return "\n".join(lines), gate_id
+    return "\n".join(lines + ["No matching verified setup for these paths and current lock inputs."]), None
+
+
 def evidence_block(st, sid, writer_id, areas):
     writer = st['writers'][writer_id]
     from al_step import _launcher, _platform
@@ -83,6 +150,8 @@ def cmd_handoff(a, sid):
     import al_light
     knowledge = al_light.knowledge_block(st)  # the light route's reserved knowledge slot (#184, #57)
     prompt = body + '\n\n' + brief + ('\n\n' + records if records else '') + ('\n\n' + knowledge if knowledge else '') + '\n\n' + evidence_block(st, sid, a.id, areas) + '\n'
+    if st.get('classification') == 'STANDARD':
+        prompt += restart_checkpoint(st, sid, writer['files'])[0] + '\n'
     raw = prompt.encode('utf-8')
     plan_digest = digest(json.dumps({area: plan[area] for area in areas}, sort_keys=True,
                                   separators=(',', ':')).encode('utf-8'))

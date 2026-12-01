@@ -47,6 +47,18 @@ code. Under Harness, use `harness:skill/index` and bounded
 
 ## 2. Choose the lightest useful path
 
+For packaged STANDARD work, start with one Engineer owning implementation, tests and
+bounded repairs. Name the uncertainty before consulting another role. Split out a
+Builder only for disjoint work with independent verification. Reuse accepted interview
+decisions. Return new product choices through the protected owner question. After the
+protected start, run the plugin's `scripts/standard.py --platform HOST --session SESSION`
+with Python from the task repository. The native driver handles planning overlap,
+the Engineer and fresh review. Follow the emitted stop for any remaining owner action.
+On a fresh host taking over a pending STANDARD writer, first run protected
+`step --resume-writer DISPATCH` to refresh its checkpoint and recheck its locked
+base setup. Resolve missing prerequisites from gate status and retain the issued writer identity.
+
+
 Initial complexity is provisional. Reassess after clarification and inspection;
 preserve explicit developer choices and the source-backed risk assessment in
 [routing-risk](reference/routing-risk.md). Classify the actual change, rather than
