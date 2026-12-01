@@ -101,9 +101,7 @@ three minutes.
 The **slow tier** contains the test files listed in `al/verification-tiers.json`
 and the acceptance tier. These are end-to-end journeys, tests that build real
 Git repositories or runtime pins, validator and launcher child processes, and
-installer and release flows. They run only in `release_verify.py --full` (and
-its acceptance step) or in a nightly run, never by default. Do not wait on them
-after a change. A file is slow when its mean measured test time exceeds 1 s. To
+installer and release flows. Run these on demand when investigating the relevant flow. A file is slow when its mean measured test time exceeds 1 s. To
 re-measure, run a complete development run and record its report:
 
 ```sh
@@ -179,8 +177,8 @@ reconciliation, source-stability checks, timing diagnostics and `release_claim: 
 `--host codex|claude` limits a quick iteration to one host. Before you finish,
 run both hosts.
 
-This is a development check, not a release result. `release_verify.py --full`
-remains the gate for a tag.
+Plugin release tags check the generated distribution with `scripts/build_plugin.py --check`
+and verify the committed AL payload with `al/release_verify.py --check-release --source . --version TAG`.
 
 The Claude and Codex suites both run, even where the shared scripts are
 byte-identical. Every host test runs through its host's own `conftest.py` and

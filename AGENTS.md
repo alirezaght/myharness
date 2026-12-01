@@ -31,7 +31,7 @@ Do not run plain `pytest` serially per host (`cd al/<host>/skills/al && pytest .
 
 The slow tier is listed in `al/verification-tiers.json` together with the acceptance tier. It covers end-to-end
 journeys, real Git-repository and runtime-pin fixtures, validator and launcher children, and installer and release
-flows. It runs only in `python3 al/release_verify.py --full` (release) or nightly. Run
+flows. Plugin releases check the generated distribution and tagged payload. Run
 `verify_changed.py --tier all` only when you are asked to, or when you changed one of those slow flows on purpose.
 Elapsed time is reported, never judged.
 
