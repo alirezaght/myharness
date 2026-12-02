@@ -312,6 +312,19 @@ def verify_launcher(
                 raise CodexDeliveryError("launcher read outside the packaged AL skill")
             skill_reads.append((index, call))
             continue
+        if call.get("namespace") == "clock" and call.get("name") == "sleep":
+            try:
+                arguments = json.loads(call.get("arguments", "null"))
+            except (TypeError, ValueError) as exc:
+                raise CodexDeliveryError("invalid native supervision backoff") from exc
+            if (
+                not isinstance(arguments, dict)
+                or set(arguments) != {"duration_ms"}
+                or type(arguments["duration_ms"]) is not int
+                or not 10000 <= arguments["duration_ms"] <= 60000
+            ):
+                raise CodexDeliveryError("invalid native supervision backoff")
+            continue
         if call.get("namespace") != "collaboration" or call.get("name") not in (
             launch_tool, "wait_agent", "wait", "list_agents"
         ):
@@ -831,9 +844,19 @@ class CodexHost:
             f"{expected_al_skill_read(skill)}"
             "Do not start a new run or generate a new plan. "
             f"The exact issued dispatch is {identifier}; {launch}"
-            "Wait for the actual role to finish and report the child identity. "
-            "Use only the packaged AL skill read, this native dispatch or resume, one empty-args "
-            "agent inventory query, and bounded native waits. Do not edit the repository, "
+            "Keep this launcher alive until the actual role finishes, "
+            "then report its child identity. "
+            "Prefer native completion notifications where available. Do not query list_agents. "
+            "If a blocking wait is required, use collaboration.wait_agent with timeout_ms=60000. "
+            "A progress message or wait timeout is not completion: do not immediately re-wait. "
+            "Use clock.sleep with duration_ms=60000 to await native notifications before another "
+            "blocking wait. On a completion notification, finish without another wait "
+            "or inventory. "
+            "Do not interrupt or replace the child. If completion cannot be observed within the "
+            "900-second launcher budget, report the limitation and retain the handoff "
+            "for recovery. "
+            "Use only the packaged AL skill read, this native dispatch or resume, bounded native "
+            "waits and clock.sleep. Do not edit the repository, "
             "run other "
             "shell or file tools, or send external reports. "
             "The original supervisor will verify, capture, and submit the child's result. "

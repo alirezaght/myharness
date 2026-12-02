@@ -1,0 +1,97 @@
+{
+  "patch": "0.1.97",
+  "paired_benchmark_source": "Result timings below were collected on the corrected startup integration. The independent paired provider workflows used the earlier published candidate digests in public-access-v97-2026-12-03.json.",
+  "standard_sha256": "0a0e69df1485092bed49d0bfe3f0e70193d9bd1ae5cab98e982a30f60caa0f4d",
+  "codex_launcher_sha256": "daee6b5a64770cf40daa467c187f5cd0af0f4f3ce71c1e5015827c1398253db0",
+  "contract_sha256": "8b9445c30e31af35a18bd3ed30d42f96f497f3082eac6eaca63e2d423fee9911",
+  "docker_image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+  "fresh_frozen_products": [
+    {
+      "phase": "initial",
+      "arm": "direct",
+      "check": "startup",
+      "verdict": "PASS",
+      "seconds": 0.2886,
+      "snapshot_sha256": "ddd62608febb9f25532cf03a260b1dcfdfe48efb80ec94357eded8f013b8f793",
+      "tokens": 0
+    },
+    {
+      "phase": "initial",
+      "arm": "direct",
+      "check": "public anonymous contract",
+      "verdict": "PASS",
+      "seconds": 0.5771,
+      "snapshot_sha256": "ddd62608febb9f25532cf03a260b1dcfdfe48efb80ec94357eded8f013b8f793",
+      "tokens": 0
+    },
+    {
+      "phase": "initial",
+      "arm": "governed",
+      "check": "startup",
+      "verdict": "PASS",
+      "seconds": 0.2881,
+      "snapshot_sha256": "bcae45038ade1089f13cd35e15cc47ae11e0b60125e298b7df8909b865e0367b",
+      "tokens": 0
+    },
+    {
+      "phase": "maintenance",
+      "arm": "direct",
+      "check": "startup",
+      "verdict": "PASS",
+      "seconds": 0.2781,
+      "snapshot_sha256": "5382f478642667bcce0608421ddcc70f1dc220ade677098af54652927598349f",
+      "tokens": 0
+    },
+    {
+      "phase": "maintenance",
+      "arm": "direct",
+      "check": "public anonymous contract",
+      "verdict": "PASS",
+      "seconds": 0.5804,
+      "snapshot_sha256": "5382f478642667bcce0608421ddcc70f1dc220ade677098af54652927598349f",
+      "tokens": 0
+    },
+    {
+      "phase": "maintenance",
+      "arm": "governed",
+      "check": "startup",
+      "verdict": "PASS",
+      "seconds": 0.3104,
+      "snapshot_sha256": "99dcc962ddafa9161db1adbe612b459731de6b0e3054774ff21853d5970879dd",
+      "tokens": 0
+    }
+  ],
+  "archived_v95_controls": [
+    {
+      "arm": "direct",
+      "phase": "initial",
+      "receipt_verdict": "PASS",
+      "snapshot_sha256": "9ae71dddc8943579da0feb0615fdce8a9de5fad2aadcf1511b852d3830ecdc6e"
+    },
+    {
+      "arm": "direct",
+      "phase": "maintenance",
+      "receipt_verdict": "PASS",
+      "snapshot_sha256": "31bc799d162e767b5d72c8feca427b6877a4dbb98900a5b86baaa975c2cf2201"
+    },
+    {
+      "arm": "governed",
+      "phase": "initial",
+      "receipt_verdict": "FAIL",
+      "snapshot_sha256": "eae384a9918b6531559f0fb26b2e37a384f81976a639144ddfcc75417fb83a06"
+    },
+    {
+      "arm": "governed",
+      "phase": "maintenance",
+      "receipt_verdict": "FAIL",
+      "snapshot_sha256": "4d73249ede4bdf136aeed9ad67c01e6e52b83292c4019c7db716e4a0edd5f34f"
+    }
+  ],
+  "warm_check": {
+    "fresh_metered_comparison": null,
+    "reason": "The isolated profile lacked a signed-in session. The default profile loaded personal instructions. Automatic approval review rejected the alternate hosted preflight.",
+    "offline_refusal_regression_on_both_versions": "PASS",
+    "warm_evidence_sha256": "02284a2a2de454f1e48ec58769de67b0e7993002d37c6d44acb24899c1482df0"
+  },
+  "hosted_ci": "GitHub Actions disabled for this repository at verification; hosted results unavailable."
+}

@@ -205,3 +205,18 @@ On the exact direct products the executable verifier added 2.76 seconds total an
 Sixteen wait-only launcher requests used 552,363 tokens, of which 548,096 were cached input. Three returned a timeout with no update, accounting for 103,180 tokens. Their wait time overlapped running roles. Measure event-driven supervision against these requests without counting the overlap as extra wall time. Hold STANDARD promotion for this Codex workload. Claude rollout also stays on hold because this study did not run a Claude writer.
 
 The first broad fast check exposed a test-isolation defect. Its durable-run fixture scanned the caller's checkout and found a retained v0.1.93 run. Both activity scans now use the same fixture directory as the close operation. Independent review confirmed a real close passes and a simulated close that moves nothing still fails. The pre-existing run stayed intact. The close tests and both Linux watcher cases passed together (12 tests), using the repository-pinned Docker image for Linux.
+
+### Supervisor waits and isolated service startup (#240)
+
+For this patch the owner deferred desktop acceptance to a later manual test. The active specification calls for fewer model-driven supervision calls, an operator-supplied service startup check before review, and a fresh comparison with direct Codex on a build and an unseen maintenance change.
+
+The two routes used the same public seed, writer model and independent grader. Each maintenance writer inherited its route's frozen build. Both routes passed all 21 external build cases and all 36 maintenance cases. The patched STANDARD candidate passed both real Docker startup probes. Each protected run later stopped when the writer could not store its result. Both original denials and final authored reports remain in the private evidence.
+
+| Route | Build | Maintenance | Total tokens | Delivered tests (build / maintenance) |
+|---|---:|---:|---:|---:|
+| Direct | 59.5 s | 85.8 s | 487,285 | 19 / 38 |
+| Patched STANDARD candidate | 316.1 s | 263.1 s | 3,984,235 | 22 / 40 |
+
+Supervision dropped from 16 waits on v0.1.95 to four waits and eleven sleeps. Those calls used 519,632 tokens, down from 552,363. Counting all model requests, governed usage increased from 3,741,355 to 3,984,235. The 486 seconds of supervision overlapping role work are already included in elapsed time. The shared benchmark investigator used another 20,234,057 tokens, including 20,176,128 cached input tokens. This investigator was outside both routes. The two governed Architect launches alone took about 171 seconds. Retain the rollout hold and focus the next efficiency work on result delivery, planning time and repeated role context. [Results](../benchmarks/native_rollout/public-access-v97-2026-12-03.json) · [Frozen products and grader](../benchmarks/native_rollout/public-access-v97-replay-2026-12-03.tar.gz)
+
+The paired run used the candidate before review hardened startup error handling. The committed revision preserves the native writer and requires the active supervisor to reconcile the complete candidate after a startup failure. Isolated checks on the final source passed on all four newly frozen products. The same check accepted both healthy historical products and rejected both historical duplicate-endpoint products. A separate fresh signed-in Codex warm comparison could not run under the verified instruction-isolation constraints. Warm timing remains unqualified. [Startup replay results](../benchmarks/native_rollout/startup-v97-verification-2026-12-03.json)

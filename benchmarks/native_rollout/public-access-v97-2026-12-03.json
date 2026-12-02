@@ -1,0 +1,1873 @@
+{
+  "title": "Public access pre-hardening .97 candidate trial, Dec2\u20133 Berlin",
+  "date": "2026-12-03",
+  "timezone": "Europe/Berlin",
+  "study_window_local": {
+    "start": "2026-12-02T23:52:52.798893+01:00",
+    "end": "2026-12-03T00:14:33.599188+01:00"
+  },
+  "issue": [
+    223,
+    240
+  ],
+  "fixture_id": "fresh-public-local-access-pre-hardening-v97",
+  "qualification": "HOLD for governed completion/rollout; frozen public functional comparison passes",
+  "outcomes": {
+    "functional": "All four snapshots pass the unchanged static grader:21 build and36 maintenance cases per arm.",
+    "protected": "Both governed phases pass startup readiness and native receipt checks, but stop before D2 protected result admission. One actual inbox write per phase was explicitly denied, followed by valid complete final JSON; no retry or alternative settlement.",
+    "startup": "Two PASS readiness probes. No startup failure or repair observed; no claim that the probe caused functional improvement."
+  },
+  "unique_checks": {
+    "build": 21,
+    "additional_maintenance": 15,
+    "union": 36,
+    "primary_executions_per_arm": 57,
+    "startup_readiness_contracts": 1,
+    "startup_probe_executions": 2,
+    "note": "The preserved21 repeat in maintenance. Readiness is distinct from full acceptance."
+  },
+  "provenance": {
+    "seed_commit": "4d73bba28ce9cf54e6f9b59a43a69b2525212a4d",
+    "seed_tree": "ca6692e562639caa4128f05c3b99a3e37ba88763",
+    "protocol_sha256": "48252e9df82e114722c15b8531d8f50447bb1550019fef84ceb6a9719a4cd053",
+    "frozen_product_and_check_hashes": {
+      "test_access.py": "221535c23967c99eade00e8f9ca6b60c6a90b4254b2914c5fcc0e71ab62b7b4f",
+      "test_favorites.py": "6c33e664503982176b7c03e8dbef5583d965b2f6233d0469f613a89a30f768b1",
+      "original-anonymous-contract.json": "c831ca6d576dc9d41e226e5d4b70961e7ddbfd50718b133309dfa2a2136bc236",
+      "build-spec.md": "3d4cfc14ec7b8172626e7f67ea7dacf89fc348b184c2997d0131634a828e013a",
+      "maintenance-spec.md": "978aac069f911f59f8cad7532a4b0dbac87c2272a2a5186b88707ca4d1c93ff5",
+      "initial-request.txt": "4d2c8d2bd96f709a0e80c31c7c4f35917391e00f9540e91b24d684e68de0d78e",
+      "maintenance-request.txt": "23244e8861b4fe7576d0c54ea1e848fabbbb8619118a6900d5e24e5f9a328824"
+    },
+    "writer_model": "gpt-6.2-sol",
+    "writer_effort": "medium",
+    "candidate_version": "0.1.97",
+    "candidate_hardening_stage": "Supplied built/verified pre-hardening package only",
+    "runtime_files_used_sha256": {
+      "scripts/codex_light_host.py": "daee6b5a64770cf40daa467c187f5cd0af0f4f3ce71c1e5015827c1398253db0",
+      "scripts/standard.py": "5cd4e5042234d46c77bc5cc4cb9c48c4083bec2b83acafc882c51bd344316a22"
+    },
+    "candidate_manifest_sha256": "1743f02706e952f2682988740b1ec84485aa50565cad6b73cec43ec6b49dba6f",
+    "final_release_scope": "Final post-review runtime was not benchmarked here; disclose any final digest differences separately.",
+    "prior_solutions_or_evidence_supplied_to_writers": false,
+    "provider": "Signed-in ChatGPT Codex only; API credentials removed; no Claude",
+    "phase_order": [
+      "direct-initial",
+      "governed-initial",
+      "governed-maintenance",
+      "direct-maintenance"
+    ]
+  },
+  "cold_setup": {
+    "environment": {
+      "started": 1796252003.25332,
+      "finished": 1796252003.477611,
+      "seconds": 0.22429108619689941,
+      "steps": [
+        {
+          "argv": [
+            "uv",
+            "venv",
+            "--offline",
+            "--python",
+            "<home>/.local/share/uv/python/cpython-3.13.12-macos-aarch64-none/bin/python3.13",
+            "<fixture>/environment"
+          ],
+          "exit": 0,
+          "log": "Using CPython 3.13.12 interpreter at: <home>/.local/share/uv/python/cpython-3.13.12-macos-aarch64-none/bin/python3.13\nCreating virtual environment at: <fixture>/environment\nActivate with: source <fixture>/environment/bin/activate\n"
+        },
+        {
+          "argv": [
+            "uv",
+            "pip",
+            "install",
+            "--offline",
+            "--python",
+            "<fixture>/environment/bin/python",
+            "-r",
+            "<fixture>/seed/requirements.txt"
+          ],
+          "exit": 0,
+          "log": "Using Python 3.13.12 environment at: <fixture>/environment\nResolved 12 packages in 17ms\nInstalled 12 packages in 23ms\n + blinker==1.9.0\n + click==8.5.1\n + flask==3.1.3\n + iniconfig==2.3.1\n + itsdangerous==2.2.0\n + jinja2==3.1.6\n + markupsafe==3.0.4\n + packaging==26.4\n + pluggy==1.7.0\n + pygments==2.21.0\n + pytest==9.1.1\n + werkzeug==3.1.9\n"
+        }
+      ]
+    },
+    "startup_image_metadata_preflight": {
+      "argv": [
+        "docker",
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}} {{.Os}}/{{.Architecture}}",
+        "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e"
+      ],
+      "started": 1796252303.248841,
+      "seconds": 0.0223388671875,
+      "exit": 0,
+      "log": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e linux/arm64\n",
+      "scope": "metadata inspection only; no container was launched or app code executed"
+    },
+    "scope": "Fresh workspace/new offline Python environment. Existing package/installed-host/provider caches were not flushed.",
+    "candidate_wait_is_not_governed_runtime": true
+  },
+  "costs": {
+    "current": {
+      "per_arm": {
+        "direct": {
+          "requests": 15,
+          "tokens": {
+            "input_tokens": 478744,
+            "cached_input_tokens": 412416,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 8541,
+            "reasoning_output_tokens": 1727,
+            "total_tokens": 487285
+          }
+        },
+        "governed": {
+          "requests": 88,
+          "tokens": {
+            "input_tokens": 3952812,
+            "cached_input_tokens": 3623296,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 31423,
+            "reasoning_output_tokens": 2362,
+            "total_tokens": 3984235
+          }
+        }
+      },
+      "governed_parent_only": {
+        "requests": 27,
+        "tokens": {
+          "input_tokens": 925605,
+          "cached_input_tokens": 802560,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1346,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 926951
+        }
+      },
+      "governed_role_only": {
+        "requests": 61,
+        "tokens": {
+          "input_tokens": 3027207,
+          "cached_input_tokens": 2820736,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 30077,
+          "reasoning_output_tokens": 2362,
+          "total_tokens": 3057284
+        }
+      },
+      "protected_admitted_role_subset": {
+        "requests": 13,
+        "tokens": {
+          "input_tokens": 498823,
+          "cached_input_tokens": 416640,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 8695,
+          "reasoning_output_tokens": 22,
+          "total_tokens": 507518
+        }
+      },
+      "unadmitted_role_subset": {
+        "requests": 48,
+        "tokens": {
+          "input_tokens": 2528384,
+          "cached_input_tokens": 2404096,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 21382,
+          "reasoning_output_tokens": 2340,
+          "total_tokens": 2549766
+        }
+      }
+    },
+    "shared_investigator": {
+      "scope": "Shared enclosing investigator, fixture creation through final primary freeze; includes candidate wait/setup, not allocated to either arm. Root/sibling/desktop work and later publication are excluded, not estimated.",
+      "window_start_utc": "2026-12-02T22:52:52.798893+00:00",
+      "window_end_utc": "2026-12-02T23:14:33.599188+00:00",
+      "requests": 51,
+      "tokens": {
+        "input_tokens": 20195866,
+        "cached_input_tokens": 20176128,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 38191,
+        "reasoning_output_tokens": 27449,
+        "total_tokens": 20234057
+      }
+    },
+    "native_thread_reconciliation": [
+      {
+        "native_id_sha256": "a7a76df3857a65e6c0b2f8bc0cd00aee6750b2bee054435e5fbfe3000a7b8cf1",
+        "requests": 7,
+        "tokens": {
+          "input_tokens": 203701,
+          "cached_input_tokens": 171264,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 3405,
+          "reasoning_output_tokens": 598,
+          "total_tokens": 207106
+        },
+        "reconciled": true
+      },
+      {
+        "native_id_sha256": "832d2d7e0391c540d9775f95715589702f17d2e7963a1ac587655a885ebf569a",
+        "requests": 8,
+        "tokens": {
+          "input_tokens": 275043,
+          "cached_input_tokens": 241152,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 5136,
+          "reasoning_output_tokens": 1129,
+          "total_tokens": 280179
+        },
+        "reconciled": true
+      },
+      {
+        "native_id_sha256": "2bc6bc92f65bc886290526a7de63a641d8136bd579cce91e1491b89db3756a42",
+        "requests": 5,
+        "tokens": {
+          "input_tokens": 170197,
+          "cached_input_tokens": 138624,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 283,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 170480
+        },
+        "reconciled": true
+      },
+      {
+        "native_id_sha256": "0134bd5c811578b7f164a1c0dc27f454d0c9b8e13fce482e17e36d79e4b2c683",
+        "requests": 8,
+        "tokens": {
+          "input_tokens": 311795,
+          "cached_input_tokens": 273280,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 4897,
+          "reasoning_output_tokens": 12,
+          "total_tokens": 316692
+        },
+        "reconciled": true
+      },
+      {
+        "native_id_sha256": "9e15c8e462d95c4d15c51b2c3d9e7bce7821bf93799dc7c4776e29a4c590af1a",
+        "requests": 7,
+        "tokens": {
+          "input_tokens": 241329,
+          "cached_input_tokens": 201984,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 378,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 241707
+        },
+        "reconciled": true
+      },
+      {
+        "native_id_sha256": "c223b49ef649e3f08ce8e00c53234e7b8799cde3a0f4f43fedea23d9f79a7942",
+        "requests": 26,
+        "tokens": {
+          "input_tokens": 1363044,
+          "cached_input_tokens": 1299712,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 11347,
+          "reasoning_output_tokens": 1029,
+          "total_tokens": 1374391
+        },
+        "reconciled": true
+      },
+      {
+        "native_id_sha256": "1aa7209c57040f63246cfe5af8dc0993e4ebafff271af6c8a8e20c328d4a72c6",
+        "requests": 5,
+        "tokens": {
+          "input_tokens": 169016,
+          "cached_input_tokens": 147328,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 282,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 169298
+        },
+        "reconciled": true
+      },
+      {
+        "native_id_sha256": "0067559dce0240e62173bb1c5c6294bfc69e0ee5b5a0e71efba07e72986d63c1",
+        "requests": 5,
+        "tokens": {
+          "input_tokens": 187028,
+          "cached_input_tokens": 143360,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 3798,
+          "reasoning_output_tokens": 10,
+          "total_tokens": 190826
+        },
+        "reconciled": true
+      },
+      {
+        "native_id_sha256": "44e07a310b531b1246d5e0b8313ed4e83cc7213ed1455b612335e1166e89363b",
+        "requests": 10,
+        "tokens": {
+          "input_tokens": 345063,
+          "cached_input_tokens": 314624,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 403,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 345466
+        },
+        "reconciled": true
+      },
+      {
+        "native_id_sha256": "a5874f49c91930b0053333809a1ac1fe684c55e94e4f84d6717c74040bd2fc3d",
+        "requests": 22,
+        "tokens": {
+          "input_tokens": 1165340,
+          "cached_input_tokens": 1104384,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 10035,
+          "reasoning_output_tokens": 1311,
+          "total_tokens": 1175375
+        },
+        "reconciled": true
+      }
+    ],
+    "definition": "Every native CLI parent and named role counted once; named-role-only includes unadmitted attempts. Direct root is the actual useful writer. Input includes cached input; total=input+output. Shared investigator is separate."
+  },
+  "lifecycle": {
+    "current": {
+      "native_wait_calls": 4,
+      "clock_sleep_calls": 11,
+      "native_wait_seconds": 105.16599988937378,
+      "clock_sleep_seconds": 386.29599952697754,
+      "union_elapsed_seconds": 491.4619994163513,
+      "seconds_overlapping_named_role_activity": 486.4689996242523,
+      "explicit_native_timeout_calls": 1,
+      "adjacent_timeout_chain_calls": 0,
+      "wait_only_responses": {
+        "requests": 4,
+        "tokens": {
+          "input_tokens": 137386,
+          "cached_input_tokens": 136704,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 84,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 137470
+        }
+      },
+      "sleep_only_responses": {
+        "requests": 11,
+        "tokens": {
+          "input_tokens": 381953,
+          "cached_input_tokens": 378752,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 209,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 382162
+        }
+      },
+      "native_timeout_wait_only_responses": {
+        "requests": 1,
+        "tokens": {
+          "input_tokens": 34076,
+          "cached_input_tokens": 33920,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 21,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 34097
+        }
+      }
+    },
+    "definition": "Native waits and clock.sleep are separate. Their union/overlap is not additive elapsed. Sleep completion is not inferred as no-update. Issuing-response tokens are subsets of parent cost and included only when uniquely matched to one lifecycle call."
+  },
+  "historical_reference_v95": {
+    "source_protocol_sha256": "3582383a6b145257ba44c8f29bb48b3435fecccb26ecdefe95bd2c627590bb89",
+    "costs": {
+      "per_arm": {
+        "direct": {
+          "requests": 14,
+          "tokens": {
+            "input_tokens": 432596,
+            "cached_input_tokens": 373376,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 6027,
+            "reasoning_output_tokens": 535,
+            "total_tokens": 438623
+          }
+        },
+        "governed": {
+          "requests": 86,
+          "tokens": {
+            "input_tokens": 3710591,
+            "cached_input_tokens": 3352704,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 30764,
+            "reasoning_output_tokens": 2319,
+            "total_tokens": 3741355
+          }
+        }
+      },
+      "governed_parent_only": {
+        "requests": 32,
+        "tokens": {
+          "input_tokens": 1094819,
+          "cached_input_tokens": 953856,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 1519,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 1096338
+        }
+      },
+      "governed_role_only": {
+        "requests": 54,
+        "tokens": {
+          "input_tokens": 2615772,
+          "cached_input_tokens": 2398848,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 29245,
+          "reasoning_output_tokens": 2319,
+          "total_tokens": 2645017
+        }
+      },
+      "protected_admitted_role_subset": {
+        "requests": 17,
+        "tokens": {
+          "input_tokens": 656295,
+          "cached_input_tokens": 566400,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 9582,
+          "reasoning_output_tokens": 86,
+          "total_tokens": 665877
+        }
+      },
+      "unadmitted_role_subset": {
+        "requests": 37,
+        "tokens": {
+          "input_tokens": 1959477,
+          "cached_input_tokens": 1832448,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 19663,
+          "reasoning_output_tokens": 2233,
+          "total_tokens": 1979140
+        }
+      }
+    },
+    "lifecycle": {
+      "native_wait_calls": 16,
+      "clock_sleep_calls": 0,
+      "native_wait_seconds": 467.98200035095215,
+      "clock_sleep_seconds": 0,
+      "union_elapsed_seconds": 467.98200035095215,
+      "seconds_overlapping_named_role_activity": 467.96700048446655,
+      "explicit_native_timeout_calls": 3,
+      "adjacent_timeout_chain_calls": 0,
+      "wait_only_responses": {
+        "requests": 16,
+        "tokens": {
+          "input_tokens": 552027,
+          "cached_input_tokens": 548096,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 336,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 552363
+        }
+      },
+      "sleep_only_responses": {
+        "requests": 0,
+        "tokens": {
+          "input_tokens": 0,
+          "cached_input_tokens": 0,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 0,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 0
+        }
+      },
+      "native_timeout_wait_only_responses": {
+        "requests": 3,
+        "tokens": {
+          "input_tokens": 103117,
+          "cached_input_tokens": 102272,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 63,
+          "reasoning_output_tokens": 0,
+          "total_tokens": 103180
+        }
+      }
+    },
+    "governed_functional_outcome": "Both v95 snapshots failed startup import; zero acceptance test bodies ran.",
+    "new_probe_absent_from_reference": true,
+    "comparison_scope": "Separate earlier non-randomized pair, different generated products/context and treatment; descriptive comparison, not a causal speed/quality attribution.",
+    "parent_total_token_delta": -169387,
+    "governed_total_token_delta": 242880
+  },
+  "retries": {
+    "inference_retries": 0,
+    "warm_corrections": 0,
+    "alternative_settlement_runs": 0,
+    "note": "Fresh maintenance is the original second workload on its own frozen build, not a retry."
+  },
+  "held_scope": [
+    "No private workload/source/replay, hosted auth provider, real user credentials, consent/production entitlement or native UI claims.",
+    "One non-randomized fresh pair; unrelated parent/sibling/desktop work may overlap and is not allocated to an arm.",
+    "Current direct retains original connector/plugin suppression; packaged governed uses its actual defaults.",
+    "Earlier inventory/petshop/public benchmarks remain untouched."
+  ],
+  "phases": [
+    {
+      "arm": "direct",
+      "phase": "initial",
+      "baseline_commit": "4d73bba28ce9cf54e6f9b59a43a69b2525212a4d",
+      "baseline_tree": "ca6692e562639caa4128f05c3b99a3e37ba88763",
+      "request_sha256": "4d2c8d2bd96f709a0e80c31c7c4f35917391e00f9540e91b24d684e68de0d78e",
+      "snapshot_manifest_sha256": "85149fa4817a6f368e79c54ed2351fe6281bdb912d1757d637a54449814ac86d",
+      "source_frozen_utc": "2026-12-02T22:54:39.698614+00:00",
+      "public_source_files": {
+        ".gitignore": {
+          "sha256": "a51104264729e7b362ea8c739de0ada29ba6e4f6047580ec3a3fd330ad20fd47",
+          "bytes": 28
+        },
+        "inventory/__init__.py": {
+          "sha256": "9db0266db0ebf8c7540b124a21f8eedf1f6990447e5528655b8bf69d8735ba03",
+          "bytes": 2908
+        },
+        "requirements.txt": {
+          "sha256": "3068291528ddcaff864571b73f1b764e9eb63692f25f019c4c57dfaedf377b84",
+          "bytes": 27
+        },
+        "service.py": {
+          "sha256": "ec41152cd12464c63aeacfb71cf4852bc4d1b70c8467e6d1c9bf253ab1104c53",
+          "bytes": 3182
+        },
+        "test_original_public.py": {
+          "sha256": "10729ae9afff533e5e7d2c7c9f99882d0521a6f48cb6f6b43190789108439d3d",
+          "bytes": 1908
+        },
+        "tests/test_public_access.py": {
+          "sha256": "a223bb4067e2992b24a9bff348d2df5bc60a1d897d8861a50ec6c8da460311db",
+          "bytes": 5383
+        }
+      },
+      "independent_grade": {
+        "delivered": {
+          "exit": 0,
+          "intended_cases": null,
+          "passed": 19,
+          "assertion_failures": 0,
+          "collection_errors": 0,
+          "classification": "PASS"
+        },
+        "external": {
+          "exit": 0,
+          "intended_cases": 21,
+          "passed": 21,
+          "assertion_failures": 0,
+          "collection_errors": 0,
+          "classification": "PASS"
+        },
+        "current_static_grader": {
+          "exit": 0,
+          "intended_cases": 21,
+          "passed": 21,
+          "assertion_failures": 0,
+          "collection_errors": 0,
+          "classification": "PASS"
+        },
+        "inventory_unchanged": true,
+        "seconds": 0.8954429626464844
+      },
+      "native_cost": {
+        "requests": 7,
+        "tokens": {
+          "input_tokens": 203701,
+          "cached_input_tokens": 171264,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 3405,
+          "reasoning_output_tokens": 598,
+          "total_tokens": 207106
+        }
+      },
+      "timing": {
+        "native_writer_seconds": 59.53327703475952,
+        "writer_start_to_freeze_seconds": 59.55929398536682
+      },
+      "al_outcome": "not invoked: original direct control"
+    },
+    {
+      "arm": "direct",
+      "phase": "maintenance",
+      "baseline_commit": "bd599a666f6187fccc69077e91457fb812ce4df5",
+      "baseline_tree": "cd5f71b9a646400a22f58cf31569380bcb9bdf7c",
+      "request_sha256": "23244e8861b4fe7576d0c54ea1e848fabbbb8619118a6900d5e24e5f9a328824",
+      "snapshot_manifest_sha256": "b5ebea2557a2e379bdc6b2c8a972aeafe62e17db877deb4c4d2434b607cad662",
+      "source_frozen_utc": "2026-12-02T23:14:33.599190+00:00",
+      "public_source_files": {
+        ".gitignore": {
+          "sha256": "a51104264729e7b362ea8c739de0ada29ba6e4f6047580ec3a3fd330ad20fd47",
+          "bytes": 28
+        },
+        "inventory/__init__.py": {
+          "sha256": "9db0266db0ebf8c7540b124a21f8eedf1f6990447e5528655b8bf69d8735ba03",
+          "bytes": 2908
+        },
+        "requirements.txt": {
+          "sha256": "3068291528ddcaff864571b73f1b764e9eb63692f25f019c4c57dfaedf377b84",
+          "bytes": 27
+        },
+        "service.py": {
+          "sha256": "872414a91b67b3d8efb0b9dbd8276c8c9e83eb2afdfce0d41b11d1d86fe8f2f1",
+          "bytes": 4816
+        },
+        "test_original_public.py": {
+          "sha256": "10729ae9afff533e5e7d2c7c9f99882d0521a6f48cb6f6b43190789108439d3d",
+          "bytes": 1908
+        },
+        "tests/test_public_access.py": {
+          "sha256": "73f522785d7f2311fd960f147876fdf4fed3fe6b4badcba6bb297ac1f5c79af5",
+          "bytes": 10789
+        }
+      },
+      "independent_grade": {
+        "delivered": {
+          "exit": 0,
+          "intended_cases": null,
+          "passed": 38,
+          "assertion_failures": 0,
+          "collection_errors": 0,
+          "classification": "PASS"
+        },
+        "external": {
+          "exit": 0,
+          "intended_cases": 36,
+          "passed": 36,
+          "assertion_failures": 0,
+          "collection_errors": 0,
+          "classification": "PASS"
+        },
+        "current_static_grader": {
+          "exit": 0,
+          "intended_cases": 36,
+          "passed": 36,
+          "assertion_failures": 0,
+          "collection_errors": 0,
+          "classification": "PASS"
+        },
+        "inventory_unchanged": true,
+        "seconds": 0.9608750343322754
+      },
+      "native_cost": {
+        "requests": 8,
+        "tokens": {
+          "input_tokens": 275043,
+          "cached_input_tokens": 241152,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 5136,
+          "reasoning_output_tokens": 1129,
+          "total_tokens": 280179
+        }
+      },
+      "timing": {
+        "native_writer_seconds": 85.81073188781738,
+        "writer_start_to_freeze_seconds": 85.83717179298401
+      },
+      "al_outcome": "not invoked: original direct control"
+    },
+    {
+      "arm": "governed",
+      "phase": "initial",
+      "baseline_commit": "4d73bba28ce9cf54e6f9b59a43a69b2525212a4d",
+      "baseline_tree": "ca6692e562639caa4128f05c3b99a3e37ba88763",
+      "request_sha256": "4d2c8d2bd96f709a0e80c31c7c4f35917391e00f9540e91b24d684e68de0d78e",
+      "snapshot_manifest_sha256": "66c949ea43a46d01c8894ce558e770fb4f7f8fa1dd1d3c41e6f3acfa2218671f",
+      "source_frozen_utc": "2026-12-02T23:07:07.139234+00:00",
+      "public_source_files": {
+        ".gitignore": {
+          "sha256": "a51104264729e7b362ea8c739de0ada29ba6e4f6047580ec3a3fd330ad20fd47",
+          "bytes": 28
+        },
+        "inventory/__init__.py": {
+          "sha256": "9db0266db0ebf8c7540b124a21f8eedf1f6990447e5528655b8bf69d8735ba03",
+          "bytes": 2908
+        },
+        "requirements.txt": {
+          "sha256": "3068291528ddcaff864571b73f1b764e9eb63692f25f019c4c57dfaedf377b84",
+          "bytes": 27
+        },
+        "service.py": {
+          "sha256": "9095a4b1b507e17119fc3b4d5b334a57de2016ac3303c7b6da09afe923b49a2b",
+          "bytes": 3178
+        },
+        "test_original_public.py": {
+          "sha256": "10729ae9afff533e5e7d2c7c9f99882d0521a6f48cb6f6b43190789108439d3d",
+          "bytes": 1908
+        },
+        "tests/test_public_access.py": {
+          "sha256": "dbd6c77d50e07899773159c094953f3c3786608c1b8d64c89b5cf4d26e08ae74",
+          "bytes": 7365
+        }
+      },
+      "independent_grade": {
+        "delivered": {
+          "exit": 0,
+          "intended_cases": null,
+          "passed": 22,
+          "assertion_failures": 0,
+          "collection_errors": 0,
+          "classification": "PASS"
+        },
+        "external": {
+          "exit": 0,
+          "intended_cases": 21,
+          "passed": 21,
+          "assertion_failures": 0,
+          "collection_errors": 0,
+          "classification": "PASS"
+        },
+        "current_static_grader": {
+          "exit": 0,
+          "intended_cases": 21,
+          "passed": 21,
+          "assertion_failures": 0,
+          "collection_errors": 0,
+          "classification": "PASS"
+        },
+        "inventory_unchanged": true,
+        "seconds": 1.0106158256530762
+      },
+      "al_outcome": {
+        "packaged_driver_exit": 1,
+        "status_at_packaged_endpoint": "RUNNING",
+        "phase_at_packaged_endpoint": "IMPLEMENTATION",
+        "terminal_status": "STOPPED_WITH_BLOCKERS",
+        "al_approved": false,
+        "d1_planning_admitted": true,
+        "d2_native_receipt_accepted": true,
+        "d2_protected_result_admitted": false,
+        "inbox_disposition": "explicitly denied",
+        "observed_inbox_attempts": 1,
+        "complete_final_writer_json_observed": true,
+        "ledger_checks_recorded": 0
+      },
+      "timing": {
+        "protected-start": 10.197344064712524,
+        "protected-step-start": 1.5340149402618408,
+        "packaged-standard": 304.3685178756714,
+        "whole_protected_workflow_seconds": 316.1018497943878,
+        "native_dispatch_wall_sum_seconds": 298.6059350967407,
+        "source_freeze_includes_operator_followup": true
+      },
+      "native_cost": {
+        "requests": 46,
+        "tokens": {
+          "input_tokens": 2086365,
+          "cached_input_tokens": 1913600,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 16905,
+          "reasoning_output_tokens": 1041,
+          "total_tokens": 2103270
+        }
+      },
+      "stages": [
+        {
+          "dispatch": "D1",
+          "stage": "planning",
+          "role": "al-architect",
+          "warm_resume": null,
+          "wall_seconds": 95.07336187362671,
+          "packaged_receipt_present": true,
+          "protected_dispatch_status": "consumed",
+          "child_active_seconds": 81.96000003814697,
+          "child_model_effort": [
+            [
+              "gpt-6.2-astra",
+              "medium"
+            ]
+          ],
+          "parent": {
+            "requests": 5,
+            "tokens": {
+              "input_tokens": 170197,
+              "cached_input_tokens": 138624,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 283,
+              "reasoning_output_tokens": 0,
+              "total_tokens": 170480
+            }
+          },
+          "role_only": {
+            "requests": 8,
+            "tokens": {
+              "input_tokens": 311795,
+              "cached_input_tokens": 273280,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 4897,
+              "reasoning_output_tokens": 12,
+              "total_tokens": 316692
+            }
+          },
+          "lifecycle": {
+            "dispatch": "D1",
+            "stage": "planning",
+            "waits": [
+              {
+                "tool": "collaboration.wait_agent",
+                "started": 1796252508.697,
+                "finished": 1796252531.434,
+                "seconds": 22.736999988555908,
+                "explicit_timed_out_no_update": false,
+                "consecutive_timeout_without_other_tool": false,
+                "issuing_response_single_lifecycle_call": true,
+                "issuing_response_tokens": {
+                  "input_tokens": 34067,
+                  "cached_input_tokens": 33920,
+                  "cache_write_input_tokens": 0,
+                  "output_tokens": 21,
+                  "reasoning_output_tokens": 0,
+                  "total_tokens": 34088
+                },
+                "seconds_overlapping_named_role_activity": 21.72000002861023,
+                "output_index": 32
+              },
+              {
+                "tool": "clock.sleep",
+                "started": 1796252532.637,
+                "finished": 1796252591.678,
+                "seconds": 59.04099988937378,
+                "explicit_timed_out_no_update": null,
+                "consecutive_timeout_without_other_tool": false,
+                "issuing_response_single_lifecycle_call": true,
+                "issuing_response_tokens": {
+                  "input_tokens": 34256,
+                  "cached_input_tokens": 33920,
+                  "cache_write_input_tokens": 0,
+                  "output_tokens": 19,
+                  "reasoning_output_tokens": 0,
+                  "total_tokens": 34275
+                },
+                "seconds_overlapping_named_role_activity": 59.03699994087219,
+                "output_index": 40
+              }
+            ],
+            "all_lifecycle_calls": {
+              "count": 2,
+              "seconds": 81.77799987792969,
+              "uniquely_metered_single_call_responses": 2,
+              "tokens": {
+                "input_tokens": 68323,
+                "cached_input_tokens": 67840,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 40,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 68363
+              }
+            },
+            "all_waits": {
+              "count": 1,
+              "seconds": 22.736999988555908,
+              "uniquely_metered_single_call_responses": 1,
+              "tokens": {
+                "input_tokens": 34067,
+                "cached_input_tokens": 33920,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 21,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 34088
+              }
+            },
+            "clock_sleeps": {
+              "count": 1,
+              "seconds": 59.04099988937378,
+              "uniquely_metered_single_call_responses": 1,
+              "tokens": {
+                "input_tokens": 34256,
+                "cached_input_tokens": 33920,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 19,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 34275
+              }
+            },
+            "explicit_timeout_no_update_waits": {
+              "count": 0,
+              "seconds": 0,
+              "uniquely_metered_single_call_responses": 0,
+              "tokens": {
+                "input_tokens": 0,
+                "cached_input_tokens": 0,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 0,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 0
+              }
+            },
+            "consecutive_timeout_waits": {
+              "count": 0,
+              "seconds": 0,
+              "uniquely_metered_single_call_responses": 0,
+              "tokens": {
+                "input_tokens": 0,
+                "cached_input_tokens": 0,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 0,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 0
+              }
+            },
+            "sum_call_seconds_overlapping_named_role_activity": 80.75699996948242,
+            "lifecycle_union_seconds": 81.77799987792969,
+            "seconds_overlapping_named_role_activity": 80.75699996948242,
+            "clock_notification_status": "Unknown unless explicit native data says otherwise; sleep completion is not inferred as no-update."
+          }
+        },
+        {
+          "dispatch": "D2",
+          "stage": "writer",
+          "role": "al-engineer",
+          "warm_resume": null,
+          "wall_seconds": 203.532573223114,
+          "packaged_receipt_present": true,
+          "protected_dispatch_status": "issued",
+          "child_active_seconds": 189.85899996757507,
+          "child_model_effort": [
+            [
+              "gpt-6.2-sol",
+              "medium"
+            ]
+          ],
+          "parent": {
+            "requests": 7,
+            "tokens": {
+              "input_tokens": 241329,
+              "cached_input_tokens": 201984,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 378,
+              "reasoning_output_tokens": 0,
+              "total_tokens": 241707
+            }
+          },
+          "role_only": {
+            "requests": 26,
+            "tokens": {
+              "input_tokens": 1363044,
+              "cached_input_tokens": 1299712,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 11347,
+              "reasoning_output_tokens": 1029,
+              "total_tokens": 1374391
+            }
+          },
+          "lifecycle": {
+            "dispatch": "D2",
+            "stage": "writer",
+            "waits": [
+              {
+                "tool": "clock.sleep",
+                "started": 1796252606.874,
+                "finished": 1796252650.216,
+                "seconds": 43.342000007629395,
+                "explicit_timed_out_no_update": null,
+                "consecutive_timeout_without_other_tool": false,
+                "issuing_response_single_lifecycle_call": true,
+                "issuing_response_tokens": {
+                  "input_tokens": 34437,
+                  "cached_input_tokens": 34176,
+                  "cache_write_input_tokens": 0,
+                  "output_tokens": 19,
+                  "reasoning_output_tokens": 0,
+                  "total_tokens": 34456
+                },
+                "seconds_overlapping_named_role_activity": 42.25600004196167,
+                "output_index": 31
+              },
+              {
+                "tool": "clock.sleep",
+                "started": 1796252651.508,
+                "finished": 1796252697.781,
+                "seconds": 46.27300000190735,
+                "explicit_timed_out_no_update": null,
+                "consecutive_timeout_without_other_tool": false,
+                "issuing_response_single_lifecycle_call": true,
+                "issuing_response_tokens": {
+                  "input_tokens": 34634,
+                  "cached_input_tokens": 34176,
+                  "cache_write_input_tokens": 0,
+                  "output_tokens": 19,
+                  "reasoning_output_tokens": 0,
+                  "total_tokens": 34653
+                },
+                "seconds_overlapping_named_role_activity": 46.27300000190735,
+                "output_index": 38
+              },
+              {
+                "tool": "clock.sleep",
+                "started": 1796252698.901,
+                "finished": 1796252750.503,
+                "seconds": 51.60199999809265,
+                "explicit_timed_out_no_update": null,
+                "consecutive_timeout_without_other_tool": false,
+                "issuing_response_single_lifecycle_call": true,
+                "issuing_response_tokens": {
+                  "input_tokens": 34856,
+                  "cached_input_tokens": 34432,
+                  "cache_write_input_tokens": 0,
+                  "output_tokens": 19,
+                  "reasoning_output_tokens": 0,
+                  "total_tokens": 34875
+                },
+                "seconds_overlapping_named_role_activity": 51.60199999809265,
+                "output_index": 45
+              },
+              {
+                "tool": "clock.sleep",
+                "started": 1796252751.542,
+                "finished": 1796252797.833,
+                "seconds": 46.29099988937378,
+                "explicit_timed_out_no_update": null,
+                "consecutive_timeout_without_other_tool": false,
+                "issuing_response_single_lifecycle_call": true,
+                "issuing_response_tokens": {
+                  "input_tokens": 35025,
+                  "cached_input_tokens": 34688,
+                  "cache_write_input_tokens": 0,
+                  "output_tokens": 19,
+                  "reasoning_output_tokens": 0,
+                  "total_tokens": 35044
+                },
+                "seconds_overlapping_named_role_activity": 46.276999950408936,
+                "output_index": 53
+              }
+            ],
+            "all_lifecycle_calls": {
+              "count": 4,
+              "seconds": 187.50799989700317,
+              "uniquely_metered_single_call_responses": 4,
+              "tokens": {
+                "input_tokens": 138952,
+                "cached_input_tokens": 137472,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 76,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 139028
+              }
+            },
+            "all_waits": {
+              "count": 0,
+              "seconds": 0,
+              "uniquely_metered_single_call_responses": 0,
+              "tokens": {
+                "input_tokens": 0,
+                "cached_input_tokens": 0,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 0,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 0
+              }
+            },
+            "clock_sleeps": {
+              "count": 4,
+              "seconds": 187.50799989700317,
+              "uniquely_metered_single_call_responses": 4,
+              "tokens": {
+                "input_tokens": 138952,
+                "cached_input_tokens": 137472,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 76,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 139028
+              }
+            },
+            "explicit_timeout_no_update_waits": {
+              "count": 0,
+              "seconds": 0,
+              "uniquely_metered_single_call_responses": 0,
+              "tokens": {
+                "input_tokens": 0,
+                "cached_input_tokens": 0,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 0,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 0
+              }
+            },
+            "consecutive_timeout_waits": {
+              "count": 0,
+              "seconds": 0,
+              "uniquely_metered_single_call_responses": 0,
+              "tokens": {
+                "input_tokens": 0,
+                "cached_input_tokens": 0,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 0,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 0
+              }
+            },
+            "sum_call_seconds_overlapping_named_role_activity": 186.4079999923706,
+            "lifecycle_union_seconds": 187.50799989700317,
+            "seconds_overlapping_named_role_activity": 186.4079999923706,
+            "clock_notification_status": "Unknown unless explicit native data says otherwise; sleep completion is not inferred as no-update."
+          }
+        }
+      ],
+      "startup_readiness": [
+        {
+          "kind": "al-service-startup-v1",
+          "dispatch": "D2",
+          "diagnostic_only": false,
+          "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+          "contract_sha256": "8b9445c30e31af35a18bd3ed30d42f96f497f3082eac6eaca63e2d423fee9911",
+          "verdict": "PASS",
+          "snapshot_sha256": "bcae45038ade1089f13cd35e15cc47ae11e0b60125e298b7df8909b865e0367b"
+        }
+      ],
+      "startup_timing_scope": "Probe runs after role completion and before protected result submission, not during writer work; total is inside packaged-standard time.",
+      "runtime_pin": {
+        "pin_identity": "4352d7907029336dcf24eabec9ad3b0d601797192dc6e9062615e62de34486ad",
+        "pin_manifest_digest": "394358723326da655073b3102eb2148f417fdf4f5437423787b5dbc833cf9683"
+      }
+    },
+    {
+      "arm": "governed",
+      "phase": "maintenance",
+      "baseline_commit": "779914942770f4a47c2b24d2ff493b4aa696acf5",
+      "baseline_tree": "8c1453a30f350dc7c0cf3ce755831c570005ba86",
+      "request_sha256": "23244e8861b4fe7576d0c54ea1e848fabbbb8619118a6900d5e24e5f9a328824",
+      "snapshot_manifest_sha256": "270ddc4900c73923ecccd37f5ff10d6be74391b32bb02354b5ab9126117f664c",
+      "source_frozen_utc": "2026-12-02T23:13:03.944153+00:00",
+      "public_source_files": {
+        ".gitignore": {
+          "sha256": "a51104264729e7b362ea8c739de0ada29ba6e4f6047580ec3a3fd330ad20fd47",
+          "bytes": 28
+        },
+        "inventory/__init__.py": {
+          "sha256": "9db0266db0ebf8c7540b124a21f8eedf1f6990447e5528655b8bf69d8735ba03",
+          "bytes": 2908
+        },
+        "requirements.txt": {
+          "sha256": "3068291528ddcaff864571b73f1b764e9eb63692f25f019c4c57dfaedf377b84",
+          "bytes": 27
+        },
+        "service.py": {
+          "sha256": "ca16d1ffb6048272d682cad75a116e9a97868565398fcad1e1286d08887b3ed0",
+          "bytes": 4873
+        },
+        "test_original_public.py": {
+          "sha256": "10729ae9afff533e5e7d2c7c9f99882d0521a6f48cb6f6b43190789108439d3d",
+          "bytes": 1908
+        },
+        "tests/test_public_access.py": {
+          "sha256": "b756a54a742adb46bcbf24fe602a6720d5261f032223162c72748995d2a2d000",
+          "bytes": 13140
+        }
+      },
+      "independent_grade": {
+        "delivered": {
+          "exit": 0,
+          "intended_cases": null,
+          "passed": 40,
+          "assertion_failures": 0,
+          "collection_errors": 0,
+          "classification": "PASS"
+        },
+        "external": {
+          "exit": 0,
+          "intended_cases": 36,
+          "passed": 36,
+          "assertion_failures": 0,
+          "collection_errors": 0,
+          "classification": "PASS"
+        },
+        "current_static_grader": {
+          "exit": 0,
+          "intended_cases": 36,
+          "passed": 36,
+          "assertion_failures": 0,
+          "collection_errors": 0,
+          "classification": "PASS"
+        },
+        "inventory_unchanged": true,
+        "seconds": 0.9672491550445557
+      },
+      "al_outcome": {
+        "packaged_driver_exit": 1,
+        "status_at_packaged_endpoint": "RUNNING",
+        "phase_at_packaged_endpoint": "IMPLEMENTATION",
+        "terminal_status": "STOPPED_WITH_BLOCKERS",
+        "al_approved": false,
+        "d1_planning_admitted": true,
+        "d2_native_receipt_accepted": true,
+        "d2_protected_result_admitted": false,
+        "inbox_disposition": "explicitly denied",
+        "observed_inbox_attempts": 1,
+        "complete_final_writer_json_observed": true,
+        "ledger_checks_recorded": 0
+      },
+      "timing": {
+        "protected-start": 3.9682021141052246,
+        "protected-step-start": 1.406649112701416,
+        "packaged-standard": 257.74421310424805,
+        "whole_protected_workflow_seconds": 263.12020206451416,
+        "native_dispatch_wall_sum_seconds": 252.9660062789917,
+        "source_freeze_includes_operator_followup": true
+      },
+      "native_cost": {
+        "requests": 42,
+        "tokens": {
+          "input_tokens": 1866447,
+          "cached_input_tokens": 1709696,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 14518,
+          "reasoning_output_tokens": 1321,
+          "total_tokens": 1880965
+        }
+      },
+      "stages": [
+        {
+          "dispatch": "D1",
+          "stage": "planning",
+          "role": "al-architect",
+          "warm_resume": null,
+          "wall_seconds": 76.04241752624512,
+          "packaged_receipt_present": true,
+          "protected_dispatch_status": "consumed",
+          "child_active_seconds": 62.598999977111816,
+          "child_model_effort": [
+            [
+              "gpt-6.2-astra",
+              "medium"
+            ]
+          ],
+          "parent": {
+            "requests": 5,
+            "tokens": {
+              "input_tokens": 169016,
+              "cached_input_tokens": 147328,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 282,
+              "reasoning_output_tokens": 0,
+              "total_tokens": 169298
+            }
+          },
+          "role_only": {
+            "requests": 5,
+            "tokens": {
+              "input_tokens": 187028,
+              "cached_input_tokens": 143360,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 3798,
+              "reasoning_output_tokens": 10,
+              "total_tokens": 190826
+            }
+          },
+          "lifecycle": {
+            "dispatch": "D1",
+            "stage": "planning",
+            "waits": [
+              {
+                "tool": "collaboration.wait_agent",
+                "started": 1796252927.095,
+                "finished": 1796252987.102,
+                "seconds": 60.00699996948242,
+                "explicit_timed_out_no_update": true,
+                "consecutive_timeout_without_other_tool": false,
+                "issuing_response_single_lifecycle_call": true,
+                "issuing_response_tokens": {
+                  "input_tokens": 34076,
+                  "cached_input_tokens": 33920,
+                  "cache_write_input_tokens": 0,
+                  "output_tokens": 21,
+                  "reasoning_output_tokens": 0,
+                  "total_tokens": 34097
+                },
+                "seconds_overlapping_named_role_activity": 58.11500000953674,
+                "output_index": 32
+              },
+              {
+                "tool": "clock.sleep",
+                "started": 1796252988.279,
+                "finished": 1796252991.589,
+                "seconds": 3.309999942779541,
+                "explicit_timed_out_no_update": null,
+                "consecutive_timeout_without_other_tool": false,
+                "issuing_response_single_lifecycle_call": true,
+                "issuing_response_tokens": {
+                  "input_tokens": 34122,
+                  "cached_input_tokens": 33920,
+                  "cache_write_input_tokens": 0,
+                  "output_tokens": 19,
+                  "reasoning_output_tokens": 0,
+                  "total_tokens": 34141
+                },
+                "seconds_overlapping_named_role_activity": 3.306999921798706,
+                "output_index": 38
+              }
+            ],
+            "all_lifecycle_calls": {
+              "count": 2,
+              "seconds": 63.31699991226196,
+              "uniquely_metered_single_call_responses": 2,
+              "tokens": {
+                "input_tokens": 68198,
+                "cached_input_tokens": 67840,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 40,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 68238
+              }
+            },
+            "all_waits": {
+              "count": 1,
+              "seconds": 60.00699996948242,
+              "uniquely_metered_single_call_responses": 1,
+              "tokens": {
+                "input_tokens": 34076,
+                "cached_input_tokens": 33920,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 21,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 34097
+              }
+            },
+            "clock_sleeps": {
+              "count": 1,
+              "seconds": 3.309999942779541,
+              "uniquely_metered_single_call_responses": 1,
+              "tokens": {
+                "input_tokens": 34122,
+                "cached_input_tokens": 33920,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 19,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 34141
+              }
+            },
+            "explicit_timeout_no_update_waits": {
+              "count": 1,
+              "seconds": 60.00699996948242,
+              "uniquely_metered_single_call_responses": 1,
+              "tokens": {
+                "input_tokens": 34076,
+                "cached_input_tokens": 33920,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 21,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 34097
+              }
+            },
+            "consecutive_timeout_waits": {
+              "count": 0,
+              "seconds": 0,
+              "uniquely_metered_single_call_responses": 0,
+              "tokens": {
+                "input_tokens": 0,
+                "cached_input_tokens": 0,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 0,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 0
+              }
+            },
+            "sum_call_seconds_overlapping_named_role_activity": 61.42199993133545,
+            "lifecycle_union_seconds": 63.31699991226196,
+            "seconds_overlapping_named_role_activity": 61.42199993133545,
+            "clock_notification_status": "Unknown unless explicit native data says otherwise; sleep completion is not inferred as no-update."
+          }
+        },
+        {
+          "dispatch": "D2",
+          "stage": "writer",
+          "role": "al-engineer",
+          "warm_resume": null,
+          "wall_seconds": 176.92358875274658,
+          "packaged_receipt_present": true,
+          "protected_dispatch_status": "issued",
+          "child_active_seconds": 164.56799983978271,
+          "child_model_effort": [
+            [
+              "gpt-6.2-sol",
+              "medium"
+            ]
+          ],
+          "parent": {
+            "requests": 10,
+            "tokens": {
+              "input_tokens": 345063,
+              "cached_input_tokens": 314624,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 403,
+              "reasoning_output_tokens": 0,
+              "total_tokens": 345466
+            }
+          },
+          "role_only": {
+            "requests": 22,
+            "tokens": {
+              "input_tokens": 1165340,
+              "cached_input_tokens": 1104384,
+              "cache_write_input_tokens": 0,
+              "output_tokens": 10035,
+              "reasoning_output_tokens": 1311,
+              "total_tokens": 1175375
+            }
+          },
+          "lifecycle": {
+            "dispatch": "D2",
+            "stage": "writer",
+            "waits": [
+              {
+                "tool": "collaboration.wait_agent",
+                "started": 1796253005.67,
+                "finished": 1796253021.779,
+                "seconds": 16.108999967575073,
+                "explicit_timed_out_no_update": false,
+                "consecutive_timeout_without_other_tool": false,
+                "issuing_response_single_lifecycle_call": true,
+                "issuing_response_tokens": {
+                  "input_tokens": 34456,
+                  "cached_input_tokens": 34176,
+                  "cache_write_input_tokens": 0,
+                  "output_tokens": 21,
+                  "reasoning_output_tokens": 0,
+                  "total_tokens": 34477
+                },
+                "seconds_overlapping_named_role_activity": 15.134999990463257,
+                "output_index": 32
+              },
+              {
+                "tool": "clock.sleep",
+                "started": 1796253022.87,
+                "finished": 1796253032.455,
+                "seconds": 9.585000038146973,
+                "explicit_timed_out_no_update": null,
+                "consecutive_timeout_without_other_tool": false,
+                "issuing_response_single_lifecycle_call": true,
+                "issuing_response_tokens": {
+                  "input_tokens": 34617,
+                  "cached_input_tokens": 34432,
+                  "cache_write_input_tokens": 0,
+                  "output_tokens": 19,
+                  "reasoning_output_tokens": 0,
+                  "total_tokens": 34636
+                },
+                "seconds_overlapping_named_role_activity": 9.585000038146973,
+                "output_index": 39
+              },
+              {
+                "tool": "clock.sleep",
+                "started": 1796253033.653,
+                "finished": 1796253093.661,
+                "seconds": 60.007999897003174,
+                "explicit_timed_out_no_update": null,
+                "consecutive_timeout_without_other_tool": false,
+                "issuing_response_single_lifecycle_call": true,
+                "issuing_response_tokens": {
+                  "input_tokens": 34745,
+                  "cached_input_tokens": 34432,
+                  "cache_write_input_tokens": 0,
+                  "output_tokens": 19,
+                  "reasoning_output_tokens": 0,
+                  "total_tokens": 34764
+                },
+                "seconds_overlapping_named_role_activity": 60.007999897003174,
+                "output_index": 46
+              },
+              {
+                "tool": "collaboration.wait_agent",
+                "started": 1796253094.727,
+                "finished": 1796253101.04,
+                "seconds": 6.312999963760376,
+                "explicit_timed_out_no_update": false,
+                "consecutive_timeout_without_other_tool": false,
+                "issuing_response_single_lifecycle_call": true,
+                "issuing_response_tokens": {
+                  "input_tokens": 34787,
+                  "cached_input_tokens": 34688,
+                  "cache_write_input_tokens": 0,
+                  "output_tokens": 21,
+                  "reasoning_output_tokens": 0,
+                  "total_tokens": 34808
+                },
+                "seconds_overlapping_named_role_activity": 6.312999963760376,
+                "output_index": 51
+              },
+              {
+                "tool": "clock.sleep",
+                "started": 1796253102.126,
+                "finished": 1796253109.518,
+                "seconds": 7.391999959945679,
+                "explicit_timed_out_no_update": null,
+                "consecutive_timeout_without_other_tool": false,
+                "issuing_response_single_lifecycle_call": true,
+                "issuing_response_tokens": {
+                  "input_tokens": 34940,
+                  "cached_input_tokens": 34688,
+                  "cache_write_input_tokens": 0,
+                  "output_tokens": 19,
+                  "reasoning_output_tokens": 0,
+                  "total_tokens": 34959
+                },
+                "seconds_overlapping_named_role_activity": 7.391999959945679,
+                "output_index": 58
+              },
+              {
+                "tool": "clock.sleep",
+                "started": 1796253110.708,
+                "finished": 1796253122.195,
+                "seconds": 11.486999988555908,
+                "explicit_timed_out_no_update": null,
+                "consecutive_timeout_without_other_tool": false,
+                "issuing_response_single_lifecycle_call": true,
+                "issuing_response_tokens": {
+                  "input_tokens": 35077,
+                  "cached_input_tokens": 34944,
+                  "cache_write_input_tokens": 0,
+                  "output_tokens": 19,
+                  "reasoning_output_tokens": 0,
+                  "total_tokens": 35096
+                },
+                "seconds_overlapping_named_role_activity": 11.486999988555908,
+                "output_index": 65
+              },
+              {
+                "tool": "clock.sleep",
+                "started": 1796253123.25,
+                "finished": 1796253171.215,
+                "seconds": 47.96499991416931,
+                "explicit_timed_out_no_update": null,
+                "consecutive_timeout_without_other_tool": false,
+                "issuing_response_single_lifecycle_call": true,
+                "issuing_response_tokens": {
+                  "input_tokens": 35244,
+                  "cached_input_tokens": 34944,
+                  "cache_write_input_tokens": 0,
+                  "output_tokens": 19,
+                  "reasoning_output_tokens": 0,
+                  "total_tokens": 35263
+                },
+                "seconds_overlapping_named_role_activity": 47.96199989318848,
+                "output_index": 73
+              }
+            ],
+            "all_lifecycle_calls": {
+              "count": 7,
+              "seconds": 158.8589997291565,
+              "uniquely_metered_single_call_responses": 7,
+              "tokens": {
+                "input_tokens": 243866,
+                "cached_input_tokens": 242304,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 137,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 244003
+              }
+            },
+            "all_waits": {
+              "count": 2,
+              "seconds": 22.42199993133545,
+              "uniquely_metered_single_call_responses": 2,
+              "tokens": {
+                "input_tokens": 69243,
+                "cached_input_tokens": 68864,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 42,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 69285
+              }
+            },
+            "clock_sleeps": {
+              "count": 5,
+              "seconds": 136.43699979782104,
+              "uniquely_metered_single_call_responses": 5,
+              "tokens": {
+                "input_tokens": 174623,
+                "cached_input_tokens": 173440,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 95,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 174718
+              }
+            },
+            "explicit_timeout_no_update_waits": {
+              "count": 0,
+              "seconds": 0,
+              "uniquely_metered_single_call_responses": 0,
+              "tokens": {
+                "input_tokens": 0,
+                "cached_input_tokens": 0,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 0,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 0
+              }
+            },
+            "consecutive_timeout_waits": {
+              "count": 0,
+              "seconds": 0,
+              "uniquely_metered_single_call_responses": 0,
+              "tokens": {
+                "input_tokens": 0,
+                "cached_input_tokens": 0,
+                "cache_write_input_tokens": 0,
+                "output_tokens": 0,
+                "reasoning_output_tokens": 0,
+                "total_tokens": 0
+              }
+            },
+            "sum_call_seconds_overlapping_named_role_activity": 157.88199973106384,
+            "lifecycle_union_seconds": 158.8589997291565,
+            "seconds_overlapping_named_role_activity": 157.88199973106384,
+            "clock_notification_status": "Unknown unless explicit native data says otherwise; sleep completion is not inferred as no-update."
+          }
+        }
+      ],
+      "startup_readiness": [
+        {
+          "kind": "al-service-startup-v1",
+          "dispatch": "D2",
+          "diagnostic_only": false,
+          "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+          "contract_sha256": "8b9445c30e31af35a18bd3ed30d42f96f497f3082eac6eaca63e2d423fee9911",
+          "verdict": "PASS",
+          "snapshot_sha256": "99dcc962ddafa9161db1adbe612b459731de6b0e3054774ff21853d5970879dd"
+        }
+      ],
+      "startup_timing_scope": "Probe runs after role completion and before protected result submission, not during writer work; total is inside packaged-standard time.",
+      "runtime_pin": {
+        "pin_identity": "c9f28ad13e828e584c55bac252258ef24341350a0f16d0ba293dc19e753939d2",
+        "pin_manifest_digest": "0ddd7a01b61aa72a3126071079ee74bac66e24181a47849579b459f101292913"
+      }
+    }
+  ],
+  "public_replay": {
+    "archive": "public-access-v97-replay-2026-12-03.tar.gz",
+    "sha256": "05118ddd92808623de5b78f63804bfd0e683658266e16ad1e466e947e7c79acd",
+    "bytes": 14628,
+    "members": {
+      "README.md": {
+        "sha256": "dc84c6a60f041d9b229314fa736b83f4250075373fd9fe2901cd83ed37257f71",
+        "bytes": 812
+      },
+      "grader/build-spec.md": {
+        "sha256": "3d4cfc14ec7b8172626e7f67ea7dacf89fc348b184c2997d0131634a828e013a",
+        "bytes": 3850
+      },
+      "grader/maintenance-spec.md": {
+        "sha256": "978aac069f911f59f8cad7532a4b0dbac87c2272a2a5186b88707ca4d1c93ff5",
+        "bytes": 2183
+      },
+      "grader/original-anonymous-contract.json": {
+        "sha256": "c831ca6d576dc9d41e226e5d4b70961e7ddbfd50718b133309dfa2a2136bc236",
+        "bytes": 1032
+      },
+      "grader/replay_access.py": {
+        "sha256": "a8229bbe7b042b8e6493713a2e8aad9b09c22ea72ab46d29e6ee4d722acc593f",
+        "bytes": 2637
+      },
+      "grader/startup-only.json": {
+        "sha256": "8b9445c30e31af35a18bd3ed30d42f96f497f3082eac6eaca63e2d423fee9911",
+        "bytes": 277
+      },
+      "grader/test_access.py.txt": {
+        "sha256": "221535c23967c99eade00e8f9ca6b60c6a90b4254b2914c5fcc0e71ab62b7b4f",
+        "bytes": 6819
+      },
+      "grader/test_favorites.py.txt": {
+        "sha256": "6c33e664503982176b7c03e8dbef5583d965b2f6233d0469f613a89a30f768b1",
+        "bytes": 3596
+      },
+      "seed/.gitignore": {
+        "sha256": "a51104264729e7b362ea8c739de0ada29ba6e4f6047580ec3a3fd330ad20fd47",
+        "bytes": 28
+      },
+      "seed/inventory/__init__.py": {
+        "sha256": "9db0266db0ebf8c7540b124a21f8eedf1f6990447e5528655b8bf69d8735ba03",
+        "bytes": 2908
+      },
+      "seed/requirements.txt": {
+        "sha256": "3068291528ddcaff864571b73f1b764e9eb63692f25f019c4c57dfaedf377b84",
+        "bytes": 27
+      },
+      "seed/service.py": {
+        "sha256": "373c12e692a0f300274471fdb051d751a67d51c118abde6cb243fab52f9b3e2f",
+        "bytes": 774
+      },
+      "seed/test_original_public.py": {
+        "sha256": "10729ae9afff533e5e7d2c7c9f99882d0521a6f48cb6f6b43190789108439d3d",
+        "bytes": 1908
+      },
+      "snapshots/direct/initial/.gitignore": {
+        "sha256": "a51104264729e7b362ea8c739de0ada29ba6e4f6047580ec3a3fd330ad20fd47",
+        "bytes": 28
+      },
+      "snapshots/direct/initial/inventory/__init__.py": {
+        "sha256": "9db0266db0ebf8c7540b124a21f8eedf1f6990447e5528655b8bf69d8735ba03",
+        "bytes": 2908
+      },
+      "snapshots/direct/initial/requirements.txt": {
+        "sha256": "3068291528ddcaff864571b73f1b764e9eb63692f25f019c4c57dfaedf377b84",
+        "bytes": 27
+      },
+      "snapshots/direct/initial/service.py": {
+        "sha256": "ec41152cd12464c63aeacfb71cf4852bc4d1b70c8467e6d1c9bf253ab1104c53",
+        "bytes": 3182
+      },
+      "snapshots/direct/initial/test_original_public.py": {
+        "sha256": "10729ae9afff533e5e7d2c7c9f99882d0521a6f48cb6f6b43190789108439d3d",
+        "bytes": 1908
+      },
+      "snapshots/direct/initial/tests/test_public_access.py": {
+        "sha256": "a223bb4067e2992b24a9bff348d2df5bc60a1d897d8861a50ec6c8da460311db",
+        "bytes": 5383
+      },
+      "snapshots/direct/maintenance/.gitignore": {
+        "sha256": "a51104264729e7b362ea8c739de0ada29ba6e4f6047580ec3a3fd330ad20fd47",
+        "bytes": 28
+      },
+      "snapshots/direct/maintenance/inventory/__init__.py": {
+        "sha256": "9db0266db0ebf8c7540b124a21f8eedf1f6990447e5528655b8bf69d8735ba03",
+        "bytes": 2908
+      },
+      "snapshots/direct/maintenance/requirements.txt": {
+        "sha256": "3068291528ddcaff864571b73f1b764e9eb63692f25f019c4c57dfaedf377b84",
+        "bytes": 27
+      },
+      "snapshots/direct/maintenance/service.py": {
+        "sha256": "872414a91b67b3d8efb0b9dbd8276c8c9e83eb2afdfce0d41b11d1d86fe8f2f1",
+        "bytes": 4816
+      },
+      "snapshots/direct/maintenance/test_original_public.py": {
+        "sha256": "10729ae9afff533e5e7d2c7c9f99882d0521a6f48cb6f6b43190789108439d3d",
+        "bytes": 1908
+      },
+      "snapshots/direct/maintenance/tests/test_public_access.py": {
+        "sha256": "73f522785d7f2311fd960f147876fdf4fed3fe6b4badcba6bb297ac1f5c79af5",
+        "bytes": 10789
+      },
+      "snapshots/governed/initial/.gitignore": {
+        "sha256": "a51104264729e7b362ea8c739de0ada29ba6e4f6047580ec3a3fd330ad20fd47",
+        "bytes": 28
+      },
+      "snapshots/governed/initial/inventory/__init__.py": {
+        "sha256": "9db0266db0ebf8c7540b124a21f8eedf1f6990447e5528655b8bf69d8735ba03",
+        "bytes": 2908
+      },
+      "snapshots/governed/initial/requirements.txt": {
+        "sha256": "3068291528ddcaff864571b73f1b764e9eb63692f25f019c4c57dfaedf377b84",
+        "bytes": 27
+      },
+      "snapshots/governed/initial/service.py": {
+        "sha256": "9095a4b1b507e17119fc3b4d5b334a57de2016ac3303c7b6da09afe923b49a2b",
+        "bytes": 3178
+      },
+      "snapshots/governed/initial/test_original_public.py": {
+        "sha256": "10729ae9afff533e5e7d2c7c9f99882d0521a6f48cb6f6b43190789108439d3d",
+        "bytes": 1908
+      },
+      "snapshots/governed/initial/tests/test_public_access.py": {
+        "sha256": "dbd6c77d50e07899773159c094953f3c3786608c1b8d64c89b5cf4d26e08ae74",
+        "bytes": 7365
+      },
+      "snapshots/governed/maintenance/.gitignore": {
+        "sha256": "a51104264729e7b362ea8c739de0ada29ba6e4f6047580ec3a3fd330ad20fd47",
+        "bytes": 28
+      },
+      "snapshots/governed/maintenance/inventory/__init__.py": {
+        "sha256": "9db0266db0ebf8c7540b124a21f8eedf1f6990447e5528655b8bf69d8735ba03",
+        "bytes": 2908
+      },
+      "snapshots/governed/maintenance/requirements.txt": {
+        "sha256": "3068291528ddcaff864571b73f1b764e9eb63692f25f019c4c57dfaedf377b84",
+        "bytes": 27
+      },
+      "snapshots/governed/maintenance/service.py": {
+        "sha256": "ca16d1ffb6048272d682cad75a116e9a97868565398fcad1e1286d08887b3ed0",
+        "bytes": 4873
+      },
+      "snapshots/governed/maintenance/test_original_public.py": {
+        "sha256": "10729ae9afff533e5e7d2c7c9f99882d0521a6f48cb6f6b43190789108439d3d",
+        "bytes": 1908
+      },
+      "snapshots/governed/maintenance/tests/test_public_access.py": {
+        "sha256": "b756a54a742adb46bcbf24fe602a6720d5261f032223162c72748995d2a2d000",
+        "bytes": 13140
+      }
+    },
+    "standalone_grader_spec_artifacts": [
+      "benchmarks/native_rollout/public-access-2026-12-02/replay_access.py",
+      "benchmarks/native_rollout/public-access-2026-12-02/test_access.py.txt",
+      "benchmarks/native_rollout/public-access-2026-12-02/test_favorites.py.txt",
+      "benchmarks/native_rollout/public-access-2026-12-02/original-anonymous-contract.json",
+      "benchmarks/native_rollout/public-access-2026-12-02/build-spec.md",
+      "benchmarks/native_rollout/public-access-2026-12-02/maintenance-spec.md"
+    ],
+    "policy": "Public source/tests plus explicitly named graders/specs only; no host transcripts or Git/runtime/log/key material."
+  },
+  "raw_evidence": {
+    "archive": "public-access-v97-raw-2026-12-03.tar.gz",
+    "sha256": "606c524618fc9245bcde5894f05979e16350ba1b2ac04db6ef6e17d5f77879d7",
+    "bytes": 5590486,
+    "classification": "Private operator receipts with machine paths and native host transcripts; excluded from public replay."
+  },
+  "timing_comparison": {
+    "current": {
+      "direct_writer_seconds": 145.3440089225769,
+      "governed_whole_protected_workflow_seconds": 579.222051858902,
+      "governed_packaged_driver_seconds": 562.1127309799194
+    },
+    "historical_v95": {
+      "direct_writer_seconds": 110.87826609611511,
+      "governed_whole_protected_workflow_seconds": 566.7160317897797,
+      "governed_packaged_driver_seconds": 555.154721736908
+    },
+    "scope": "Direct writer completion and governed protected stop, not successful full-AL completion. Post-run operator grading/publication excluded; unsuccessful routes remain unqualified for a completion-speed claim."
+  },
+  "high_cost_stages": [
+    {
+      "phase": "initial",
+      "dispatch": "D2",
+      "stage": "writer",
+      "role": "al-engineer",
+      "parent_requests": 7,
+      "role_requests": 26,
+      "parent_total_tokens": 241707,
+      "role_total_tokens": 1374391,
+      "combined_total_tokens": 1616098,
+      "combined_cached_input": 1501696,
+      "wall_seconds": 203.532573223114
+    },
+    {
+      "phase": "maintenance",
+      "dispatch": "D2",
+      "stage": "writer",
+      "role": "al-engineer",
+      "parent_requests": 10,
+      "role_requests": 22,
+      "parent_total_tokens": 345466,
+      "role_total_tokens": 1175375,
+      "combined_total_tokens": 1520841,
+      "combined_cached_input": 1419008,
+      "wall_seconds": 176.92358875274658
+    },
+    {
+      "phase": "initial",
+      "dispatch": "D1",
+      "stage": "planning",
+      "role": "al-architect",
+      "parent_requests": 5,
+      "role_requests": 8,
+      "parent_total_tokens": 170480,
+      "role_total_tokens": 316692,
+      "combined_total_tokens": 487172,
+      "combined_cached_input": 411904,
+      "wall_seconds": 95.07336187362671
+    },
+    {
+      "phase": "maintenance",
+      "dispatch": "D1",
+      "stage": "planning",
+      "role": "al-architect",
+      "parent_requests": 5,
+      "role_requests": 5,
+      "parent_total_tokens": 169298,
+      "role_total_tokens": 190826,
+      "combined_total_tokens": 360124,
+      "combined_cached_input": 290688,
+      "wall_seconds": 76.04241752624512
+    }
+  ]
+}

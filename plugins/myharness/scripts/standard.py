@@ -2,11 +2,13 @@
 """Drive protected STANDARD planning, component feedback, implementation and independent review."""
 
 import argparse
+import hashlib
 import json
 import re
 import shlex
 import subprocess
 import sys
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -75,7 +77,7 @@ def drive_plan(step, baseline, complete):
     return step(delivery)
 
 
-def drive_work(step, complete, stop, component):
+def drive_work(step, complete, stop, component, startup=None):
     """Continue the issued writer and independent review until an owner decision is needed."""
     submitted = set()
     writers = set()
@@ -110,18 +112,62 @@ def drive_work(step, complete, stop, component):
             or dispatch.get("inbox")
         ):
             break
+
+        def deliver(dispatch=dispatch, role=role, stage=stage):
+            try:
+                return complete(dispatch)
+            except (HostStop, ValueError, OSError) as exc:
+                if startup is not None and role == "al-engineer" and stage == "writer":
+                    try:
+                        startup(dispatch, diagnostic=True)
+                    except Exception as diagnosis:
+                        exc.add_note(str(diagnosis))
+                        print(f"Startup diagnosis: {diagnosis}", file=sys.stderr)
+                raise
+
         areas = dispatch.get("component_areas", []) if stage == "writer" else []
         if areas:
             with ThreadPoolExecutor(max_workers=1) as pool:
                 checks = [pool.submit(component, area) for area in areas]
-                agent, result = complete(dispatch)
+                agent, result = deliver()
                 for check in checks:
                     check.result()
         else:
-            agent, result = complete(dispatch)
+            agent, result = deliver()
         if not isinstance(agent, str) or not agent.strip() or (warm and agent != warm):
             raise HostStop("native delivery failed to authenticate its assigned agent")
         if role == "al-engineer":
+            if startup is not None:
+                try:
+                    startup(dispatch)
+                except HostStop as exc:
+                    receipt = getattr(exc, "startup_receipt", None)
+                    delivery = ["--dispatch", identifier, "--agent-id", agent]
+                    if result is not None:
+                        delivery.extend(["--result", str(result)])
+                    exc.startup_handback = {
+                        "kind": "al-startup-handback-v1",
+                        "dispatch": identifier,
+                        "agent_id": agent,
+                        "role": role,
+                        "startup_receipt": receipt,
+                        "automatic_recovery": False,
+                        "recheck_argv": startup.recheck_command(),
+                        "guarded_delivery": delivery,
+                        "next_action": (
+                            "Run recheck_argv without inference and compare its snapshot_sha256 "
+                            "with the retained startup receipt. This rechecks declared service "
+                            "sources only and does not submit writer output. The active $al "
+                            "supervisor must reconcile the complete candidate, including tests "
+                            "and unlisted modules, reauthenticate the native completion and "
+                            "confirm the original protected inbox or authored result is present "
+                            "and accepted before using guarded_delivery with the same protected "
+                            "step launcher. Changed product requires corrective work. Warm "
+                            "delivery requires its live authenticated native launcher. "
+                            "Do not relaunch the completed dispatch or substitute a result."
+                        ),
+                    }
+                    raise
             writers.add(agent)
         elif not result or agent in writers or (not warm and agent in reviewers):
             raise HostStop("independent Architect delivery requires a fresh identity and report")
@@ -135,6 +181,131 @@ def drive_work(step, complete, stop, component):
     return stop
 
 
+class StartupCheck:
+    """An optional operator-owned readiness request, executed only in disposable Docker."""
+
+    def __init__(self, root, contract, image):
+        import native_verify
+
+        self.root, self.contract, self.image = root.resolve(), contract.resolve(), image
+        if self.contract.is_relative_to(self.root):
+            raise HostStop("startup contract must be outside the writer checkout")
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
+            raise HostStop("startup requires an immutable Docker image ID")
+        self.last_pass = None
+        self.raw = self.contract.read_bytes()
+        if len(self.raw) > 1024**2:
+            raise HostStop("startup contract exceeds 1 MiB")
+        try:
+            self.spec = json.loads(self.raw)
+            if (
+                not isinstance(self.spec, dict)
+                or not isinstance(self.spec.get("sources"), list)
+                or not self.spec["sources"]
+                or not all(isinstance(p, str) and p for p in self.spec["sources"])
+                or not isinstance(self.spec.get("scenarios"), dict)
+                or len(self.spec["scenarios"]) != 1
+                or type(self.spec.get("port")) is not int
+            ):
+                raise ValueError("expected named sources, port and one readiness scenario")
+            requests = next(iter(self.spec["scenarios"].values()))
+            if (
+                not isinstance(requests, list)
+                or len(requests) != 1
+                or not isinstance(requests[0], dict)
+                or requests[0].get("method", "GET") not in {"GET", "HEAD"}
+                or "body" in requests[0]
+                or type(requests[0].get("status")) is not int
+                or not 200 <= requests[0]["status"] < 300
+            ):
+                raise ValueError("expected one healthy GET or HEAD readiness expectation")
+            native_verify.validate(self.spec)
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise HostStop(f"invalid startup contract: {exc}") from exc
+
+    def recheck_command(self):
+        import native_verify
+
+        return [
+            sys.executable,
+            str(Path(native_verify.__file__).resolve()),
+            "--workspace",
+            str(self.root),
+            "--contract",
+            str(self.contract),
+            "--image",
+            self.image,
+        ]
+
+    def binding(self, dispatch):
+        prompt = Path(dispatch["prompt"])
+        role_receipt = prompt.with_name(dispatch["id"] + "-codex-result.json")
+        return {
+            "kind": "al-service-startup-v1",
+            "dispatch": dispatch["id"],
+            "role": dispatch["role"],
+            "repository": str(self.root),
+            "image": self.image,
+            "sources": self.spec["sources"],
+            "contract_sha256": hashlib.sha256(self.raw).hexdigest(),
+            "prompt_sha256": hashlib.sha256(prompt.read_bytes()).hexdigest()
+            if prompt.is_file()
+            else None,
+            "role_receipt_sha256": hashlib.sha256(role_receipt.read_bytes()).hexdigest()
+            if role_receipt.is_file()
+            else None,
+        }
+
+    def __call__(self, dispatch, *, diagnostic=False):
+        import native_verify
+
+        if diagnostic and not all((self.root / p).is_file() for p in self.spec["sources"]):
+            return
+        path = Path(dispatch["prompt"]).with_name(
+            dispatch["id"] + "-startup-" + uuid.uuid4().hex + ".json"
+        )
+        receipt = dict(self.binding(dispatch), diagnostic_only=diagnostic)
+        try:
+            if self.contract.read_bytes() != self.raw:
+                raise ValueError("operator startup contract changed after admission")
+            receipt["snapshot_sha256"] = native_verify.snapshot(self.root, self.spec["sources"])
+            if (
+                dispatch.get("stage") == "observations"
+                and not diagnostic
+                and self.last_pass is not None
+                and receipt["snapshot_sha256"] == self.last_pass
+            ):
+                return
+            result = native_verify.verify(self.root, self.contract, self.image)
+            if result.get("contract_sha256") != receipt["contract_sha256"]:
+                raise ValueError("operator startup contract changed during verification")
+            receipt.update(result)
+        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+            self.last_pass = None
+            detail = getattr(exc, "stderr", None) or str(exc)
+            if isinstance(detail, bytes):
+                detail = detail.decode("utf-8", errors="replace")
+            receipt.update(
+                verdict="ERROR",
+                error=str(detail)[-2000:],
+                notes=[str(note) for note in getattr(exc, "__notes__", [])],
+            )
+        serialized = json.dumps(receipt, indent=2)
+        with path.open("x", encoding="utf-8") as output:
+            output.write(serialized)
+        status = receipt.get("verdict")
+        print(f"Startup {dispatch['id']}: {status}; receipt {path}", file=sys.stderr)
+        if status == "PASS":
+            self.last_pass = receipt["snapshot_sha256"]
+        else:
+            failure = HostStop(
+                f"service startup {status}; inspect {path} for the isolated readiness result; "
+                "repair the service entrypoint or verification infrastructure before review"
+            )
+            failure.startup_receipt = str(path)
+            raise failure
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -144,10 +315,16 @@ def main():
     mode.add_argument(
         "--drive-work", action="store_true", help="opt into the persistent writer and review pilot"
     )
+    parser.add_argument(
+        "--startup-contract", type=Path, help="external operator readiness contract"
+    )
+    parser.add_argument("--startup-image", help="immutable Docker image ID for service startup")
     parser.add_argument("--session", required=True)
     parser.add_argument("--platform", required=True, choices=("claude", "codex"))
     parser.add_argument("--repository", type=Path, default=Path.cwd())
     args = parser.parse_args()
+    if bool(args.startup_contract) != bool(args.startup_image):
+        parser.error("--startup-contract and --startup-image must be supplied together")
     root = args.repository.resolve()
     launcher = step_launcher(args.platform, root, args.session)
 
@@ -191,13 +368,27 @@ def main():
         )
 
     try:
+        startup = (
+            StartupCheck(root, args.startup_contract, args.startup_image)
+            if args.startup_contract
+            else None
+        )
         host = native_host(args.platform, root, args.session)
         stop = drive_plan(step, baseline, host.complete)
         if args.drive_work:
-            stop = drive_work(step, host.complete, stop, component)
+            stop = drive_work(step, host.complete, stop, component, startup)
     except (HostStop, ValueError, OSError, KeyError, TypeError) as exc:
         if emit_pending_host_dispatch(exc, session=args.session, repository=str(root)):
             return 1
+        handback = getattr(exc, "startup_handback", None)
+        if handback:
+            print(
+                json.dumps(
+                    dict(
+                        handback, session=args.session, repository=str(root), platform=args.platform
+                    )
+                )
+            )
         print(f"STANDARD host stopped: {exc}", file=sys.stderr)
         return 1
     print("AL-STEP " + json.dumps(stop, sort_keys=True))

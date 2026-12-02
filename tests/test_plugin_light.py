@@ -986,6 +986,10 @@ def test_codex_exact_role_access_refusal_is_retained_as_pending_handback(
         assert role_profile["model_reasoning_effort"] == "medium"
         assert f"agent_type=al-architect, model={role_profile['model']}" in request
         assert f"reasoning_effort={role_profile['model_reasoning_effort']}" in request
+        assert "Do not query list_agents" in request
+        assert "progress message or wait timeout is not completion" in request
+        assert "clock.sleep with duration_ms=60000" in request
+        assert "Keep this launcher alive until the actual role finishes" in request
         session = (
             native_home / "sessions" / datetime.now().strftime("%Y/%m/%d")
             / f"rollout-{parent}.jsonl"
@@ -1182,3 +1186,53 @@ def test_codex_child_scan_fails_closed_when_native_directory_is_unreadable(tmp_p
     monkeypatch.setattr(codex_light_host.os, "scandir", unreadable)
     with pytest.raises(CodexDeliveryError, match="directory is unreadable"):
         codex_light_host.fresh_child_sessions(sessions, "parent", 0)
+
+
+@pytest.mark.parametrize(
+    "sequence,accepted",
+    [
+        (["sleep", "wait_agent", "sleep", "wait_agent"], True),
+        (["wait_agent", "wait_agent"], True),
+        (["short-sleep"], False),
+        (["short-wait"], True),
+        (["wrong-clock-tool"], False),
+    ],
+)
+def test_codex_notification_wait_policy_preserves_native_tool_boundary(
+    tmp_path, monkeypatch, sequence, accepted
+):
+    from uuid import uuid4
+
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    from codex_light_host import CodexDeliveryError, verify_launcher
+
+    parent = str(uuid4())
+    folder = tmp_path / "sessions/2026/12/02"
+    folder.mkdir(parents=True)
+    rows = [{"type": "session_meta", "payload": {
+        "id": parent, "session_id": parent, "source": "exec", "cwd": str(tmp_path),
+    }}, {"type": "response_item", "payload": {
+        "type": "function_call", "namespace": "collaboration", "name": "followup_task",
+        "arguments": json.dumps({"target": "/root/writer"}),
+    }}]
+    for name in sequence:
+        clock = name in {"sleep", "short-sleep", "wrong-clock-tool"}
+        arguments = {"duration_ms": 60000 if name == "sleep" else 1} if clock else {
+            "timeout_ms": 1000 if name == "short-wait" else 60000
+        }
+        rows.append({"type": "response_item", "payload": {
+            "type": "function_call", "namespace": "clock" if clock else "collaboration",
+            "name": "sleep" if name in {"sleep", "short-sleep"} else (
+                "wait_agent" if name == "short-wait" else name
+            ),
+            "arguments": json.dumps(arguments),
+        }})
+    (folder / f"rollout-{parent}.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in rows)
+    )
+    args = (tmp_path / "sessions", parent, "al-engineer", tmp_path, {})
+    if accepted:
+        verify_launcher(*args, followup_target="/root/writer")
+    else:
+        with pytest.raises(CodexDeliveryError):
+            verify_launcher(*args, followup_target="/root/writer")
