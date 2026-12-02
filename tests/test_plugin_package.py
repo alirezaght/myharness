@@ -6,6 +6,7 @@ HOME; the Architect role guard is run as Claude Code runs a PreToolUse hook.
 """
 
 import difflib
+import hashlib
 import importlib.util
 import json
 import os
@@ -204,17 +205,30 @@ def test_repository_hook_can_load_review_handoff_from_installed_plugin(plugin_co
     prompt = "Review both sides of the interface.\n" * 140
     fragments = []
 
-    def submit(request, cwd):
+    def inspect(request, cwd):
         assert len(request) <= 1500
         assert cwd == snapshot.parent
         if "starting at character " in request:
             fragments.append(request.split(":\n", 1)[1])
-            return []
+            return {"status": "complete", "artifact_receipt": None, "findings": []}
         assert "".join(fragments) == prompt
         assert len(fragments) > 1 and "cross-part" in request
-        return [{"finding": "cross-file contract mismatch"}]
+        nonce = request.split("ASCII nonce ", 1)[1].split(",", 1)[0].encode("ascii")
+        artifact = next(cwd.glob("review-input-*/full-input.txt"))
+        digest = hashlib.sha256(
+            nonce + artifact.read_bytes() + artifact.with_name("findings.json").read_bytes()
+        )
+        return {
+            "status": "complete",
+            "artifact_receipt": digest.hexdigest(),
+            "findings": [{"finding": "cross-file contract mismatch"}],
+        }
 
-    assert review(prompt, snapshot, 1500, submit) == [{"finding": "cross-file contract mismatch"}]
+    with pytest.raises(ValueError, match="completion-aware"):
+        review(prompt, snapshot, 1500, lambda *_: [])
+    assert review(prompt, snapshot, 1500, pytest.fail, inspect=inspect) == [
+        {"finding": "cross-file contract mismatch"}
+    ]
 
 
 def test_plugin_ships_no_bin_directory_or_symlinks():

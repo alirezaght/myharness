@@ -145,10 +145,11 @@ loads the Claude-only AL and Harness skills.
 
 The plugin includes a standalone Python adapter for hooks that review a frozen change across
 multiple provider requests. Copy it into the repository that owns the hook and call
-`review(full_input, snapshot_dir, limit, submit)`. The hook supplies its usual read-only
-provider callback and validates the findings. The adapter sends every part of the original
-input, then requests a cross-part review. Qualify the hook with a change that exceeds its
-actual limit before using the result for approval.
+`review(full_input, snapshot_dir, limit, submit, inspect=inspect)`. Keep the original callback
+for ordinary inputs. For oversized inputs, the read-only inspection callback must return the
+provider’s explicit completion status, artifact receipt and validated findings. The provider
+uses the two handoff files and a fresh challenge to confirm access during the cross-part review.
+Qualify its review judgment with an oversized defect and a matched clean control before approval.
 [Adapter](vendor/review/verification_review_handoff.py) · [Gate contract](skills/al/reference/gates.md)
 
 ## Host coverage
