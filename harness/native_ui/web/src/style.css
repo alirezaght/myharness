@@ -3,6 +3,7 @@
 }
 body {
   margin: 0;
+  overflow-wrap: anywhere;
   color: var(--color-text-primary, #21272d);
   background: var(--color-background-primary, #fff);
   font:
@@ -10,6 +11,8 @@ body {
     sans-serif;
 }
 main {
+  width: 100%;
+  min-width: 0;
   max-width: 1100px;
   margin: auto;
   padding: 16px;
@@ -30,6 +33,7 @@ p {
   margin: 8px 0;
 }
 section {
+  min-width: 0;
   border-top: 1px solid #89939d55;
   padding: 20px 0;
 }
@@ -39,6 +43,11 @@ header,
   gap: 8px;
   align-items: center;
   flex-wrap: wrap;
+}
+header > *,
+.actions > * {
+  min-width: 0;
+  max-width: 100%;
 }
 header {
   justify-content: space-between;
@@ -52,6 +61,8 @@ select {
   color: inherit;
 }
 button {
+  max-width: 100%;
+  white-space: normal;
   border: 1px solid #89939d;
   border-radius: 6px;
   padding: 7px 12px;
@@ -73,6 +84,10 @@ select:focus-visible,
 label {
   display: block;
   margin: 10px 0;
+}
+label > select {
+  display: block;
+  margin-block-start: 6px;
 }
 textarea {
   width: 100%;
@@ -96,6 +111,7 @@ pre {
   border-radius: 6px;
 }
 article {
+  min-width: 0;
   padding: 12px 0;
 }
 .diagram {
@@ -148,6 +164,7 @@ small {
   opacity: 0.8;
 }
 select {
+  min-width: 0;
   max-width: 100%;
   padding: 6px;
 }

@@ -318,7 +318,10 @@ def guard(payload, script=GUARD):
 
 def bash(command, agent=None, **extra):
     value = {"hook_event_name": "PreToolUse", "tool_name": "Bash"}
-    if isinstance(agent, str) and agent.rsplit(":", 1)[-1] in {"al-architect", "al-architect-fallback"}:
+    if isinstance(agent, str) and agent.rsplit(":", 1)[-1] in {
+        "al-architect",
+        "al-architect-fallback",
+    }:
         command = "/usr/bin/false && " + command
     value["tool_input"] = {"command": command}
     if agent is not None:
@@ -424,18 +427,51 @@ def test_an_injected_readonly_guard_exception_denies_architect_calls(plugin_copy
 def test_the_plugin_guard_admits_only_exact_al_commands_from_the_private_launcher(tmp_path):
     # The plugin's Architect guard carries AL's allowlist and its exact AL grammar (#195).
     import os
+
     home, repo = "/nonexistent-plugin-home", str(tmp_path)
     launcher = home + "/.local/state/myharness-plugin/0.1.87/bin/alctl"
     run = launcher + " run --repository " + repo + " --platform claude --existing-run -- "
-    put = run + "inbox put --attempt " + "ab" * 12 + " --role al-architect <<'AL_RESULT'\n{}\nAL_RESULT"
+    put = (
+        run
+        + "inbox put --attempt "
+        + "ab" * 12
+        + " --role al-architect <<'AL_RESULT'\n{}\nAL_RESULT"
+    )
     env = dict(os.environ, HOME=home, CLAUDE_PROJECT_DIR=repo)
 
     def decide(command):
-        return subprocess.run([sys.executable, str(GUARD)], input=json.dumps(bash(command, "myharness:al-architect")),
-                              capture_output=True, text=True, timeout=60, env=env).returncode
+        return subprocess.run(
+            [sys.executable, str(GUARD)],
+            input=json.dumps(bash(command, "myharness:al-architect")),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=env,
+        ).returncode
+
     assert decide(put) == 0 and decide(run + "progress --note done --role al-architect") == 0
-    for command in (put.replace("--existing-run -- inbox", "--existing-run approved -- inbox"),
-                    put.replace("--existing-run", "--session other --existing-run"),
-                    run.replace(" -- ", " approved -- ") + "progress --note x", run + "ask --blocking --ans Q1 --te y",
-                    put.replace(launcher, "'" + launcher + "'"), "ksh -c 'touch x'", "make"):
+    for command in (
+        put.replace("--existing-run -- inbox", "--existing-run approved -- inbox"),
+        put.replace("--existing-run", "--session other --existing-run"),
+        run.replace(" -- ", " approved -- ") + "progress --note x",
+        run + "ask --blocking --ans Q1 --te y",
+        put.replace(launcher, "'" + launcher + "'"),
+        "ksh -c 'touch x'",
+        "make",
+    ):
         assert decide(command) == 2, command
+
+
+def test_native_review_registration_guide_is_in_the_distributed_skill():
+    source_desktop = ROOT / "harness/skills/harness/desktop.md"
+    source_guide = ROOT / "docs/native-ui.md"
+    desktop = (PLUGIN / "skills/harness/desktop.md").read_text()
+    native = PLUGIN / "skills/harness/native-ui.md"
+    source_link = "[native-ui.md](../../../docs/native-ui.md)"
+    assert "[native-ui.md](native-ui.md)" in desktop
+    assert source_link in source_desktop.read_text()
+    assert (
+        source_desktop.parent / "../../../docs/native-ui.md"
+    ).resolve() == source_guide.resolve()
+    assert native.is_file()
+    assert "scripts/harness-native-ui-project" in native.read_text()

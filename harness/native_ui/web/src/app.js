@@ -1,5 +1,5 @@
 import { App } from "@modelcontextprotocol/ext-apps";
-import { renderDiagram } from "./diagram.js";
+import { renderDiagram, renderChangeIllustration } from "./diagram.js";
 const app = new App({ name: "Harness review", version: "1.0.0" }, {});
 const root = document.getElementById("review");
 let state = null,
@@ -11,6 +11,9 @@ let selected = "",
   message = "",
   conflict = false;
 const drafts = new Map();
+const changeSelections = new Map();
+const retiredCapabilities = new Set();
+let approvalOutcome = null;
 const el = (tag, text, attrs = {}) => {
   const e = document.createElement(tag);
   if (text != null) e.textContent = text;
@@ -46,7 +49,7 @@ function field(label, key, value, rows = 3) {
   box.append(input);
   return [box, input];
 }
-function accept(result) {
+function accept(result, approvalPayload = null) {
   const data = result?._meta?.harness;
   if (!data) {
     message =
@@ -55,10 +58,22 @@ function accept(result) {
     render();
     return false;
   }
+  if (retiredCapabilities.has(data.capability)) return false;
   const next = data.snapshot?.task?.id;
+  if (capability && data.capability !== capability)
+    retiredCapabilities.add(capability);
   if (task && next !== task) {
     drafts.clear();
+    changeSelections.clear();
+    approvalOutcome = null;
     selected = "";
+  }
+  if (data.status < 400 && data.result?.approval) {
+    approvalOutcome = {
+      task: next,
+      result: data.result,
+      payload: approvalPayload || approvalOutcome?.payload || null,
+    };
   }
   task = next;
   capability = data.capability;
@@ -98,8 +113,14 @@ async function call(operation, payload = {}, clear = []) {
     }
     if (result._meta?.harness?.status < 400)
       for (const key of clear) drafts.delete(key);
-    if (accept(result))
-      message = operation === "refresh" ? "Refreshed." : "Saved.";
+    if (accept(result, operation === "approve" ? payload : null)) {
+      message =
+        operation === "refresh"
+          ? "Refreshed."
+          : operation === "approve"
+            ? "Approval recorded."
+            : "Saved.";
+    }
     render();
   } catch {
     busy = false;
@@ -284,12 +305,82 @@ function chooseElement(id, focusKey) {
 }
 function diagrams(parent) {
   const section = append(el("section"), el("h2", "Diagrams and comments"));
-  const current = state.task?.diagrams?.current;
+  const diagramState = state.task?.diagrams || {};
+  const current = diagramState.current;
   const scenes = current?.diagrams || [];
+  if (diagramState.provenance && scenes.length)
+    section.append(el("p", diagramState.provenance));
+  if (diagramState.unavailable)
+    section.append(el("p", diagramState.unavailable, { role: "alert" }));
+  if (diagramState.outdated)
+    section.append(
+      el(
+        "p",
+        "The recorded design diagram is outdated. Refresh and review the current design before adding comments.",
+        { class: "notice" },
+      ),
+    );
+  for (const issue of diagramState.issues || [])
+    section.append(
+      el("p", issue.message || issue.text || "Diagram notation needs review."),
+    );
+  if (diagramState.hint) section.append(el("p", diagramState.hint));
+  if (current)
+    section.append(el("small", `Design diagram version ${current.version}`));
+  const implementation = diagramState.implementation;
+  if (implementation) {
+    const key = JSON.stringify([
+      task,
+      implementation.binding,
+      implementation.caption,
+    ]);
+    section.append(
+      renderChangeIllustration(
+        implementation,
+        changeSelections.get(key),
+        (id, focusKey) => {
+          changeSelections.set(key, id);
+          render(focusKey);
+        },
+      ),
+    );
+  }
+  for (const proposal of diagramState.proposals || []) {
+    section.append(
+      el("h3", `Pending design proposal ${proposal.ref || proposal.entry_id}`),
+    );
+    section.append(
+      el(
+        "p",
+        "This proposal is awaiting a design decision. Its diagram is read-only.",
+      ),
+    );
+    for (const [index, scene] of (proposal.diagrams || []).entries()) {
+      const canvas = el("div", null, {
+        class: "diagram",
+        "data-pan": `proposal:${proposal.entry_id}:${index}`,
+      });
+      canvas.append(
+        renderDiagram(
+          scene,
+          index,
+          null,
+          () => {},
+          `proposal-${proposal.entry_id}`,
+        ),
+      );
+      section.append(canvas);
+    }
+  }
+  if (diagramState.guidance && !scenes.length && !implementation)
+    section.append(el("p", diagramState.guidance));
   const items = new Map();
   for (const [index, scene] of scenes.entries()) {
     section.append(el("h3", scene.title || scene.type));
-    const canvas = el("div", null, { class: "diagram" });
+    const canvas = el("div", null, {
+      class: "diagram",
+      "data-pan": `design:${scene.type}:${index}`,
+    });
     for (const item of scene.items || []) items.set(item.id, item);
     canvas.append(renderDiagram(scene, index, selected, chooseElement));
     section.append(canvas);
@@ -311,13 +402,8 @@ function diagrams(parent) {
   );
   label.append(picker);
   section.append(label);
-  if (!scenes.length)
-    section.append(
-      el(
-        "p",
-        state.task?.diagrams?.notice || "No recorded diagram is available.",
-      ),
-    );
+  if (!scenes.length && !implementation)
+    section.append(el("p", "No current design diagram version is recorded."));
   const key = `comment:${selected}`;
   const [box, input] = field("Diagram comment", key, "");
   section.append(box);
@@ -336,7 +422,10 @@ function diagrams(parent) {
           },
           [key],
         ),
-      !editable() || !selected,
+      !editable() ||
+        !selected ||
+        !current ||
+        Boolean(diagramState.outdated || diagramState.unavailable),
     ),
   );
   for (const c of state.task?.comments?.items || []) {
@@ -364,6 +453,92 @@ function diagrams(parent) {
     section.append(article);
   }
   parent.append(section);
+}
+function renderApprovalOutcome(section) {
+  const recorded = approvalOutcome?.task === task ? approvalOutcome : null;
+  const execution = state.task?.execution;
+  const approval = recorded?.result?.approval;
+  if (approval) {
+    section.append(el("h3", "Recorded approval"));
+    section.append(
+      el(
+        "p",
+        `Approval #${approval.id} · specification v${approval.spec_version}`,
+      ),
+    );
+    section.append(el("small", approval.content_hash));
+  }
+  const attempt = recorded?.result?.launch;
+  const launch =
+    attempt ||
+    (execution
+      ? {
+          status: execution.status,
+          mode: execution.mode,
+          error: execution.error,
+          continuation: execution.in_session,
+        }
+      : null);
+  const sameExecution =
+    !recorded?.result?.execution?.id ||
+    !execution ||
+    recorded.result.execution.id === execution.id;
+  const sameApproval =
+    !approval || !execution || execution.approval_id === approval.id;
+  if (!launch) return;
+  const inSession =
+    launch.mode === "in-session" || execution?.mode === "in-session";
+  const unavailable = Boolean(launch.error || launch.status === "Unavailable");
+  const label = inSession ? "AL initialization" : "AL launch";
+  const outcome = el("div", null, { "data-approval-outcome": "" });
+  outcome.append(el("h3", attempt ? `Last ${label} attempt` : label));
+  outcome.append(
+    el("p", `${label} · ${launch.status || launch.state || "requested"}`, {
+      role: unavailable ? "alert" : "status",
+    }),
+  );
+  if (launch.error) outcome.append(el("p", launch.error));
+  if (launch.refresh_error)
+    outcome.append(el("p", launch.refresh_error, { role: "alert" }));
+  if (attempt && execution) {
+    outcome.append(
+      el(
+        "p",
+        `Current execution · ${execution.status} · ${execution.mode || "mode unavailable"}`,
+      ),
+    );
+    if (execution.error && execution.error !== attempt.error)
+      outcome.append(el("p", execution.error, { role: "alert" }));
+  }
+  const continuation = execution
+    ? execution.in_session
+    : sameExecution && sameApproval
+      ? launch.continuation
+      : null;
+  if (inSession && continuation?.instruction)
+    outcome.append(el("p", continuation.instruction));
+  if (continuation?.error)
+    outcome.append(el("p", continuation.error, { role: "alert" }));
+  if (unavailable) {
+    outcome.append(
+      el(
+        "p",
+        "The approval remains recorded. Retry this initialization or launch, or refresh to inspect its current state.",
+      ),
+    );
+    if (recorded?.payload && sameExecution && sameApproval) {
+      const recovery = button(
+        inSession ? "Retry AL initialization" : "Retry AL launch",
+        () => call("approve", recorded.payload),
+        !editable() || !state.native?.approval,
+      );
+      recovery.setAttribute("data-focus", "approval-retry");
+      outcome.append(recovery);
+    } else if (continuation?.status_command) {
+      outcome.append(el("pre", continuation.status_command));
+    }
+  }
+  section.append(outcome);
 }
 function approval(parent) {
   const final = state.task?.approval_center?.final;
@@ -421,14 +596,26 @@ function approval(parent) {
         "Approval needs an established execution provider in this desktop session.",
       ),
     );
+  renderApprovalOutcome(section);
   parent.append(section);
 }
 function render(focusKey = null) {
+  const preserve = root.getAttribute("data-task") === task;
+  const pans = new Map(
+    preserve
+      ? [...root.querySelectorAll("[data-pan]")].map((node) => [
+          node.getAttribute("data-pan"),
+          [node.scrollLeft, node.scrollTop],
+        ])
+      : [],
+  );
+  const scroll = preserve ? [window.scrollX, window.scrollY] : null;
   focusKey = focusKey || document.activeElement?.getAttribute("data-focus");
   const active = document.activeElement?.getAttribute("data-draft");
   const start = document.activeElement?.selectionStart;
   const end = document.activeElement?.selectionEnd;
   root.replaceChildren();
+  root.setAttribute("data-task", task || "");
   append(
     root,
     append(
@@ -459,6 +646,14 @@ function render(focusKey = null) {
   planning(root);
   diagrams(root);
   approval(root);
+  for (const node of root.querySelectorAll("[data-pan]")) {
+    const pan = pans.get(node.getAttribute("data-pan"));
+    if (pan) {
+      node.scrollLeft = pan[0];
+      node.scrollTop = pan[1];
+    }
+  }
+  if (scroll) window.scrollTo(scroll[0], scroll[1]);
   if (focusKey) {
     const target = [...root.querySelectorAll("[data-focus]")].find(
       (node) => node.getAttribute("data-focus") === focusKey,
@@ -482,6 +677,9 @@ app.onteardown = async () => {
   capability = null;
   state = null;
   drafts.clear();
+  changeSelections.clear();
+  approvalOutcome = null;
+  retiredCapabilities.clear();
   render();
   return {};
 };

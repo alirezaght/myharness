@@ -3,10 +3,23 @@
 import argparse
 import os
 import sys
+from dataclasses import replace
+from pathlib import Path
 
 from harness.native_ui.context import Context
 from harness.native_ui.protocol import serve
 from harness.native_ui.server import Server
+
+
+def launcher_owner_opt_in(context):
+    marker = os.environ.get("HARNESS_NATIVE_UI_CODEX_OWNER_PROJECT")
+    if context.provider != "codex" or not marker:
+        return False
+    try:
+        selected = Path(marker)
+        return selected.is_absolute() and selected.resolve(strict=True) == context.project
+    except (OSError, ValueError):
+        return False
 
 
 def main():
@@ -29,6 +42,8 @@ def main():
             in_session=args.in_session,
             app_authority=args.app_authority,
         )
+        if not context.app_authority and launcher_owner_opt_in(context):
+            context = replace(context, app_authority=True)
         os.chdir(context.project)
         serve(Server(context))
         return 0

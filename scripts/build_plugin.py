@@ -89,6 +89,14 @@ def closure_paths():
     return [Path(p) for p in origin.closure_paths(AL)]
 
 
+def canonical_storage_modules():
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from harness.storage import CANONICAL_MODULES
+
+    return CANONICAL_MODULES
+
+
 def mode_of(path):
     return 0o755 if path.stat().st_mode & 0o111 else 0o644
 
@@ -188,6 +196,14 @@ def expected_files():
     put("skills/harness/native-ui.md", (ROOT / "docs/native-ui.md").read_bytes())
     for path in harness_files():
         put("vendor/harness/" + path.relative_to(ROOT).as_posix(), path.read_bytes(), mode_of(path))
+    paired_storage = AL / "installer"
+    for name in (*canonical_storage_modules(), "__init__.py"):
+        path = paired_storage / name
+        put(
+            "vendor/harness/al/installer/" + name,
+            path.read_bytes(),
+            mode_of(path),
+        )
     for name in ("myharness", "native-work"):
         put(f"codex-skills/{name}/SKILL.md", (PLUGIN / f"skills/{name}/SKILL.md").read_bytes())
     return files

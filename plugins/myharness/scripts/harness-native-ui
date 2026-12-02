@@ -17,13 +17,9 @@ if [ ! -d "$HARNESS_PROJECT" ]; then
 fi
 HARNESS_PROJECT=$(CDPATH= cd -- "$HARNESS_PROJECT" && pwd -P)
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-set -- "$@"
-PROVIDER=""
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = "--provider" ] && [ "$#" -gt 1 ]; then PROVIDER=$2; break; fi
-  shift
-done
-if [ "$PROVIDER" = "codex" ] && [ "$(cat "$CONFIG_DIR/native-ui-owner-controls" 2>/dev/null || true)" = "codex:$HARNESS_PROJECT" ]; then
-  set -- "$@" --app-authority
+unset HARNESS_NATIVE_UI_CODEX_OWNER_PROJECT
+if [ "$(cat "$CONFIG_DIR/native-ui-owner-controls" 2>/dev/null || true)" = "codex:$HARNESS_PROJECT" ]; then
+  HARNESS_NATIVE_UI_CODEX_OWNER_PROJECT=$HARNESS_PROJECT
+  export HARNESS_NATIVE_UI_CODEX_OWNER_PROJECT
 fi
 exec "$SCRIPT_DIR/harness" -m harness.native_ui --project "$HARNESS_PROJECT" "$@"

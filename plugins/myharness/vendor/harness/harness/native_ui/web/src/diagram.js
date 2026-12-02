@@ -26,7 +26,8 @@ function control(node, item, key, selected, choose) {
   });
 }
 
-export function renderDiagram(scene, index, selected, choose) {
+export function renderDiagram(scene, index, selected, choose, namespace = "") {
+  const prefix = namespace ? `${namespace}:` : "";
   const drawing = svg("svg", {
     viewBox: `0 0 ${scene.width} ${scene.height}`,
     width: scene.width,
@@ -34,7 +35,7 @@ export function renderDiagram(scene, index, selected, choose) {
     role: "group",
     "aria-label": scene.title || scene.type,
   });
-  const markerId = `arrow-${index}`;
+  const markerId = `${namespace || "design"}-arrow-${index}`;
   const marker = svg("marker", {
     id: markerId,
     viewBox: "0 0 10 10",
@@ -78,7 +79,7 @@ export function renderDiagram(scene, index, selected, choose) {
       "aria-hidden": "true",
     });
     path.addEventListener("click", () =>
-      choose(item.id, `edge:${index}:${item.id}`),
+      choose(item.id, `${prefix}edge:${index}:${item.id}`),
     );
     drawing.append(path);
   }
@@ -89,7 +90,13 @@ export function renderDiagram(scene, index, selected, choose) {
     if (item.shape === "arrow") {
       const position =
         item.text_at || item.points[Math.floor(item.points.length / 2)];
-      control(node, item, `edge:${index}:${item.id}`, selected, choose);
+      control(
+        node,
+        item,
+        `${prefix}edge:${index}:${item.id}`,
+        selected,
+        choose,
+      );
       node.append(
         svg(
           "text",
@@ -98,7 +105,13 @@ export function renderDiagram(scene, index, selected, choose) {
         ),
       );
     } else if (item.width && item.height) {
-      control(node, item, `node:${index}:${item.id}`, selected, choose);
+      control(
+        node,
+        item,
+        `${prefix}node:${index}:${item.id}`,
+        selected,
+        choose,
+      );
       node.append(
         svg("rect", {
           x: item.x,
@@ -113,4 +126,94 @@ export function renderDiagram(scene, index, selected, choose) {
     drawing.append(node);
   }
   return drawing;
+}
+
+function textNode(tag, text) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+
+export function renderChangeIllustration(view, selected, choose) {
+  const section = document.createElement("section");
+  section.setAttribute("data-change-map", "");
+  section.append(textNode("h3", view.caption), textNode("p", view.notice));
+  const bindingKey = JSON.stringify([view.binding, view.caption]);
+  for (const [index, scene] of (view.scenes || []).entries()) {
+    section.append(textNode("h3", scene.title || scene.type));
+    const canvas = document.createElement("div");
+    canvas.className = "diagram";
+    canvas.setAttribute(
+      "data-pan",
+      `implementation:${bindingKey}:${scene.type}:${index}`,
+    );
+    const drawing = renderDiagram(
+      scene,
+      index,
+      selected,
+      choose,
+      "implementation",
+    );
+    for (const control of drawing.querySelectorAll("[data-focus]")) {
+      const id = control
+        .getAttribute("data-focus")
+        .split(":")
+        .slice(3)
+        .join(":");
+      const part = view.elements?.[id];
+      if (part) {
+        control.setAttribute("data-change", part.change);
+        control.setAttribute("data-inferred", String(part.inferred));
+        const provenance = part.inferred
+          ? "inferred relationship"
+          : "source-backed illustration";
+        control.setAttribute(
+          "aria-label",
+          `${control.getAttribute("aria-label")} · ${part.change} · ${provenance}`,
+        );
+      }
+    }
+    canvas.append(drawing);
+    section.append(canvas);
+  }
+  if (view.affected_paths?.length) {
+    const affected = document.createElement("details");
+    affected.append(textNode("summary", "Affected code areas"));
+    const list = document.createElement("ul");
+    for (const path of view.affected_paths) list.append(textNode("li", path));
+    affected.append(list);
+    section.append(affected);
+  }
+  const detail = document.createElement("div");
+  detail.setAttribute("aria-live", "polite");
+  detail.setAttribute("data-change-map-detail", "");
+  const part = view.elements?.[selected];
+  if (part) {
+    detail.append(
+      textNode(
+        "strong",
+        `${part.change} · ${part.inferred ? "inferred relationship" : "source-backed illustration"}`,
+      ),
+      textNode("p", part.explanation),
+    );
+    for (const reference of part.sources || []) {
+      detail.append(
+        textNode(
+          "p",
+          `${reference} · ${view.sources?.[reference] || "Source unavailable"}`,
+        ),
+      );
+    }
+  } else {
+    detail.append(
+      textNode(
+        "p",
+        selected
+          ? "This endpoint is defined by its connected flow."
+          : "Select a component or relationship to inspect its approved sources.",
+      ),
+    );
+  }
+  section.append(detail);
+  return section;
 }

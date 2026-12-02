@@ -9,7 +9,7 @@ trusted server started. Never pass a project path, database path or component
 capability through model-facing tool arguments.
 
 If `harness_open` is unavailable or the component cannot connect, continue with
-the dashboard procedure below. Follow [native-ui.md](native-ui.md)
+the dashboard procedure below. Follow [native-ui.md](../../../docs/native-ui.md)
 for the host-specific server registration and qualification requirements. A
 sidebar browser or preview remains the dashboard fallback and does not count as
 native component rendering.

@@ -46,14 +46,24 @@ The corrected package was exercised through the installed app-server both with a
 
 At 390 pixels, the approval and test-plan digests extended beyond the widget. Require the complete digest to remain readable without scrolling the whole page horizontally. Wide diagrams should retain their own horizontal scrolling.
 
+At desktop width, give the diagram element selector visible separation from its label. Retain the narrow-width focus and scrolling behavior.
+
 The corrected widget passed five Chromium journeys, including persisted answers and directional comments, explicit approval, and refusal after a stale specification. At 390 pixels the complete digest wraps and the diagram can still scroll horizontally. The installed Codex app-server returned the same corrected resource in the package as part of a disposable task review.
 
 The widget also needs to show the approved implementation change diagram when a task has one, including when it has no separate architecture diagram. Keep the approved change illustration, pending proposals and outdated architecture versions distinguishable. Only eligible, current design elements are valid targets for a new versioned diagram comment.
 
 After an owner approves, show the recorded approval and the actual execution outcome separately. When AL initializes in the current conversation, present its continuation to the owner. If initialization fails after approval was recorded, preserve that approval and show the reported execution failure and supported recovery.
 
+An initialization attempt can fail while a previously reserved execution still exists. Display the attempt's error alongside the execution's current status. Recovery can change the runtime epoch without changing the execution ID, so a refreshed execution must supply its own current continuation.
+
+A real approval through the packaged foreground server sealed the expected digest but failed to initialize AL because its fixed storage helper files were missing from the location used by packaged Harness. Include the canonical storage sources in the supported distribution layout, preserve byte verification, and verify guarded in-session startup with a disposable repository and a real launcher.
+
+The corrected plugin passed all 45 package checks, including exact parity of the nine paired installer files, and seven Chromium review journeys. A separate unmocked packaged Codex approval sealed one approval and initialized a real protected AL run in the current conversation. The returned continuation and stored run ID agreed. The database recorded no native provider process attempts. This verification used disposable local state and no inference.
+
 The packaged launcher discarded trusted startup arguments preceding the provider option. Preserve the selected database and in-session setting in supported argument orders, and bind the project opt-in to the provider that the server actually uses.
 
 Exercise an SDK disconnect with an unsaved review edit. The owner should see the connection failure and retain the draft. The setup guide should be reachable in both the source checkout and the packaged plugin.
 
 The local ChatGPT desktop app is version 26.1120.50957. Claude Desktop is version 18.19841.1, and its local MCP configuration currently has no Harness server. Anthropic documents opening supported interactive connectors directly from desktop navigation without asking the model. That documentation does not establish that the local Harness server appears there. The candidate's Claude Code plugin manifest passed the offline Claude CLI validator. [Claude interactive connector documentation](https://support.claude.com/en/articles/13454812-use-interactive-connectors-in-claude)
+
+The integrated priority branch passed 77 SDK, package, authority and dashboard pointer regression checks. An additional end-to-end approval through its packaged server initialized a real protected Codex run without inference. The earlier integrated compatibility suite passed 85 tests. The installed Codex app-server returned the final 526,752-byte widget with SHA-256 `b26a7f0e5aadea2c7957d5836bdc4cb8907b48f0de826c6234f506628b5357de`, with the same bytes as the generated plugin. The text-only route opened the same task through its advertised command. On-screen rendering and owner actions in the desktop products remain outstanding.
