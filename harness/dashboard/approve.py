@@ -118,8 +118,17 @@ def approval_dict(approval: ApprovalRecord) -> dict[str, Any]:
     }
 
 
-def approve_task(db_path: Path, body: bytes, specs: str | None) -> tuple[int, dict[str, Any]]:
+def approve_task(
+    db_path: Path, body: bytes, specs: str | None, *, execution_context=None
+) -> tuple[int, dict[str, Any]]:
     """The HTTP status and JSON body for one Approve & Implement request."""
+    if execution_context is not None and (
+        not isinstance(execution_context, dict)
+        or set(execution_context) != {"host", "in_session"}
+        or execution_context["host"] not in {"codex", "claude"}
+        or type(execution_context["in_session"]) is not bool
+    ):
+        return 400, {"error": "Invalid trusted execution context"}
     try:
         data = parse_body(body)
     except ValueError:
@@ -165,7 +174,14 @@ def approve_task(db_path: Path, body: bytes, specs: str | None) -> tuple[int, di
                 )
                 from harness.execution_hosts import plugin_session
 
-                if plugin_session():
+                if execution_context is not None:
+                    host = execution_context["host"]
+                in_session = (
+                    execution_context["in_session"]
+                    if execution_context is not None
+                    else plugin_session()
+                )
+                if in_session:
                     # Plugin sessions continue in the developer's conversation (#177): reserve
                     # and initialize the AL run in-session; no native child is launched.
                     from harness.execution_in_session import start_in_session
