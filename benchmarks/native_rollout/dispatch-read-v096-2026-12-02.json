@@ -1,0 +1,36 @@
+{
+  "version": "v0.1.96",
+  "fixture": "Fresh public label-formatting fixture driven by protected STANDARD on signed-in Codex. Both packet reads used the generated v0.1.96 role profiles.",
+  "dispatches": [
+    {
+      "role": "al-architect",
+      "dispatch": "D1",
+      "prompt_bytes": 717,
+      "prompt_sha256": "6eb6647d0611fff61c5474e25df6232b33e1242ad5394278889afd1bcbd17284",
+      "receipt_sha256": "437d2633e7fa197d8150933cf531d60a401af7f98abbbbf0a8c33e727ebd1f54",
+      "complete_single_file_read_in_native_transcript": true,
+      "outer_and_inner_output_limits": 32768,
+      "wall_seconds": 110.054,
+      "child_tokens": 446959,
+      "parent_tokens": 203336
+    },
+    {
+      "role": "al-engineer",
+      "dispatch": "D2",
+      "prompt_bytes": 17790,
+      "prompt_sha256": "a68b52d7bbd76c0d17ac1368ad06402de9bbbc1b4a21e3970674304e7600dd9e",
+      "receipt_sha256": "d9d27f7f4b129f67088485b0f47323a95b78175c84003b0c068ec846a9cea244",
+      "complete_single_file_read_in_native_transcript": true,
+      "outer_and_inner_output_limits": 32768,
+      "wall_seconds": 85.589,
+      "child_tokens": 810224,
+      "parent_tokens": 236488
+    }
+  ],
+  "endpoint": "Both roles delivered receipts. The protected runner advanced to its operational Builder handback; full AL approval was outside this targeted read regression. The three delivered tests passed independently.",
+  "limitations": "Fresh Architect and Engineer were exercised. New warm-role or fallback-model timing was not measured. The original 24,778-byte failure was replayed independently through the existing receipt verifier as an additional boundary control.",
+  "private_archive": {
+    "file": "dispatch-read-v096.tar.gz",
+    "sha256": "7b20083183115fae412b1053933d54fd632068e72800ee5637fb4e5c77b29be2"
+  }
+}

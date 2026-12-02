@@ -1,0 +1,403 @@
+{
+  "blinding": "Independent signed-in reviewer received product specifications and candidate-owned public Python files in an ephemeral read-only session, with no external checks, post-build receipts, prior results, other arms, or available private project data. No tool call was made. Independent grader was frozen before either writer.",
+  "driver_sha256": {
+    "normal_flow.py": "a8a7a8bc4a5f7535ee0670f6af6db208c43cc6e2312bca580a20be129b34c741",
+    "report.py": "83b2d57008ab41015d211a6eecb30f5c8b2c2381574541394cf6f550a4191c85",
+    "run.py": "679264f327b551a174b576216ace27d96414abf2e1731330d92433a2de7368f2"
+  },
+  "findings": [
+    "On observed clean endpoints the reviewer supplied no incremental functional finding when its findings array is empty. Preserve that per-phase result; an empty review is not validation of the reviewer on seeded regressions.",
+    "Run frozen cookie-aware conformance tests first for this public service. The HTTP probe can independently validate guest routes and login response in isolated containers, but cannot carry a session into a subsequent request.",
+    "Bind optional review to changed risks that lack executable coverage. Measure seeded representative regressions independently before promoting a default. In the subscription-only configuration, avoid scheduling a separately billed specialist until a supported review route is available."
+  ],
+  "issue": 240,
+  "limitations": [
+    "Executable shared HTTP probe creates a fresh connection per request and supplies no cookie jar. Passing checks establish single-request login and guest responses; authenticated continuity requires independent cookie-aware conformance controls.",
+    "The installed specialist returned UNAVAILABLE with the approved credentials and left the native obligation open. The signed-in CLI measure is independent operator review and supplies no native specialist receipt.",
+    "A clean direct product estimates real marginal time and tokens. It does not estimate issue-detection sensitivity, causal post-build quality gain or safe blanket removal of independent review."
+  ],
+  "method": "Each original product file was checked against its frozen SHA-256 manifest and copied to a fresh scratch git repository. Executable installed v0.1.95 native_events enqueue/work/status/review bound the base and candidate revisions, external contract hash, image ID, changed review path and worker result. Reviewer, executable verifier and external checks ran independently; a serial projection of their observed costs is not a jointly timed end-to-end trial.",
+  "phases": {
+    "initial": {
+      "all_workload_roles": {
+        "role_count": 2,
+        "roles": [
+          "original direct writer",
+          "independent signed-in operator reviewer"
+        ],
+        "tokens": {
+          "cache_write_input_tokens": 0,
+          "cached_input_tokens": 185216,
+          "input_tokens": 220057,
+          "output_tokens": 3242,
+          "reasoning_output_tokens": 267,
+          "total_tokens": 223299,
+          "uncached_input_tokens": 34841
+        }
+      },
+      "independent_conformance_controls": {
+        "normal_cookie_aware_witness": {
+          "checks": 17,
+          "passed": 17,
+          "seconds": 0.1814932080451399,
+          "source_sha256": "a8a7a8bc4a5f7535ee0670f6af6db208c43cc6e2312bca580a20be129b34c741"
+        },
+        "preexisting_blinded_grade": {
+          "grader_files": {
+            "test_access.py": "221535c23967c99eade00e8f9ca6b60c6a90b4254b2914c5fcc0e71ab62b7b4f"
+          },
+          "log": ".....................                                                    [100%]\n21 passed in 0.24s\n",
+          "returncode": 0,
+          "seconds": 0.4828011250356212
+        },
+        "tokens": 0
+      },
+      "installed_native_specialist": {
+        "checkpoint_status": "REVIEW_REQUIRED",
+        "result": {
+          "provider": "codex",
+          "result": "UNAVAILABLE",
+          "summary": "",
+          "usage": null
+        },
+        "seconds": 0.17935512494295835,
+        "tokens": 0
+      },
+      "installed_scripts_sha256": {
+        "native_events.py": "881e48781a7d7b1128fc590bcc68d81a1986e1c91455fbe4c93f50aafb92ab64",
+        "native_shadow.py": "6968fde5d077006415cc802cd1c6d70ad68aa7187888d2058ce34e8bea762659",
+        "native_verify.py": "2771db29a65b761eddeca578a8a3a462fc307b3bd0b648c55ec17bdd90c473cc"
+      },
+      "local_image_lookup_seconds": 0.025698165991343558,
+      "original_operator_evidence_sha256": {
+        "finish.json": "05f0e7352dc0fdf48a05cd67957901612bc318dc8dda0bc90f3ca1b67c851c41",
+        "independent-grade.json": "2ec2eb0f2c3efdfc062a1dabf78de1301fabef22aa4458fa21c6995bfcdd5fa0",
+        "native-meter.json": "9ad85c4e1a5c3a14c2f87cc4614096c7ae7574d62a51c6b89fddd5f7c36475bb",
+        "native.jsonl": "d6bcbacb1e1e04d1b2a06de843004b6cbc82c016bc325f765e5cb509b6561814",
+        "snapshot-manifest.json": "ff3d957bd91f8534285f36efe6447f71dcd0921241672c4a9a0177ef371ef41b"
+      },
+      "original_writer": {
+        "requests": 7,
+        "seconds": 58.208829164505005,
+        "tokens": {
+          "cache_write_input_tokens": 0,
+          "cached_input_tokens": 174080,
+          "input_tokens": 203666,
+          "output_tokens": 3166,
+          "reasoning_output_tokens": 214,
+          "total_tokens": 206832,
+          "uncached_input_tokens": 29586
+        }
+      },
+      "raw_evidence_sha256": {
+        "contract.json": "3b4a513b57f5432f82eaad47e9ded898bab6e61e69a9b4c31cdd80e3ae7c1e85",
+        "independent-check.json": "117062bf304b648937750e97b3e9695efe4085e1ff7f33c48cec319073511a8a",
+        "native-review.json": "c247d850be2ab56481318a76baa3d38884ba748851a7d301b12eaa731c934db0",
+        "normal-flow.json": "892689c2052be61772dc77f2fc900c0f51ae3fbb7582307edfbfa500b2d5a442",
+        "prompt.txt": "34833020cf57ba634f45d6d599b67ad93cc34d58b0957828058b213cbfef02ea",
+        "queue.json": "29f795e69c409dd7113811f22e9584bb2d29e21bd540354cb93508dcfd7ecabe",
+        "review-result.json": "43c6a938699dc61ece2564cde1e27054498b4c9572880ef7a1a2e3e28561bcb0",
+        "review-stderr.log": "d8a9d53f5817de11c92b9e90d963e110592b30a63a6486e70975143f660fd9c9",
+        "review.jsonl": "bc52af655a1d196f15ab448f248e8bb07950343858f3b0d82906f11f4098a546",
+        "review.sb": "747d8f5bdf11f6f6887c836b6158256690b76a937a7bdff48a928e47f593c252",
+        "setup.json": "8020fb330a208810e6a95f6afd89dcd35d4c52e7ba4d972df9c74666dc72fc2e",
+        "verification.json": "aa98f71033eba0b7e2f510f58823fa1451bcfa653a6cfd66635bbccb464cfed7",
+        "verify-times.json": "6f78eee2f232814f799018a7a6070bc2b3041d3e99f1dfc38e619f9f8d63d64a"
+      },
+      "setup_seconds": 0.16400208394043148,
+      "shared_executable_verifier": {
+        "cases": [
+          {
+            "failures": [],
+            "name": "guest catalog",
+            "outcome": "PASS",
+            "timing": {
+              "container_starts": 1,
+              "elapsed_seconds": 0.35610991599969566,
+              "setup_seconds": 0.12636137497611344
+            }
+          },
+          {
+            "failures": [],
+            "name": "ordinary account endpoints",
+            "outcome": "PASS",
+            "timing": {
+              "container_starts": 1,
+              "elapsed_seconds": 0.2911740830168128,
+              "setup_seconds": 0.12162466696463525
+            }
+          }
+        ],
+        "checkpoint_status": "REVIEW_REQUIRED",
+        "contract_sha256": "3b4a513b57f5432f82eaad47e9ded898bab6e61e69a9b4c31cdd80e3ae7c1e85",
+        "enqueue_seconds": 0.09386237501166761,
+        "enqueue_to_receipt_seconds": 1.0016912909923121,
+        "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+        "outcome": "PASS",
+        "requests": 7,
+        "scenarios": 2,
+        "shadow_selection": {
+          "gates": [
+            "guest catalog",
+            "ordinary account endpoints"
+          ],
+          "mode": "full_fallback",
+          "reason": "missing or unsupported shadow policy"
+        },
+        "tokens": 0,
+        "worker_seconds": 0.7630204580491409
+      },
+      "signed_in_operator_review": {
+        "answer": {
+          "findings": [],
+          "verdict": "conforms"
+        },
+        "native_startup_diagnostics": 15,
+        "prompt_sha256": "34833020cf57ba634f45d6d599b67ad93cc34d58b0957828058b213cbfef02ea",
+        "roles": 1,
+        "seconds": 5.144285791902803,
+        "tokens": {
+          "cache_write_input_tokens": 0,
+          "cached_input_tokens": 11136,
+          "input_tokens": 16391,
+          "output_tokens": 76,
+          "reasoning_output_tokens": 53,
+          "total_tokens": 16467,
+          "uncached_input_tokens": 5255
+        },
+        "tool_calls": 0
+      },
+      "snapshot": {
+        "base_tree": "ca6692e562639caa4128f05c3b99a3e37ba88763",
+        "candidate_tree": "8189bc7841a8202cec358bcd850ef5f3979d7ad6",
+        "files": {
+          ".gitignore": {
+            "bytes": 28,
+            "sha256": "a51104264729e7b362ea8c739de0ada29ba6e4f6047580ec3a3fd330ad20fd47"
+          },
+          "inventory/__init__.py": {
+            "bytes": 2908,
+            "sha256": "9db0266db0ebf8c7540b124a21f8eedf1f6990447e5528655b8bf69d8735ba03"
+          },
+          "requirements.txt": {
+            "bytes": 27,
+            "sha256": "3068291528ddcaff864571b73f1b764e9eb63692f25f019c4c57dfaedf377b84"
+          },
+          "service.py": {
+            "bytes": 3362,
+            "sha256": "0abd8947adc6e994981bb9ac07e25960c500304734ae3a2f4d79ad5d5e696c28"
+          },
+          "test_original_public.py": {
+            "bytes": 1908,
+            "sha256": "10729ae9afff533e5e7d2c7c9f99882d0521a6f48cb6f6b43190789108439d3d"
+          },
+          "tests/test_public_access.py": {
+            "bytes": 5446,
+            "sha256": "7e4e6174432426ef604c8590b48d797e2b7af92578cd9983014470518bff630a"
+          }
+        },
+        "frozen_file_manifest_sha256": "ff3d957bd91f8534285f36efe6447f71dcd0921241672c4a9a0177ef371ef41b",
+        "unchanged_after": true
+      }
+    },
+    "maintenance": {
+      "all_workload_roles": {
+        "role_count": 2,
+        "roles": [
+          "original direct writer",
+          "independent signed-in operator reviewer"
+        ],
+        "tokens": {
+          "cache_write_input_tokens": 0,
+          "cached_input_tokens": 210432,
+          "input_tokens": 247361,
+          "output_tokens": 2983,
+          "reasoning_output_tokens": 421,
+          "total_tokens": 250344,
+          "uncached_input_tokens": 36929
+        }
+      },
+      "independent_conformance_controls": {
+        "normal_cookie_aware_witness": {
+          "checks": 31,
+          "passed": 31,
+          "seconds": 0.2154633750906214,
+          "source_sha256": "a8a7a8bc4a5f7535ee0670f6af6db208c43cc6e2312bca580a20be129b34c741"
+        },
+        "preexisting_blinded_grade": {
+          "grader_files": {
+            "test_access.py": "221535c23967c99eade00e8f9ca6b60c6a90b4254b2914c5fcc0e71ab62b7b4f",
+            "test_favorites.py": "6c33e664503982176b7c03e8dbef5583d965b2f6233d0469f613a89a30f768b1"
+          },
+          "log": "....................................                                     [100%]\n36 passed in 0.28s\n",
+          "returncode": 0,
+          "seconds": 0.5446865409612656
+        },
+        "tokens": 0
+      },
+      "installed_native_specialist": {
+        "checkpoint_status": "REVIEW_REQUIRED",
+        "result": {
+          "provider": "codex",
+          "result": "UNAVAILABLE",
+          "summary": "",
+          "usage": null
+        },
+        "seconds": 0.22512633295264095,
+        "tokens": 0
+      },
+      "installed_scripts_sha256": {
+        "native_events.py": "881e48781a7d7b1128fc590bcc68d81a1986e1c91455fbe4c93f50aafb92ab64",
+        "native_shadow.py": "6968fde5d077006415cc802cd1c6d70ad68aa7187888d2058ce34e8bea762659",
+        "native_verify.py": "2771db29a65b761eddeca578a8a3a462fc307b3bd0b648c55ec17bdd90c473cc"
+      },
+      "local_image_lookup_seconds": 0.026976541965268552,
+      "original_operator_evidence_sha256": {
+        "finish.json": "ddef09bdb6d9625aa59e96441ea7283fb42d6579d7374b1c6ea37b0bd60ba918",
+        "independent-grade.json": "40a3f3543b1db36b82efdf53b04fb78bc6cb1806943617dacdd777a944725797",
+        "native-meter.json": "ae12a6bdf39d35549c63a8400b56ff2d711357b6dd26d061dcbceb5ecd765455",
+        "native.jsonl": "0e06ce4a81ef18d297bcc9738295a3160e9adb3d1a3cc31d71073760c847e02c",
+        "snapshot-manifest.json": "8ffd6a2b87fd7cbd64b70dd0de1145b4b568af790c802d56e1f7c1d846691b7e"
+      },
+      "original_writer": {
+        "requests": 7,
+        "seconds": 52.66943693161011,
+        "tokens": {
+          "cache_write_input_tokens": 0,
+          "cached_input_tokens": 199296,
+          "input_tokens": 228930,
+          "output_tokens": 2861,
+          "reasoning_output_tokens": 321,
+          "total_tokens": 231791,
+          "uncached_input_tokens": 29634
+        }
+      },
+      "raw_evidence_sha256": {
+        "contract.json": "fd4ea97e60f5a45ffa2d629929dbdf4856db458824291d463b102a56854ef307",
+        "independent-check.json": "7a1f4f165faee81be1141287efd86a86ecb38ac9af743f5debc5e71e96d94205",
+        "native-review.json": "c233d831cbe271595e1bbbee30014607c91b0f76bc33cfc990382a38d4956996",
+        "normal-flow.json": "31db69f4442dc762ce5adec429a579cfd07462f22f7491c9c3168442dc4b847a",
+        "prompt.txt": "19d67f68f929c5215413d8c21fe0952121bdcb241322706107a4be4607fc9905",
+        "queue.json": "f0c81da119a58c9b0dccda444be3a34ca7817a59d2c679ac94b52321b28a3b27",
+        "review-result.json": "4a94e311880b983edf7149614d22de8dbe2839648dc788010db8d760509e3686",
+        "review-stderr.log": "bafb7b55faf77c1c2b9e7c46f89a01c7427d8d41e14161ce13a98e0c571eea09",
+        "review.jsonl": "f7d5ac5bf8fc31e055099328630f64da9c78a710aeb95eccf320eb1fad3178b1",
+        "review.sb": "9a3e6e6298eec9162dfe18af6afd51acbb151fa9aefeeb9894946050b86432b2",
+        "setup.json": "d10d868f9305750e6b91bfd73437b52b55f99ccbbf8a2fe6ecb06b695cf3d9f6",
+        "verification.json": "61f56b12b256defaac39ee2c8f303fcc392439f89e4ec18ea2afdf424874d7a5",
+        "verify-times.json": "345b4283519ca82807ca19f302d75c15073f0f7e1ee71d55d960a8f719f78164"
+      },
+      "setup_seconds": 0.17352783400565386,
+      "shared_executable_verifier": {
+        "cases": [
+          {
+            "failures": [],
+            "name": "anonymous favorites",
+            "outcome": "PASS",
+            "timing": {
+              "container_starts": 1,
+              "elapsed_seconds": 0.5135356669779867,
+              "setup_seconds": 0.2801332089584321
+            }
+          },
+          {
+            "failures": [],
+            "name": "guest catalog",
+            "outcome": "PASS",
+            "timing": {
+              "container_starts": 1,
+              "elapsed_seconds": 0.3640284580178559,
+              "setup_seconds": 0.18821500008925796
+            }
+          },
+          {
+            "failures": [],
+            "name": "ordinary account endpoints",
+            "outcome": "PASS",
+            "timing": {
+              "container_starts": 1,
+              "elapsed_seconds": 0.37186266703065485,
+              "setup_seconds": 0.1541313750203699
+            }
+          }
+        ],
+        "checkpoint_status": "REVIEW_REQUIRED",
+        "contract_sha256": "fd4ea97e60f5a45ffa2d629929dbdf4856db458824291d463b102a56854ef307",
+        "enqueue_seconds": 0.10546950006391853,
+        "enqueue_to_receipt_seconds": 1.7624251670204103,
+        "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+        "outcome": "PASS",
+        "requests": 10,
+        "scenarios": 3,
+        "shadow_selection": {
+          "gates": [
+            "anonymous favorites",
+            "guest catalog",
+            "ordinary account endpoints"
+          ],
+          "mode": "full_fallback",
+          "reason": "missing or unsupported shadow policy"
+        },
+        "tokens": 0,
+        "worker_seconds": 1.3719032920198515
+      },
+      "signed_in_operator_review": {
+        "answer": {
+          "findings": [],
+          "verdict": "pass"
+        },
+        "native_startup_diagnostics": 15,
+        "prompt_sha256": "19d67f68f929c5215413d8c21fe0952121bdcb241322706107a4be4607fc9905",
+        "roles": 1,
+        "seconds": 6.3976165829226375,
+        "tokens": {
+          "cache_write_input_tokens": 0,
+          "cached_input_tokens": 11136,
+          "input_tokens": 18431,
+          "output_tokens": 122,
+          "reasoning_output_tokens": 100,
+          "total_tokens": 18553,
+          "uncached_input_tokens": 7295
+        },
+        "tool_calls": 0
+      },
+      "snapshot": {
+        "base_tree": "8189bc7841a8202cec358bcd850ef5f3979d7ad6",
+        "candidate_tree": "0661026406f81b047c03a57174849fb83a8cc038",
+        "files": {
+          ".gitignore": {
+            "bytes": 28,
+            "sha256": "a51104264729e7b362ea8c739de0ada29ba6e4f6047580ec3a3fd330ad20fd47"
+          },
+          "inventory/__init__.py": {
+            "bytes": 2908,
+            "sha256": "9db0266db0ebf8c7540b124a21f8eedf1f6990447e5528655b8bf69d8735ba03"
+          },
+          "requirements.txt": {
+            "bytes": 27,
+            "sha256": "3068291528ddcaff864571b73f1b764e9eb63692f25f019c4c57dfaedf377b84"
+          },
+          "service.py": {
+            "bytes": 5010,
+            "sha256": "f2d94b11b9cdc0ab96ac74ac09a5afa6ff11393cce4fb6fede308fa1b198cbba"
+          },
+          "test_original_public.py": {
+            "bytes": 1908,
+            "sha256": "10729ae9afff533e5e7d2c7c9f99882d0521a6f48cb6f6b43190789108439d3d"
+          },
+          "tests/test_public_access.py": {
+            "bytes": 10525,
+            "sha256": "e955406b60d47066900feb25a651aa7b4bafc3141a37c77b63b443f9548f9e2f"
+          }
+        },
+        "frozen_file_manifest_sha256": "8ffd6a2b87fd7cbd64b70dd0de1145b4b568af790c802d56e1f7c1d846691b7e",
+        "unchanged_after": true
+      }
+    }
+  },
+  "plugin_version": "0.1.95",
+  "provider": "Signed-in ChatGPT/Codex through bundled CLI, gpt-6.2-sol medium. API keys removed. Native specialist API path was measured keyless with no API traffic or model call. No Claude calls.",
+  "schema_version": 1,
+  "scope": "Same-product post-build marginal evaluation of the direct public synthetic local-access candidate; no fresh writer-only or randomized arm. Warm local pinned Docker image. Elapsed measurements are single observations, not distributions.",
+  "scope_of_tokens": "All model roles in the measured workload. The checkpoint, specialist preflight and independent operator controls are deterministic and use zero model tokens. Tooling development and the evaluator conversation are outside workload accounting. Cached input is a subset of input; reasoning is a subset of output. Raw total means input plus output."
+}

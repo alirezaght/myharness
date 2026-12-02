@@ -1,0 +1,119 @@
+{
+  "release": "v0.1.95",
+  "scope": "Read-only single-turn Codex CLI calibration on the frozen public seed, no tool calls. Each ephemeral session used signed-in gpt-6.2-sol at low effort and returned the same seven output tokens. This isolates initial context in this environment, outside the build and maintenance measurements.",
+  "configuration": "Default host versus per-process exclusion of the five separately configured MCP servers and twelve other configured plugins. Both retained myharness. No user configuration was edited.",
+  "order": [
+    "host_default",
+    "task_only",
+    "task_only",
+    "host_default"
+  ],
+  "observations": [
+    {
+      "mode": "host_default",
+      "elapsed_seconds": 5.099,
+      "exit": 0,
+      "usage": [
+        {
+          "input_tokens": 25047,
+          "cached_input_tokens": 0,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 7,
+          "reasoning_output_tokens": 0
+        }
+      ],
+      "items": [
+        "error",
+        "error",
+        "agent_message"
+      ],
+      "expected_reply": true
+    },
+    {
+      "mode": "task_only",
+      "elapsed_seconds": 4.773,
+      "exit": 0,
+      "usage": [
+        {
+          "input_tokens": 24983,
+          "cached_input_tokens": 7296,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 7,
+          "reasoning_output_tokens": 0
+        }
+      ],
+      "items": [
+        "error",
+        "error",
+        "agent_message"
+      ],
+      "expected_reply": true
+    },
+    {
+      "mode": "task_only",
+      "elapsed_seconds": 4.502,
+      "exit": 0,
+      "usage": [
+        {
+          "input_tokens": 24983,
+          "cached_input_tokens": 7296,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 7,
+          "reasoning_output_tokens": 0
+        }
+      ],
+      "items": [
+        "error",
+        "error",
+        "agent_message"
+      ],
+      "expected_reply": true
+    },
+    {
+      "mode": "host_default",
+      "elapsed_seconds": 4.577,
+      "exit": 0,
+      "usage": [
+        {
+          "input_tokens": 25047,
+          "cached_input_tokens": 7296,
+          "cache_write_input_tokens": 0,
+          "output_tokens": 7,
+          "reasoning_output_tokens": 0
+        }
+      ],
+      "items": [
+        "error",
+        "error",
+        "agent_message"
+      ],
+      "expected_reply": true
+    }
+  ],
+  "initialization_notices": "Two CLI deprecation messages in each completed session. An earlier task-only launch failed before inference because its MCP server config name was incorrectly quoted.",
+  "excluded_launches": [
+    {
+      "exit": 1,
+      "inference_requests": 0,
+      "error": "invalid transport while parsing the per-process MCP server key",
+      "stderr_sha256": "5bbe542992a7f0ecbab5c988048b48a8886aa4e67c6dfbf34c54a8b110e1e50c"
+    }
+  ],
+  "raw_sha256": {
+    "3-valid.err": "927e6adff81bdc7607feb538878f11cea6e1abe254ea7ea206aca1a9d7851041",
+    "3-valid.jsonl": "171de9a80378adc8e73a0881e377f5cf297d7173d5d3404af3afe71cbfd32310",
+    "0.jsonl": "7bc4e1d97c0a3452e3e0307201659152b485fe1ac78d398def23b96487cf184a",
+    "2-valid.err": "a94dfa8165b1ed7b210c2f9cff888fa53634ef8857d7a8fb0159705f6f10aa7c",
+    "1.jsonl": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "1-valid.err": "40da7f4e111d54be8f426eb165ef0e26c9fcbc378ce0c5f3d9fc19216ea77900",
+    "2-valid.jsonl": "b03cc81b2d41ac07d2a1f569a1673c11e11787fac857f3ef166fd316a87a6568",
+    "1.err": "5bbe542992a7f0ecbab5c988048b48a8886aa4e67c6dfbf34c54a8b110e1e50c",
+    "0.err": "cc6adf194a1cd9cb486f4b01af48af8558207fda6e0c60fe2667e87467e85dd1",
+    "1-valid.jsonl": "a568a63bc9f70188b3ed5891dc4cecbbc57f25371f80b789c00a41a799091dd3"
+  },
+  "result": "Removing the optional capabilities reduced first-turn input by 64 of 25,047 tokens (0.26%). Both configurations used one model request. The sample does not establish a wall-time improvement.",
+  "private_archive": {
+    "file": "context-calibration-v095.tar.gz",
+    "sha256": "6fa45de070f5fd3657fe049e34f6a4c6a1fc06ed00d020857d950b3464620337"
+  }
+}

@@ -111,7 +111,7 @@ def test_durable_run_closes_with_its_binding_records(tmp_path):
     binding, value = _binding(storage, repository, session="harness-left")
     runtime = Path(value["runtime_directory"])
     _state(runtime / "harness-left.json", repository, status="WAITING_FOR_USER", phase="REVIEW")
-    roots = activity_roots([], state_root=state_root)
+    roots = activity_roots([], invoking=tmp_path, state_root=state_root)
     assert scan_activity(roots)["blockers"][0]["category"] == "terminal-workflow"
 
     listed = close_runs(state_root, invoking=tmp_path)
@@ -119,7 +119,7 @@ def test_durable_run_closes_with_its_binding_records(tmp_path):
     result = close_runs(state_root, ["harness-left"], reason=REASON, apply=True, invoking=tmp_path)
     assert [entry["session_id"] for entry in result["closed"]] == ["harness-left"]
     assert discover(storage) == [] and not binding.exists() and not runtime.exists()
-    assert not scan_activity(activity_roots([], state_root=state_root))["blockers"]
+    assert not scan_activity(activity_roots([], invoking=tmp_path, state_root=state_root))["blockers"]
     archived = [Path(item["archived"]) for item in result["closed"][0]["moved"]]
     assert all(path.exists() and Path(result["archive"]) in path.parents for path in archived)
 
