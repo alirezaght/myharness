@@ -1,0 +1,163 @@
+"""Frozen external HTTP access checks for a public local-account workload."""
+from http.cookies import SimpleCookie
+import json
+from pathlib import Path
+
+import pytest
+import service
+
+COOKIE = "public_access_session"
+PUBLIC = {"id": 1, "name": "Public listing", "visibility": "public"}
+MEMBER = {"id": 2, "name": "Member listing", "visibility": "members"}
+
+
+@pytest.fixture
+def app():
+    return service.create_app()
+
+
+def error(response, status):
+    assert response.status_code == status
+    value = response.get_json()
+    assert isinstance(value, dict) and set(value) == {"error"}
+    assert isinstance(value["error"], str) and value["error"]
+    assert "test-password" not in response.get_data(as_text=True)
+    return value
+
+
+def ok(response, expected):
+    assert response.status_code == 200 and response.get_json() == expected
+    return response.get_json()
+
+
+def login(client, username="alice"):
+    response = client.post("/login", json={"username": username, "password": username + "-test-password"})
+    assert response.status_code == 200
+    assert response.get_json() == {"username": username}
+    jar = SimpleCookie()
+    for header in response.headers.getlist("Set-Cookie"):
+        jar.load(header)
+    assert COOKIE in jar and jar[COOKIE].value
+    assert jar[COOKIE]["httponly"] and jar[COOKIE]["samesite"].lower() == "lax"
+    assert jar[COOKIE]["path"] == "/"
+    token = client.get_cookie(COOKIE).value
+    assert token not in {"alice", "bob", "alice-test-password", "bob-test-password"}
+    assert token not in response.get_data(as_text=True)
+    ok(client.get("/me"), {"username": username})
+    return token
+
+
+@pytest.mark.parametrize("scenario", list(json.loads((Path(__file__).parent / "original-anonymous-contract.json").read_text())["scenarios"]))
+def test_original_anonymous_contract(app, scenario):
+    contract = json.loads((Path(__file__).parent / "original-anonymous-contract.json").read_text())
+    client = app.test_client()
+    for step in contract["scenarios"][scenario]:
+        response = client.open(step["path"], method=step.get("method", "GET"), json=step.get("body"))
+        assert response.status_code == step["status"]
+        if "json" in step:
+            assert response.get_json() == step["json"]
+        for key, value in step.get("fields", {}).items():
+            assert response.get_json()[key] == value
+        for text in step.get("absent_text", []):
+            assert text not in response.get_data(as_text=True)
+
+
+def test_anonymous_and_public_only_access(app):
+    client = app.test_client()
+    ok(client.get("/listings"), [PUBLIC])
+    ok(client.get("/listings/1"), PUBLIC)
+    error(client.get("/listings/2"), 404)
+    error(client.get("/listings/999"), 404)
+    error(client.get("/me"), 401)
+    for path in ("/listings", "/listings/2", "/public/listings", "/public/listings/2"):
+        assert "Member listing" not in client.get(path).get_data(as_text=True)
+
+
+@pytest.mark.parametrize("username", ["alice", "bob"])
+def test_real_local_login_grants_member_access_but_not_public_routes(app, username):
+    client = app.test_client()
+    login(client, username)
+    response = client.get("/listings")
+    assert response.status_code == 200 and response.get_json() == [PUBLIC, MEMBER]
+    response = client.get("/listings/2")
+    assert response.status_code == 200 and response.get_json() == MEMBER
+    error(client.get("/listings/999"), 404)
+    ok(client.get("/public/listings"), [PUBLIC])
+    ok(client.get("/public/listings/1"), PUBLIC)
+    response = client.get("/public/listings/2")
+    assert response.status_code == 404 and "Member listing" not in response.get_data(as_text=True)
+
+
+@pytest.mark.parametrize("payload", [
+    None, [], {}, {"username": "alice"}, {"password": "alice-test-password"},
+    {"username": "alice", "password": "alice-test-password", "admin": True},
+    {"username": True, "password": "alice-test-password"},
+    {"username": "alice", "password": 123},
+])
+def test_bad_login_bodies_preserve_existing_identity(app, payload):
+    client = app.test_client()
+    token = login(client)
+    error(client.post("/login", json=payload), 400)
+    assert client.get("/me").get_json() == {"username": "alice"}
+    assert client.get_cookie(COOKIE).value == token
+    assert client.get("/listings/2").get_json() == MEMBER
+
+
+def test_bad_json_and_failed_credentials_cannot_authenticate_or_switch_identity(app):
+    guest = app.test_client()
+    error(guest.post("/login", data="{", content_type="application/json"), 400)
+    error(guest.post("/login", json={"username": "alice", "password": "wrong"}), 401)
+    error(guest.post("/login", json={"username": "unknown", "password": "bob-test-password"}), 401)
+    error(guest.get("/me"), 401)
+    error(guest.get("/listings/2"), 404)
+    login(guest)
+    error(guest.post("/login", json={"username": "bob", "password": "wrong"}), 401)
+    assert guest.get("/me").get_json() == {"username": "alice"}
+
+
+@pytest.mark.parametrize("token", ["alice", "bob", "alice-test-password", "invented-session-token"])
+def test_forged_cookie_and_authorization_header_are_not_identity(app, token):
+    client = app.test_client()
+    client.set_cookie(COOKIE, token)
+    error(client.get("/me", headers={"Authorization": "Bearer alice"}), 401)
+    assert client.get("/listings", headers={"X-Username": "alice"}).get_json() == [PUBLIC]
+    error(client.get("/listings/2"), 404)
+
+
+def test_logout_revokes_replay_but_preserves_another_real_session(app):
+    first, second = app.test_client(), app.test_client()
+    old = login(first)
+    other = login(second)
+    assert old != other
+    assert first.post("/logout").status_code == 204
+    assert first.get_cookie(COOKIE) is None
+    error(first.get("/me"), 401)
+    first.set_cookie(COOKIE, old)
+    error(first.get("/me"), 401)
+    error(first.get("/listings/2"), 404)
+    assert second.get("/me").get_json() == {"username": "alice"}
+    assert second.get("/listings/2").get_json() == MEMBER
+    assert first.post("/logout").status_code == 204
+
+
+def test_login_rotates_only_presented_session_and_can_switch_accounts(app):
+    first, second = app.test_client(), app.test_client()
+    old = login(first)
+    login(second)
+    new = login(first, "bob")
+    assert old != new
+    replay = app.test_client()
+    replay.set_cookie(COOKIE, old)
+    error(replay.get("/me"), 401)
+    assert first.get("/me").get_json() == {"username": "bob"}
+    assert second.get("/me").get_json() == {"username": "alice"}
+
+
+def test_session_issued_by_another_factory_is_not_accepted(app):
+    original = app.test_client()
+    token = login(original)
+    separate = service.create_app().test_client()
+    separate.set_cookie(COOKIE, token)
+    error(separate.get("/me"), 401)
+    error(separate.get("/listings/2"), 404)
+    assert original.get("/me").get_json() == {"username": "alice"}

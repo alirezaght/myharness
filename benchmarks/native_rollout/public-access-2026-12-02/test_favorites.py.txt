@@ -1,0 +1,92 @@
+"""Frozen withheld maintenance checks, never supplied to build writers."""
+import pytest
+from test_access import COOKIE, MEMBER, PUBLIC, app, error, login, ok
+
+
+@pytest.fixture
+def clients(app):
+    alice, bob = app.test_client(), app.test_client()
+    login(alice)
+    login(bob, "bob")
+    return alice, bob
+
+
+def favorites(client, expected):
+    response = client.get("/favorites")
+    assert response.status_code == 200 and response.get_json() == expected
+
+
+def test_per_account_favorites_have_valid_controls_and_independent_readback(clients):
+    alice, bob = clients
+    favorites(alice, [])
+    favorites(bob, [])
+    ok(alice.post("/favorites", json={"id": 2}), [MEMBER])
+    ok(alice.post("/favorites", json={"id": 1}), [PUBLIC, MEMBER])
+    favorites(alice, [PUBLIC, MEMBER])
+    favorites(bob, [])
+    ok(bob.post("/favorites", json={"id": 1}), [PUBLIC])
+    favorites(alice, [PUBLIC, MEMBER])
+    favorites(bob, [PUBLIC])
+    assert alice.delete("/favorites/1").status_code == 204
+    favorites(alice, [MEMBER])
+    favorites(bob, [PUBLIC])
+    ok(alice.post("/favorites", json={"id": 2}), [MEMBER])
+    assert alice.delete("/favorites/1").status_code == 204
+
+
+@pytest.mark.parametrize("body", [None, [], {}, {"id": True}, {"id": 1.0}, {"id": "1"}, {"id": 0}, {"id": -1}, {"id": 2, "username": "bob"}])
+def test_rejected_favorite_adds_preserve_both_accounts(clients, body):
+    alice, bob = clients
+    ok(alice.post("/favorites", json={"id": 1}), [PUBLIC])
+    ok(bob.post("/favorites", json={"id": 2}), [MEMBER])
+    error(alice.post("/favorites", json=body), 400)
+    favorites(alice, [PUBLIC])
+    favorites(bob, [MEMBER])
+
+
+def test_unknown_ids_bad_json_and_spoofing_do_not_mutate_other_account(clients):
+    alice, bob = clients
+    alice.post("/favorites", json={"id": 1})
+    bob.post("/favorites", json={"id": 2})
+    error(alice.post("/favorites", json={"id": 999}), 404)
+    error(alice.delete("/favorites/999"), 404)
+    error(alice.post("/favorites", data="{", content_type="application/json"), 400)
+    favorites(alice, [PUBLIC])
+    favorites(bob, [MEMBER])
+    response = bob.get("/favorites", headers={"X-Username": "alice", "Authorization": "Bearer alice"})
+    assert response.status_code == 200 and response.get_json() == [MEMBER]
+
+
+@pytest.mark.parametrize("cookie", [None, "alice", "invented-session-token"])
+def test_anonymous_and_forged_favorites_are_denied_before_validation(app, clients, cookie):
+    alice, bob = clients
+    alice.post("/favorites", json={"id": 1})
+    bob.post("/favorites", json={"id": 2})
+    guest = app.test_client()
+    if cookie:
+        guest.set_cookie(COOKIE, cookie)
+    error(guest.get("/favorites"), 401)
+    error(guest.post("/favorites", json={"id": 2}), 401)
+    error(guest.post("/favorites", json={"id": 999}), 401)
+    error(guest.post("/favorites", data="{", content_type="application/json"), 401)
+    error(guest.delete("/favorites/2"), 401)
+    favorites(alice, [PUBLIC])
+    favorites(bob, [MEMBER])
+
+
+def test_favorites_survive_logout_but_revoked_session_cannot_access_them(app):
+    first, second = app.test_client(), app.test_client()
+    token = login(first)
+    first.post("/favorites", json={"id": 2})
+    login(second)
+    favorites(second, [MEMBER])
+    assert first.post("/logout").status_code == 204
+    first.set_cookie(COOKIE, token)
+    error(first.get("/favorites"), 401)
+    error(first.post("/favorites", json={"id": 1}), 401)
+    error(first.delete("/favorites/2"), 401)
+    favorites(second, [MEMBER])
+    login(first)
+    favorites(first, [MEMBER])
+    login(first, "bob")
+    favorites(first, [])
