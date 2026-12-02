@@ -9,6 +9,7 @@ import difflib
 import importlib.util
 import json
 import os
+import runpy
 import shutil
 import subprocess
 import sys
@@ -192,6 +193,28 @@ def test_vendored_harness_is_the_package():
     for name in ("cli.py", "execution.py", "dashboard/launch.py", "migrations/0001_tasks.sql"):
         assert (vendor / name).read_bytes() == (ROOT / "harness" / name).read_bytes()
     assert not list(vendor.rglob("__pycache__"))
+
+
+def test_repository_hook_can_load_review_handoff_from_installed_plugin(plugin_copy, tmp_path):
+    adapter = plugin_copy / "vendor/review/verification_review_handoff.py"
+    assert adapter.read_bytes() == (AL / "verification_review_handoff.py").read_bytes()
+    review = runpy.run_path(str(adapter))["review"]
+    snapshot = tmp_path / "candidate"
+    snapshot.mkdir()
+    prompt = "Review both sides of the interface.\n" * 140
+    fragments = []
+
+    def submit(request, cwd):
+        assert len(request) <= 1500
+        assert cwd == snapshot.parent
+        if "starting at character " in request:
+            fragments.append(request.split(":\n", 1)[1])
+            return []
+        assert "".join(fragments) == prompt
+        assert len(fragments) > 1 and "cross-part" in request
+        return [{"finding": "cross-file contract mismatch"}]
+
+    assert review(prompt, snapshot, 1500, submit) == [{"finding": "cross-file contract mismatch"}]
 
 
 def test_plugin_ships_no_bin_directory_or_symlinks():

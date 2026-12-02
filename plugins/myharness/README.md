@@ -141,6 +141,16 @@ python3 scripts/build_plugin.py --check           # exit 1 when the committed pl
 `hooks:` block). Codex reads its skills from `codex-skills/`, a copy of the `myharness` skill, so it never
 loads the Claude-only AL and Harness skills.
 
+### Repository review hooks with a per-request limit
+
+The plugin includes a standalone Python adapter for hooks that review a frozen change across
+multiple provider requests. Copy it into the repository that owns the hook and call
+`review(full_input, snapshot_dir, limit, submit)`. The hook supplies its usual read-only
+provider callback and validates the findings. The adapter sends every part of the original
+input, then requests a cross-part review. Qualify the hook with a change that exceeds its
+actual limit before using the result for approval.
+[Adapter](vendor/review/verification_review_handoff.py) · [Gate contract](skills/al/reference/gates.md)
+
 ## Host coverage
 
 | Surface | Plugin | AL and Harness |

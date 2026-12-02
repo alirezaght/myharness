@@ -9,6 +9,7 @@ here, never edited by hand:
   skills/harness/SKILL.md    .claude/commands/harness.md as a skill, rewritten
   agents/al-*.md             al/claude/agents/al-*.md without the frontmatter `hooks:` block
   vendor/al/                 exactly al/installer/validator_origin.py:closure_paths(al)
+  vendor/review/             the standalone reference adapter for repository review hooks
   vendor/harness/harness/    the `harness` package (tracked files only)
   codex-skills/myharness/    a copy of skills/myharness for Codex, which must not load the
                              Claude-only AL and Harness skills
@@ -170,6 +171,10 @@ def expected_files():
             raise BuildError("duplicate generated path " + name)
         files[name] = (data if isinstance(data, bytes) else data.encode(), mode)
 
+    put(
+        "vendor/review/verification_review_handoff.py",
+        (AL / "verification_review_handoff.py").read_bytes(),
+    )
     skill_root = AL / "claude/skills/al"
     for path in closure_paths():
         relative = path.relative_to(AL).as_posix()

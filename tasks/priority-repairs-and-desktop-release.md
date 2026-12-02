@@ -18,6 +18,8 @@ Finish the open priority 1 and priority 2 issues and issue #185. Keep newly disc
 
 ## Findings included during implementation
 
+- Ship the #227 review adapter in the plugin. A regression test reproduced the missing file in a copied installation, then verified that the packaged adapter preserved the complete multipart input and returned a finding that relied on two parts. All 52 package and adapter checks passed. The repository that owns the hook still needs to qualify its provider.
+
 - Keep desktop configuration edits recoverable when an editor writes concurrently, reject lossy JSON numbers and preserve access restrictions. A matching existing preview should be read-only. Document recovery of displaced files, temporary storage and owner-only active settings.
 - Verify saved owner actions with disposable tasks. In Codex, an interview answer, versioned comment and approval each survived reload. Independent reads confirmed the answer and approval digest. The pointer selected the reverse relationship when the forward connection was targeted in source notation. Real pointer tests now verify both directions, the persisted comment ID and keyboard focus at 390 and 1280 pixels. Native Codex reproduced the original defect; the live post-fix check hit the browser's automatic approval timeout. At narrow pane widths the workflow tabs scroll horizontally and some labels require zoom or the selector. Native Claude preview acceptance is outstanding.
 - Compare broad verification failures with the exact base revision. The isolated desktop branch and its clean base returned the same 106 Ruff diagnostics and the same 13 files needing format changes.
