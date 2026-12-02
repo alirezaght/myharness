@@ -77,3 +77,33 @@ The owner approved releasing the current candidate before completing the five re
 For #185, test Codex startup through ordinary plugin discovery. With a trusted disposable project selected, the bundled desktop app-server discovered `harness-review` but exposed zero tools. Resource reads failed twice with `MCP startup failed: No such file or directory (os error 2)`, including when the read used the same ephemeral thread as discovery. In the control run, supplying the absolute launcher path and working directory of the same installed copy exposed the tools, returned the exact 526,752-byte widget and opened the interview, comment-review and approval fixtures. This isolates the failure to startup through the packaged registration. It does not distinguish the command path from the working directory. Require ordinary installed discovery in the regression check and keep on-screen owner acceptance open.
 
 Claude Desktop showed v0.1.92 in the enabled plugin's detail view. With a temporary local Chat registration pointing at the installed launcher and disposable project, the desktop Local MCP Servers panel reported **Running**, the host requested the tool list, and Chat showed the connector enabled. The Chat connector menu offered no direct Harness review action. No model turn or on-screen approval was performed. The test registration and disposable project selection were removed.
+
+### Installed v0.1.93 desktop test, December 2
+
+The Codex startup regression reproduced on v0.1.92. The patch sets the launcher to `./scripts/harness-native-ui` with working directory `.`, which the desktop plugin loader resolves against the installed package. The fresh marketplace regression and all 47 package checks passed. The published tag and both installed plugin manifests identify v0.1.93. [Release](https://github.com/alirezaght/myharness/releases/tag/v0.1.93)
+
+In an ephemeral read-only session, the installed desktop app-server discovered `harness-review` through the plugin, exposed both tools, returned the exact 526,752-byte widget and opened separate interview, comment-review and approval fixtures. The capability stayed in private component metadata. The test selected a disposable project and supplied no launcher override.
+
+Claude Desktop Chat showed the installed launcher running and the local connector enabled. Its own initialization advertised the MCP Apps UI extension and the widget MIME type. The connector menu exposed a toggle. No direct Harness open action appeared there. No Claude model request was made. Both temporary registrations and the disposable project selection were removed. The startup fix is verified. Visible rendering and owner interactions in each desktop app remain open under [#185](https://github.com/alirezaght/myharness/issues/185#issuecomment-7345239227).
+
+### Inventory comparison for #223, #228 and #240, December 2
+
+One Codex repetition used the same build task, followed by the same withheld maintenance request in fresh sessions on each frozen build. All ten writer, reviewer and correction invocations contributed to the totals. Elapsed time includes verifier runs and operator delays, including a verifier-cache interruption during the plugin update. Input includes cached tokens. [Phase results, mutation controls, load and role receipts](../benchmarks/native_rollout/inventory-2026-12-02.json)
+
+| Route | Combined elapsed | Input | Cached input | Output | Requests |
+|---|---:|---:|---:|---:|---:|
+| Direct | 242.0 s | 364,393 | 309,632 | 9,203 | 15 |
+| Shared verifier | 258.8 s | 308,442 | 273,024 | 10,615 | 13 |
+| Shared verifier and independent review | 555.3 s | 1,069,116 | 946,816 | 20,210 | 43 |
+
+Each route passed 48 initial and 78 maintenance external checks and completed all 320 concurrent writes per phase correctly. All three initial test suites missed updates to the wrong item. All maintenance suites detected all seven activated mutations. Independent review requested two corrections. Following the maintenance correction, only that route's tests failed a behavior-preserving private lock rename. Hold promotion for this workload. The inventory fixture has no authenticated or anonymous access boundary. A matched comparison with the protected redesigned STANDARD route on a suitable workload remains outstanding.
+
+For #228, twelve scheduling regressions passed on macOS, including both host adapters, cancellation, stale input detection, delivery to the owning writer and suppression of unchanged failures. The December 2 report of serial baseline execution used an older global runtime. The released runtime supports scheduling the baseline alongside planning. Live protected scheduling and supervisor timing still need separate measurements. [Checks, source locations and runtime fingerprints](../benchmarks/native_rollout/scheduling-2026-12-02.json)
+
+### Source-complete hook recovery for #227
+
+The original 36-path change still fails its repository hook before the provider runs. The request measured 1,049,952 characters against a 1,048,576-character limit. A disposable reconstruction matched all 38 recorded hashes. The local hook sent the complete request in parts, requested the cross-part assessment, and kept the original failure intact. No private source or rules were sent to a hosted model.
+
+A separate hosted Codex trial with a public synthetic defect reproduced a false clean on v0.1.93. The reviewer reported that it could not inspect the files. The callback nevertheless returned an empty findings list and the hook accepted it. The revised oversized-input contract requires an explicit completion status and a fresh receipt derived from the exact full input and part findings. An incomplete response or incorrect receipt stops the hook. Inputs within the limit retain the original callback.
+
+The repaired consuming hook rejected the defective fixture and accepted its matched clean control using the real read-only Codex CLI and a deterministic local provider. That proves transport, file access and verdict handling. A fresh unaided hosted comparison on the repaired adapter remains outstanding. The separate repository that owns the original hook still needs to adopt the transport.
