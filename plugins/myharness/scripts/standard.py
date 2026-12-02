@@ -11,7 +11,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-from light import HostStop, native_host, step_launcher  # noqa: E402 (immutable plugin payload)
+from light import (  # noqa: E402 (immutable plugin payload)
+    HostStop,
+    emit_pending_host_dispatch,
+    native_host,
+    step_launcher,
+)
 
 
 def drive_plan(step, baseline, complete):
@@ -34,7 +39,26 @@ def drive_plan(step, baseline, complete):
         return initial
     with ThreadPoolExecutor(max_workers=1) as pool:
         checks = pool.submit(baseline, identifier)
-        agent, result = complete(dispatch)
+        try:
+            agent, result = complete(dispatch)
+        except (HostStop, ValueError, OSError) as exc:
+            handback = getattr(exc, "handback", None)
+            if isinstance(handback, dict) and handback.get("kind") == "al-role-host-handback-v1":
+                try:
+                    checks.result()
+                except Exception:
+                    handback["baseline_status"] = "INCOMPLETE"
+                    handback["baseline_notice"] = (
+                        "The baseline check also needs repair; inspect the protected gate "
+                        "report before dispatch."
+                    )
+                    handback["next_action"] = (
+                        "Repair and join the protected baseline, then dispatch the retained prompt "
+                        "through the active $al supervisor on the same run."
+                    )
+                else:
+                    handback["baseline_status"] = "READY"
+            raise
         if not isinstance(agent, str) or not agent.strip() or not result:
             raise HostStop(
                 "the planning Architect must return its native identity and authored report"
@@ -172,6 +196,8 @@ def main():
         if args.drive_work:
             stop = drive_work(step, host.complete, stop, component)
     except (HostStop, ValueError, OSError, KeyError, TypeError) as exc:
+        if emit_pending_host_dispatch(exc, session=args.session, repository=str(root)):
+            return 1
         print(f"STANDARD host stopped: {exc}", file=sys.stderr)
         return 1
     print("AL-STEP " + json.dumps(stop, sort_keys=True))

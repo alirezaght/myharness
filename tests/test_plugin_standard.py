@@ -84,6 +84,79 @@ def test_planning_host_joins_verification_before_submission(
         assert "step --dispatch D3 --agent-id native-plan --result " + str(result) in message
 
 
+@pytest.mark.parametrize("baseline_ready", [True, False])
+def test_planning_role_host_refusal_returns_pending_handback_without_step_success(
+    tmp_path, monkeypatch, capsys, baseline_ready
+):
+    directory = Path(__file__).resolve().parents[1] / "plugins/myharness/scripts"
+    monkeypatch.syspath_prepend(str(directory))
+    main = runpy.run_path(str(directory / "standard.py"))["main"]
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "standard.py", "--repository", str(tmp_path), "--platform", "codex",
+            "--session", "petshop-240-build",
+        ],
+    )
+    dispatch = {
+        "id": "D1",
+        "role": "al-architect",
+        "route": "full",
+        "stage": "planning",
+        "parallel_step": ["step", "--baseline-for", "D1"],
+    }
+    handback = {
+        "kind": "al-role-host-handback-v1",
+        "status": "PENDING_HOST_DISPATCH",
+        "dispatch": "D1",
+        "role": "al-architect",
+        "parent_session": "parent-session-id",
+        "prompt": str(tmp_path / "D1-prompt.md"),
+        "refusal": (
+            "Dispatch refused. The `al-architect` role is available only through the `$al` "
+            "skill. No child was spawned."
+        ),
+        "child_spawned": False,
+        "result_recorded": False,
+        "next_action": (
+            "The active $al supervisor should verify role readiness and dispatch this retained "
+            "prompt on the same run."
+        ),
+    }
+
+    class Refused:
+        def complete(self, _dispatch):
+            error = ValueError("native AL role dispatch requires supervisor handback")
+            error.handback = handback
+            raise error
+
+    def launch(argv, **kwargs):
+        args = argv[argv.index("--host-dispatch") + 1 :]
+        if not args:
+            value = {"stop": "DISPATCH", "dispatches": [dispatch]}
+        else:
+            assert args == ["--baseline-for", "D1"]
+            value = {"kind": "continuation-report-v1", "stage_ready": baseline_ready}
+        stdout = json.dumps(value) if args else "AL-STEP " + json.dumps(value)
+        return subprocess.CompletedProcess(argv, 0, stdout, "")
+
+    monkeypatch.setitem(main.__globals__, "native_host", lambda *_: Refused())
+    monkeypatch.setattr(subprocess, "run", launch)
+    assert main() == 1
+    output = capsys.readouterr()
+    reported = json.loads(output.out)
+    assert reported["status"] == "PENDING_HOST_DISPATCH"
+    assert reported["session"] == "petshop-240-build"
+    assert "run_id" not in reported
+    assert reported["baseline_status"] == ("READY" if baseline_ready else "INCOMPLETE")
+    if not baseline_ready:
+        assert "baseline check also needs repair" in reported["baseline_notice"]
+    assert reported["prompt"] == handback["prompt"]
+    assert "AL-STEP" not in output.out
+    assert output.err == ""
+
+
 def test_writer_component_feedback_and_independent_review(tmp_path):
     directory = Path(__file__).resolve().parents[1] / "plugins/myharness/scripts"
     sys.path.insert(0, str(directory))

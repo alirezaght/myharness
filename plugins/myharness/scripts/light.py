@@ -21,6 +21,25 @@ class HostStop(Exception):
     """The host cannot safely finish this dispatch automatically."""
 
 
+def emit_pending_host_dispatch(exc, *, session=None, repository=None):
+    handback = getattr(exc, "handback", None)
+    if not isinstance(handback, dict) or handback.get("kind") != "al-role-host-handback-v1":
+        return False
+    allowed = {
+        "kind", "status", "run_id", "dispatch", "role", "parent_session", "prompt",
+        "repository", "launch_journal", "refusal", "child_spawned", "result_recorded",
+        "next_action",
+        "baseline_status", "baseline_notice",
+    }
+    report = {key: value for key, value in handback.items() if key in allowed}
+    if session:
+        report["session"] = session
+    if repository:
+        report["repository"] = repository
+    print(json.dumps(report, sort_keys=True))
+    return True
+
+
 def parse_report(text):
     text = text.strip()
     fenced = re.fullmatch(r"```(?:json)?\s*\n(.*?)\n```", text, re.DOTALL)
@@ -120,11 +139,11 @@ def main():
     except HostStop as exc:
         parser.error(str(exc))
     launcher = step_launcher(args.platform, root, args.session)
+    step_output = []
 
     def step(argv):
         proc = subprocess.run([*launcher, *argv], cwd=root, capture_output=True, text=True)
-        sys.stdout.write(proc.stdout)
-        sys.stderr.write(proc.stderr)
+        step_output.append((proc.stdout, proc.stderr))
         stops = [line.removeprefix("AL-STEP ") for line in proc.stdout.splitlines()
                  if line.startswith("AL-STEP ")]
         if proc.returncode or len(stops) != 1:
@@ -147,8 +166,16 @@ def main():
         if recover and stop == initial:
             raise HostStop("the requested dispatch still requires supervision")
     except (HostStop, ValueError, OSError, KeyError, TypeError, IndexError) as exc:
+        if emit_pending_host_dispatch(exc, session=args.session, repository=str(root)):
+            return 1
+        for stdout, stderr in step_output:
+            sys.stdout.write(stdout)
+            sys.stderr.write(stderr)
         print(f"AL LIGHT stopped: {exc}", file=sys.stderr)
         return 1
+    for stdout, stderr in step_output:
+        sys.stdout.write(stdout)
+        sys.stderr.write(stderr)
     return 0
 
 

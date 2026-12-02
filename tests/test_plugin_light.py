@@ -338,3 +338,288 @@ def test_codex_timeout_keeps_launch_journal_and_refuses_duplicate(tmp_path, monk
     assert len(launches) == 1
     assert (tmp_path / "D1-codex-launch.json").is_file()
     assert not Path(issued["result"]).exists()
+
+
+def test_light_codex_handback_suppresses_preceding_dispatch_stop(tmp_path, monkeypatch, capsys):
+    import sys
+
+    main = runpy.run_path(str(SCRIPT))["main"]
+    monkeypatch.setattr(
+        sys, "argv",
+        [
+            "light.py", "--session", "petshop-240-build", "--platform", "codex",
+            "--repository", str(tmp_path),
+        ],
+    )
+    issued = dispatch(tmp_path, 1, "review-light", "al-architect")["dispatches"][0]
+    issued["route"] = "light"
+    handback = {
+        "kind": "al-role-host-handback-v1",
+        "status": "PENDING_HOST_DISPATCH",
+        "dispatch": "D1",
+        "role": "al-architect",
+        "prompt": issued["prompt"],
+        "child_spawned": False,
+        "result_recorded": False,
+        "refusal": (
+            "Dispatch refused. The `al-architect` role is available only through the `$al` "
+            "skill. No child was spawned."
+        ),
+    }
+
+    class Refused:
+        def complete(self, _dispatch):
+            error = ValueError("native AL role dispatch requires supervisor handback")
+            error.handback = handback
+            raise error
+
+    launch_calls = []
+
+    def launch(argv, **kwargs):
+        launch_calls.append(argv)
+        stop = {"stop": "DISPATCH", "dispatches": [issued]}
+        return subprocess.CompletedProcess(argv, 0, "AL-STEP " + json.dumps(stop), "")
+
+    monkeypatch.setitem(main.__globals__, "native_host", lambda *_: Refused())
+    monkeypatch.setattr(subprocess, "run", launch)
+    assert main() == 1
+    output = capsys.readouterr()
+    reported = json.loads(output.out)
+    assert reported["status"] == "PENDING_HOST_DISPATCH"
+    assert reported["session"] == "petshop-240-build"
+    assert "AL-STEP" not in output.out
+    assert output.err == ""
+    assert len(launch_calls) == 1
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "clean", "child-architect", "child-engineer", "child-inconsistent", "child-source-only",
+        "child-malformed-json", "child-malformed-object", "tool-call",
+        "id-mismatch", "session-mismatch", "cwd-mismatch", "stale-transcript",
+        "malformed-parent",
+    ],
+)
+def test_codex_exact_role_access_refusal_is_retained_as_pending_handback(
+    tmp_path, monkeypatch, scenario
+):
+    import os
+    from datetime import datetime
+    from uuid import uuid4
+
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    from codex_light_host import CodexHost, PendingHostDispatch
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    issued = dispatch(root, 1, "planning", "al-architect")["dispatches"][0]
+    Path(issued["prompt"]).write_text("# AL dispatch D1\n")
+    native_home = tmp_path / ".codex"
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("CODEX_HOME", str(native_home))
+    parent = str(uuid4())
+    host = CodexHost("codex", root, SCRIPT.parents[1], lambda text: text)
+    denial = (
+        "Dispatch refused. The `al-architect` role is available only through the `$al` "
+        "skill. No child was spawned."
+    )
+    launches = []
+
+    def launch(argv, **kwargs):
+        launches.append(argv)
+        assert kwargs["cwd"] == root
+        session = (
+            native_home / "sessions" / datetime.now().strftime("%Y/%m/%d")
+            / f"rollout-{parent}.jsonl"
+        )
+        session.parent.mkdir(parents=True)
+        metadata = {
+            "id": parent, "session_id": parent, "source": "exec", "cwd": str(root),
+            "runtime_workspace_roots": [],
+        }
+        if scenario == "id-mismatch":
+            metadata["id"] = str(uuid4())
+        elif scenario == "session-mismatch":
+            metadata["session_id"] = str(uuid4())
+        elif scenario == "cwd-mismatch":
+            metadata["cwd"] = str(root.parent)
+        if scenario == "malformed-parent":
+            header = {"type": "session_meta", "payload": []}
+        else:
+            header = {"type": "session_meta", "payload": metadata}
+        rows = [
+            header,
+            {
+                "type": "event_msg",
+                "payload": {
+                    "type": "item_completed",
+                    "item": {
+                        "type": "AgentMessage",
+                        "content": [{"type": "Text", "text": denial}],
+                    },
+                },
+            },
+            {"type": "response_item", "payload": {
+                "type": "message", "role": "assistant", "phase": "final_answer",
+                "content": [{"type": "output_text", "text": denial}],
+            }},
+            {
+                "type": "event_msg",
+                "payload": {"type": "task_complete", "last_agent_message": denial},
+            },
+        ]
+        if scenario == "tool-call":
+            rows.insert(2, {"type": "response_item", "payload": {
+                "type": "function_call", "namespace": "collaboration", "name": "spawn_agent",
+                "arguments": json.dumps({"agent_type": "al-architect"}),
+            }})
+        session.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        if scenario == "stale-transcript":
+            started_at = json.loads((root / "D1-codex-launch.json").read_text())["started_at"]
+            os.utime(session, (started_at - 10, started_at - 10))
+        if scenario.startswith("child-"):
+            child_path = session.with_name("rollout-child.jsonl")
+            if scenario == "child-malformed-json":
+                child_path.write_text("not-json\n")
+            elif scenario == "child-malformed-object":
+                child_path.write_text(json.dumps({"type": "session_meta", "payload": []}) + "\n")
+            else:
+                role = "al-architect" if scenario == "child-architect" else "al-engineer"
+                source_parent = str(uuid4()) if scenario == "child-inconsistent" else parent
+                child_meta = {
+                    "id": str(uuid4()), "agent_role": role,
+                        "source": {
+                            "subagent": {"thread_spawn": {"parent_thread_id": source_parent}}
+                        },
+                }
+                if scenario != "child-source-only":
+                    child_meta["parent_thread_id"] = parent
+                child_path.write_text(json.dumps({
+                    "type": "session_meta",
+                    "payload": child_meta,
+                }) + "\n")
+        kwargs["stdout"].write(json.dumps({"type": "thread.started", "thread_id": parent}) + "\n")
+        for _warning in range(2):
+            kwargs["stdout"].write(json.dumps({
+                "type": "item.completed",
+                "item": {"type": "error", "message": "[features].multi_agent is deprecated"},
+            }) + "\n")
+        kwargs["stdout"].write(json.dumps({
+            "type": "item.completed",
+            "item": {"type": "agent_message", "text": denial},
+        }) + "\n")
+        completed = {"type": "turn.completed", "usage": {"input_tokens": 9}}
+        kwargs["stdout"].write(json.dumps(completed) + "\n")
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(subprocess, "run", launch)
+    if scenario == "clean":
+        with pytest.raises(PendingHostDispatch) as raised:
+            host.complete(issued)
+    else:
+        with pytest.raises(ValueError) as rejected:
+            host.complete(issued)
+        assert not isinstance(rejected.value, PendingHostDispatch)
+        raised = None
+    assert not Path(issued["result"]).exists()
+    assert not (root / "D1-codex-result.json").exists()
+    assert (root / "D1-codex-launch.json").is_file()
+    if raised is None:
+        return
+    handback = raised.value.handback
+    assert handback["status"] == "PENDING_HOST_DISPATCH"
+    assert handback["dispatch"] == "D1"
+    assert handback["parent_session"] == parent
+    assert handback["prompt"] == issued["prompt"]
+    assert handback["repository"] == str(root)
+    assert handback["launch_journal"] == str(root / "D1-codex-launch.json")
+    assert "run_id" not in handback
+    assert handback["refusal"] == denial
+    assert handback["child_spawned"] is False
+    assert handback["result_recorded"] is False
+    journal = json.loads((root / "D1-codex-launch.json").read_text())
+    assert journal["prompt_sha256"]
+    with pytest.raises(ValueError) as recovered:
+        host.complete(issued, recover=True)
+    assert not isinstance(recovered.value, PendingHostDispatch)
+    assert len(launches) == 1
+    with pytest.raises(ValueError, match="prior launch"):
+        host.complete(issued)
+
+
+def test_codex_warm_refusal_cannot_be_reclassified_as_fresh_pending_dispatch(tmp_path, monkeypatch):
+    from datetime import datetime
+    from uuid import uuid4
+
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    import codex_light_host
+    from codex_light_host import CodexDeliveryError, CodexHost, PendingHostDispatch
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    issued = dispatch(root, 1, "review-light", "al-architect", resume="warm")
+    issued = issued["dispatches"][0]
+    Path(issued["prompt"]).write_text("# AL dispatch D1\n")
+    native_home = tmp_path / ".codex"
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("CODEX_HOME", str(native_home))
+    parent, warm = str(uuid4()), str(uuid4())
+    issued["resume"] = warm
+    host = CodexHost("codex", root, SCRIPT.parents[1], lambda text: text)
+    host.continuations[warm] = (parent, "al-architect", "/root/architect")
+    host.sessions = native_home / "sessions"
+    session = host.sessions / datetime.now().strftime("%Y/%m/%d") / f"rollout-{parent}.jsonl"
+    session.parent.mkdir(parents=True)
+    header = {"type": "session_meta", "payload": {
+        "id": parent, "session_id": parent, "source": "exec", "cwd": str(root),
+        "runtime_workspace_roots": [],
+    }}
+    session.write_text(json.dumps(header) + "\n")
+    denial = (
+        "Dispatch refused. The `al-architect` role is available only through the `$al` "
+        "skill. No child was spawned."
+    )
+
+    def launch(argv, **kwargs):
+        call = {
+            "type": "response_item",
+            "payload": {
+                "type": "function_call", "namespace": "collaboration",
+                "name": "followup_task", "arguments": json.dumps({"target": "/root/architect"}),
+            },
+        }
+        with session.open("a", encoding="utf-8") as output:
+            output.write(json.dumps(call) + "\n")
+        kwargs["stdout"].write(json.dumps({"type": "thread.started", "thread_id": parent}) + "\n")
+        kwargs["stdout"].write(json.dumps({
+            "type": "item.completed", "item": {"type": "agent_message", "text": denial},
+        }) + "\n")
+        kwargs["stdout"].write(json.dumps({"type": "turn.completed", "usage": {}}) + "\n")
+        return subprocess.CompletedProcess(argv, 0)
+
+    def stop_after_launcher_validation(*_args, **_kwargs):
+        raise CodexDeliveryError("warm receipt fixture intentionally unavailable")
+
+    monkeypatch.setattr(subprocess, "run", launch)
+    monkeypatch.setattr(codex_light_host, "native_receipt", stop_after_launcher_validation)
+    with pytest.raises(CodexDeliveryError, match="warm receipt fixture") as raised:
+        host.complete(issued)
+    assert not isinstance(raised.value, PendingHostDispatch)
+    assert not Path(issued["result"]).exists()
+    assert not (root / "D1-codex-result.json").exists()
+
+
+def test_codex_child_scan_fails_closed_when_native_directory_is_unreadable(tmp_path, monkeypatch):
+    import codex_light_host
+    from codex_light_host import CodexDeliveryError
+
+    sessions = tmp_path / "sessions"
+    sessions.mkdir()
+
+    def unreadable(_path):
+        raise PermissionError("fixture access denied")
+
+    monkeypatch.setattr(codex_light_host.os, "scandir", unreadable)
+    with pytest.raises(CodexDeliveryError, match="directory is unreadable"):
+        codex_light_host.fresh_child_sessions(sessions, "parent", 0)

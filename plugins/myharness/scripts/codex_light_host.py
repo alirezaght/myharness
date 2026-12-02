@@ -15,6 +15,20 @@ class CodexDeliveryError(ValueError):
     """The host cannot authenticate or complete a native role delivery."""
 
 
+class PendingHostDispatch(CodexDeliveryError):
+    """A verified role-host refusal retained for the active AL supervisor."""
+
+    def __init__(self, handback):
+        self.handback = handback
+        super().__init__("native AL role dispatch requires supervisor handback")
+
+
+AL_ROLE_REFUSAL = (
+    "Dispatch refused. The `al-architect` role is available only through the `$al` skill. "
+    "No child was spawned."
+)
+
+
 def events(path):
     with path.open(encoding="utf-8") as stream:
         return [json.loads(line) for line in stream if line.strip()]
@@ -46,7 +60,133 @@ def native_child(sessions, parent, role, started_at):
     return candidates[0]
 
 
-def native_transcript(sessions, identifier):
+def fresh_child_sessions(sessions, parent, started_at):
+    """Check native dated session records from this launch window; uncertainty fails closed."""
+    candidates = []
+    def scan(directory):
+        try:
+            return list(os.scandir(directory))
+        except OSError as exc:
+            raise CodexDeliveryError("native child session directory is unreadable") from exc
+
+    def numeric_directory(entry):
+        if not entry.name.isdigit():
+            return False
+        try:
+            if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                raise CodexDeliveryError("native dated session directory is invalid")
+        except OSError as exc:
+            raise CodexDeliveryError("native dated session directory is unreadable") from exc
+        return True
+
+    for year in scan(sessions):
+        if not numeric_directory(year):
+            continue
+        for month in scan(year.path):
+            if not numeric_directory(month):
+                continue
+            for day in scan(month.path):
+                if not numeric_directory(day):
+                    continue
+                for entry in scan(day.path):
+                    if not entry.name.endswith(".jsonl"):
+                        continue
+                    path = Path(entry.path)
+                    try:
+                        stat = path.stat()
+                    except OSError as exc:
+                        raise CodexDeliveryError(
+                            "native child session evidence is unreadable"
+                        ) from exc
+                    if stat.st_mtime < started_at:
+                        continue
+                    try:
+                        resolved = path.resolve()
+                    except OSError as exc:
+                        raise CodexDeliveryError(
+                            "native child session evidence is unreadable"
+                        ) from exc
+                    if resolved != path or stat.st_nlink != 1:
+                        raise CodexDeliveryError("fresh native session evidence is aliased")
+                    try:
+                        with path.open(encoding="utf-8") as stream:
+                            first = stream.readline(262145)
+                        if not first.endswith("\n") or len(first) > 262144:
+                            raise CodexDeliveryError("fresh native session metadata is incomplete")
+                        row = json.loads(first)
+                        if not isinstance(row, dict) or not isinstance(
+                            row.get("payload", {}), dict
+                        ):
+                            raise CodexDeliveryError("fresh native session metadata is malformed")
+                        meta = row.get("payload", {})
+                        top_parent = meta.get("parent_thread_id")
+                        source = meta.get("source", {})
+                        subagent = source.get("subagent", {}) if isinstance(source, dict) else {}
+                        thread_spawn = (
+                            subagent.get("thread_spawn", {})
+                            if isinstance(subagent, dict)
+                            else {}
+                        )
+                        source_parent = (
+                            thread_spawn.get("parent_thread_id")
+                            if isinstance(thread_spawn, dict)
+                            else None
+                        )
+                        if top_parent == parent or source_parent == parent:
+                            if top_parent != parent or source_parent != parent:
+                                raise CodexDeliveryError(
+                                    "native child parent association is inconsistent"
+                                )
+                            if not isinstance(meta.get("id"), str) or not isinstance(
+                                meta.get("agent_role"), str
+                            ):
+                                raise CodexDeliveryError("native child identity is incomplete")
+                            candidates.append(meta["id"])
+                    except CodexDeliveryError:
+                        raise
+                    except (OSError, ValueError, AttributeError) as exc:
+                        raise CodexDeliveryError(
+                            "fresh native session metadata is unreadable"
+                        ) from exc
+    return candidates
+
+
+def exact_role_refusal(rows):
+    """Recognize only the explicit completed AL Architect access refusal."""
+    if not rows or any(
+        not isinstance(row, dict) or not isinstance(row.get("payload", {}), dict)
+        for row in rows
+    ):
+        raise CodexDeliveryError("native launcher transcript is malformed")
+    calls = [
+        row["payload"] for row in rows
+        if row.get("type") == "response_item"
+        and row.get("payload", {}).get("type") in ("function_call", "custom_tool_call")
+    ]
+    messages = []
+    for row in rows:
+        payload = row.get("payload", {})
+        if row.get("type") == "response_item" and payload.get("type") == "message":
+            if payload.get("role") == "assistant" and payload.get("phase") == "final_answer":
+                messages.append(payload)
+    task_done = [
+        row["payload"] for row in rows
+        if row.get("type") == "event_msg"
+        and row.get("payload", {}).get("type") == "task_complete"
+    ]
+    if calls or len(messages) != 1 or len(task_done) != 1:
+        return None
+    content = messages[0].get("content", [])
+    if not isinstance(content, list) or any(not isinstance(part, dict) for part in content):
+        raise CodexDeliveryError("native launcher refusal content is malformed")
+    texts = [part.get("text") for part in content if part.get("type") == "output_text"]
+    final = task_done[0].get("last_agent_message")
+    if texts == [AL_ROLE_REFUSAL] and final == AL_ROLE_REFUSAL:
+        return AL_ROLE_REFUSAL
+    return None
+
+
+def native_transcript(sessions, identifier, *, not_before=None):
     if not isinstance(identifier, str) or str(uuid.UUID(identifier)) != identifier:
         raise CodexDeliveryError("Codex did not supply a canonical native thread ID")
     matches = list(sessions.glob(f"*/*/*/*-{identifier}.jsonl"))
@@ -55,7 +195,12 @@ def native_transcript(sessions, identifier):
     path = matches[0]
     if path.resolve() != path or path.stat().st_nlink != 1:
         raise CodexDeliveryError("aliased native transcript")
-    return events(path)
+    if not_before is not None and path.stat().st_mtime < not_before:
+        raise CodexDeliveryError("launcher transcript predates this dispatch")
+    rows = events(path)
+    if not rows:
+        raise CodexDeliveryError("native transcript is empty")
+    return rows
 
 
 def require_independent_transcripts(sessions, meta):
@@ -348,16 +493,90 @@ class CodexHost:
             output.write(str(process.returncode) + "\n")
         if process.returncode:
             raise CodexDeliveryError(f"Codex could not complete {identifier}; see {stdout}")
+        messages = events(stdout)
+        if not warm and role == "al-architect":
+            refusal = self._pending_host_refusal(messages, role, profile, epoch)
+            if refusal:
+                parent, exact = refusal
+                raise PendingHostDispatch(
+                    {
+                        "kind": "al-role-host-handback-v1",
+                        "status": "PENDING_HOST_DISPATCH",
+                        "dispatch": identifier,
+                        "role": role,
+                        "parent_session": parent,
+                        "repository": str(self.root),
+                        "prompt": str(prompt),
+                        "launch_journal": str(journal),
+                        "refusal": exact,
+                        "child_spawned": False,
+                        "result_recorded": False,
+                        "next_action": (
+                            "The active $al supervisor should reconcile outstanding work, "
+                            "verify role readiness, and dispatch this retained prompt "
+                            "on the same run."
+                        ),
+                    }
+                )
         return self._deliver(
             dispatch,
             profile,
-            events(stdout),
+            messages,
             epoch,
             elapsed_seconds=time.monotonic() - started,
             previous_parent=previous_parent,
             offset=offset,
             target=target,
         )
+
+    def _pending_host_refusal(self, messages, role, profile, epoch):
+        """Return a handback only for a complete, exact, zero-child AL refusal."""
+        if role != "al-architect" or profile.get("sandbox_mode") != "read-only":
+            return None
+        if not messages or any(not isinstance(row, dict) for row in messages):
+            raise CodexDeliveryError("Codex launcher event stream is malformed")
+        parents = [row["thread_id"] for row in messages if row.get("type") == "thread.started"]
+        completed = [row for row in messages if row.get("type") == "turn.completed"]
+        if (
+            len(parents) != 1
+            or len(completed) != 1
+            or messages[-1].get("type") != "turn.completed"
+            or any(row.get("type") in ("error", "turn.failed") for row in messages)
+        ):
+            return None
+        agent_messages = []
+        for row in messages:
+            item = row.get("item", {})
+            if row.get("type") == "item.completed" and not isinstance(item, dict):
+                raise CodexDeliveryError("Codex launcher agent message is malformed")
+            if row.get("type") == "item.completed" and item.get("type") == "agent_message":
+                agent_messages.append(item)
+        if len(agent_messages) != 1 or agent_messages[0].get("text") != AL_ROLE_REFUSAL:
+            return None
+        parent = parents[0]
+        rows = native_transcript(self.sessions, parent, not_before=epoch)
+        header = rows[0]
+        if not isinstance(header, dict) or not isinstance(header.get("payload"), dict):
+            raise CodexDeliveryError("launcher session metadata is malformed")
+        meta = header["payload"]
+        if (
+            header["type"] != "session_meta"
+            or meta.get("id") != parent
+            or meta.get("session_id") != parent
+            or meta.get("source") not in ("exec", "cli")
+            or not isinstance(meta.get("cwd"), str)
+            or Path(meta["cwd"]).resolve() != self.root
+        ):
+            return None
+        require_independent_transcripts(self.sessions, meta)
+        refusal = exact_role_refusal(rows)
+        if refusal is None:
+            return None
+        if fresh_child_sessions(self.sessions, parent, epoch):
+            raise CodexDeliveryError(
+                "role-host refusal had a child session; inspect retained evidence"
+            )
+        return parent, refusal
 
     def _deliver(
         self,
