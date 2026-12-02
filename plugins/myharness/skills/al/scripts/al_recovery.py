@@ -114,7 +114,7 @@ def cmd_reconcile(a,sid):
     if not e or (e['status']!='RUNNING' and not e.get('interrupted')) or e.get('reconciliation'): refuse('check is not unresolved')
     import al_ledger as L
     import al_process_observation
-    observed=al_process_observation.observe(e)
+    observed=al_process_observation.reconciliation_state(st,e)
     if 'live' in observed.values():refuse('cannot reconcile a living check')
     if 'unknown' in observed.values():refuse('cannot reconcile a check with unconfirmed original process ownership')
     from al_agent_exchange import consume_verification, produce

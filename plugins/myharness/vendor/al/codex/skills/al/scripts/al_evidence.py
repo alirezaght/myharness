@@ -186,6 +186,14 @@ def _create(sid, expected_run, *, gate_context=None, own_writer=None, **fields):
         entry["fp_before"] = _fingerprint(entry)
         entry["inputs_before"] = L.inputs_fingerprint(entry)
         _SNAPSHOTS[entry["reservation"]] = L.scope_snapshot(entry["scope"])
+        if destination is not None and not os.environ.get('HARNESS_CHECK_CONTEXT'):
+            # No local gate child can launch until the owner commits the first-launch barrier.
+            # Persist the owner and reservation together, even if the caller dies on return.
+            import al_process_observation
+            entry['process_observation'] = al_process_observation.allocate(entry)
+            entry['gate_launch_phase'] = 'reserved'
+            al_store.save(sid, st)
+            return entry
         al_store.save(sid, st)
     import al_process_observation
     entry['process_observation'] = al_process_observation.allocate(entry)

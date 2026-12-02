@@ -318,6 +318,8 @@ def guard(payload, script=GUARD):
 
 def bash(command, agent=None, **extra):
     value = {"hook_event_name": "PreToolUse", "tool_name": "Bash"}
+    if isinstance(agent, str) and agent.rsplit(":", 1)[-1] in {"al-architect", "al-architect-fallback"}:
+        command = "/usr/bin/false && " + command
     value["tool_input"] = {"command": command}
     if agent is not None:
         value["agent_type"] = agent

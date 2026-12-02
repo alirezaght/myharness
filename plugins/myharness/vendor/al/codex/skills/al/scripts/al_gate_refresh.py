@@ -9,6 +9,7 @@ Only a change reaching outside the planned paths still needs the Architect."""
 import copy
 import json
 import time
+from pathlib import Path
 import al_artifacts as A
 import al_gate_coverage as Coverage
 import al_gate_currency as Currency
@@ -146,6 +147,90 @@ def _carry(st,old,old_sha,new,new_sha):
         if gate in same and decision.get('manifest')==old_sha:
             decision.update(manifest=new_sha,carried_from=decision.get('carried_from',old_sha))
     return same
+
+
+def _matching_executions(old, new):
+    """Eligible gate names across two admitted discovery manifests.
+
+    Scope/inventory metadata may move. Governing rules, execution policy, the
+    gate itself and its independently sourced obligations must still match.
+    """
+    changing = {'id', 'revision', 'paths', 'gates', 'service_coverage'}
+    if {k: v for k, v in old.items() if k not in changing} != {k: v for k, v in new.items() if k not in changing}:
+        return []
+    before, after = old.get('service_coverage'), new.get('service_coverage')
+    if not before or not after:
+        return []
+    if (any(before.get(k) != after.get(k) for k in ('schema_version', 'repository', 'adapter', 'policy_version'))
+            or not before.get('capture', {}).get('stable') or not after.get('capture', {}).get('stable')
+            or before['capture']['implementation_binding'] != after['capture']['implementation_binding']):
+        return []
+
+    def requirements(coverage, gate):
+        bindings = [row for row in coverage['bindings'] if row['gate_id'] == gate['id']]
+        ids = {row['obligation_id'] for row in bindings} | set(gate.get('obligation_ids', []))
+        required = [row for row in coverage['assessment']['required_bindings']
+                    if row['id'] in ids or (gate.get('execution_signature')
+                                           and row.get('execution_signature') == gate['execution_signature'])]
+        return bindings, required
+
+    earlier = {g['id']: g for g in old['gates']}
+    return [g['id'] for g in new['gates'] if g == earlier.get(g['id'])
+            and g['applicability'] == 'APPLICABLE' and g['execution_kind'] == 'local'
+            and not g.get('review_state') and requirements(before, g) == requirements(after, g)]
+
+
+def revalidate_discovery(st, old_ref, new, new_sha, *, only_revalidated=False):
+    """Associate only the latest original attempt. Its evidence and verdict are immutable."""
+    old_sha = old_ref['sha256']
+    runs = st.get('gate_runs', [])
+    latest = {(r['stage'], r['gate']): r for r in runs if r['manifest'] == old_sha}
+    if only_revalidated:
+        latest = {destination: r for destination, r in latest.items() if 'revalidated_from' in r}
+    if not latest:
+        return
+    # An interrupted retry may only have its reservation. An older PASS is no longer the latest attempt.
+    for entry in st['evidence']['entries']:
+        reserved = entry.get('gate_reservation') or {}
+        if reserved.get('manifest') == old_sha:
+            key = (reserved['stage'], reserved['gate'])
+            if key in latest and int(entry['id'][1:]) > int(latest[key]['evidence'][1:]):
+                del latest[key]
+    eligible = set(_matching_executions(A.read_json(old_ref), new))
+    for (stage, gate), run in latest.items():
+        if gate not in eligible or gate in st.get('gate_decisions', {}):
+            continue
+        entry = L.find(st, run['evidence'])
+        if (not entry or entry['status'] not in {'PASS', 'FAIL', 'INFRA'} or entry.get('interrupted')
+                or any(entry.get(k) for k in ('execution_association', 'action_cache', 'reuse'))
+                or run.get('carried_from')):
+            continue
+        origin = run.get('revalidated_from', old_sha)
+        if entry.get('gate_manifest') == origin:
+            runs.append(dict(run, manifest=new_sha, revalidated_from=origin))
+
+
+def authentic_revalidation(st, manifest, run, entry):
+    """Recheck the issuing manifest and original destination without issuing new proof."""
+    from al_analysis_cache import CURRENT
+    origin = run['revalidated_from']
+    if (not entry or entry.get('gate_manifest') != origin or entry.get('run') != st['run_id']
+            or entry.get('gate_reservation') != {'manifest': origin, 'stage': run['stage'], 'gate': run['gate']}
+            or entry.get('gate_stage') != run['stage'] or not entry.get('log')
+            or not Path(entry['log']).is_file() or L.file_sha(entry['log']) != entry.get('log_sha256')):
+        return False
+    original = {k: v for k, v in run.items() if k != 'revalidated_from'}
+    original['manifest'] = origin
+    if original not in st['gate_runs']:
+        return False
+    ref = next((r for r in st['gate_manifests'][:-1] if r['sha256'] == origin), None)
+    if not ref:
+        return False
+    def matching():
+        return _matching_executions(A.read_json(ref), manifest)
+    context = CURRENT.get()
+    matches = context.get_or_compute('revalidated-gates', [ref, run['manifest']], matching) if context else matching()
+    return run['gate'] in matches
 
 
 def _unsettled(st):

@@ -27,10 +27,19 @@ def git_repo():
     return _GIT_REPO[0]
 
 
+def guarded_input(value):
+    if not isinstance(value, dict) or value.get("tool_name") != "Bash":
+        return value
+    tool = value.get("tool_input")
+    if not isinstance(tool, dict) or not isinstance(tool.get("command"), str):
+        return value
+    return dict(value, tool_input=dict(tool, command="/usr/bin/false && " + tool["command"]))
+
+
 def run_hook(value):
     if isinstance(value, dict) and 'cwd' not in value:
         value = dict(value, cwd=str(git_repo()))
-    raw = value if isinstance(value, str) else json.dumps(value)
+    raw = value if isinstance(value, str) else json.dumps(guarded_input(value))
     return subprocess.run([sys.executable, str(GUARD)], input=raw, text=True,
                           capture_output=True, check=False, timeout=10)
 
@@ -148,7 +157,7 @@ HOME = '/nonexistent-al-home'
 
 
 def run_hook_as(value, *argv, environment=None):
-    raw = json.dumps(value)
+    raw = json.dumps(guarded_input(value))
     env = {k: v for k, v in os.environ.items() if k != 'HARNESS_ALCTL'}
     env.update(HOME=HOME, CLAUDE_PROJECT_DIR='/nonexistent-al-repo', **(environment or {}))
     return subprocess.run([sys.executable, str(GUARD), *argv], input=raw, text=True, env=env,
@@ -173,7 +182,9 @@ def test_inbox_put_is_the_one_al_command_a_read_only_role_may_run():
                         ({'tool_name': 'Bash', 'tool_input': {'command': PUT}}, ('--role', 'al-architect')),
                         ({'tool_name': 'Bash', 'tool_input': {'command': PUT}, 'agent_type': 'al-architect-fallback'}, ())):
         result = run_hook_as(value, *argv)
-        assert result.returncode == 0 and result.stdout == '', result.stdout
+        assert admitted(result), result.stdout
+        safe = json.loads(result.stdout)['hookSpecificOutput']['updatedInput']['command']
+        assert safe.startswith('/usr/bin/env -i ') and safe.endswith(" <<'AL_RESULT'\n" + PUT.split('\n', 1)[1])
     denied = {
         'another role': (PUT.replace('--role al-architect', '--role al-engineer'), "this agent's own role"),
         'another AL command': (RUN + 'approved', 'may run only inbox put'),
@@ -291,7 +302,7 @@ def test_the_native_architect_hook_establishes_its_role_for_inbox_put(tmp_path):
         command = json.loads(re.search(r'^\s+command: (".*")$', text, re.M).group(1))
         plain = PUT.replace(REPO, str(tmp_path))
         for put, code in ((plain, 0), (plain.replace('--role al-architect', '--role al-builder'), 2)):
-            result = subprocess.run(['sh', '-c', command], input=json.dumps({'tool_name': 'Bash', 'tool_input': {'command': put}}),
+            result = subprocess.run(['sh', '-c', command], input=json.dumps(guarded_input({'tool_name': 'Bash', 'tool_input': {'command': put}})),
                                     text=True, capture_output=True, timeout=10,
                                     env={'PATH': '/usr/bin:/bin', 'CLAUDE_PROJECT_DIR': str(tmp_path), 'HOME': HOME})
             assert result.returncode == code, (role, result.stdout, result.stderr)
@@ -446,3 +457,128 @@ def test_signature_placeholders_and_filter_drivers_are_refused(tmp_path):
                           'cwd': str(repo)})
     assert result.returncode == 2 and 'filter drivers' in result.stdout and 'Read, Grep and Glob' in result.stdout
     assert not (marks / 'clean').exists()
+
+
+def test_unmodified_request_fails_on_hosts_without_input_replacement():
+    import shlex
+    command = "/usr/bin/false && git rev-parse --show-toplevel"
+    value = {"tool_name": "Bash", "agent_type": "al-architect", "cwd": str(git_repo()),
+             "tool_input": {"command": command}}
+    checked = subprocess.run([sys.executable, str(GUARD)], input=json.dumps(value), text=True, capture_output=True)
+    assert admitted(checked)
+    original = subprocess.run(["/bin/sh", "-c", command], cwd=git_repo(), text=True, capture_output=True)
+    assert original.returncode != 0 and not original.stdout
+    safe = json.loads(checked.stdout)["hookSpecificOutput"]["updatedInput"]["command"]
+    assert subprocess.check_output(shlex.split(safe), cwd=git_repo(), text=True).strip() == str(git_repo().resolve())
+    value["tool_input"]["command"] = "git rev-parse --show-toplevel"
+    denied = subprocess.run([sys.executable, str(GUARD)], input=json.dumps(value), text=True, capture_output=True)
+    assert denied.returncode == 2 and decision(denied) == "deny"
+
+
+def test_launcher_retains_native_identity_and_drops_ambient_switches():
+    import shlex
+    result = architect(RUN + "progress --note done", environment={
+        "CLAUDE_CODE_SESSION_ID": "real-conversation", "GIT_TRACE": "unrelated-setting", "AL_RUNTIME_DIR": "/other"})
+    assert admitted(result)
+    safe = shlex.split(json.loads(result.stdout)["hookSpecificOutput"]["updatedInput"]["command"])
+    assert safe[:2] == ["/usr/bin/env", "-i"]
+    assert "CLAUDE_CODE_SESSION_ID=real-conversation" in safe and "CLAUDE_PROJECT_DIR=" + REPO in safe
+    assert HOME + "/.local/bin/alctl" in safe
+    assert all(not word.startswith(("GIT_TRACE=", "AL_RUNTIME_DIR=")) for word in safe)
+
+
+def test_git_config_move_after_hook_cannot_change_private_status(tmp_path):
+    import shutil
+    repo = tmp_path / "copy"
+    shutil.copytree(git_repo(), repo)
+    (repo / "untracked.txt").write_text("new file\n")
+    safe = _rewritten(repo, "git status --short")
+    subprocess.run(["git", "config", "status.showUntrackedFiles", "no"], cwd=repo, check=True)
+    assert not subprocess.check_output(["git", "status", "--short"], cwd=repo)
+    assert subprocess.check_output(["/bin/sh", "-c", safe], cwd=repo, text=True).strip() == "?? untracked.txt"
+    (repo / ".git/config").write_text("[malformed\n")
+    rejected = run_hook({
+        "tool_name": "Bash", "cwd": str(repo), "tool_input": {"command": "git status"}})
+    assert rejected.returncode == 2 and "repository config unreadable" in rejected.stdout
+
+
+def test_partial_clone_inspection_leaves_missing_blob_unfetched(tmp_path):
+    repo = tmp_path / "partial"
+    source = tmp_path / "source"
+    subprocess.run(["git", "clone", "--bare", str(git_repo()), str(source)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(source), "config", "uploadpack.allowFilter", "true"], check=True)
+    subprocess.run(["git", "clone", "--no-checkout", "--filter=blob:none", source.as_uri(), str(repo)],
+                   check=True, capture_output=True)
+    def missing():
+        return subprocess.check_output(["git", "rev-list", "--objects", "--missing=print", "HEAD"], cwd=repo)
+    blob = subprocess.check_output(["git", "rev-parse", "HEAD:README.md"], cwd=source).strip()
+    before = missing()
+    assert b"?" + blob in before
+    safe = _rewritten(repo, "git show HEAD:README.md")
+    result = subprocess.run(["/bin/sh", "-c", safe], cwd=repo, text=True, capture_output=True)
+    assert result.returncode != 0 and not result.stdout
+    assert missing() == before
+
+
+def test_private_status_preserves_local_upstream_and_ahead_count(tmp_path):
+    repo = tmp_path / "branch"
+    subprocess.run(["git", "clone", "-q", str(git_repo()), str(repo)], check=True)
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+               GIT_COMMITTER_EMAIL="t@t")
+    subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "ahead"], cwd=repo, env=env, check=True)
+    expected = subprocess.check_output(["git", "status", "--short", "--branch"], cwd=repo, text=True)
+    assert "origin/" in expected and "[ahead 1]" in expected
+    safe = _rewritten(repo, "git status --short --branch")
+    assert subprocess.check_output(["/bin/sh", "-c", safe], cwd=repo, text=True) == expected
+
+
+def test_linked_worktree_uses_its_own_refs_and_head_reflog(tmp_path):
+    import shlex
+    main, linked = tmp_path / 'main', tmp_path / 'linked'
+    env = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t',
+               GIT_COMMITTER_EMAIL='t@t')
+    def git(cwd, *args):
+        return subprocess.check_output(['git', *args], cwd=cwd, env=env, text=True).strip()
+
+    def compare(ref, expected=None):
+        cmd = ['git', 'show', '-s', '--format=%H', ref]
+        native = subprocess.run(cmd, cwd=linked, capture_output=True, text=True)
+        guarded = subprocess.run(shlex.split(_rewritten(linked, shlex.join(cmd))), cwd=linked,
+                                 capture_output=True, text=True)
+        assert (native.returncode, native.stdout.strip()) == ((0, expected) if expected else (128, ''))
+        assert (guarded.returncode, guarded.stdout) == (native.returncode, native.stdout), guarded.stderr
+
+    git(tmp_path, 'clone', '-q', str(git_repo()), str(main))
+    initial = git(main, 'rev-parse', 'HEAD')
+    branch = git(main, 'symbolic-ref', '--short', 'HEAD')
+    git(main, 'commit', '-q', '--allow-empty', '-m', 'main only')
+    second = git(main, 'rev-parse', 'HEAD')
+    git(main, 'worktree', 'add', '-q', '--detach', str(linked), initial)
+    assert git(main, 'rev-parse', 'HEAD@{1}') == initial
+    compare('HEAD@{1}')
+    compare(branch + '@{1}', initial)
+    compare(branch + '@{upstream}', initial)
+    for ref in ('refs/bisect/check', 'refs/worktree/check', 'refs/rewritten/check', 'REBASE_HEAD'):
+        git(main, 'update-ref', ref, second)
+        compare(ref)
+        git(linked, 'update-ref', ref, initial)
+        compare(ref, initial)
+    git(linked, 'commit', '-q', '--allow-empty', '-m', 'linked only')
+    compare('HEAD', git(linked, 'rev-parse', 'HEAD'))
+    compare('HEAD@{1}', initial)
+    for selector in ('--all', 'main-worktree/HEAD', 'worktrees/linked/HEAD', branch + '@{push}'):
+        args = ['git', 'log', '-1', '--format=%H', selector]
+        result = subprocess.run(shlex.split(_rewritten(linked, shlex.join(args))), cwd=linked,
+                                capture_output=True, text=True)
+        assert result.returncode == 2 and result.stdout == '' and 'git rev-parse' in result.stderr
+
+
+def test_changed_private_git_helper_fails_before_running(tmp_path):
+    import shlex
+    safe = shlex.split(_rewritten(git_repo(), 'git status --short'))
+    helper_index = safe.index('-c') + 2
+    private = tmp_path / 'helper.py'
+    private.write_bytes(Path(safe[helper_index]).read_bytes() + b'\n# moved\n')
+    safe[helper_index] = str(private)
+    outcome = subprocess.run(safe, cwd=git_repo(), text=True, capture_output=True)
+    assert outcome.returncode == 2 and outcome.stdout == ''

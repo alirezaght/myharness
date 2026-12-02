@@ -53,3 +53,35 @@ uv run --no-project --with pytest --with flask python -m pytest benchmarks/al_sp
 PYTHONPATH=benchmarks/al_speed/reference uv run --no-project --with pytest --with flask \
   python -m pytest benchmarks/al_speed/hidden -q -c /dev/null
 ```
+
+## Frozen build and unseen maintenance (#223)
+
+Run the initial task in separate direct and AL sessions on the same empty seed. Freeze both
+deliveries (retain a stopped or empty delivery with an explicit commit) before revealing the identical maintenance request in fresh sessions. Retain the
+elapsed time, usage of the supervisor and descendants, retries and admission outcome for each
+delivery, including stopped runs. Keep operator prompts and grading files outside the writer
+checkouts. The checked-in transfer request is a replay fixture. Reserve fresh variants outside
+writer access for future blind trials.
+
+For the retained inventory layout, each repository has a single initial delivery commit tagged
+`initial` and a subsequent `maintenance` revision. Use the same Python environment with Flask and
+pytest installed. The command writes four independent reports to a new directory.
+
+```sh
+python benchmarks/al_speed/maintenance/replay.py --direct /path/to/direct \
+  --al /path/to/al --out /path/to/new-results
+```
+
+The grader requires both selected revisions for each arm. Keep a phase that never ran in the operator records; it has no frozen revision to grade. The grader checks a common seed tree and each arm's ancestry. It reads committed blobs, including
+files marked export-ignore, and creates a fresh copy for every check. Each fault has a healthy
+control and an independent witness on the mutated service. A kill additionally requires a green
+delivered suite with neutral instrumentation and a failing delivered assertion with the fault
+active. The private rename is comparable only when the external contract stays green. The
+records include list latency and eight-client write throughput. These measure the application.
+
+On the November 30 frozen pair, both initial suites detected three of four mutations and missed
+the wrong-item update. Both maintenance suites detected all seven. All 78 independent maintenance
+cases passed after renaming a private lock import. Four of the AL-delivered tests failed after the
+rename and the direct suite remained green. Both build and maintenance arms completed 320 writes
+with the expected final stock. The initial LIGHT run stopped with blockers. Its implementation
+still received the same external grading. [Recorded outcomes, costs and application samples](maintenance/measured.json)

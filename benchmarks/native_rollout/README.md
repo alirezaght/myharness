@@ -25,3 +25,11 @@ For the plain Codex comparison, add `--plain-pair` to the paired command. Run `p
 Use `--plain-pair --batch-edits` for the native batching trial. The native writer receives the packaged Codex edit/test paragraph. Direct keeps its original prompt. Retain the output directory's protocol manifest. Run `plain_attribution.py` for frozen regrading and request-meter reconciliation, then `batch_trace.py OUTPUT --sessions "$HOME/.codex/sessions"` to inspect observed edit/test groups. Review the underlying commands for compound shell steps. [Batching comparison](BATCHED.md)
 
 [Original multi-component STANDARD build and unseen maintenance comparison](STANDARD.md)
+
+For the original November 22 petshop comparison, the retained build windows were 133 seconds
+direct and 1,209 seconds governed. Summing message usage once per request inside those windows
+gives 918,477 tokens direct and 16,628,409 governed, including cache reads, cache writes, input and
+output. The governed count includes the supervisor and six descendant transcripts. The independent
+review found the price-validation defect documented in the original metrics. These historical
+figures describe the old implementation. Promotion on the new version still needs a comparable
+live pair. [Historical per-role meter and window boundaries](petshop-historical.json)

@@ -1,0 +1,80 @@
+# Behavioral mutants used only on isolated evaluator copies.
+_original_create_app = create_app
+
+
+def create_app(*args, **kwargs):
+    import os
+    from functools import wraps
+    from flask import request, jsonify
+
+    app = _original_create_app(*args, **kwargs)
+    mode = os.environ["BENCH_MUTATION"]
+
+    def wrap(f, category):
+        @wraps(f)
+        def call(*args, **kwargs):
+            if category == "adjust" and request.method != "PATCH":
+                return f(*args, **kwargs)
+            client = app.test_client()
+            if request.headers.get("X-Mutation-Control"):
+                return f(*args, **kwargs)
+            if category == "adjust" and mode == "wrong-item" and kwargs:
+                key = next(iter(kwargs))
+                if (
+                    str(kwargs[key]) != "1"
+                    and client.get("/items/" + str(kwargs[key])).status_code == 200
+                ):
+                    kwargs[key] = type(kwargs[key])(1)
+            response = app.make_response(f(*args, **kwargs))
+            delta = {}
+            if category in ("adjust", "transfer") and response.status_code in (200, 409):
+                delta = request.get_json(silent=True) or {}
+
+            def change(i, d):
+                return client.patch(
+                    "/items/" + str(i) + "/quantity",
+                    json={"delta": d},
+                    headers={"X-Mutation-Control": "1"},
+                )
+
+            if (
+                category == "list"
+                and mode == "reverse-list"
+                and request.method == "GET"
+                and response.status_code == 200
+            ):
+                return jsonify(list(reversed(response.get_json())))
+            if category == "adjust" and isinstance(delta, dict) and kwargs:
+                i = next(iter(kwargs.values()))
+                if mode == "lose-update" and response.status_code == 200:
+                    change(i, -delta["delta"])
+                if mode == "corrupt-reject" and response.status_code == 409:
+                    q = client.get("/items/" + str(i)).get_json()["quantity"]
+                    change(i, 1 if q < 1000 else -1)
+            if category == "transfer" and isinstance(delta, dict):
+                if mode == "lose-credit" and response.status_code == 200:
+                    change(delta["to_id"], -delta["quantity"])
+                if mode == "swap-response" and response.status_code == 200:
+                    d = response.get_json()
+                    return jsonify({"from": d["to"], "to": d["from"]})
+                if mode == "corrupt-transfer-reject" and response.status_code == 409:
+                    i = delta["from_id"]
+                    q = client.get("/items/" + str(i)).get_json()["quantity"]
+                    change(i, 1 if q < 1000 else -1)
+            return response
+
+        return call
+
+    for rule in app.url_map.iter_rules():
+        category = (
+            "adjust"
+            if "PATCH" in rule.methods and rule.rule.endswith("/quantity")
+            else "list"
+            if rule.rule == "/items" and "GET" in rule.methods
+            else "transfer"
+            if rule.rule == "/transfers" and "POST" in rule.methods
+            else None
+        )
+        if category:
+            app.view_functions[rule.endpoint] = wrap(app.view_functions[rule.endpoint], category)
+    return app

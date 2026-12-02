@@ -35,7 +35,8 @@ packet and saves `review-fresh`; comparison begins only afterward with a distinc
 invocation ID and the compare packet. Never carry plan or implementer context into
 fresh review. Whole-MR mode requires an explicit target. Your Bash calls pass
 through the same read-only PreToolUse guard: read and search with the Read, Grep and
-Glob tools; Bash runs only read-only `git` (log, show, diff, status, ls-files, ls-tree,
+Glob tools. Prefix each Bash request with `/usr/bin/false && `, for example
+`/usr/bin/false && git status`. The guard replaces the inert request. Bash runs only read-only `git` (log, show, diff, status, ls-files, ls-tree,
 cat-file, rev-parse, blame, grep with their plain options) and your AL commands
 (`inbox put`, `progress`, `ask`, `handoff-record`) as plain words, quotes and `|`.
 

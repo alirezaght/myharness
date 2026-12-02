@@ -30,6 +30,26 @@ Remote lookup output is validated before provenance is read: the response and it
 
 Local and remote gate processes are owned before spawn and run in process groups. On interruption or termination, AL stops and reaps owned descendants, drains their output, and finalizes the reservation as `INFRA` with its log and gate association before propagating cancellation. Finalization is serialized under the state lock; a cancelled operation cannot remain `RUNNING` or be recorded as a late `PASS`.
 
+A killed standalone verifier can leave a `RUNNING` reservation. For each local
+base or candidate gate AL commits the kernel owner identity with the reservation
+and records intent before every child launch. `recovery next` offers
+`check-reconcile --id <entry> --reason <reason> --artifact <inspection-file>`
+once the original owner is gone and the launch journal proves there was no
+child, or that every launch was published and its process group has settled. Reconciliation preserves the
+original entry and evidence and records INFRA. Rerun the named gate for proof.
+
+Older pins lack the launch journal. A typed, log-verified local gate cancellation
+from before the owner's setup/check stage can establish historical settlement in
+a runtime supporting that observation. An old `RUNNING` entry with no child PID,
+or only an earlier finished child, cannot establish settlement. A verifier
+traceback alone cannot close it. Retain the original run and its diagnostic.
+For a historical standalone pin, inspect `alctl close-runs`. When the launcher
+lists the session as closable, ownership is confirmed settled and the operator
+has abandoned the session, its documented
+`--session <id> --reason <reason> --apply` operation archives the original bytes
+restorably. A structural blocker stays open. Runtime installation leaves the
+original pin intact.
+
 Local base and candidate gates run in a disposable checkout. Before overlaying candidate content, after the overlay, and before launch, the checkout is checked for unsafe symlinks. Relative links and chains are allowed only when they resolve to existing files or directories inside the checkout; `..` is allowed only while containment is maintained. Absolute, escaping, dangling, cyclic or excessive chains, unsupported targets, and `.git` paths are refused at these boundaries. After a successful gate, ignored generated symlinks are classified with non-following metadata inspection and force immediate checkout discard; nonignored drift and execution-relevant metadata changes remain failures. Gate working directories must also resolve to an existing contained directory outside `.git`. A rejected materialization is `INFRA` with no gate launch and no materialized fingerprint; it is not a gate failure or generated drift.
 
 The bounded YAML reader handles the documented literal subset only. Dynamic includes, unsupported YAML constructs, unresolved anchors, and expressions outside the supported grammar remain `UNRESOLVED`; they are not treated as absent jobs or as satisfied obligations. Unknown job inventories and missing required verification block admission. A concrete, individually unresolved check remains unverified; `gates run` skips that check and `gates status` lists what was not verified. No pipeline PASS is implied. When a service's only sourced verification is such a job, the pipeline verifies the service (see Pipeline-verified CI jobs below). Local includes are followed with cycle, path, and count bounds. Job names and `source.job` are the concrete names from the merged sourced job graph. Include and workflow conditions are evaluated with three-valued results, so unknown conditions retain the obligation. Workflow `auto_cancel` is recognized only as scheduling metadata; cancellation settings do not remove job obligations.
@@ -64,6 +84,9 @@ A hand-planned gate may cite any existing repository file as its `source`. When 
 
 Every `writer start` rechecks manifest currency under the admission lock (sourced rule hashes and touched units), then validates its declared paths against the manifest's paths and units. In the gate manifest, an exact file entry covers only that file. A declared directory covers its descendants by path components, and `.` covers the repository; a file does not grant sibling, parent, or similarly prefixed directory coverage. This describes gate coverage, not writer ownership: `writer start --files` must list explicit repository-relative files or directories (for example `src,tests,README.md`); writer root `.` is refused even when gate or evidence scope is `.`. A changed rule source, new rule source or new unit whose path the plan already covers, and a changed or removed rule file the manifest already sources (such as a unit's nested `AGENTS.md` reached from a planned file, which the refresh adds to the planned paths), refresh the manifest automatically: AL rediscovers the planned paths, records the refresh in `gate_refreshes`, and carries base runs, decisions and exceptions of gates whose definition is unchanged. The refresh runs at every `writer finish` (including `writer finish --evidence auto`), every phase step and at the start of `gates run`, once no writer is active and no check is running; writer start only records the stale obligation. If the refresh cannot run, `gates run` refuses before materialising any gate, naming the changed rule sources and the recovery `gates discover --extend current --paths-file <file> [--bounded]` (AL writes the paths file) followed by `gates plan` when needed, instead of ending every gate INFRA with `source rule changed before launch`. A path, unit or rule outside the planned paths is refused without changing state until a valid replacement plan is recorded. Base gates no longer hold back writers; before review each must have run, and a base failure is the baseline for the candidate comparison, never a blocker (#38). The full repository inventory runs at discovery, at `gates plan` and once at review start. Ordinary edits within an already covered file or directory do not require replanning by themselves.
 
+After writers settle, `verify` checks manifest currency before the base and candidate gate sweeps. For a coverage change, run `gates discover --extend current --paths-file <final-paths.json>` with the original discovery mode. On admission, a matching local gate can use its latest original attempt from the same run. AL checks the issuing manifest, gate definition, sourced obligations, stage, candidate or base, environment and original log. `gates status` shows the issuing hash in `revalidated_from` and the new manifest hash on the association. Failures and setup limitations retain their verdicts. A changed input requires fresh evidence. Submit `gates plan` only if the discovered gates need an explicit plan.
+
+
 When source rules or the derived obligation inventory become stale during an unfinished exceptional phase (`PSEUDOCODE`, `PLAN_CONFLICT`, `IMPLEMENTATION`, `REWORK`, or `CORRECTION`), ordinary replanning is allowed only after `SPEC_READY` and while no writer or check is active or unresolved. AL records a checkpoint-bound recovery marker and accepts a replacement manifest without changing the retained phase or its completion history. A current manifest does not grant this path. Planning does not clear recovery: current obligations and applicable base gates must pass before phase advancement or a new writer. Present but corrupt recovery markers remain hard refusals.
 
 Prospective coverage is evaluated for the replacement request before deciding whether an extension is needed. Replacement is justified by stale sourced rules or a demonstrated gap in prospective paths/obligations, not by an unchanged manifest. Planning preserves the retained phase and completion history. Writer admission enforces actual scope, identity, ownership and containment; missing currency, coverage and base readiness remain verification obligations, with conservative selection and repair.
@@ -96,6 +119,16 @@ Gate manifests may declare an optional `sources` array on each gate. Evidence pl
 `child-content` is reserved for an execution rooted in the child repository. This version reports that capability as unsupported and directs the operator to run AL from that child root; it does not import child-run evidence into a parent run. AL does not infer dependencies by inspecting command strings. Existing evidence with no `sources` remains usable for ordinary scopes, while legacy evidence whose scope overlaps a gitlink cannot establish which content it covered and is treated as unresolved until rerun with an explicit capability.
 
 Parent snapshots and isolated candidates materialize the effective parent gitlink pointer without initializing, fetching, or copying child contents. The parent index pointer and an initialized child's current `HEAD` are recorded separately; the effective candidate uses the latter. Dirty, unavailable, or failed child inspection is reported as uncaptured child state. Checks disjoint from that boundary may still run, but approval cannot claim that opaque child changes were reviewed or tested. Because a complete-candidate snapshot cannot safely distinguish pre-existing child dirt from task changes, AL reports the limitation and blocks approval when such child work is present. Isolation reproduces parent entries and ordinary files only; it does not reconstruct child worktrees or their indexes.
+
+## Oversized repository review input
+
+The candidate hook runs in a fresh checkout with every change between the pinned base and the effective candidate staged together. Its pre-commit process owns the choice of provider, rules, eligible paths, and input format. A hook that rejects its input budget before it calls the provider leaves a failed hook receipt and no model verdict. `gates status` identifies the recorded failure and reports a recognized input or required-context limit.
+
+* For a **context limit**, check the repository's context selection against every changed path, including applicable ancestor instructions. Correct conditional links in the repository's own policy, with checks for a change that requires the document and a change outside its scope. Keep policy content and its digest bound to the review.
+* For a **provider input limit**, a repository hook can implement a bounded read-only artifact handoff. Its provider snapshot must contain the complete candidate. In a separate, private, provider-readable directory write the exact input the hook would have sent, including the full rules, context, eligible lines, old-side evidence and patch. Bind the input, source and rule digests, require complete inspection and a cross-file judgment, and validate findings against the original scope. A failed, incomplete, stale or unreadable handoff must fail the hook. Qualify this transport in the consuming repository with an oversized diff and a defect spanning files. The myharness source tree includes a reference adapter at `al/verification_review_handoff.py`. Call `review(full_input, snapshot_dir, limit, submit)` from the repository-owned hook after materializing the frozen source. `submit(text, cwd)` must run the same read-only provider, use a fresh result file on every call and return findings validated against the original schema, evidence, and scope. The adapter sends every input character, retains all validated findings and invokes a final cross-part review against the complete candidate. The hook must validate its combined report, recheck source and policy hashes, and preserve its normal exit behavior. Requests exceeding 64 parts fail before any provider call. A hook with a fixed local cap must adopt a suitable transport before it can process the same whole candidate.
+* When the repository **only supports smaller commits**, first confirm the review contract permits independently scoped changes. With existing Git authorization, review and integrate each dependency-ordered change against the accepted predecessor. Each run needs its own pinned base, complete scope, rules, checks and review. Also review the combined change for cross-commit effects if the contract requires it. Splitting Git history inside an existing run leaves its whole-candidate staged diff identical. Independent receipts cannot satisfy a still-mandatory combined hook.
+
+Preserve the original failed evidence and retry the corrected mandatory hook with `gates run --stage candidate --resume --id hook` (use the actual gate ID). Rule or source edits require current discovery and review against the new candidate. Where the mandatory combined hook lacks a suitable transport, its whole-candidate obligation remains open.
 
 ## Review-hook state
 
@@ -175,6 +208,12 @@ CI relevance is source-backed. Supported false applicability rules may defer a d
 Pre-commit hooks prepare supported locked dependencies inside their owned disposable checkout before running. Setup uses uv sync --locked, npm ci, or pnpm install --frozen-lockfile according to source lockfiles. Missing tooling or failed setup is INFRA and the hook is NOT_RUN; an executed hook failure is FAIL. Ambient node_modules are never borrowed. Required setup/transport gaps remain unsatisfied and cannot be waived by log text. Provider pending/manual/canceled results retain their outcome and remain INFRA/BLOCKED, while an actual failed provider job remains FAIL.
 
 
+The pre-commit gate has a default deadline of 1,200 seconds. Other gates use
+300 seconds. `--timeout` overrides the deadline for each selected gate. The
+stage announces the hook deadline before starting its sweep and prints the live
+log path when the hook starts. After a timeout, retry only the affected hook
+with `gates run --stage candidate --id <hook-gate> --resume --timeout <seconds>`.
+
 ## Source-bound package checks
 
 The repository adapter inventories literal JavaScript package scripts and their
@@ -193,6 +232,18 @@ zero. Reported failures remain FAIL, no-test results remain EMPTY, and unavailab
 execution remains INFRA. Only an otherwise verified result can be downgraded by
 runtime uncertainty. The framework parser fixtures are not live framework
 certifications; actual runtime qualification is bounded to the recorded versions.
+
+An edited lockfile or package manifest can put a gate outside the runtime's
+setup contract even when the authored install lifecycle is inherited. When that
+happens, `gates status` and the stage continuation report name the affected gate,
+source manifest, changed setup inputs and INFRA evidence. The gate blocks both
+review and approval. An unchanged bulk `--resume` retains this refusal. Use
+`gates run --stage <stage> --resume --id <gate>` for an explicit new attempt.
+Retain the normal frozen install output and lifecycle sources for qualification
+against a runtime that supports the closure. A standalone install result cannot
+qualify an arbitrary lifecycle on this pin. Follow the [runtime successor
+guidance](implementation-continuity.md#existing-pinned-runs) for a supported
+transition when a qualified runtime is available.
 
 Locked setup uses the selected package root. Package preflight runs before setup
 or version children. New package output is bounded in memory; durable records

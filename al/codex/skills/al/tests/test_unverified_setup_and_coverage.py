@@ -136,3 +136,62 @@ def test_an_unverified_candidate_result_is_bound_to_its_candidate(cli, repo, tmp
     (al_store.REPO_ROOT / 'apps/web/src/app.js').write_text('module.exports = 2;\n')
     # A different candidate is a different execution: never the earlier unverified row.
     assert G.gate_result(state, m, gate, 'candidate', S.capture_candidate(state)['fingerprint']) != 'unverified'
+
+
+def test_changed_workspace_lock_with_inherited_prepare_retains_scoped_handoff(cli, repo, tmp_path):
+    import al_gate_continuation as continuation
+    from al.installer import activity_profiles
+    from conftest import _git
+    from test_service_coverage import put, seed
+
+    seed(repo)
+    installer = 'if [ "${HUSKY:-}" = "0" ]; then :; else python3 scripts/install-hooks.py; fi'
+    put(repo, 'package.json', json.dumps({'name': 'root', 'packageManager': 'pnpm@10.0.0',
+                                          'scripts': {'prepare': installer}}))
+    put(repo, 'apps/web/package.json', json.dumps({'name': 'web', 'scripts': {'test': 'node --test'}}))
+    put(repo, 'apps/web/src/app.js', 'module.exports = 1;\n')
+    put(repo, 'pnpm-workspace.yaml', 'packages:\n  - apps/*\n')
+    lock = 'lockfileVersion: "9.0"\nimporters:\n  apps/web: {}\n'
+    put(repo, 'pnpm-lock.yaml', lock)
+    _git(repo, 'add', '.')
+    _git(repo, 'commit', '-qm', 'unchanged prepare and workspace baseline')
+    put(repo, 'pnpm-lock.yaml', lock.replace('apps/web: {}', 'apps/web:\n    dependencies:\n      pkg:\n        specifier: "1.0.0"\n        version: 1.0.0'))
+    (repo / 'apps/web/package.json').write_text(json.dumps({'name': 'web', 'scripts': {'test': 'node --test'},
+                                                            'dependencies': {'pkg': '1.0.0'}}))
+    start(cli)
+    _, manifest = discover(cli, tmp_path, ['apps/web/package.json', 'pnpm-lock.yaml'])
+    gate = next(g['id'] for g in manifest['gates'] if g.get('package_script', {}).get('script') == 'test')
+    for stage in ('base', 'candidate'):
+        args = ('gates', 'run', '--stage', stage, '--resume', '--id', gate)
+        result = cli(*args)
+        assert result[0] == 1, result
+        state = cli.state()
+        report = continuation.stage_report(state, stage)
+        assert not report['stage_ready'] and gate in report['blocked']
+        assert gate not in report['unexecuted'] and gate not in report['unverified']
+        # Historical inventory accepts the refusal and rejects corrupt source bindings.
+        assert activity_profiles._ledger(state, modern=True)[-1]['status'] == 'INFRA'
+        corrupt = copy.deepcopy(state)
+        corrupt['evidence']['entries'][-1]['setup_blocked_candidate'] = ''
+        with pytest.raises(ValueError, match='qualification binding'):
+            activity_profiles._ledger(corrupt, modern=True)
+        handoff, = report['setup_qualification']
+        assert 'pnpm-lock.yaml' in handoff and 'lifecycle closure in package.json' in handoff
+        assert ' '.join(args) in handoff
+        import al_step
+        stopped = al_step._refusal(None, state['session_id'], list(args), 'exit 1')
+        assert stopped['outcome'] == 'stopped' and stopped['summary'] == handoff
+        assert 'gates status' in stopped['recovery']
+
+        assert gate not in [g['id'] for g in continuation.select_continuation(state, manifest, stage)]
+        # Explicit recovery retries only the named gate and retains both attempts.
+        result = cli(*args)
+        assert result[0] == 1, result
+        attempts = [e for e in cli.state()['evidence']['entries'] if e['area'] == f'gate-{stage}-{gate}']
+        assert len(attempts) == 2 and attempts[0]['id'] != attempts[1]['id']
+        assert all(e['status'] == 'INFRA' and not e['pid'] for e in attempts)
+
+    # A new source observation reopens both stages, even when base_oid did not move.
+    (repo / 'apps/web/src/app.js').write_text('module.exports = 2;\n')
+    for stage in ('base', 'candidate'):
+        assert gate in [g['id'] for g in continuation.select_continuation(cli.state(), manifest, stage)]

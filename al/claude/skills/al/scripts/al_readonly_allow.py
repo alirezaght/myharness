@@ -21,6 +21,7 @@ import re
 PLAIN = re.compile(r"[A-Za-z0-9_./:@%+,=-]")
 KEYWORDS = {"for", "while", "until", "if", "then", "elif", "else", "fi", "case", "esac", "function", "select",
             "do", "done", "in", "time", "coproc"}
+INERT_PREFIX = "/usr/bin/false && "
 NULL_TAILS = (" 2>/dev/null", " >/dev/null")
 HINT = ("Read files and search with the Read, Grep and Glob tools. A read-only role's Bash runs only read-only "
         "git (log, show, diff, status, ls-files, ls-tree, cat-file, rev-parse, blame, grep with their plain "
@@ -188,12 +189,29 @@ def check(command):
 # run from a cleared environment, with AL's safe configuration, without optional locks (no index
 # write), and without external diff or textconv; a repository whose config defines filter drivers
 # is refused (no option disables a clean filter), so the role reads with Read/Grep/Glob instead.
+# The helper must be the same reviewed code on both sides of the host's tool boundary.
+GIT_INSPECTION_SHA256 = "f343b96d1f703ae717c6dba279a853647e3c76a017590d54a0ea5e2c62a52cb2"
+LOAD_INSPECTION = """import hashlib
+import os
+import stat
+import sys
+path, digest = sys.argv[1:3]
+fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+with os.fdopen(fd, 'rb') as stream:
+    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+        sys.exit(2)
+    code = stream.read(65537)
+if len(code) > 65536 or hashlib.sha256(code).hexdigest() != digest:
+    sys.exit(2)
+sys.argv = [path, *sys.argv[3:]]
+exec(compile(code, path, 'exec'))
+"""
 SYSTEM_PATH = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
 SAFE_CONFIG = (("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null"), ("log.showSignature", "false"),
                ("diff.external", ""), ("core.pager", "cat"), ("diff.submodule", "short"),
                ("status.submoduleSummary", "false"), ("protocol.allow", "never"), ("core.sshCommand", "false"))
 SAFE_ENV = ("PATH=/usr/bin:/bin", "LC_ALL=C", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
-            "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+            "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
 NO_DRIVERS = {"log": ("--no-ext-diff", "--no-textconv"), "show": ("--no-ext-diff", "--no-textconv"),
               "diff": ("--no-ext-diff", "--no-textconv", "--ignore-submodules=all"),
               "blame": ("--no-textconv",), "status": ("--ignore-submodules=all",)}
@@ -232,7 +250,7 @@ def filter_drivers(cwd, git, home, lazy):
     import subprocess
     try:
         out = subprocess.run(safe_git(git, home, lazy=lazy) + ["config", "--list", "-z"], cwd=cwd, capture_output=True,
-                             timeout=5).stdout
+                             timeout=5, check=True).stdout
     except (OSError, subprocess.SubprocessError):
         return ["(repository config unreadable)"]
     keys = [entry.split(b"\n", 1)[0].decode(errors="replace") for entry in out.split(b"\0") if entry]
@@ -242,6 +260,8 @@ def filter_drivers(cwd, git, home, lazy):
 def rewrite(command, *, cwd, home):
     """(rewritten command, None) running each git stage safely, or (None, refusal)."""
     import shlex
+    import shutil
+    from pathlib import Path
     git = git_binary()
     if not git:
         return None, "no system git found in " + SYSTEM_PATH
@@ -257,5 +277,15 @@ def rewrite(command, *, cwd, home):
         if args[:1] == ["--no-pager"]:
             args = args[1:]
         sub, rest = args[0], args[1:]
-        stages.append(shlex.join(safe_git(git, home, lazy=lazy) + [sub, *NO_DRIVERS.get(sub, ()), *rest]))
+        prefix = safe_git(git, home, lazy=lazy)
+        if sub != "rev-parse":
+            # Use the same reviewed helper bytes even when running from a project-scoped install.
+            # rev-parse only reads metadata and must report the original git-dir.
+            helper = Path(__file__).with_name("al_readonly_git.py").resolve()
+            interpreter = shutil.which("python3", path=SYSTEM_PATH)
+            if not interpreter:
+                return None, "no system Python for the private Git inspection; use Read, Grep and Glob"
+            position = prefix.index(git)
+            prefix[position:position] = [interpreter, "-I", "-S", "-B", "-c", LOAD_INSPECTION, str(helper), GIT_INSPECTION_SHA256]
+        stages.append(shlex.join(prefix + [sub, *NO_DRIVERS.get(sub, ()), *rest]))
     return " | ".join(stages) + tail, None

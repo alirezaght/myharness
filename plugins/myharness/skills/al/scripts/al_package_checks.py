@@ -622,7 +622,7 @@ def preflight(root,profile):
             raise SetupError('unqualified automatic native-install context')
         refusal, scripts = authored_lifecycle(manifest.read_text())
         if refusal:
-            raise SetupError(refusal)
+            raise SetupError(refusal + ' in ' + ref['path'])
         lifecycle.extend({'path': ref['path'], 'selector': 'scripts.' + key, 'body_sha256': digest}
                          for key, digest in scripts)
     return {'observations':observations,'metadata':{'schema_version':1,'configuration':[row for _,_,row in observations],'lifecycle':lifecycle}}

@@ -8,6 +8,7 @@ import subprocess
 import time
 from pathlib import Path
 import al_artifacts as A
+import al_process_observation
 import al_checkouts
 import al_gate_reuse as R
 import al_action_cache as Cache
@@ -134,13 +135,28 @@ def is_advisory(g):
 ACCEPTED={'valid','not-required','unverified','accepted-base-decision','accepted-existing-failure','advisory'}
 
 
+def latest_gate_run(st,gate,stage):
+    manifest_sha = st['gate_manifests'][-1]['sha256']
+    return next((row for row in reversed(st.get('gate_runs', []))
+                 if row['gate'] == gate['id'] and row['stage'] == stage and row['manifest'] == manifest_sha), None)
+
+
 def gate_result(st,m,g,stage,fp):
     """Typed execution result shared by admission, continuation and presentation."""
     if g['applicability']=='NOT_APPLICABLE':return 'not-required'
     if g['applicability']=='UNRESOLVED':return 'unverified'
-    runs=[r for r in st.get('gate_runs',[]) if r['gate']==g['id'] and r['stage']==stage and r['manifest']==st['gate_manifests'][-1]['sha256']]
-    r=runs[-1] if runs else None
-    e=L.find(st,r['evidence']) if r else None
+    e, r = Continuation._attempt(st, stage, g)
+    if e is not None and r is None:
+        # A newer reservation supersedes earlier proof even if its verifier died
+        # before finalization could publish a gate_runs association.
+        if e['status'] == 'RUNNING' or (e.get('interrupted') and not e.get('reconciliation')):
+            return 'unresolved'
+        return 'advisory' if is_advisory(g) else 'missing'
+    issuing_manifest = r['manifest'] if r else None
+    if r and 'revalidated_from' in r:
+        from al_gate_refresh import authentic_revalidation
+        if not authentic_revalidation(st,m,r,e):return 'stale'
+        issuing_manifest = r['revalidated_from']
     valid=e and e['status']=='PASS' and e.get('log') and Path(e['log']).is_file() and L.file_sha(e['log'])==e.get('log_sha256') and r['fingerprint']==fp
     environment_current=bool(e and e.get('env',[])==sorted(g['env_names']) and r.get('env_fingerprint')==L.scope_fingerprint([],g['env_names']))
     valid=valid and environment_current and e.get('sources',[])==g.get('sources',[]) and r.get('sources',[])==g.get('sources',[])
@@ -154,7 +170,7 @@ def gate_result(st,m,g,stage,fp):
         requirements=PytestPolicy.gate_requirements(m,g)
         valid=not PytestPolicy.result_gaps(requirements,e)
         if valid and requirements:
-            context=PytestPolicy.launch_context(st,r['manifest'],g,stage,m['base_oid'],e['pytest_guard_context']['candidate'],e.get('invocation',''))
+            context=PytestPolicy.launch_context(st,issuing_manifest,g,stage,m['base_oid'],e['pytest_guard_context']['candidate'],e.get('invocation',''))
             valid=e['pytest_guard_context']==context and (stage!='candidate' or context['candidate']==fp)
     if valid and g.get('execution_kind')=='remote':
         from al_remote_github import result_gaps
@@ -163,7 +179,7 @@ def gate_result(st,m,g,stage,fp):
         import al_package_checks
         valid=not al_package_checks.result_gaps(g['package_script'],e)
     if valid and stage=='candidate':
-        valid=(e.get('kind')=='check' and e.get('gate_stage')=='candidate' and e.get('gate_manifest')==r['manifest']
+        valid=(e.get('kind')=='check' and e.get('gate_stage')=='candidate' and e.get('gate_manifest')==issuing_manifest
                and e['argv']==g['argv'] and e['cwd']==g['cwd'] and e['scope']==g['scope']
                and r.get('execution_kind')==g['execution_kind'] and e['area']=='gate-candidate-'+g['id']
                and L.entry_verdict(st,e)[0]=='VALID')
@@ -192,6 +208,14 @@ def gate_result(st,m,g,stage,fp):
         if e.get('setup_policy_inputs')==al_check_setup.policy_inputs(al_store.REPO_ROOT,al_check_setup.setup_unit(g))[0]:
             return 'unverified'
         return 'stale'
+    if same and e['status']=='INFRA' and e.get('setup_blocked_candidate'):
+        import al_check_setup
+        candidate = fp if stage == 'candidate' else S.candidate_fingerprint(st)
+        if (e['setup_blocked_candidate'] == candidate
+                and e.get('setup_policy_inputs') == al_check_setup.policy_inputs(al_store.REPO_ROOT, al_check_setup.setup_unit(g))[0]
+                and e.get('log') and Path(e['log']).is_file() and L.file_sha(e['log']) == e.get('log_sha256')):
+            return 'setup-qualification-required'
+        return 'stale'
     if same and e['status'] in {'INFRA','EMPTY','TORN'}:return 'blocked'
     return 'stale'
 
@@ -204,8 +228,19 @@ def gate_gaps(st,stage):
     out=admission_gaps(st)
     fp=S.capture_candidate(st)['fingerprint'] if stage=='candidate' else m['base_oid']
     for g in m['gates']:
-        if gate_result(st,m,g,stage,fp) not in ACCEPTED:
-            out.append(stage+' gate '+g['id']+' requires passing evidence')
+        result = gate_result(st,m,g,stage,fp)
+        if result == 'setup-qualification-required':
+            entry = L.find(st,latest_gate_run(st,g,stage)['evidence'])
+            out.append(f"{stage} gate {g['id']} requires setup qualification ({entry['id']}): {entry['note']}")
+        elif result not in ACCEPTED:
+            message = stage+' gate '+g['id']+' requires passing evidence'
+            if result == 'failed' and g['category'] == 'pre-commit':
+                entry = L.find(st,latest_gate_run(st,g,stage)['evidence'])
+                limit = ReviewState.review_input_limit(Path(entry['log']),entry.get('exit'))
+                if limit:
+                    message += (f" ({entry['id']}: {limit}). See reference/gates.md, Oversized repository review input. "
+                                f"After correcting the hook input, retry gates run --stage {stage} --resume --id {g['id']}")
+            out.append(message)
     return out
 
 def unverified(st):
@@ -256,6 +291,8 @@ def status(st):
         if entry:
             runs.append({'gate': run['gate'], 'stage': run['stage'], 'evidence': entry['id'],
                          'status': entry['status'], 'reason': entry.get('note', ''), 'log': entry.get('log'),
+                         **({'manifest':run['manifest'], 'revalidated_from':run['revalidated_from']}
+                            if 'revalidated_from' in run else {}),
                          **({'package_script_result':entry['package_script_result']} if entry.get('package_script_result') else {})})
     return {'base':base_gaps(st),'candidate':candidate_gaps(st),'recovery':descriptors(st),'evidence':runs,
             'baseline_exceptions':Exceptions.view(st,manifest(st)),'unverified':unverified(st),
@@ -402,7 +439,7 @@ def _discover(a,sid):
             if not active:
                 from al_gate_recovery import planning
                 planning(current,sid,m.get('paths',[]))
-                _save_manifest(current,sid,m,a.paths_file)
+                _save_manifest(current,sid,m,a.paths_file,revalidation='extend' if a.extend=='current' else None)
     _emit_manifest(m,a.output)
     if active:
         import sys
@@ -413,10 +450,14 @@ def _discover(a,sid):
               + shlex.quote(destination) + '. Gates plan revalidates before admission.', file=sys.stderr)
 
 
-def _save_manifest(st,sid,m,source):
+def _save_manifest(st,sid,m,source,*,revalidation=None):
     m.setdefault('id','G'+str(len(st.get('gate_manifests',[]))+1))
     m['revision']=len(st.get('gate_manifests',[]))+1
     st.setdefault('gate_manifests',[]).append(A.snapshot_bytes(sid,json.dumps(m,sort_keys=True).encode(),'gate-manifest',source))
+    if revalidation and len(st['gate_manifests']) > 1:
+        from al_gate_refresh import revalidate_discovery
+        revalidate_discovery(st,st['gate_manifests'][-2],m,st['gate_manifests'][-1]['sha256'],
+                             only_revalidated=revalidation=='plan')
     if st.get('gate_recovery'):st['gate_recovery']['replacement_manifest']=st['gate_manifests'][-1]['sha256']
     al_store.save(sid,st)
 
@@ -431,7 +472,7 @@ def cmd_gates(a,sid):
         with V.reuse_inventories():
             D.validate_manifest(st,m)
             planning(st,sid,m.get('paths',[]))
-        _save_manifest(st,sid,m,a.file)
+        _save_manifest(st,sid,m,a.file,revalidation='plan')
         import sys
         import al_gate_currency as Currency
         for gate,path in Currency.foreign_gate_sources(m):
@@ -533,6 +574,10 @@ def cmd_run(a,sid):
         if a.id and selected and all(g['applicability']=='UNRESOLVED' for g in selected): refuse('gate '+a.id+' is unverified: AL cannot execute it locally')
         selected=[g for g in selected if g['applicability']!='UNRESOLVED']
         ref=st['gate_manifests'][-1]['sha256']
+    hook_deadline = a.timeout if a.timeout is not None else 1200
+    check_deadline = a.timeout if a.timeout is not None else 300
+    if any(g['category'] == 'pre-commit' and g['applicability'] == 'APPLICABLE' for g in selected):
+        print(f"AL · {a.stage} pre-commit deadline: {hook_deadline:g} s per hook", flush=True)
     invocation=uuid.uuid4().hex;checkout=None;pinned=None
     selected_ids=[g['id'] for g in selected];results=[]
     def report():
@@ -561,9 +606,7 @@ def cmd_run(a,sid):
     with contextlib.ExitStack() as stack:
         for g in selected:
             if g['applicability']=='NOT_APPLICABLE': continue
-            timeout = a.timeout if a.timeout is not None else (1200 if g['category']=='pre-commit' else 300)
-            if g['category']=='pre-commit':
-                print(f"AL · running {g['id']} with a {timeout:g} s deadline", flush=True)
+            timeout = hook_deadline if g['category']=='pre-commit' else check_deadline
             env_fingerprint=L.scope_fingerprint([],g['env_names'])
             context={'stage':a.stage,'manifest':ref,'gate':g['id']}
             if resume:context.update(resume=True,explicit=bool(a.id),retry_failed=retry_failed)
@@ -594,6 +637,15 @@ def cmd_run(a,sid):
             else:owner_type=Owner;private_output=None
             with owner_type(log) as owner:
                 owner.entry=entry
+                if entry.get('gate_launch_phase') == 'reserved':
+                    def record_launch():
+                        entry['gate_launch_phase'] = 'launch-attempted'
+                        children = entry['process_observation']['children']
+                        entry['gate_launch_count'] = len(children) + 1 if isinstance(children, list) else None
+                        E._commit(sid, entry)
+                        if entry.get('rejected'):
+                            refuse('gate reservation lost before launch')
+                    owner.before_spawn = record_launch
                 try:
                     package_preflight=None
                     if g.get('package_script'):
@@ -711,7 +763,9 @@ def cmd_run(a,sid):
                                     hook_env[PytestPolicy.CONTEXT_ENV]=json.dumps(entry['pytest_guard_context'],sort_keys=True)
                                 proc=owner.spawn(argv,cwd=cwd,env=hook_env,stdout=out,stderr=subprocess.STDOUT)
                                 entry['pid']=proc.pid
-                                if g['category']=='pre-commit':entry['hook_status']='RUNNING'
+                                if g['category']=='pre-commit':
+                                    entry['hook_status']='RUNNING'
+                                    print(f"AL · running repository hook {g['id']} ({timeout:g} s deadline); live output: {log}", flush=True)
                                 E._commit(sid,entry)
                                 try: code=proc.wait(timeout=timeout)
                                 except subprocess.TimeoutExpired:
@@ -779,6 +833,14 @@ def cmd_run(a,sid):
                     elif introduced:
                         status='INFRA';code=126;fp=None
                         note='setup the change edits is not qualified by AL ('+', '.join(introduced)+'): '+str(exc)
+                        if str(exc).startswith('unqualified authored install lifecycle'):
+                            current_candidate = S.candidate_fingerprint(st)
+                            fp = m['base_oid'] if a.stage == 'base' else current_candidate
+                            entry['setup_blocked_candidate'] = current_candidate
+                            entry['setup_policy_inputs'] = inputs
+                            note += ('; this runtime cannot qualify this authored lifecycle or import a standalone install as proof. '
+                                     'Retain the normal installation evidence and use a runtime that qualifies the lifecycle. '
+                                     f'To retry this gate explicitly: gates run --stage {a.stage} --resume --id {g["id"]}')
                     else:
                         status='INFRA';code=126;fp=None;note=('dependency setup failed; hook NOT_RUN: '+str(exc)) if entry.get('execution_stage')=='setup' else 'rejected '+a.stage+' materialization'
                     with log.open('a') as out:out.write('Disposable materialization rejected during setup: '+str(exc)+'\n')
@@ -804,14 +866,14 @@ def cmd_run(a,sid):
                     if entry['status']=='PASS' and current['gate_manifests'][-1]['sha256']!=ref:entry.update(status='INFRA',exit=126,note='gate manifest changed before finalization')
                     if current['run_id']!=entry['run'] or not previous or previous.get('reservation')!=entry.get('reservation'):refuse('gate reservation changed before finalization')
                     observation = entry.get('process_observation') or {}
-                    if (reason and not owner.spawn_attempted and entry.get('pid') is None
-                            and observation.get('mode') == 'local' and observation.get('owner')
+                    if (reason and 'gate_launch_phase' in entry and not owner.spawn_attempted and entry.get('pid') is None
+                            and al_process_observation.same_owner(entry)
                             and observation.get('children') == [] and 'reconciliation' not in entry):
                         proof = {'schema_version': 1, 'kind': 'gate-prelaunch-settlement-v1',
                                  'run': entry['run'], 'entry': entry['id'], 'reservation': entry['reservation'],
                                  'owner': observation['owner'], 'log_sha256': entry['log_sha256'], 'reason': reason}
                         settlement = A.snapshot_bytes(
-                            sid, json.dumps(proof, sort_keys=True).encode(), proof['kind'], 'gate owner')
+                            sid, json.dumps(proof, sort_keys=True).encode(), 'check-reconciliation', 'gate owner')
                         original = {'schema_version': 1, 'entry': entry, 'contract': None}
                         saved_observation = A.snapshot_bytes(
                             sid, json.dumps(original, sort_keys=True).encode(), 'check-observation-v1', 'gate owner')

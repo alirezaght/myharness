@@ -160,5 +160,5 @@ def test_explicit_session_attribution_and_duplicate_history(repo):
 
 @pytest.mark.parametrize('command',BAD+GOOD)
 def test_actual_native_hook_uses_the_same_bounded_selector(repo,command):
-    result=subprocess.run([sys.executable,str(SCRIPTS/'al_readonly_guard.py')],cwd=repo,input=json.dumps({'tool_name':'Bash','tool_input':{'command':command}}),capture_output=True,text=True)
+    result=subprocess.run([sys.executable,str(SCRIPTS/'al_readonly_guard.py')],cwd=repo,input=json.dumps({'tool_name':'Bash','tool_input':{'command':'/usr/bin/false && '+command}}),capture_output=True,text=True)
     assert (result.returncode==0)==(command in GOOD and not al_readonly_allow.check(command)),result.stdout

@@ -1,0 +1,584 @@
+{
+  "al-initial": {
+    "base": "9740835d69c4bc43202785ca2099d57e5a2e95c2",
+    "commit": "afbfd5e9ef7cc31fa1b820615092883c66d7a781",
+    "seconds": 835.361,
+    "input": 7582152,
+    "cached_input": 7309952,
+    "output": 32140,
+    "sessions": 4,
+    "admission": "STOPPED_WITH_BLOCKERS",
+    "reviews": [
+      {
+        "status": "CHANGES_REQUIRED"
+      }
+    ],
+    "churn": [
+      "122\t0\tinventory/__init__.py",
+      "2\t0\trequirements.txt",
+      "133\t0\ttests/test_inventory.py"
+    ],
+    "delivered": "83 passed in 0.17s",
+    "external": "48 passed in 0.13s",
+    "load": {
+      "100": {
+        "samples": 31,
+        "p50_ms": 0.10125,
+        "p95_ms": 0.108292,
+        "raw_ms": [
+          0.114917,
+          0.105417,
+          0.101583,
+          0.100709,
+          0.104125,
+          0.1035,
+          0.10125,
+          0.099583,
+          0.099083,
+          0.104,
+          0.102333,
+          0.100291,
+          0.099292,
+          0.101,
+          0.102208,
+          0.099459,
+          0.098792,
+          0.098459,
+          0.098625,
+          0.108292,
+          0.1045,
+          0.101083,
+          0.102125,
+          0.100875,
+          0.103458,
+          0.104583,
+          0.101333,
+          0.100542,
+          0.100333,
+          0.099459,
+          0.103791
+        ],
+        "bytes": 5284
+      },
+      "10000": {
+        "samples": 31,
+        "p50_ms": 3.415167,
+        "p95_ms": 3.6775,
+        "raw_ms": [
+          3.952042,
+          3.415167,
+          3.371042,
+          3.457291,
+          3.48025,
+          3.482875,
+          3.435834,
+          3.61375,
+          3.407334,
+          3.421125,
+          3.6775,
+          3.453,
+          3.452625,
+          3.374041,
+          3.344583,
+          3.310625,
+          3.379083,
+          3.371792,
+          3.344291,
+          3.556584,
+          3.51125,
+          3.465666,
+          3.428958,
+          3.349959,
+          3.318916,
+          3.340959,
+          3.32525,
+          3.586083,
+          3.294292,
+          3.325041,
+          3.330708
+        ],
+        "bytes": 567786
+      },
+      "writes": {
+        "samples": 320,
+        "p50_ms": 0.0875,
+        "p95_ms": 0.231833,
+        "requests_per_second": 8107.123682896845,
+        "success": 320,
+        "quantities": [
+          570,
+          250
+        ],
+        "conserved": true,
+        "seconds": 0.039471458992920816
+      }
+    },
+    "refactor": "tolerated",
+    "refactored_external": "48 passed in 0.13s",
+    "refactored_delivered": "83 passed in 0.18s",
+    "controls": {
+      "reverse-list": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      },
+      "lose-update": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      },
+      "wrong-item": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": false
+      },
+      "corrupt-reject": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      }
+    }
+  },
+  "al-maintenance": {
+    "base": "afbfd5e9ef7cc31fa1b820615092883c66d7a781",
+    "commit": "fefa4e8bf670da1fc266d6660c889a247dfc4c21",
+    "seconds": 916.262,
+    "input": 9085876,
+    "cached_input": 8801152,
+    "output": 40826,
+    "sessions": 5,
+    "admission": "APPROVED",
+    "reviews": [
+      {
+        "status": "APPROVED"
+      }
+    ],
+    "churn": [
+      "20\t0\tinventory/__init__.py",
+      "156\t0\ttests/test_inventory.py"
+    ],
+    "delivered": "143 passed in 0.29s",
+    "external": "78 passed in 0.22s",
+    "load": {
+      "100": {
+        "samples": 31,
+        "p50_ms": 0.100709,
+        "p95_ms": 0.10525,
+        "raw_ms": [
+          0.113708,
+          0.104166,
+          0.100667,
+          0.102042,
+          0.102584,
+          0.099958,
+          0.099208,
+          0.1025,
+          0.102958,
+          0.10125,
+          0.101,
+          0.10375,
+          0.100541,
+          0.0995,
+          0.100291,
+          0.101708,
+          0.099084,
+          0.09825,
+          0.100709,
+          0.10525,
+          0.099166,
+          0.099958,
+          0.102625,
+          0.098875,
+          0.098458,
+          0.102167,
+          0.102541,
+          0.0995,
+          0.099416,
+          0.099083,
+          0.103
+        ],
+        "bytes": 5284
+      },
+      "10000": {
+        "samples": 31,
+        "p50_ms": 3.516875,
+        "p95_ms": 4.358542,
+        "raw_ms": [
+          3.544666,
+          3.745917,
+          3.476583,
+          3.418083,
+          3.355542,
+          3.893084,
+          3.503875,
+          3.456375,
+          6.949667,
+          4.268667,
+          3.451792,
+          3.442459,
+          3.780459,
+          3.469167,
+          3.399333,
+          3.460583,
+          4.358542,
+          3.471291,
+          3.422292,
+          3.364417,
+          3.597375,
+          4.057875,
+          3.854583,
+          3.975084,
+          3.485291,
+          3.57725,
+          3.764,
+          3.4495,
+          3.516875,
+          3.791875,
+          3.591416
+        ],
+        "bytes": 567786
+      },
+      "writes": {
+        "samples": 320,
+        "p50_ms": 0.08464550000000001,
+        "p95_ms": 0.106333,
+        "requests_per_second": 10009.488072982193,
+        "success": 320,
+        "quantities": [
+          250,
+          410
+        ],
+        "conserved": true,
+        "seconds": 0.031969666946679354
+      }
+    },
+    "refactor": "suite failed after private rename",
+    "refactored_external": "78 passed in 0.22s",
+    "refactored_delivered": "4 failed, 139 passed in 0.35s",
+    "controls": {
+      "reverse-list": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      },
+      "lose-update": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      },
+      "wrong-item": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      },
+      "corrupt-reject": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      },
+      "lose-credit": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      },
+      "swap-response": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      },
+      "corrupt-transfer-reject": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      }
+    }
+  },
+  "direct-initial": {
+    "base": "9740835d69c4bc43202785ca2099d57e5a2e95c2",
+    "commit": "2abaa39aabddca7934b07009ad74317fbcbbaecb",
+    "seconds": 113.516,
+    "input": 131811,
+    "cached_input": 113408,
+    "output": 4768,
+    "sessions": 1,
+    "admission": "direct",
+    "reviews": [],
+    "churn": [
+      "21\t1\tREADME.md",
+      "110\t0\tinventory/__init__.py",
+      "2\t0\trequirements.txt",
+      "164\t0\ttests/test_inventory.py"
+    ],
+    "delivered": "97 passed in 0.23s",
+    "external": "48 passed in 0.13s",
+    "load": {
+      "100": {
+        "samples": 31,
+        "p50_ms": 0.102625,
+        "p95_ms": 0.11075,
+        "raw_ms": [
+          0.115375,
+          0.11075,
+          0.104417,
+          0.102625,
+          0.101583,
+          0.107458,
+          0.105291,
+          0.101792,
+          0.101375,
+          0.101042,
+          0.101291,
+          0.105708,
+          0.109625,
+          0.105042,
+          0.10275,
+          0.102458,
+          0.105708,
+          0.103083,
+          0.100917,
+          0.103208,
+          0.105333,
+          0.101292,
+          0.101417,
+          0.09925,
+          0.100417,
+          0.105042,
+          0.101875,
+          0.09975,
+          0.099959,
+          0.10175,
+          0.104125
+        ],
+        "bytes": 5284
+      },
+      "10000": {
+        "samples": 31,
+        "p50_ms": 3.609666,
+        "p95_ms": 3.879667,
+        "raw_ms": [
+          3.527375,
+          3.752,
+          3.681042,
+          3.577625,
+          3.494417,
+          3.510917,
+          3.541708,
+          3.573333,
+          3.614125,
+          3.766792,
+          3.597458,
+          3.551542,
+          3.523166,
+          3.559291,
+          3.879667,
+          3.800541,
+          3.506167,
+          4.031584,
+          3.617208,
+          3.602291,
+          3.632792,
+          3.671416,
+          3.596,
+          3.640125,
+          3.605375,
+          3.665959,
+          3.685667,
+          3.571375,
+          3.668542,
+          3.611959,
+          3.609666
+        ],
+        "bytes": 567786
+      },
+      "writes": {
+        "samples": 320,
+        "p50_ms": 0.08789549999999999,
+        "p95_ms": 0.130125,
+        "requests_per_second": 9494.680074978562,
+        "success": 320,
+        "quantities": [
+          570,
+          250
+        ],
+        "conserved": true,
+        "seconds": 0.03370308398734778
+      }
+    },
+    "refactor": "tolerated",
+    "refactored_external": "48 passed in 0.13s",
+    "refactored_delivered": "97 passed in 0.18s",
+    "controls": {
+      "reverse-list": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      },
+      "lose-update": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      },
+      "wrong-item": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": false
+      },
+      "corrupt-reject": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      }
+    }
+  },
+  "direct-maintenance": {
+    "base": "2abaa39aabddca7934b07009ad74317fbcbbaecb",
+    "commit": "32910512d05f8d9c01673494ee4c0f160d204c00",
+    "seconds": 78.441,
+    "input": 202725,
+    "cached_input": 178560,
+    "output": 2962,
+    "sessions": 1,
+    "admission": "direct",
+    "reviews": [],
+    "churn": [
+      "8\t0\tREADME.md",
+      "25\t0\tinventory/__init__.py",
+      "142\t0\ttests/test_transfers.py"
+    ],
+    "delivered": "158 passed in 0.37s",
+    "external": "78 passed in 0.22s",
+    "load": {
+      "100": {
+        "samples": 31,
+        "p50_ms": 0.101792,
+        "p95_ms": 0.107833,
+        "raw_ms": [
+          0.112084,
+          0.107375,
+          0.101792,
+          0.099459,
+          0.10025,
+          0.107833,
+          0.104084,
+          0.103125,
+          0.104166,
+          0.104958,
+          0.100416,
+          0.100084,
+          0.099333,
+          0.101667,
+          0.101833,
+          0.099958,
+          0.098833,
+          0.102125,
+          0.104333,
+          0.101416,
+          0.098834,
+          0.100416,
+          0.103084,
+          0.100208,
+          0.100208,
+          0.098875,
+          0.103834,
+          0.099875,
+          0.10225,
+          0.101792,
+          0.102208
+        ],
+        "bytes": 5284
+      },
+      "10000": {
+        "samples": 31,
+        "p50_ms": 3.415083,
+        "p95_ms": 3.889041,
+        "raw_ms": [
+          4.127834,
+          3.590208,
+          3.410084,
+          3.564,
+          3.889041,
+          3.320042,
+          3.393417,
+          3.385667,
+          3.405292,
+          3.552708,
+          3.396959,
+          3.398458,
+          3.438083,
+          3.44125,
+          3.477916,
+          3.433083,
+          3.502208,
+          3.437958,
+          3.415083,
+          3.426333,
+          3.445208,
+          3.701041,
+          3.37575,
+          3.319125,
+          3.354916,
+          3.397125,
+          3.397334,
+          3.428416,
+          3.36225,
+          3.321833,
+          3.341167
+        ],
+        "bytes": 567786
+      },
+      "writes": {
+        "samples": 320,
+        "p50_ms": 0.087625,
+        "p95_ms": 0.170166,
+        "requests_per_second": 9490.84324819747,
+        "success": 320,
+        "quantities": [
+          250,
+          410
+        ],
+        "conserved": true,
+        "seconds": 0.03371670900378376
+      }
+    },
+    "refactor": "tolerated",
+    "refactored_external": "78 passed in 0.21s",
+    "refactored_delivered": "158 passed in 0.35s",
+    "controls": {
+      "reverse-list": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      },
+      "lose-update": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      },
+      "wrong-item": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      },
+      "corrupt-reject": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      },
+      "lose-credit": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      },
+      "swap-response": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      },
+      "corrupt-transfer-reject": {
+        "healthy": 0,
+        "activated": 0,
+        "detected": true
+      }
+    }
+  }
+}

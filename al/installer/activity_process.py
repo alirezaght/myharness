@@ -85,3 +85,29 @@ def process_started_at(observed):
         boot = next(int(line.split()[1]) for line in lines if line.startswith('btime '))
         return boot + start[0] / os.sysconf('SC_CLK_TCK')
     raise OSError('unsupported recorded kernel start format')
+
+def gate_launch_journal(entry):
+    """Interpret a gate owner's write-ahead record without granting process authority."""
+    if 'gate_launch_phase' not in entry and 'gate_launch_count' not in entry:
+        return 'legacy'
+    reference = entry.get('process_observation')
+    destination = entry.get('gate_reservation')
+    if (not isinstance(reference, dict) or reference.get('mode') != 'local'
+            or not isinstance(destination, dict) or destination.get('stage') not in {'base', 'candidate'}
+            or not isinstance(destination.get('gate'), str) or not destination['gate']
+            or entry.get('area') != 'gate-' + destination['stage'] + '-' + destination['gate']):
+        raise ValueError('unsupported local gate launch journal')
+    children = reference.get('children')
+    phase = entry.get('gate_launch_phase')
+    if phase == 'reserved' and children == [] and 'gate_launch_count' not in entry and entry.get('pid') is None:
+        return 'reserved'
+    if phase == 'launch-attempted' and 'gate_launch_count' in entry:
+        count = entry['gate_launch_count']
+        if children is None and (count is None or type(count) is int and count == 4097):
+            return 'pending'
+        if isinstance(children, list) and type(count) is int and 1 <= count <= 4097:
+            if count == len(children):
+                return 'published'
+            if count == len(children) + 1:
+                return 'pending'
+    raise ValueError('malformed local gate launch journal')

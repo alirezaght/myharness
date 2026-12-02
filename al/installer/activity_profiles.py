@@ -138,6 +138,8 @@ execution_stage setup'''.split()) | {
     'recipe_execution', 'recipe_log_copy', 'recipe_process', 'storage', 'storage_allocation',
     'storage_capture_state', 'storage_error', 'storage_operands', 'storage_outputs', 'storage_pressure',
     'storage_publication', 'storage_settlement', 'purpose', 'process_observation'}
+SETUP_DIGEST_KEYS = {'setup_policy_inputs', 'setup_blocked_candidate'}
+MODERN_ENTRY_KEYS = ENTRY_KEYS | SETUP_DIGEST_KEYS | {'base_input', 'gate_launch_phase', 'gate_launch_count'}
 WRITER_KEYS = {'id', 'role', 'files', 'commands', 'phase', 'started_at', 'ended_at', 'state',
                'outcome', 'reconciliation', 'task', 'agent', 'contribution_before'}
 
@@ -165,16 +167,23 @@ def _ledger(value, *, modern):
     if type(evidence.get('seq')) is not int or evidence['seq'] < len(entries):raise ValueError('invalid evidence sequence')
     seen = set()
     for entry in entries:
-        if (not isinstance(entry, dict) or set(entry) - (ENTRY_KEYS | {'base_input'} if modern else ENTRY_KEYS) or not re.fullmatch(r'E[1-9][0-9]*', entry.get('id', ''))
+        if (not isinstance(entry, dict) or set(entry) - (MODERN_ENTRY_KEYS if modern else ENTRY_KEYS) or not re.fullmatch(r'E[1-9][0-9]*', entry.get('id', ''))
                 or entry['id'] in seen or entry.get('status') not in {'RUNNING', 'PASS', 'FAIL', 'EMPTY', 'INFRA', 'TORN'}
                 or not isinstance(entry.get('argv'), list)):
             raise ValueError('malformed historical evidence entry')
+        setup_digests = SETUP_DIGEST_KEYS.intersection(entry)
+        if setup_digests and (not entry.get('gate_reservation') or 'setup_policy_inputs' not in entry
+                              or any(not isinstance(entry[k], str) or not SHA.fullmatch(entry[k]) for k in setup_digests)):
+            raise ValueError('malformed gate setup qualification binding')
         if 'purpose' in entry and (not isinstance(entry['purpose'], str) or entry['purpose'] not in
                 {'verification', 'unit', 'integration', 'security', 'ci', 'staging', 'build', 'lint'}):
             raise ValueError('unsupported historical evidence purpose')
         if 'process_observation' in entry:
             from .activity_companions import validate_process_observation
             validate_process_observation(entry['process_observation'], entry)
+        if 'gate_launch_phase' in entry or 'gate_launch_count' in entry:
+            from .activity_process import gate_launch_journal
+            gate_launch_journal(entry)
         seen.add(entry['id'])
         if modern and (entry.get('run') != value['run_id'] or not entry.get('reservation')):
             raise ValueError('foreign modern evidence reservation')

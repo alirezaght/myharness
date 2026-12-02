@@ -20,12 +20,16 @@ def _uncertain(entry):
 def _attempt(st, stage, gate):
     sha = st['gate_manifests'][-1]['sha256']
     identity = _identity(sha, stage, gate['id'])
-    runs = {r['evidence']: r for r in st.get('gate_runs', [])
-            if all(r.get(k) == v for k, v in identity.items())}
-    entries = [e for e in st['evidence']['entries'] if e['id'] in runs or e.get('gate_reservation') == identity]
-    if not entries:return None, None
-    entry = max(entries, key=lambda e: int(e['id'][1:]))
-    return entry, runs.get(entry['id'])
+    from al_gates import latest_gate_run
+    run = latest_gate_run(st, gate, stage)
+    # Reservations are appended in allocation order. Stop at the latest completed
+    # association, including a revalidated run from a previous manifest.
+    for entry in reversed(st.get('evidence', {}).get('entries', [])):
+        if run and entry['id'] == run['evidence']:
+            return entry, run
+        if entry.get('gate_reservation') == identity:
+            return entry, None
+    return (L.find(st, run['evidence']), run) if run else (None, None)
 
 
 def _state(st, manifest, stage, gate, gaps, fingerprint):
@@ -33,6 +37,7 @@ def _state(st, manifest, stage, gate, gaps, fingerprint):
     return gate_result(st, manifest, gate, stage, fingerprint)
 
 
+@S.decision
 def _states(st, manifest, stage):
     from al_gates import gate_gaps
     gaps = gate_gaps(st, stage)
@@ -75,7 +80,8 @@ def stage_report(st, stage, selected_results=(), selected=()):
             'retained_failed': [g for g, s in states.items() if s == 'failed'],
             'unresolved': [g for g, s in states.items() if s == 'unresolved']+uncertain,
             'unverified': [g for g, s in states.items() if s == 'unverified'],
-            'blocked': [g for g,s in states.items() if s=='blocked'],
+            'blocked': [g for g,s in states.items() if s in {'blocked','setup-qualification-required'}],
+            'setup_qualification': [gap for gap in gaps if ' requires setup qualification (' in gap],
             'unexecuted': [g for g, s in states.items() if s in {'missing', 'stale'}],
             'base_decisions': decisions, 'stage_ready': not gaps and not uncertain and not any(s == 'unresolved' for s in states.values())}
 
@@ -97,6 +103,6 @@ def admit_destination(st, context):
         states, _ = _states(st, current, context['stage'])
         status = states[gate['id']]
         if status == 'unresolved':refuse('gate destination is unresolved')
-        if not context.get('explicit') and (status in {'valid', 'accepted-base-decision', 'accepted-existing-failure', 'advisory'} or (status == 'failed' and not context.get('retry_failed'))):
+        if not context.get('explicit') and (status in {'valid', 'accepted-base-decision', 'accepted-existing-failure', 'advisory', 'setup-qualification-required'} or (status == 'failed' and not context.get('retry_failed'))):
             raise DestinationSettled(gate['id'])
     return _identity(context['manifest'], context['stage'], context['gate'])

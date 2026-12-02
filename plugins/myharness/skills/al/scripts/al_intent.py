@@ -318,6 +318,8 @@ def _gate_resolution(gaps, stage):
         return "`gates discover --extend current --paths-file <json>` then `gates plan --file <manifest>`"
     if "coverage" in text or "discovery" in text:
         return "`gates status` names each coverage gap; `gates discover --extend current --paths-file <json>` and `gates plan`"
+    if "requires setup qualification (" in text:
+        return "See the named evidence and lifecycle in `gates status`; a scoped retry is available after setup qualification changes."
     if stage == "base":
         return ("`gates status`; a base failure is the baseline and never blocks, so the named gate did not "
                 "finish at base: rerun it with `gates run --stage base --id <gate> --resume`")
@@ -348,6 +350,15 @@ def _review_resolution(message):
     return "`recovery next` names the supported continuation"
 
 
+def _require_idle_verification(st):
+    from al_gate_continuation import _uncertain
+    rows = _operation_blockers(st)
+    rows += [("check " + e["id"] + " has unresolved owned cleanup", "`recovery next`")
+             for e in st["evidence"]["entries"] if _uncertain(e)]
+    if rows:
+        _blocked("verify", "; ".join(r[0] for r in rows), "; ".join(r[1] for r in rows))
+
+
 def cmd_verify(a, sid):
     st = al_store.load(sid)
     if st["status"] != "RUNNING":
@@ -355,9 +366,7 @@ def cmd_verify(a, sid):
     if st["phase"] in DONE_WITH_VERIFICATION:
         print("AL · verify · already past verification (phase " + st["phase"] + ") · next: `next`")
         return
-    rows = _operation_blockers(st)
-    if rows:
-        _blocked("verify", "; ".join(r[0] for r in rows), "; ".join(r[1] for r in rows))
+    _require_idle_verification(st)
     import al_light
     if al_light.active(st):
         # The light route's limits are measured at verification, before its gates run (#184).
@@ -379,6 +388,35 @@ def cmd_verify(a, sid):
     if remaining:
         _blocked("verify", "evidence incomplete: " + ", ".join(f"{k} {v}" for k, v in remaining),
                  "`evidence status`; re-run each area with `evidence run --area <area>`")
+    # Review needs the current coverage question. Settle it before spending either gate sweep.
+    from al_gate_refresh import refresh
+    from al_service_coverage import blocking, coverage_guidance
+    from al_gates import manifest
+    with al_store.locked(sid):
+        current = al_store.load(sid)
+        if current["status"] != "RUNNING":
+            _blocked("verify", "the run is " + current["status"], "`recovery next`")
+        _require_idle_verification(current)
+        if al_light.escalated(current) and current.get("proof_admission", {}).get("status") == "pending":
+            # Escalation invalidates the LIGHT planning authority. Report the full-route handback first.
+            from al_new_origin import require_admitted
+            require_admitted(current)
+        count = len(current.get("gate_manifests", []))
+        currency = refresh(current)
+        if not currency["current"]:
+            if not count:
+                recovery = _gate_resolution(currency["reasons"], "base")
+            else:
+                old = manifest(current)
+                bounded = " --bounded" if old.get("discovery_mode") == "bounded" else ""
+                recovery = ("`gates discover --extend current --paths-file <final-paths.json>" + bounded
+                            + "` admits the refreshed manifest. Use `gates plan` only for explicit resolutions.")
+                if any(blocking(gap) for gap in currency.get("coverage_gaps", [])):
+                    recovery += "\n" + coverage_guidance(currency["coverage_gaps"], old)
+            _blocked("verify", "gate obligations require replanning before the gate sweep: " + "; ".join(currency["reasons"]),
+                     recovery)
+        if len(current["gate_manifests"]) != count:
+            al_store.save(sid, current)
     gates = {}
     for stage in ("base", "candidate"):
         gates[stage] = run_gates(a, sid, stage)

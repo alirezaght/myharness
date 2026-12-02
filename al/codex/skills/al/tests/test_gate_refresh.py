@@ -84,3 +84,93 @@ def test_recognised_rule_files():
                        {'id':'b','source':{'path':'Makefile','sha256':'1'*64}},
                        {'id':'c','source':{'path':'.gitlab-ci.yml','sha256':'0'*64}},{'id':'d','source':None}]}
     assert C.foreign_gate_sources(manifest)==[('a','svc/app.py')]
+
+
+def test_rediscovery_revalidates_unchanged_gate_without_reexecuting(cli, repo, tmp_path, run_state):
+    import al_gates as Gates
+    from al_gate_continuation import stage_report
+
+    run_state('verified')
+    hook = repo / '.githooks/pre-commit'
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text('echo checked\n')
+    paths = tmp_path / 'paths.json'
+    paths.write_text(json.dumps(['.githooks/pre-commit', 'svc/app.py']))
+    invoke(cli, 'gates', 'discover', '--paths-file', str(paths))
+    invoke(cli, 'gates', 'run', '--stage', 'candidate', '--id', 'hook', '--no-cache')
+    before = cli.state()
+    origin = before['gate_manifests'][-1]['sha256']
+    original = next(row for row in before['gate_runs'] if row['gate'] == 'hook' and row['manifest'] == origin)
+    entries = before['evidence']['entries']
+
+    paths.write_text(json.dumps(['.gitignore']))
+    invoke(cli, 'gates', 'discover', '--extend', 'current', '--paths-file', str(paths))
+    current = cli.state()
+    assert Gates.manifest(current)['paths'] != Gates.manifest(before)['paths']
+    assert current['evidence']['entries'] == entries
+    current_runs = [row for row in current['gate_runs'] if row['manifest'] == current['gate_manifests'][-1]['sha256']]
+    assert any(row['gate'] == 'hook' and row['evidence'] == original['evidence']
+               and row['revalidated_from'] == origin for row in current_runs)
+    assert 'hook' in stage_report(current, 'candidate')['retained_valid']
+
+    # Historical interruption after a retry reservation but before its gate-run record.
+    import al_gate_refresh as Refresh
+    reservation = {'manifest': origin, 'stage': 'candidate', 'gate': 'hook'}
+    interrupted = {'id': 'E' + str(1 + max(int(e['id'][1:]) for e in entries)),
+                   'gate_reservation': reservation, 'status': 'INFRA', 'interrupted': True}
+    retry = dict(before, gate_runs=list(before['gate_runs']),
+                 evidence=dict(before['evidence'], entries=[*entries, interrupted]))
+    Refresh.revalidate_discovery(retry, before['gate_manifests'][-1], Gates.manifest(current),
+                                 current['gate_manifests'][-1]['sha256'])
+    assert retry['gate_runs'] == before['gate_runs']
+
+    plan = tmp_path / 'resolved-manifest.json'
+    plan.write_text(json.dumps(Gates.manifest(current)))
+    invoke(cli, 'gates', 'plan', '--file', str(plan))
+    current = cli.state()
+    assert 'hook' in stage_report(current, 'candidate')['retained_valid']
+    assert current['evidence']['entries'] == entries
+    # A row referencing a missing issuing destination supplies no evidence.
+    without_origin = dict(current, gate_runs=[r for r in current['gate_runs'] if r != original])
+    assert 'hook' in stage_report(without_origin, 'candidate')['unexecuted']
+
+    (repo / 'svc/app.py').write_text('value = "changed after verification"\n')
+    assert 'hook' in stage_report(cli.state(), 'candidate')['unexecuted']
+    hook.write_text('echo altered check\n')
+    invoke(cli, 'gates', 'discover', '--extend', 'current', '--paths-file', str(paths))
+    replaced = cli.state()
+    assert not any(row['manifest'] == replaced['gate_manifests'][-1]['sha256'] and row['gate'] == 'hook'
+                   for row in replaced['gate_runs'])
+    assert replaced['evidence']['entries'] == entries
+
+
+def test_verify_reports_unplanned_rule_before_starting_a_gate_sweep(cli, repo, run_state):
+    run_state('verified')
+    before = cli.state()['gate_runs']
+    (repo / 'AGENTS.md').write_text('Check the service using its repository commands.\n')
+    code, out, err = invoke(cli, 'verify', ok=False)
+    assert 'replanning before the gate sweep' in str(code) + out + err
+    assert 'new repository rule source: AGENTS.md' in str(code) + out + err
+    assert 'gates discover --extend current --paths-file' in str(code) + out + err
+    assert cli.state()['gate_runs'] == before
+
+
+def test_verify_rechecks_writer_ownership_after_running_broad_evidence(cli, run_state, monkeypatch):
+    import sys
+    import al_intent as Intent
+
+    run_state('implemented')
+    invoke(cli, 'evidence', 'plan', '--area', 'suite', '--tier', 'broad', '--kind', 'check',
+           '--scope', 'svc/app.py', '--', sys.executable, '-c', "print('verified')")
+    run_areas = Intent.run_areas
+
+    def start_writer_after_checks(*args):
+        result = run_areas(*args)
+        invoke(cli, 'writer', 'start', '--id', 'joined', '--role', 'al-engineer', '--files', 'svc/app.py')
+        return result
+
+    monkeypatch.setattr(Intent, 'run_areas', start_writer_after_checks)
+    before = cli.state()['gate_manifests']
+    code, out, err = invoke(cli, 'verify', ok=False)
+    assert 'verify blocked: writer joined is ACTIVE' in str(code) + out + err
+    assert cli.state()['gate_manifests'] == before

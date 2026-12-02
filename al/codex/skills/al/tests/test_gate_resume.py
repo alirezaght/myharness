@@ -61,6 +61,9 @@ def test_ready_baseline_retains_unqualified_hook_without_a_refusal(cli, repo, tm
     monkeypatch.setattr(al_check_setup, "execute", unqualified)
     _, output, _ = invoke(cli, "gates", "run", "--stage", "base", "--resume", *extra)
     result = report(output)
+    deadline_message = f"AL · base pre-commit deadline: {timeout} s per hook"
+    assert output.index(deadline_message) < output.index("E1 ")
+    assert "running repository hook" not in output  # setup refused before hook execution
     assert seen == [timeout] and result["stage_ready"]
     assert result["unverified"] == ["hook"] and not result["blocked"]
     entries = [e for e in cli.state()["evidence"]["entries"] if e["area"] == "gate-base-hook"]
@@ -68,8 +71,10 @@ def test_ready_baseline_retains_unqualified_hook_without_a_refusal(cli, repo, tm
     assert entries[0]["hook_status"] == "NOT_RUN"
 
 
-def test_cancel_before_check_launch_retains_failure_and_allows_resume(cli, repo, tmp_path, monkeypatch):
+@pytest.mark.parametrize(("stage", "at_intent"), [("base", False), ("candidate", False), ("candidate", True)])
+def test_cancel_before_check_launch_retains_failure_and_allows_resume(cli, repo, tmp_path, monkeypatch, stage, at_intent):
     import al_checkouts
+    import al_evidence
     from al_writers import operation_gaps
     from al_ledger import entry_verdict
 
@@ -79,21 +84,143 @@ def test_cancel_before_check_launch_retains_failure_and_allows_resume(cli, repo,
         raise KeyboardInterrupt
 
     with monkeypatch.context() as interrupted:
-        interrupted.setattr(al_checkouts, "materialize", cancel_before_launch)
+        if at_intent:
+            commit = al_evidence._commit
+
+            def cancel_after_intent(sid, entry):
+                commit(sid, entry)
+                if entry.get("gate_launch_phase") == "launch-attempted":
+                    raise KeyboardInterrupt
+
+            interrupted.setattr(al_evidence, "_commit", cancel_after_intent)
+        else:
+            interrupted.setattr(al_checkouts, "materialize", cancel_before_launch)
         with pytest.raises(KeyboardInterrupt):
-            cli("gates", "run", "--stage", "base", "--id", "boundary", "--no-cache")
+            cli("gates", "run", "--stage", stage, "--id", "boundary", "--no-cache")
     state = cli.state()
-    entry, = [e for e in state["evidence"]["entries"] if e["area"] == "gate-base-boundary"]
+    entry, = [e for e in state["evidence"]["entries"] if e["area"] == "gate-" + stage + "-boundary"]
     assert entry["status"] == "INFRA" and entry["exit"] == 130 and entry["interrupted"]
     assert entry["pid"] is None and entry["process_observation"]["children"] == []
     receipt = json.loads(Path(entry["reconciliation"]["artifact"]["stored_path"]).read_bytes())
     assert receipt["reservation"] == entry["reservation"] and receipt["log_sha256"] == entry["log_sha256"]
     assert not operation_gaps(state)
     assert entry_verdict(state, entry)[0] == "INFRA"
-    _, output, _ = invoke(cli, "gates", "run", "--stage", "base", "--resume", "--no-cache")
+    _, output, _ = invoke(cli, "gates", "run", "--stage", stage, "--resume", "--no-cache")
     assert report(output)["stage_ready"]
-    attempts = [e for e in cli.state()["evidence"]["entries"] if e["area"] == "gate-base-boundary"]
+    attempts = [e for e in cli.state()["evidence"]["entries"] if e["area"] == "gate-" + stage + "-boundary"]
     assert [e["status"] for e in attempts] == ["INFRA", "PASS"]
+
+
+@pytest.mark.parametrize("point", ["reserved", "launch-attempted"])
+def test_crash_before_pid_publication_only_recovers_before_first_launch(cli, repo, tmp_path, monkeypatch, point):
+    import al_action_cache
+    import al_gate_owned_process
+    import al_process_observation as process
+    import al_writers
+
+    start(cli, repo)
+    manifest(cli, tmp_path, [sys.executable, "-c", "print('gate executed')"])
+    invoke(cli, "gates", "run", "--stage", "candidate", "--id", "boundary", "--no-cache")
+    assert cli.state()["evidence"]["entries"][-1]["status"] == "PASS"
+
+    class OwnerLost(BaseException):
+        pass
+
+    def crash(*args, **kwargs):
+        raise OwnerLost()
+
+    with monkeypatch.context() as interrupted:
+        if point == "reserved":
+            interrupted.setattr(al_action_cache, "gate_plan", crash)
+        else:
+            # First spawn has crossed the write-ahead barrier but published no PID.
+            interrupted.setattr(al_gate_owned_process.OwnedGateProcess, "spawn", crash)
+        with pytest.raises(OwnerLost):
+            cli("gates", "run", "--stage", "candidate", "--id", "boundary", "--no-cache")
+    state = cli.state()
+    first, entry = [e for e in state["evidence"]["entries"] if e["area"] == "gate-candidate-boundary"]
+    assert first["status"] == "PASS"
+    assert entry["status"] == "RUNNING" and entry["pid"] is None
+    assert "boundary" in Resume.stage_report(state, "candidate")["unresolved"]
+    from installer import activity_profiles
+
+    assert entry in activity_profiles._ledger(state, modern=True)
+    damaged = copy.deepcopy(state)
+    damaged["evidence"]["entries"][-1]["gate_launch_count"] = -1
+    with pytest.raises(ValueError, match="launch journal"):
+        activity_profiles._ledger(damaged, modern=True)
+    proof = tmp_path / "interruption.txt"
+    proof.write_text("Owner interrupted while running this gate.")
+    args = ("check-reconcile", "--id", entry["id"], "--reason", "Observed interruption", "--artifact", str(proof))
+    assert "living" in str(cli(*args))
+    # Only the kernel liveness query is replaced: stale PID and foreign-boot rejection
+    # are separately exercised by the process-observation suite.
+    monkeypatch.setattr(process, "identity", lambda pid: None)
+    if point == "launch-attempted":
+        assert "unconfirmed" in str(cli(*args))
+        second_launch = copy.deepcopy(entry)
+        second_launch["process_observation"]["children"] = [entry["process_observation"]["owner"]]
+        second_launch["gate_launch_count"] = 2
+        monkeypatch.setattr(process, "_local_state", lambda record, **kwargs: "settled")
+        assert process.observe(second_launch) == {"owner": "settled", "checks": "unknown"}
+        del second_launch["gate_launch_phase"], second_launch["gate_launch_count"]
+        assert process.observe(second_launch) == {"owner": "settled", "checks": "unknown"}
+        assert cli.state()["evidence"]["entries"][-1] == entry
+        return
+    invoke(cli, *args)
+    result = cli.state()["evidence"]["entries"][-1]
+    assert result["status"] == "INFRA" and not al_writers.operation_gaps(cli.state())
+    assert "boundary" in Resume.stage_report(cli.state(), "candidate")["unexecuted"]
+    retained = json.loads(Path(result["reconciliation"]["observation"]["stored_path"]).read_bytes())
+    assert retained["entry"] == entry
+
+
+def test_historical_prelaunch_cancellation_requires_authenticated_terminal_observation(cli, repo, tmp_path, monkeypatch):
+    import al_checkouts
+    import al_evidence as evidence
+    import al_process_observation as process
+    import al_writers
+
+    start(cli, repo)
+    manifest(cli, tmp_path, [sys.executable, "-c", "print('legacy gate')"])
+    create = evidence._create
+
+    def legacy_reservation(sid, *args, **kwargs):
+        entry = create(sid, *args, **kwargs)
+        del entry["gate_launch_phase"]  # Historical gate had no write-ahead marker.
+        evidence._commit(sid, entry)
+        return entry
+
+    def cancel(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(evidence, "_create", legacy_reservation)
+    monkeypatch.setattr(al_checkouts, "materialize", cancel)
+    with pytest.raises(KeyboardInterrupt):
+        cli("gates", "run", "--stage", "base", "--id", "boundary", "--no-cache")
+    state = cli.state()
+    original = state["evidence"]["entries"][-1]
+    assert original["status"] == "INFRA" and "reconciliation" not in original
+    monkeypatch.setattr(process, "identity", lambda pid: None)
+    assert process.observe(original) == {"owner": "settled", "checks": "unknown"}
+    assert process.reconciliation_state(state, original)["checks"] == "settled"
+    assert process.reconciliation_state(state, dict(original, status="RUNNING"))["checks"] == "unknown"
+    assert process.reconciliation_state(state, dict(original, execution_stage="setup"))["checks"] == "unknown"
+    for contracts in ({}, {"verification-result:" + original["id"]: None}, {"verification-result:" + original["id"]: {}}):
+        assert process.reconciliation_state(dict(state, agent_contracts=contracts), original)["checks"] == "unknown"
+    proof = tmp_path / "operator-note.txt"
+    proof.write_text("Reviewed original cancellation.")
+    args = ("check-reconcile", "--id", original["id"], "--artifact", str(proof), "--reason", "Checked cancellation")
+    log = Path(original["log"])
+    raw = log.read_bytes()
+    log.write_bytes(b"altered")
+    assert cli(*args)[0] != 0 and cli.state()["evidence"]["entries"][-1] == original
+    log.write_bytes(raw)
+    invoke(cli, *args)
+    result = cli.state()["evidence"]["entries"][-1]
+    assert result["status"] == "INFRA" and not al_writers.operation_gaps(cli.state())
+    retained = json.loads(Path(result["reconciliation"]["observation"]["stored_path"]).read_bytes())
+    assert retained["entry"] == original and retained["contract"] == state["agent_contracts"]["verification-result:" + original["id"]]
 
 
 def test_failed_middle_resumes_only_missing_and_requires_explicit_failed_retry(cli, repo, tmp_path):

@@ -113,10 +113,56 @@ def observe(entry):
         if not isinstance(children, list) or len(children) > 4096:
             return dict(UNKNOWN)
         states = [_local_state(child, group=True) for child in children]
-        checks = ('live' if 'live' in states else 'unknown' if 'unknown' in states or not states and not entry.get('recipe') else 'settled')
+        # A local gate durably records intent before each owned spawn. Unmarked
+        # historical RUNNING rows may have died between launch and PID publication.
+        from installer.activity_process import gate_launch_journal
+        journal = gate_launch_journal(entry)
+        prelaunch = journal == 'reserved' and entry.get('owner_pid') == reference['owner']['pid']
+        # Older multi-child gates could die after the next launch, before recording it.
+        legacy_running = journal == 'legacy' and entry.get('gate_reservation') and entry.get('status') == 'RUNNING'
+        checks = ('live' if 'live' in states else 'unknown' if journal == 'pending' or legacy_running
+                  or 'unknown' in states or not states and not (prelaunch or entry.get('recipe')) else 'settled')
         return {'owner': _local_state(reference['owner']), 'checks': checks}
     except (OSError, ValueError, TypeError, KeyError, AttributeError, ImportError):
         return dict(UNKNOWN)
+
+
+def reconciliation_state(st, entry):
+    """Also recognize the original owner's authenticated, terminal pre-setup cancellation.
+
+    Legacy RUNNING rows could have launched before their next journal write. Only a
+    terminal, hash-bound gate finalization includes the owner's last execution stage.
+    """
+    result = observe(entry)
+    if result != {'owner': 'settled', 'checks': 'unknown'}:
+        return result
+    reference = entry.get('process_observation') or {}
+    gate = entry.get('gate_reservation') or {}
+    if (reference.get('mode') != 'local' or reference.get('children') != []
+            or entry.get('owner_pid') != (reference.get('owner') or {}).get('pid')
+            or entry.get('status') != 'INFRA' or entry.get('exit') != 130
+            or entry.get('interrupted') is not True or entry.get('pid') is not None
+            or 'gate_launch_phase' in entry or 'execution_stage' in entry
+            or 'cleanup' in entry or entry.get('kind') != 'check'
+            or gate.get('stage') not in {'base', 'candidate'} or not gate.get('gate')
+            or entry.get('gate_stage') != gate['stage'] or entry.get('gate_manifest') != gate.get('manifest')
+            or entry.get('area') != 'gate-' + gate['stage'] + '-' + gate['gate']
+            or not any(row.get('evidence') == entry['id'] and all(row.get(k) == v for k, v in gate.items())
+                       and row.get('execution_kind') == 'local' for row in st.get('gate_runs', []))):
+        return result
+    from al_agent_exchange import consume_verification
+    from al_ledger import assess
+    from al_agent_contracts import ContractError
+    contract = st.get('agent_contracts', {}).get('verification-result:' + entry['id'])
+    if not isinstance(contract, dict):
+        return result
+    try:
+        consume_verification(st, entry)
+        if assess(entry)[0] == 'INFRA':
+            return {'owner': 'settled', 'checks': 'settled'}
+    except (ContractError, OSError, ValueError, KeyError, TypeError):
+        pass
+    return result
 
 
 def same_owner(parent, child=None):

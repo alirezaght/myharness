@@ -87,7 +87,10 @@ def test_the_documented_start_keeps_the_architects_inbox_progress_and_blocking_a
                              input=json.dumps({"tool_name": "Bash", "agent_type": "al-architect", "cwd": str(repo),
                                                "tool_input": {"command": command + "\n{}\nAL_RESULT"}}),
                              env={**os.environ, "CLAUDE_PROJECT_DIR": str(repo)})
-    assert guarded.returncode == 0 and guarded.stdout == "", guarded.stdout
+    assert guarded.returncode == 0, guarded.stdout
+    output = json.loads(guarded.stdout)["hookSpecificOutput"]
+    assert "permissionDecision" not in output
+    assert output["updatedInput"]["command"].endswith(command.split(" run ", 1)[1] + "\n{}\nAL_RESULT")
 
 
 def test_an_explicit_session_start_is_not_the_conversations_run(repo):

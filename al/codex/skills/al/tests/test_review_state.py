@@ -3,6 +3,7 @@ import base64
 import copy
 import json
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -132,3 +133,37 @@ def test_capture_ignores_access_time_and_refuses_intermediate_links(tmp_path):
 def test_git_metadata_names_are_reserved_case_insensitively(name):
     with pytest.raises(ValueError):
         ReviewState.validate_declaration({'path': '.git/' + name})
+
+
+def test_oversized_hook_input_remains_failed_and_reports_scoped_recovery(cli, repo, tmp_path, run_state):
+    import al_gates as Gates
+    from al_gate_continuation import stage_report
+
+    run_state('verified')
+    hook = repo / '.githooks/pre-commit'
+    hook.parent.mkdir(exist_ok=True)
+    message = 'pre-commit: Review input has 1049952 characters; the Codex CLI accepts at most 1048576. Split the change into smaller commits'
+    hook.write_text(f'echo "{message}" >&2\nexit 2\n')
+    paths = tmp_path / 'paths.json'
+    paths.write_text(json.dumps(['.githooks/pre-commit', 'svc/app.py']))
+    invoke(cli, 'gates', 'discover', '--paths-file', str(paths))
+    invoke(cli, 'gates', 'run', '--stage', 'candidate', '--id', 'hook', '--no-cache', ok=False)
+    state = cli.state()
+    entry = next(e for e in reversed(state['evidence']['entries']) if e['area'] == 'gate-candidate-hook')
+    assert entry['status'] == 'FAIL' and entry['exit'] == 2
+    assert message in Path(entry['log']).read_text()
+    report = stage_report(state, 'candidate')
+    assert not report['stage_ready'] and 'hook' in report['retained_failed']
+    gap = next(g for g in Gates.candidate_gaps(state) if '1049952 review-input characters' in g)
+    assert entry['id'] in gap and '1048576-character limit' in gap
+    assert 'gates run --stage candidate --resume --id hook' in gap
+
+
+def test_required_context_diagnostic_is_limited_to_explicit_hook_refusals(tmp_path):
+    log = tmp_path / 'hook.log'
+    message = 'pre-commit: Required context exceeds review budget; narrow context mapping'
+    log.write_text('earlier checks passed\n' + message + '\n')
+    assert 'required context exceeds' in ReviewState.review_input_limit(log, 2)
+    assert ReviewState.review_input_limit(log, 0) is None
+    log.write_text('earlier output quoted ' + message + '\n')
+    assert ReviewState.review_input_limit(log, 2) is None

@@ -49,7 +49,7 @@ def operations(st):
         if not uncertain and not unresolved:
             continue
         import al_process_observation
-        process_state = al_process_observation.observe(entry)
+        process_state = al_process_observation.reconciliation_state(st, entry)
         observed = {
             "entry": entry,
             "owner_alive": None if process_state['owner'] == 'unknown' else process_state['owner'] == 'live',

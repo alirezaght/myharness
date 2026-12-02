@@ -71,3 +71,21 @@ The runner prepares a separate checkout and locked JavaScript and Python depende
 We replayed the two original frozen build commits using Git checkout as the writer command. Both previously passed the connector checkpoint. The expanded checkpoint rejected both. On native, the listing provider contract and two listing authorization cases failed on title expectations. On direct, two listing authorization cases failed because the test helper was missing. The profile contract and component gates passed for both builds in these isolated runs. The separate aggregate profile-suite failure reported above remains part of the original evidence.
 
 The replay measures verification on delivered code. Its very short Git writer cannot measure how much setup overlaps actual model work or establish a new end-to-end speed or token result. This runner covers the original fixture's two provider edges. [Replay timings and gate receipts](standard-checkpoint-replay.json)
+
+## Later frozen writer comparison
+
+A later Codex run used both provider suites in the reference checks, prepared the native verifier
+while the writer worked, and charged a failed first native delivery and its repair to the native
+arm. Both final build and maintenance deliveries passed all six registered checks. Both arms
+passed three sealed build cases and nine maintenance cases and caught both independently
+activated regressions.
+
+| Build and maintenance combined | Operator clock | Provider requests | Cached input | Uncached input | Output |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct | 36m 53s | 117 | 21,600,256 | 639,409 | 67,063 |
+| Native | 20m 52s | 96 | 13,666,048 | 334,920 | 39,158 |
+
+The first rejected native delivery failed the connector check in 5.58 seconds of gate execution.
+The original laptop slept during the direct build. Direct's raw wall time across phases was
+1h 52m 17s. This single trial supports a workload-specific hold and cannot establish sustained
+speed parity on both hosts. [Retained measurement and trial limitations](https://github.com/alirezaght/myharness/issues/240)

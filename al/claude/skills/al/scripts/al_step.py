@@ -342,15 +342,22 @@ def _role_launcher(st, sid, role):
     return argv
 
 
+def _role_command(st, sid, role, args):
+    command = shlex.join(_role_launcher(st, sid, role) + args)
+    if role in READ_ONLY and _platform() != "codex":
+        from al_readonly_allow import INERT_PREFIX
+        return INERT_PREFIX + command
+    return command
+
+
 def inbox_command(st, sid, attempt, role):
-    return shlex.join(_role_launcher(st, sid, role) + ["inbox", "put", "--attempt", attempt, "--role", role]) + " <<'AL_RESULT'"
+    return _role_command(st, sid, role, ["inbox", "put", "--attempt", attempt, "--role", role]) + " <<'AL_RESULT'"
 
 
 def messaging_commands(st, sid, role):
     """The exact progress and blocking-question commands a dispatched role may run (design decision 6)."""
-    prefix = _role_launcher(st, sid, role)
-    return (shlex.join(prefix + ["progress", "--note", "WHAT IS DONE", "--role", role]),
-            shlex.join(prefix + ["ask", "--blocking", "--question", "THE QUESTION", "--role", role]))
+    return (_role_command(st, sid, role, ["progress", "--note", "WHAT IS DONE", "--role", role]),
+            _role_command(st, sid, role, ["ask", "--blocking", "--question", "THE QUESTION", "--role", role]))
 
 
 def _inbox_available(st):
@@ -1566,6 +1573,16 @@ def _refusal(parent, sid, argv, why):
         text, resolve = text.split("\nresolve with: ", 1)
     st = _load(sid)
     head = argv[0] if argv else ""
+    if argv[:2] == ["gates", "run"] and "--stage" in argv and why == "exit 1":
+        import al_gates
+        stage = argv[argv.index("--stage") + 1]
+        requested = argv[argv.index("--id") + 1] if "--id" in argv else None
+        handbacks = [gap for gap in al_gates.gate_gaps(st, stage) if " requires setup qualification (" in gap
+                     and (requested is None or gap.startswith(f"{stage} gate {requested} requires setup qualification ("))]
+        if handbacks:
+            return _done("stopped", handbacks[0], "`gates status` lists all blocked gates and their evidence")
+    if head == "verify" and " requires setup qualification (" in text:
+        return _done("stopped", text, resolve or "`gates status`")
     if head == "verify" and "evidence did not pass" in text and "affected-by" not in text.lower():
         failing = re.findall(r"evidence did not pass: (.*)", text)
         areas = [a.strip() for a in (failing[0] if failing else "").split(",") if a.strip()]

@@ -9,6 +9,8 @@ attempt and its `progress`, `ask` and `handoff-record`, parsed with AL's own gra
 trusted launcher (al_readonly_inbox). The role is the hook input's `agent_type` (plugin agents) or
 `--role ROLE` given to this hook (native agent frontmatter)."""
 import json
+import os
+import shlex
 import sys
 import al_shell
 import al_readonly_allow
@@ -28,6 +30,21 @@ def guard_role(data,argv):
     if argv:return None
     return al_readonly_inbox.own_role(data.get('agent_type'))
 
+def launcher_command(command):
+    """Keep the conversation binding and discard ambient launcher, Git and shell overrides."""
+    typed, remainder = command.split(' ', 1)
+    home = os.environ.get('HOME') or os.path.expanduser('~')
+    launcher = typed
+    for prefix in ('$HOME/', '~/'):
+        if typed.startswith(prefix):
+            launcher = os.path.join(home, typed[len(prefix):])
+            break
+    environment = ['/usr/bin/env', '-i', 'HOME=' + home, 'PATH=/usr/bin:/bin', 'LC_ALL=C']
+    for key in ('CLAUDE_PROJECT_DIR', 'CLAUDE_SESSION_ID', 'CLAUDE_CODE_SESSION_ID'):
+        if os.environ.get(key):
+            environment.append(key + '=' + os.environ[key])
+    return shlex.join([*environment, launcher]) + ' ' + remainder
+
 def main(argv=None):
     argv=sys.argv[1:] if argv is None else argv
     try:
@@ -36,23 +53,25 @@ def main(argv=None):
         if data['tool_name']!='Bash': return
         tool=data.get('tool_input')
         if not isinstance(tool,dict) or not isinstance(tool.get('command'),str): deny('malformed Bash input')
+        if tool.get('dangerouslyDisableSandbox', False) is not False: deny('the host sandbox must stay enabled')
         if 'run_in_background' in tool:
             if type(tool['run_in_background']) is not bool: deny('malformed background metadata')
             if tool['run_in_background']: deny('background execution is prohibited')
         command=tool['command']
+        guarded = command.startswith(al_readonly_allow.INERT_PREFIX)
+        command = command.removeprefix(al_readonly_allow.INERT_PREFIX)
         if al_readonly_inbox.attempted(command):
             ok,value=al_readonly_inbox.al_invocation(command,role=guard_role(data,argv))
-            if ok: return
-            deny(value+'. '+IDIOMS)
-        hits=al_shell.check(command,'readonly')+al_readonly_allow.check(command)
-        if hits: deny('; '.join(dict.fromkeys(hits))+'. '+IDIOMS)
-        # Admitted read-only git runs rewritten: a cleared environment, AL's safe configuration and no
-        # optional locks, external diff or textconv, so nothing a writer planted in .git runs (#202).
-        # updatedInput without a permission decision keeps the normal permission flow.
-        import os
-        cwd=data.get('cwd') if isinstance(data.get('cwd'),str) else (os.environ.get('CLAUDE'+'_PROJECT_DIR') or os.getcwd())
-        safe,why=al_readonly_allow.rewrite(command,cwd=cwd,home=os.environ.get('HOME') or '/nonexistent')
-        if safe is None: deny(why+'. '+IDIOMS)
+            if not ok: deny(value+'. '+IDIOMS)
+            safe=launcher_command(command)
+        else:
+            hits=al_shell.check(command,'readonly')+al_readonly_allow.check(command)
+            if hits: deny('; '.join(dict.fromkeys(hits))+'. '+IDIOMS)
+            cwd=data.get('cwd') if isinstance(data.get('cwd'),str) else (os.environ.get('CLAUDE'+'_PROJECT_DIR') or os.getcwd())
+            safe,why=al_readonly_allow.rewrite(command,cwd=cwd,home=os.environ.get('HOME') or '/nonexistent')
+            if safe is None: deny(why+'. '+IDIOMS)
+        if not guarded: deny('prefix this command with '+repr(al_readonly_allow.INERT_PREFIX)+' so a host that ignores updatedInput exits safely')
+        # Preserve normal host permission checks on the rewritten command.
         print(json.dumps({'hookSpecificOutput':{'hookEventName':'PreToolUse','updatedInput':dict(tool,command=safe)}}))
     except (ValueError,TypeError): deny('malformed hook JSON/input')
     except SystemExit: raise

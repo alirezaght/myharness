@@ -30,6 +30,29 @@ MAX_BYTES = 16 * 1024 * 1024
 KIND = 'review-hook-state-v1'
 
 
+def review_input_limit(log, code):
+    """Report a repository hook's explicit input refusal. This never changes its verdict."""
+    if code != 2:
+        return None
+    try:
+        with log.open('rb') as handle:
+            size = handle.seek(0, 2)
+            handle.seek(max(0, size - 8192))
+            tail = handle.read(8192).splitlines()
+    except OSError:
+        return None
+    if size > 8192:
+        tail = tail[1:]  # the first line may have begun outside the window
+    for line in reversed(tail):
+        limit = re.fullmatch(rb'pre-commit: Review input has ([0-9]{1,12}) characters; '
+                             rb'the Codex CLI accepts at most ([0-9]{1,12})\. Split the change into smaller commits', line)
+        if limit and int(limit[1]) > int(limit[2]) > 0:
+            return f'the repository hook reported {int(limit[1])} review-input characters for a {int(limit[2])}-character limit'
+        if line == b'pre-commit: Required context exceeds review budget; narrow context mapping':
+            return 'the repository hook reported that its required context exceeds its review budget'
+    return None
+
+
 def validate_declaration(value):
     if not isinstance(value, dict) or set(value) != {'path'} or not isinstance(value['path'], str):
         raise ValueError('review state declaration must be {"path": ".git/<name>"}')

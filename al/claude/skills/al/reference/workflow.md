@@ -651,11 +651,22 @@ agent's own role (`agent_type`, or the native hook's `--role`). AL itself cannot
 which agent ran the command. On Claude the read-only guard admits only a tiny exact
 grammar (plain words, single quotes, `$`-free double quotes, `|`, a trailing `2>/dev/null`;
 no braces, variables, backslashes, globs, loops or other operators) running read-only `git`
-with exact option lists, and runs each admitted git stage rewritten (through the hook's
+with exact option lists. Claude Architects prefix each Bash request with `/usr/bin/false && `.
+The hook validates the complete right-hand command before replacing the inert request.
+On a host that ignores the replacement, the shell exits unsuccessfully before running
+the requested operation. The four AL commands run with only the system path, locale, home
+and native project/conversation identity. The guard runs each admitted git stage rewritten (through the hook's
 `updatedInput`) from a cleared environment with AL's safe configuration (no fsmonitor,
 hooks, signatures, pager, external diff, textconv, lazy fetch or optional locks), refusing a
-repository whose config defines filter drivers and `%G` signature placeholders; files are
-read with the Read, Grep and Glob tools. Codex read-only roles keep shell reading inside
+repository whose config defines filter drivers and `%G` signature placeholders. The inspection
+reads the original Git data and index through a temporary administrative directory with a private
+config. Repository hooks, filters and remote definitions cannot change that config between hook
+admission and Git execution. In a linked checkout Git reads the current worktree’s HEAD history,
+pseudo-refs and private ref namespaces together with the shared branch histories. To inspect another
+worktree’s ref or a push destination, first resolve the selector to a commit with the admitted
+`git rev-parse --verify` and inspect that commit. Queries with `--all` need individual revision
+arguments when the repository has linked worktrees. Use Read, Grep and Glob for unsupported sparse
+or reftable layouts and for file contents. Codex read-only roles keep shell reading inside
 their OS read-only sandbox. The native hook prefers the installed guard over a project copy.
 The guard admits AL only as one command, never with `--session` (it could name another run;
 the conversation's own run is used, so the Architect's inbox works in a run the conversation

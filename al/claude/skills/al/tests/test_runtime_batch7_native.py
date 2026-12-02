@@ -85,7 +85,7 @@ def test_actual_native_readonly_hook_denies_pager_and_allows_operands(repo):
     hook=SCRIPTS/'al_readonly_guard.py'
     for command_line,allowed in [('git grep -O pager pattern',False),('git grep --open-files-in-pager=cp pattern',False),
                                  ('git diff -O orderfile',True),('git grep -e --open-files-in-pager',True)]:
-        data={'tool_name':'Bash','tool_input':{'command':command_line}}
+        data={'tool_name':'Bash','tool_input':{'command':'/usr/bin/false && '+command_line}}
         result=subprocess.run([sys.executable,str(hook)],input=json.dumps(data),cwd=repo,text=True,capture_output=True)
         assert (result.returncode==0)==allowed,(command_line,result.stdout,result.stderr)
 

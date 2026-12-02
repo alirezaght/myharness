@@ -153,6 +153,7 @@ def test_gate_timeout_has_a_reason_and_explicit_id_retry_is_supported(cli, tmp_p
         assert 'requires --resume' not in out + err
         entry = state(cli)['evidence']['entries'][-1]
         assert entry['status'] == 'INFRA' and 'timeout after 0.05 s' in entry['note']
+        assert f"running repository hook {gate['id']} (0.05 s deadline); live output: {entry['log']}" in out
         assert 'timeout after 0.05 s' in Path(entry['log']).read_text()
     status = json.loads(invoke(cli, 'gates', 'status')[1])
     assert 'timeout after 0.05 s' in status['evidence'][-1]['reason']

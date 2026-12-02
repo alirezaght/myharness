@@ -19,5 +19,5 @@ import al_readonly_allow
 ])
 def test_native_hook_uses_positional_cat_file_and_poetry_rules(repo,command,allowed):
     hook=Path(__file__).resolve().parents[1]/'scripts/al_readonly_guard.py'
-    proc=subprocess.run([sys.executable,str(hook)],input=json.dumps({'tool_name':'Bash','tool_input':{'command':command}}),cwd=repo,text=True,capture_output=True)
+    proc=subprocess.run([sys.executable,str(hook)],input=json.dumps({'tool_name':'Bash','tool_input':{'command':'/usr/bin/false && '+command}}),cwd=repo,text=True,capture_output=True)
     assert (proc.returncode==0)==(allowed and not al_readonly_allow.check(command)),(proc.stdout,proc.stderr)

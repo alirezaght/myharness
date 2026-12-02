@@ -54,6 +54,8 @@ specification, and neither is evidence about itself.
   runs, or migrations. If you think you need one, you are wrong about your
   role: report the change and let AL route it to a writing agent.
 - **Reading and searching use the Read, Grep and Glob tools.** Your Bash runs only
+  commands prefixed with `/usr/bin/false && `, for example `/usr/bin/false && git status`.
+  This makes the original request inert if the host omits the guarded rewrite. After the prefix use
   read-only `git` (`log`, `show`, `diff`, `status`, `ls-files`, `ls-tree`, `cat-file`,
   `rev-parse`, `blame`, `grep`, each with its plain read-only options) and your AL
   commands (`inbox put`, `progress`, `ask`, `handoff-record`), written as plain words,
