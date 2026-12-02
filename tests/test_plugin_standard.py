@@ -69,7 +69,12 @@ def test_planning_host_joins_verification_before_submission(
             value = {"stop": "DISPATCH", "dispatches": [{"stage": "writer"}]}
         return subprocess.CompletedProcess(argv, 0, "AL-STEP " + json.dumps(value), "")
 
-    monkeypatch.setitem(main.__globals__, "native_host", lambda platform, root: Host())
+    def create_host(platform, root, session):
+        assert platform in {"claude", "codex"} and root == tmp_path
+        assert session == "frozen"
+        return Host()
+
+    monkeypatch.setitem(main.__globals__, "native_host", create_host)
     monkeypatch.setattr(subprocess, "run", launch)
     assert main() == (0 if ready else 1)
     if ready:
@@ -141,7 +146,12 @@ def test_planning_role_host_refusal_returns_pending_handback_without_step_succes
         stdout = json.dumps(value) if args else "AL-STEP " + json.dumps(value)
         return subprocess.CompletedProcess(argv, 0, stdout, "")
 
-    monkeypatch.setitem(main.__globals__, "native_host", lambda *_: Refused())
+    def create_refused_host(platform, root, session):
+        assert platform == "codex" and root == tmp_path
+        assert session == "petshop-240-build"
+        return Refused()
+
+    monkeypatch.setitem(main.__globals__, "native_host", create_refused_host)
     monkeypatch.setattr(subprocess, "run", launch)
     assert main() == 1
     output = capsys.readouterr()

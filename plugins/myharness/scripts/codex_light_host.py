@@ -1,14 +1,17 @@
 """Codex native role handoff through an isolated launch session."""
 
+import ast
 import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import time
 import tomllib
 import uuid
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 
 class CodexDeliveryError(ValueError):
@@ -211,7 +214,52 @@ def require_independent_transcripts(sessions, meta):
         raise CodexDeliveryError("native transcript location overlaps a workspace root")
 
 
-def verify_launcher(sessions, parent, role, root, profile, *, offset=0, followup_target=None):
+def expected_al_skill_read(skill_path):
+    path = str(Path(skill_path).resolve())
+    command = "cat " + shlex.quote(path)
+    return (
+        "text(await tools.exec_command({cmd:"
+        + json.dumps(command)
+        + ',"max_output_tokens":7500}))\n'
+    )
+
+
+def is_packaged_al_skill_read(input_text, skill_path):
+    """Accept only a literal read of the installed AL skill through the native wrapper."""
+    pattern = re.compile(
+        r'^text\s*\(\s*await\s+tools\.exec_command\s*\(\s*\{\s*'
+        r'cmd\s*:\s*("(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')\s*'
+        r'(?:,\s*(?:(?:"max_output_tokens")|(?:max_output_tokens))\s*:\s*(\d+)\s*)?'
+        r'\}\s*\)\s*\)\s*\n?$'
+    )
+    match = pattern.fullmatch(input_text or "")
+    if not match:
+        return False
+    literal, raw_budget = match.groups()
+    try:
+        command = json.loads(literal) if literal.startswith('"') else ast.literal_eval(literal)
+        budget = int(raw_budget) if raw_budget is not None else None
+    except (ValueError, TypeError):
+        return False
+    return (
+        (budget is None or 1 <= budget <= 1_000_000)
+        and command == "cat " + shlex.quote(str(Path(skill_path).resolve()))
+    )
+
+
+def verify_launcher(
+    sessions,
+    parent,
+    role,
+    root,
+    profile,
+    *,
+    offset=0,
+    followup_target=None,
+    skill_path=None,
+    role_profile_path=None,
+    allow_legacy=False,
+):
     rows = native_transcript(sessions, parent)
     header = rows[0]
     meta = header["payload"]
@@ -224,19 +272,104 @@ def verify_launcher(sessions, parent, role, root, profile, *, offset=0, followup
     ):
         raise CodexDeliveryError("launcher session or workspace did not match")
     require_independent_transcripts(sessions, meta)
-    calls = [
-        r["payload"]
-        for r in rows[offset:]
-        if r["type"] == "response_item"
-        and r["payload"]["type"] in ("function_call", "custom_tool_call")
+    indexed_calls = [
+        (index + offset, row["payload"])
+        for index, row in enumerate(rows[offset:])
+        if row.get("type") == "response_item"
+        and row.get("payload", {}).get("type") in ("function_call", "custom_tool_call")
     ]
+    calls = [call for _, call in indexed_calls]
     launch_tool = "followup_task" if followup_target else "spawn_agent"
-    if any(
-        c.get("namespace") != "collaboration"
-        or c["name"] not in (launch_tool, "wait_agent", "wait")
-        for c in calls
+    has_skill_tool = any(
+        call.get("type") == "custom_tool_call" and call.get("name") == "exec"
+        for call in calls
+    )
+    if allow_legacy and not has_skill_tool:
+        skill_path = None
+        role_profile_path = None
+    packaged_profile = None
+    if role_profile_path is not None:
+        path = Path(role_profile_path)
+        if path.name != role + ".toml" or not path.is_file():
+            raise CodexDeliveryError("native role profile path is not the packaged role profile")
+        try:
+            with path.open("rb") as stream:
+                packaged_profile = tomllib.load(stream)
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise CodexDeliveryError("packaged native role profile is unreadable") from exc
+        if any(
+            packaged_profile.get(key) != profile.get(key)
+            for key in ("model", "model_reasoning_effort", "sandbox_mode")
+        ):
+            raise CodexDeliveryError("loaded role profile changed during native dispatch")
+    skill_reads = []
+    list_calls = []
+    for index, call in indexed_calls:
+        if call.get("type") == "custom_tool_call" and call.get("name") == "exec":
+            if skill_path is None or call.get("namespace") is not None:
+                raise CodexDeliveryError("launcher used an unapproved skill-loading tool")
+            if not is_packaged_al_skill_read(call.get("input"), skill_path):
+                raise CodexDeliveryError("launcher read outside the packaged AL skill")
+            skill_reads.append((index, call))
+            continue
+        if call.get("namespace") != "collaboration" or call.get("name") not in (
+            launch_tool, "wait_agent", "wait", "list_agents"
+        ):
+            raise CodexDeliveryError("launcher called a tool outside native role delivery and wait")
+        if call.get("name") == "list_agents":
+            list_calls.append((index, call))
+    requires_skill = skill_path is not None and not followup_target
+    if len(skill_reads) > 1 or (requires_skill and len(skill_reads) != 1):
+        raise CodexDeliveryError("launcher did not load exactly the packaged AL skill")
+    launch_calls = [
+        (index, call) for index, call in indexed_calls if call.get("name") == launch_tool
+    ]
+    if skill_reads and launch_calls and skill_reads[0][0] >= launch_calls[0][0]:
+        raise CodexDeliveryError("launcher must load the AL skill before native role dispatch")
+    if len(list_calls) > 1 or any(
+        json.loads(call.get("arguments", "null")) != {} for _, call in list_calls
     ):
-        raise CodexDeliveryError("launcher called a tool outside native role delivery and wait")
+        raise CodexDeliveryError("launcher made an unsupported agent inventory query")
+    if list_calls and skill_path is None:
+        raise CodexDeliveryError("legacy launcher cannot query the agent inventory")
+    if list_calls and launch_calls and list_calls[0][0] <= launch_calls[0][0]:
+        raise CodexDeliveryError("launcher queried agents before dispatching its assigned role")
+    for index, call in list_calls:
+        outputs = [
+            row["payload"] for row in rows[index + 1 :]
+            if row.get("type") == "response_item"
+            and row.get("payload", {}).get("type") == "function_call_output"
+            and row["payload"].get("call_id") == call.get("call_id")
+        ]
+        if len(outputs) != 1:
+            raise CodexDeliveryError("agent inventory query did not complete unambiguously")
+    for index, call in skill_reads:
+        outputs = [
+            row["payload"] for row in rows[index + 1 :]
+            if row.get("type") == "response_item"
+            and row.get("payload", {}).get("type") == "custom_tool_call_output"
+            and row["payload"].get("call_id") == call.get("call_id")
+        ]
+        successful_outputs = []
+        if len(outputs) == 1:
+            blocks = outputs[0].get("output", [])
+            if isinstance(blocks, list):
+                for block in blocks:
+                    if not isinstance(block, dict) or not isinstance(block.get("text"), str):
+                        continue
+                    try:
+                        result = json.loads(block["text"])
+                    except ValueError:
+                        continue
+                    if isinstance(result, dict) and result.get("exit_code") == 0:
+                        successful_outputs.append(result.get("output", ""))
+        if (
+            len(successful_outputs) != 1
+            or not isinstance(successful_outputs[0], str)
+            or "name: al" not in successful_outputs[0]
+            or "$al <task>" not in successful_outputs[0]
+        ):
+            raise CodexDeliveryError("packaged AL skill did not load successfully")
     if followup_target:
         followups = [json.loads(c["arguments"]) for c in calls if c["name"] == launch_tool]
         if len(followups) != 1 or followups[0].get("target") != followup_target:
@@ -246,11 +379,230 @@ def verify_launcher(sessions, parent, role, root, profile, *, offset=0, followup
     wanted = {
         "agent_type": role,
         "fork_turns": "none",
-        "model": profile["model"],
-        "reasoning_effort": profile["model_reasoning_effort"],
     }
     if len(spawns) != 1 or any(spawns[0].get(k) != v for k, v in wanted.items()):
         raise CodexDeliveryError("launcher did not make exactly one policy-matched native spawn")
+    for key in ("model", "reasoning_effort"):
+        if key not in spawns[0]:
+            if packaged_profile is None:
+                raise CodexDeliveryError("native role model must be explicit or packaged")
+        elif spawns[0][key] != profile["model" if key == "model" else "model_reasoning_effort"]:
+            raise CodexDeliveryError("native role model or effort did not match its profile")
+
+
+def native_command_read(item, event, child, root):
+    """Authenticate one native command event as a completed literal cat read."""
+    if (
+        event.get("type") != "item_completed"
+        or event.get("thread_id") != child
+        or not isinstance(event.get("turn_id"), str)
+        or not event["turn_id"]
+        or not isinstance(item, dict)
+        or item.get("type") != "CommandExecution"
+        or item.get("source") != "unified_exec_startup"
+        or item.get("status") != "completed"
+        or type(item.get("exit_code")) is not int
+        or item["exit_code"] != 0
+        or not isinstance(item.get("id"), str)
+        or not item["id"]
+        or not isinstance(item.get("cwd"), str)
+        or not isinstance(item.get("aggregated_output"), str)
+    ):
+        return None
+    try:
+        url = urlparse(item["cwd"])
+        if url.scheme != "file" or url.netloc not in ("", "localhost"):
+            return None
+        cwd = Path(unquote(url.path)).resolve()
+        command = item.get("command")
+        parsed = item.get("parsed_cmd")
+        if (
+            cwd != root
+            or not isinstance(command, list)
+            or len(command) != 3
+            or Path(command[0]).name not in {"zsh", "bash", "sh"}
+            or command[1] != "-lc"
+            or not isinstance(command[2], str)
+            or not isinstance(parsed, list)
+            or len(parsed) != 1
+        ):
+            return None
+        parts = shlex.split(command[2])
+        if (
+            len(parts) != 2
+            or parts[0] != "cat"
+            or command[2] != "cat " + shlex.quote(parts[1])
+            or parsed[0]
+            != {"type": "read", "cmd": command[2], "name": Path(parts[1]).name, "path": parts[1]}
+        ):
+            return None
+        return parts[1], event["turn_id"], item["aggregated_output"], item["id"]
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def exact_prompt_output_matches(output, reads, prompt_text):
+    """Pair the native read output with the text delivered by its outer tool call."""
+    if output.get("type") != "custom_tool_call_output" or output.get("error"):
+        return False
+    raw = output.get("output")
+    if isinstance(raw, str):
+        delivered = raw
+    elif isinstance(raw, list) and len(raw) == 2 and all(
+        isinstance(block, dict) and block.get("type") == "input_text"
+        and isinstance(block.get("text"), str)
+        for block in raw
+    ):
+        if not re.fullmatch(
+            r"Script completed\nWall time:?\s+[0-9.eE+-]+ seconds\nOutput:\n",
+            raw[0]["text"],
+        ):
+            return False
+        delivered = raw[1]["text"]
+    else:
+        return False
+    if delivered.encode("utf-8") == prompt_text.encode("utf-8"):
+        return bool(reads) and all(read[2] == prompt_text for read in reads)
+    try:
+        result = json.loads(delivered)
+    except ValueError:
+        return False
+    if isinstance(result, dict):
+        return bool(
+            type(result.get("exit_code")) is int
+            and result["exit_code"] == 0
+            and result.get("output") == prompt_text
+        )
+    if isinstance(result, list):
+        matches = []
+        for entry in result:
+            value = entry.get("value") if isinstance(entry, dict) else None
+            if isinstance(entry, dict) and entry.get("status") == "fulfilled" and isinstance(value, dict):
+                if (
+                    type(value.get("exit_code")) is int
+                    and value["exit_code"] == 0
+                    and value.get("output") == prompt_text
+                ):
+                    matches.append(value["output"])
+        return len(matches) == len(reads) and bool(matches)
+    return False
+
+
+def exact_prompt_read_indexes(rows, prompt, root, child, turn_ids):
+    prompt_path = Path(prompt)
+    try:
+        if prompt_path.is_symlink() or prompt_path.resolve() != prompt_path:
+            return []
+        if prompt_path.stat().st_nlink != 1 or not prompt_path.is_file():
+            return []
+        prompt_text = prompt_path.read_bytes().decode("utf-8")
+        relative = prompt_path.relative_to(root).as_posix()
+    except (OSError, UnicodeDecodeError, ValueError):
+        return []
+    calls = {}
+    outputs = {}
+    duplicate_calls = set()
+    duplicate_outputs = set()
+    matched_item_ids = set()
+    for index, row in enumerate(rows):
+        payload = row.get("payload", {})
+        if row.get("type") != "response_item":
+            continue
+        call_id = payload.get("call_id")
+        if not isinstance(call_id, str) or not call_id:
+            continue
+        if payload.get("type") == "custom_tool_call":
+            if call_id in calls:
+                duplicate_calls.add(call_id)
+            else:
+                calls[call_id] = (index, payload)
+        elif payload.get("type") == "custom_tool_call_output":
+            if call_id in outputs:
+                duplicate_outputs.add(call_id)
+            else:
+                outputs[call_id] = (index, payload)
+    verified = []
+    for call_id, (call_index, call) in calls.items():
+        output_entry = outputs.get(call_id)
+        if (
+            call.get("name") == "exec"
+            and call.get("namespace") is None
+            and call_id not in duplicate_calls
+            and call_id not in duplicate_outputs
+            and output_entry is not None
+            and output_entry[0] > call_index
+        ):
+            native_events = []
+            for row in rows[call_index + 1 : output_entry[0]]:
+                payload = row.get("payload", {})
+                item = payload.get("item", {})
+                if (
+                    row.get("type") == "event_msg"
+                    and payload.get("type") == "item_completed"
+                    and isinstance(item, dict)
+                    and item.get("type") == "CommandExecution"
+                ):
+                    native_events.append((payload, item))
+            prompt_reads = []
+            seen_item_ids = set()
+            for event, item in native_events:
+                read = native_command_read(item, event, child, root)
+                if read is None or read[1] not in turn_ids:
+                    continue
+                path = Path(read[0])
+                target = path if path.is_absolute() else root / path
+                try:
+                    is_prompt = target == prompt_path
+                    if not is_prompt:
+                        continue
+                    allowed_path = (
+                        not prompt_path.is_symlink()
+                        and prompt_path.resolve() == prompt_path
+                        and prompt_path.stat().st_nlink == 1
+                        and read[2].encode("utf-8") == prompt_path.read_bytes()
+                    )
+                except OSError:
+                    allowed_path = False
+                if not allowed_path:
+                    continue
+                if read[3] in seen_item_ids or read[3] in matched_item_ids:
+                    return []
+                seen_item_ids.add(read[3])
+                matched_item_ids.add(read[3])
+                prompt_reads.append(read)
+            if (
+                prompt_reads
+                and len({read[1] for read in prompt_reads}) == 1
+                and all(read[2].encode("utf-8") == prompt_path.read_bytes() for read in prompt_reads)
+                and exact_prompt_output_matches(
+                    output_entry[1], prompt_reads, prompt_text
+                )
+            ):
+                verified.append((output_entry[0], prompt_reads[0][1]))
+    return verified
+
+
+def successful_prompt_output(output, heading):
+    if output.get("type") not in ("function_call_output", "custom_tool_call_output"):
+        return False
+    raw = output.get("output")
+    if not isinstance(raw, str):
+        return False
+    try:
+        result = json.loads(raw)
+    except ValueError:
+        return bool(
+            output.get("type") == "function_call_output"
+            and re.fullmatch(r"Process exited with code 0\nOutput:\n.*", raw, re.DOTALL)
+            and heading in raw.split("\nOutput:\n", 1)[1]
+        )
+    return bool(
+        isinstance(result, dict)
+        and type(result.get("exit_code")) is int
+        and result["exit_code"] == 0
+        and isinstance(result.get("output"), str)
+        and heading in result["output"]
+    )
 
 
 def native_receipt(sessions, parent, child, role, root, profile, prompt):
@@ -286,6 +638,7 @@ def native_receipt(sessions, parent, child, role, root, profile, prompt):
         raise CodexDeliveryError(
             "native role model, effort or sandbox did not match the issued policy"
         )
+    turn_ids = {turn.get("turn_id") for turn in turns if isinstance(turn.get("turn_id"), str)}
     prompt_paths = (str(prompt), prompt.relative_to(root).as_posix())
     heading = prompt.read_text(encoding="utf-8").splitlines()[0]
     call_ids = {
@@ -299,27 +652,42 @@ def native_receipt(sessions, parent, child, role, root, profile, prompt):
             for path in prompt_paths
         )
     }
-    reads = [
-        index
-        for index, row in enumerate(rows)
-        if row["type"] == "response_item"
-        for p in (row["payload"],)
-        if p.get("call_id") in call_ids
-        and p.get("call_id")
-        and p["type"] in ("function_call_output", "custom_tool_call_output")
-        and heading in str(p.get("output"))
-        and (
-            re.search(r'"exit_code":\s*0(?:,|})', str(p.get("output")))
-            or "Process exited with code 0" in str(p.get("output"))
-        )
-    ]
+    reads = []
+    for index, row in enumerate(rows):
+        payload = row.get("payload", {})
+        if (
+            row.get("type") == "response_item"
+            and payload.get("type") in ("function_call_output", "custom_tool_call_output")
+            and payload.get("call_id") in call_ids
+            and payload.get("call_id")
+            and successful_prompt_output(payload, heading)
+        ):
+            reads.append(index)
+    exact_reads = exact_prompt_read_indexes(rows, prompt, root, child, turn_ids)
+    reads.extend(index for index, _ in exact_reads)
     if not reads:
         raise CodexDeliveryError("no successful read of the issued dispatch path was recorded")
-    done = [
-        r["payload"]
-        for r in rows[reads[-1] + 1 :]
-        if r.get("payload", {}).get("type") == "task_complete"
-    ]
+    if exact_reads:
+        exact_turns = {turn_id for _, turn_id in exact_reads}
+        if len(exact_turns) != 1:
+            raise CodexDeliveryError("issued prompt read is ambiguous across native turns")
+        read_turn = next(iter(exact_turns))
+        last_read_index = max(index for index, _ in exact_reads)
+        done = [
+            row["payload"]
+            for row in rows[last_read_index + 1 :]
+            if row.get("type") == "event_msg"
+            and row.get("payload", {}).get("type") == "task_complete"
+            and row["payload"].get("turn_id") == read_turn
+        ]
+        if len(done) != 1:
+            raise CodexDeliveryError("native role completion was missing or ambiguous in its read turn")
+    else:
+        done = [
+            r["payload"]
+            for r in rows[max(reads) + 1 :]
+            if r.get("payload", {}).get("type") == "task_complete"
+        ]
     if not done:
         raise CodexDeliveryError(
             "native role completion was not recorded after reading the issued prompt"
@@ -334,11 +702,12 @@ def native_receipt(sessions, parent, child, role, root, profile, prompt):
 
 
 class CodexHost:
-    def __init__(self, executable, root, plugin, parse_report):
+    def __init__(self, executable, root, plugin, parse_report, *, session_id=None):
         self.executable = executable
         self.root = root.resolve()
         self.plugin = plugin
         self.parse_report = parse_report
+        self.session_id = session_id
         native_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
         self.sessions = native_home / "sessions"
         if (
@@ -363,6 +732,8 @@ class CodexHost:
         )
         if not re.fullmatch(r"D[1-9]\d*", identifier) or role not in expected:
             raise CodexDeliveryError("unsupported protected Codex role dispatch")
+        if not isinstance(self.session_id, str) or not self.session_id.strip():
+            raise CodexDeliveryError("Codex role dispatch requires its existing AL session ID")
         warm = dispatch.get("resume")
         if recover and warm:
             raise CodexDeliveryError(
@@ -451,13 +822,23 @@ class CodexHost:
                 f'and the sole child instruction "Your instructions are in {prompt}". '
             )
         args.append("-")
+        skill = self.plugin / "vendor/al/codex/skills/al/SKILL.md"
         request = (
-            "You are the launch session for a protected AL operation. "
-            + launch
-            + "Await this named child using the native wait tool, with a bounded wait. "
-            "Do not relay its content or use shell, file or other tools. "
-            "When the native tool confirms completion, return DONE. "
-            "If dispatch is unavailable or rejected, report the refusal and stop."
+            "$al\n"
+            f"Continue the existing protected run {self.session_id} in {self.root}. "
+            "Use the installed myharness AL skill at "
+            f"{skill}. Load it using this exact native tool input:\n"
+            f"{expected_al_skill_read(skill)}"
+            "Do not start a new run or generate a new plan. "
+            f"The exact issued dispatch is {identifier}; {launch}"
+            "Wait for the actual role to finish and report the child identity. "
+            "Use only the packaged AL skill read, this native dispatch or resume, one empty-args "
+            "agent inventory query, and bounded native waits. Do not edit the repository, "
+            "run other "
+            "shell or file tools, or send external reports. "
+            "The original supervisor will verify, capture, and submit the child's result. "
+            "Do not write a result in its place or change the protected run. "
+            "If that model or role is unavailable, state the actual limitation."
         )
         epoch = time.time()
         with journal.open("x", encoding="utf-8") as stream:
@@ -607,6 +988,16 @@ class CodexHost:
             raise CodexDeliveryError("no unambiguous successful native launcher completion")
         if warm and parents[0] != previous_parent:
             raise CodexDeliveryError("Codex resumed a different launcher")
+        launch_record = prompt.parent / (dispatch["id"] + "-codex-launch.json")
+        try:
+            recorded_prompt_hash = json.loads(
+                launch_record.read_text(encoding="utf-8")
+            ).get("prompt_sha256")
+            current_prompt_hash = hashlib.sha256(prompt.read_bytes()).hexdigest()
+        except (OSError, ValueError, TypeError) as exc:
+            raise CodexDeliveryError("issued prompt binding is unreadable") from exc
+        if recorded_prompt_hash != current_prompt_hash:
+            raise CodexDeliveryError("issued prompt changed during native delivery")
         verify_launcher(
             self.sessions,
             parents[0],
@@ -615,6 +1006,9 @@ class CodexHost:
             profile,
             offset=offset,
             followup_target=target,
+            skill_path=self.plugin / "vendor/al/codex/skills/al/SKILL.md",
+            role_profile_path=self.plugin / "vendor/al/codex/agents" / (role + ".toml"),
+            allow_legacy=recover,
         )
         child = warm or native_child(self.sessions, parents[0], role, epoch)
         authored, usage = native_receipt(

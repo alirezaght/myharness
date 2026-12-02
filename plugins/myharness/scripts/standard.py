@@ -191,7 +191,7 @@ def main():
         )
 
     try:
-        host = native_host(args.platform, root)
+        host = native_host(args.platform, root, args.session)
         stop = drive_plan(step, baseline, host.complete)
         if args.drive_work:
             stop = drive_work(step, host.complete, stop, component)

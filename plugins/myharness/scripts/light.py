@@ -84,8 +84,14 @@ class ClaudeHost:
         args.extend(["--resume", identity] if warm else ["--session-id", identity])
         args.extend(["--tools", "Read,Glob,Grep" if architect else "Read,Glob,Grep,Edit,Write,Bash"])
         instruction = "Your instructions are in " + str(prompt)
+        writer_final = (dispatch.get("route") == "full" and dispatch.get("classification") == "STANDARD"
+                        and dispatch["role"] == role == "al-engineer"
+                        and dispatch.get("stage") in {"writer", "observations"})
         if architect:
             instruction += "\nReturn the complete report as your final JSON block."
+        elif writer_final:
+            instruction += ("\nFor result delivery, return the complete al-writer-result-v1 from the "
+                            "issued instructions as your final JSON block. The host submits it for you.")
         run = subprocess.run([*args, "--", instruction], cwd=self.root, capture_output=True, text=True)
         data = json.loads(run.stdout)
         if not isinstance(data, dict):
@@ -99,22 +105,39 @@ class ClaudeHost:
         if (data.get("session_id") != identity or run.returncode != 0
                 or data.get("is_error") or data.get("permission_denials")):
             raise HostStop(f"Claude did not complete {dispatch['id']}. Inspect {receipt}.")
-        self.completed[identity] = dispatch["role"]
+        if writer_final and (data.get("type", "result") != "result" or data.get("subtype", "success") != "success"):
+            raise HostStop(f"Claude did not confirm completion of {dispatch['id']}. Inspect {receipt}.")
         if architect:
             authored = parse_report(data["result"])
             with result.open("x", encoding="utf-8") as stream:
                 stream.write(authored)
-            return identity, str(result)
+        elif writer_final and isinstance(data.get("result"), str):
+            try:
+                authored = parse_report(data["result"])
+            except (ValueError, HostStop):
+                pass  # Existing inbox/file deliveries may end with a prose acknowledgement.
+            else:
+                if json.loads(authored).get("kind") == "al-writer-result-v1":
+                    if (data.get("type") != "result" or data.get("subtype") != "success"
+                            or data.get("is_error") is not False or data.get("permission_denials") != []):
+                        raise HostStop(f"Claude did not confirm completion of {dispatch['id']}. Inspect {receipt}.")
+                    if result.is_file():
+                        if result.read_bytes().strip() != authored.encode("utf-8").strip():
+                            raise HostStop(f"Claude's final writer result conflicts with {result}.")
+                    else:
+                        with result.open("x", encoding="utf-8") as stream:
+                            stream.write(authored)
+        self.completed[identity] = dispatch["role"]
         return identity, str(result) if result.is_file() else None
 
 
-def native_host(platform, root):
+def native_host(platform, root, session_id=None):
     executable = shutil.which(platform)
     if not executable:
         raise HostStop(f"{platform} CLI is required")
     if platform == "codex":
         from codex_light_host import CodexHost
-        return CodexHost(executable, root, PLUGIN, parse_report)
+        return CodexHost(executable, root, PLUGIN, parse_report, session_id=session_id)
     return ClaudeHost(executable, root)
 
 
@@ -135,7 +158,7 @@ def main():
         parser.error("--recover-dispatch requires Codex and an issued dispatch ID")
     root = args.repository.resolve()
     try:
-        host = native_host(args.platform, root)
+        host = native_host(args.platform, root, args.session)
     except HostStop as exc:
         parser.error(str(exc))
     launcher = step_launcher(args.platform, root, args.session)

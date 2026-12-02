@@ -139,11 +139,76 @@ def test_codex_worktree_can_read_sibling_native_sessions_but_cannot_overlap_them
             CodexHost("codex", overlapping, SCRIPT.parents[1], str)
 
 
+@pytest.mark.parametrize(
+    ("budget_key", "budget"),
+    [
+        ("\"max_output_tokens\"", 6500),
+        ("max_output_tokens", 6500),
+        ("\"max_output_tokens\"", 10000),
+        (None, None),
+    ],
+)
+def test_packaged_skill_read_accepts_safe_wrapper_variants(tmp_path, budget_key, budget):
+    import json
+
+    sys_path = str(SCRIPT.parent)
+    import sys
+    sys.path.insert(0, sys_path)
+    try:
+        from codex_light_host import is_packaged_al_skill_read
+    finally:
+        sys.path.remove(sys_path)
+    skill = tmp_path / "plugin with space/vendor/al/codex/skills/al/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\nname: al\n")
+    command = "cat " + __import__("shlex").quote(str(skill.resolve()))
+    args = f"cmd:{json.dumps(command)}"
+    if budget_key is not None:
+        args += f",{budget_key}:{budget}"
+    input_text = f"text(await tools.exec_command({{{args}}}))\n"
+    assert is_packaged_al_skill_read(input_text, skill)
+    assert not is_packaged_al_skill_read(
+        input_text.replace(str(skill.resolve()), "/tmp/unrelated.md"), skill
+    )
+    assert not is_packaged_al_skill_read(
+        input_text.replace("cat ", "cat " + str(skill.resolve()) + "; rm "), skill
+    )
+
+
+def test_native_codex_host_is_bound_to_the_active_protected_session(tmp_path, monkeypatch):
+    module = runpy.run_path(str(SCRIPT))
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    monkeypatch.setattr(module["shutil"], "which", lambda platform: platform)
+    host = module["native_host"]("codex", tmp_path, "petshop-240-build")
+    assert host.session_id == "petshop-240-build"
+
+
+def test_codex_host_refuses_dispatch_without_existing_session(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    from codex_light_host import CodexDeliveryError, CodexHost
+
+    issued = dispatch(tmp_path, 1, "writer", "al-engineer")["dispatches"][0]
+    Path(issued["prompt"]).write_text("# AL dispatch D1")
+    host = CodexHost("codex", tmp_path, SCRIPT.parents[1], lambda text: text)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_args, **_kwargs: pytest.fail("must not launch without a session"),
+    )
+    with pytest.raises(CodexDeliveryError, match="existing AL session ID"):
+        host.complete(issued)
+
+
 def test_codex_native_receipt_checks_parent_role_sandbox_and_prompt(tmp_path, monkeypatch):
     from uuid import uuid4
 
     monkeypatch.syspath_prepend(str(SCRIPT.parent))
-    from codex_light_host import CodexDeliveryError, native_receipt, verify_launcher
+    from codex_light_host import (
+        CodexDeliveryError,
+        expected_al_skill_read,
+        native_receipt,
+        verify_launcher,
+    )
 
     parent, child = str(uuid4()), str(uuid4())
     native_dir = tmp_path / "sessions/2026/11/30"
@@ -173,22 +238,167 @@ def test_codex_native_receipt_checks_parent_role_sandbox_and_prompt(tmp_path, mo
         "name": "spawn_agent",
         "arguments": json.dumps(
             {
+                "task_name": "planned-task",
                 "agent_type": "al-architect",
                 "fork_turns": "none",
-                "model": "gpt-6.2-astra",
-                "reasoning_effort": "medium",
             }
         ),
+    }
+    skill_path = SCRIPT.parents[1] / "vendor/al/codex/skills/al/SKILL.md"
+    skill_read = {
+        "type": "custom_tool_call",
+        "name": "exec",
+        "input": expected_al_skill_read(skill_path),
+        "call_id": "skill-read",
+    }
+    skill_read_output = {
+        "type": "custom_tool_call_output",
+        "call_id": "skill-read",
+        "output": [{
+            "type": "input_text",
+            "text": json.dumps({
+                "exit_code": 0,
+                "output": "---\nname: al\ndescription: Use AL with `$al <task>`.\n",
+            }),
+        }],
+    }
+    list_agents = {
+        "type": "function_call",
+        "namespace": "collaboration",
+        "name": "list_agents",
+        "arguments": "{}",
+        "call_id": "list-agents",
+    }
+    list_agents_output = {
+        "type": "function_call_output",
+        "call_id": "list-agents",
+        "output": '{"agents":[{"agent_name":"/root/planned-task","agent_status":"running"}]}',
+    }
+    wait = {
+        "type": "function_call",
+        "namespace": "collaboration",
+        "name": "wait_agent",
+        "arguments": '{"timeout_ms":60000}',
     }
     header = (
         "session_meta",
         {"id": parent, "session_id": parent, "source": "exec", "cwd": str(root)},
     )
-    write(parent, [header, ("response_item", spawn)])
-    verify_launcher(tmp_path / "sessions", parent, "al-architect", root, profile)
-    write(parent, [header, ("response_item", spawn), ("response_item", spawn)])
+    write(
+        parent,
+        [
+            header,
+            ("response_item", skill_read),
+            ("response_item", skill_read_output),
+            ("response_item", spawn),
+            ("response_item", list_agents),
+            ("response_item", list_agents_output),
+            ("response_item", wait),
+        ],
+    )
+    verify_launcher(
+        tmp_path / "sessions", parent, "al-architect", root, profile,
+        skill_path=skill_path,
+        role_profile_path=SCRIPT.parents[1] / "vendor/al/codex/agents/al-architect.toml",
+    )
+    write(
+        parent,
+        [
+            header,
+            ("response_item", skill_read),
+            ("response_item", skill_read_output),
+            ("response_item", spawn),
+            ("response_item", list_agents),
+            ("response_item", list_agents_output),
+            ("response_item", spawn),
+        ],
+    )
     with pytest.raises(CodexDeliveryError, match="exactly one"):
-        verify_launcher(tmp_path / "sessions", parent, "al-architect", root, profile)
+        verify_launcher(
+            tmp_path / "sessions", parent, "al-architect", root, profile,
+            skill_path=skill_path,
+            role_profile_path=SCRIPT.parents[1] / "vendor/al/codex/agents/al-architect.toml",
+        )
+
+    wrong_skill_read = dict(
+        skill_read,
+        input=skill_read["input"].replace(str(skill_path), "/tmp/other.md"),
+    )
+    write(
+        parent,
+        [
+            header,
+            ("response_item", wrong_skill_read),
+            ("response_item", skill_read_output),
+            ("response_item", spawn),
+        ],
+    )
+    with pytest.raises(CodexDeliveryError, match="read outside the packaged AL skill"):
+        verify_launcher(
+            tmp_path / "sessions", parent, "al-architect", root, profile,
+            skill_path=skill_path,
+            role_profile_path=SCRIPT.parents[1] / "vendor/al/codex/agents/al-architect.toml",
+        )
+
+    wrong_profile_spawn = dict(spawn)
+    wrong_arguments = json.loads(spawn["arguments"])
+    wrong_arguments["model"] = "gpt-6.2-luna"
+    wrong_profile_spawn["arguments"] = json.dumps(wrong_arguments)
+    write(
+        parent,
+        [
+            header,
+            ("response_item", skill_read),
+            ("response_item", skill_read_output),
+            ("response_item", wrong_profile_spawn),
+        ],
+    )
+    with pytest.raises(CodexDeliveryError, match="model or effort"):
+        verify_launcher(
+            tmp_path / "sessions", parent, "al-architect", root, profile,
+            skill_path=skill_path,
+            role_profile_path=SCRIPT.parents[1] / "vendor/al/codex/agents/al-architect.toml",
+        )
+
+    expanded_inventory = dict(list_agents, arguments='{"include_completed":true}')
+    write(
+        parent,
+        [
+            header,
+            ("response_item", skill_read),
+            ("response_item", skill_read_output),
+            ("response_item", spawn),
+            ("response_item", expanded_inventory),
+            ("response_item", list_agents_output),
+        ],
+    )
+    with pytest.raises(CodexDeliveryError, match="unsupported agent inventory query"):
+        verify_launcher(
+            tmp_path / "sessions", parent, "al-architect", root, profile,
+            skill_path=skill_path,
+            role_profile_path=SCRIPT.parents[1] / "vendor/al/codex/agents/al-architect.toml",
+        )
+
+    legacy_spawn = dict(spawn)
+    legacy_arguments = json.loads(spawn["arguments"])
+    legacy_arguments.update(model="gpt-6.2-astra", reasoning_effort="medium")
+    legacy_spawn["arguments"] = json.dumps(legacy_arguments)
+    write(parent, [header, ("response_item", legacy_spawn)])
+    verify_launcher(
+        tmp_path / "sessions", parent, "al-architect", root, profile,
+        skill_path=skill_path,
+        role_profile_path=SCRIPT.parents[1] / "vendor/al/codex/agents/al-architect.toml",
+        allow_legacy=True,
+    )
+    legacy_spawn["arguments"] = spawn["arguments"]
+    write(parent, [header, ("response_item", legacy_spawn)])
+    with pytest.raises(CodexDeliveryError, match="explicit or packaged"):
+        verify_launcher(
+            tmp_path / "sessions", parent, "al-architect", root, profile,
+            skill_path=skill_path,
+            role_profile_path=SCRIPT.parents[1] / "vendor/al/codex/agents/al-architect.toml",
+            allow_legacy=True,
+        )
 
     followup = {
         "type": "function_call",
@@ -236,7 +446,39 @@ def test_codex_native_receipt_checks_parent_role_sandbox_and_prompt(tmp_path, mo
             },
         },
     )
-    turn = {"model": "gpt-6.2-astra", "effort": "medium", "sandbox_policy": {"type": "read-only"}}
+    turn = {
+        "turn_id": "turn-1",
+        "model": "gpt-6.2-astra",
+        "effort": "medium",
+        "sandbox_policy": {"type": "read-only"},
+    }
+
+    def native_exec(path_value, content, item_id, turn_id="turn-1", command_text=None):
+        command_text = command_text or "cat " + shlex.quote(str(path_value))
+        return (
+            "event_msg",
+            {
+                "type": "item_completed",
+                "thread_id": child,
+                "turn_id": turn_id,
+                "item": {
+                    "type": "CommandExecution",
+                    "id": item_id,
+                    "command": ["/bin/zsh", "-lc", command_text],
+                    "cwd": root.as_uri(),
+                    "parsed_cmd": [{
+                        "type": "read",
+                        "cmd": command_text,
+                        "name": Path(str(path_value)).name,
+                        "path": str(path_value),
+                    }],
+                    "source": "unified_exec_startup",
+                    "status": "completed",
+                    "exit_code": 0,
+                    "aggregated_output": content,
+                },
+            },
+        )
     read = (
         "response_item",
         {
@@ -254,11 +496,283 @@ def test_codex_native_receipt_checks_parent_role_sandbox_and_prompt(tmp_path, mo
             "output": '{"exit_code":0,"output":"# AL dispatch D2"}',
         },
     )
-    done = ("event_msg", {"type": "task_complete", "last_agent_message": '{"status":"APPROVED"}'})
+    done = ("event_msg", {"type": "task_complete", "turn_id": "turn-1",
+                           "last_agent_message": '{"status":"APPROVED"}'})
     write(child, [child_header, ("turn_context", turn), read, output, done])
     assert native_receipt(
         tmp_path / "sessions", parent, child, "al-architect", root, profile, prompt
     )[0] == ('{"status":"APPROVED"}')
+
+    import shlex
+
+    exact_read = {
+        "type": "custom_tool_call",
+        "input": (
+            "text((await tools.exec_command({cmd:"
+            + json.dumps("cat " + shlex.quote(prompt.relative_to(root).as_posix()))
+            + "})).output)\n"
+        ),
+        "name": "exec",
+        "call_id": "exact-prompt-read",
+    }
+    exact_output = {
+        "type": "custom_tool_call_output",
+        "call_id": "exact-prompt-read",
+        "output": [
+            {
+                "type": "input_text",
+                "text": "Script completed\nWall time: 0.000002125 seconds\nOutput:\n",
+            },
+            {"type": "input_text", "text": prompt.read_text(encoding="utf-8")},
+        ],
+    }
+    write(child, [child_header, ("turn_context", turn), ("response_item", exact_read),
+                  native_exec("D2-prompt.md", prompt.read_text(), "exec-prompt"),
+                  ("response_item", exact_output), done])
+    assert native_receipt(
+        tmp_path / "sessions", parent, child, "al-architect", root, profile, prompt
+    )[0] == '{"status":"APPROVED"}'
+    result_read = dict(
+        exact_read,
+        input=(
+            "text(await tools.exec_command({cmd:"
+            + json.dumps("cat " + shlex.quote(prompt.relative_to(root).as_posix()))
+            + ',max_output_tokens:5000}))\n'
+        ),
+        call_id="nested-result-read",
+    )
+    result_output = {
+        "type": "custom_tool_call_output",
+        "call_id": "nested-result-read",
+        "output": [
+            exact_output["output"][0],
+            {
+                "type": "input_text",
+                "text": json.dumps({
+                    "chunk_id": "smoke",
+                    "wall_time_seconds": 0.001,
+                    "exit_code": 0,
+                    "original_token_count": len(prompt.read_bytes()),
+                    "output": prompt.read_text(encoding="utf-8"),
+                }),
+            },
+        ],
+    }
+    write(child, [child_header, ("turn_context", turn), ("response_item", result_read),
+                  native_exec("D2-prompt.md", prompt.read_text(), "exec-result"),
+                  ("response_item", result_output), done])
+    assert native_receipt(
+        tmp_path / "sessions", parent, child, "al-architect", root, profile, prompt
+    )[0] == '{"status":"APPROVED"}'
+    exact_output["output"][0]["text"] = "Script completed\nWall time 0.0 seconds\nOutput:\n"
+    write(child, [child_header, ("turn_context", turn), ("response_item", exact_read),
+                  native_exec("D2-prompt.md", prompt.read_text(), "exec-prompt-default"),
+                  ("response_item", exact_output), done])
+    assert native_receipt(
+        tmp_path / "sessions", parent, child, "al-architect", root, profile, prompt
+    )[0] == '{"status":"APPROVED"}'
+    batch_call = dict(
+        exact_read,
+        input=(
+            "text(await Promise.allSettled([tools.exec_command({cmd:"
+            + json.dumps("cat " + shlex.quote(prompt.relative_to(root).as_posix()))
+            + "}),tools.exec_command({cmd:"
+            + json.dumps("cat " + shlex.quote(other.relative_to(root).as_posix()))
+            + ",max_output_tokens:5000})]))\n"
+        ),
+        call_id="batch-prompt-read",
+    )
+    batch_values = []
+    for name, content in (("prompt", prompt.read_text()), ("other", other.read_text())):
+        batch_values.append({
+            "status": "fulfilled",
+            "value": {
+                "chunk_id": name,
+                "wall_time_seconds": 0.001,
+                "exit_code": 0,
+                "original_token_count": len(content),
+                "output": content,
+            },
+        })
+    batch_output = {
+        "type": "custom_tool_call_output",
+        "call_id": "batch-prompt-read",
+        "output": [
+            exact_output["output"][0],
+            {"type": "input_text", "text": json.dumps(batch_values)},
+        ],
+    }
+    write(child, [child_header, ("turn_context", turn), ("response_item", batch_call),
+                  native_exec("D2-prompt.md", prompt.read_text(), "exec-batch-prompt"),
+                  native_exec("other.md", other.read_text(), "exec-batch-other"),
+                  ("response_item", batch_output), done])
+    assert native_receipt(
+        tmp_path / "sessions", parent, child, "al-architect", root, profile, prompt
+    )[0] == '{"status":"APPROVED"}'
+    unsafe_batch = dict(batch_call, input=batch_call["input"].replace(
+        "cat D2-prompt.md", "cat D2-prompt.md; echo untrusted"
+    ))
+    write(child, [child_header, ("turn_context", turn), ("response_item", unsafe_batch),
+                  native_exec("D2-prompt.md", prompt.read_text(), "exec-unsafe",
+                              command_text="cat D2-prompt.md; echo untrusted"),
+                  ("response_item", batch_output), done])
+    with pytest.raises(CodexDeliveryError, match="successful read"):
+        native_receipt(
+            tmp_path / "sessions", parent, child, "al-architect", root, profile, prompt
+        )
+
+    repeated_prompt_call = dict(
+        batch_call,
+        input=(
+            "text(await Promise.allSettled([tools.exec_command({cmd:"
+            + json.dumps("cat " + shlex.quote(other.relative_to(root).as_posix()))
+            + "}),tools.exec_command({cmd:"
+            + json.dumps("cat " + shlex.quote(prompt.relative_to(root).as_posix()))
+            + "}),tools.exec_command({cmd:"
+            + json.dumps("cat " + shlex.quote(prompt.relative_to(root).as_posix()))
+            + "})]))\n"
+        ),
+        call_id="repeated-prompt-read",
+    )
+    repeated_values = [
+        {"status": "fulfilled", "value": {
+            "chunk_id": f"item-{index}", "wall_time_seconds": 0.001, "exit_code": 0,
+            "original_token_count": len(content), "output": content,
+        }}
+        for index, content in enumerate(
+            (other.read_text(), prompt.read_text(), prompt.read_text())
+        )
+    ]
+    repeated_output = {
+        "type": "custom_tool_call_output",
+        "call_id": "repeated-prompt-read",
+        "output": [exact_output["output"][0],
+                   {"type": "input_text", "text": json.dumps(repeated_values)}],
+    }
+    write(child, [child_header, ("turn_context", turn),
+                  ("response_item", repeated_prompt_call),
+                  native_exec("other.md", other.read_text(), "exec-repeat-other"),
+                  native_exec("D2-prompt.md", prompt.read_text(), "exec-repeat-prompt-1"),
+                  native_exec("D2-prompt.md", prompt.read_text(), "exec-repeat-prompt-2"),
+                  ("response_item", repeated_output), done])
+    assert native_receipt(
+        tmp_path / "sessions", parent, child, "al-architect", root, profile, prompt
+    )[0] == '{"status":"APPROVED"}'
+
+    independent_prompt_call = dict(
+        batch_call,
+        input=(
+            "text(await Promise.allSettled([tools.exec_command({cmd:"
+            + json.dumps("cat " + shlex.quote(prompt.relative_to(root).as_posix()))
+            + "}),tools.exec_command({cmd:\"cat missing-related-file.md\"})]))\n"
+        ),
+        call_id="prompt-with-unrelated-failure",
+    )
+    independent_output = {
+        "type": "custom_tool_call_output",
+        "call_id": "prompt-with-unrelated-failure",
+        "output": [
+            exact_output["output"][0],
+            {"type": "input_text", "text": json.dumps([
+                {"status": "fulfilled", "value": {
+                    "chunk_id": "prompt", "wall_time_seconds": 0.001,
+                    "exit_code": 0, "original_token_count": len(prompt.read_bytes()),
+                    "output": prompt.read_text(),
+                }},
+                {"status": "rejected", "reason": {"message": "file not found"}},
+            ])},
+        ],
+    }
+    write(child, [child_header, ("turn_context", turn),
+                  ("response_item", independent_prompt_call),
+                  native_exec("D2-prompt.md", prompt.read_text(), "exec-independent-prompt"),
+                  ("response_item", independent_output), done])
+    assert native_receipt(
+        tmp_path / "sessions", parent, child, "al-architect", root, profile, prompt
+    )[0] == '{"status":"APPROVED"}'
+
+    legacy_call = {
+        "type": "function_call",
+        "name": "exec_command",
+        "arguments": json.dumps({"cmd": "cat " + shlex.quote(prompt.relative_to(root).as_posix())}),
+        "call_id": "legacy-prompt-read",
+    }
+    legacy_output = {
+        "type": "function_call_output",
+        "call_id": "legacy-prompt-read",
+        "output": "Process exited with code 0\nOutput:\n" + prompt.read_text(encoding="utf-8"),
+    }
+    write(child, [child_header, ("turn_context", turn), ("response_item", legacy_call),
+                  ("response_item", legacy_output), done])
+    assert native_receipt(
+        tmp_path / "sessions", parent, child, "al-architect", root, profile, prompt
+    )[0] == '{"status":"APPROVED"}'
+
+    for changed_call, changed_output in [
+        (dict(exact_read, input=exact_read["input"].replace("cat ", "cat "+str(other)+"; ")),
+         exact_output),
+        (exact_read, dict(exact_output, output=[exact_output["output"][0],
+              {"type": "input_text", "text": prompt.read_text()[:-1]}])),
+        (exact_read, dict(exact_output, output=[dict(exact_output["output"][0],
+              text="Process exited with code 1"), exact_output["output"][1]])),
+        (exact_read, dict(exact_output, output=[exact_output["output"][0],
+              {"type": "input_text", "text": prompt.read_text()
+               + '\n{"exit_code":0,"output":"# AL dispatch D2"}'}])),
+        (exact_read, dict(exact_output, call_id="unmatched-output")),
+    ]:
+        write(child, [child_header, ("turn_context", turn), ("response_item", changed_call),
+                      ("response_item", changed_output), done])
+        with pytest.raises(CodexDeliveryError, match="successful read"):
+            native_receipt(
+                tmp_path / "sessions", parent, child, "al-architect", root, profile, prompt
+            )
+
+    write(child, [child_header, ("turn_context", turn), ("response_item", exact_read),
+                  ("response_item", exact_output), ("response_item", exact_output), done])
+    with pytest.raises(CodexDeliveryError, match="successful read"):
+        native_receipt(
+            tmp_path / "sessions", parent, child, "al-architect", root, profile, prompt
+        )
+
+    write(child, [child_header, ("turn_context", turn), ("response_item", exact_read),
+                  ("response_item", exact_read), ("response_item", exact_output), done])
+    with pytest.raises(CodexDeliveryError, match="successful read"):
+        native_receipt(
+            tmp_path / "sessions", parent, child, "al-architect", root, profile, prompt
+        )
+
+    original_prompt = prompt.read_bytes()
+    prompt.write_text("# Changed after the child read")
+    write(child, [child_header, ("turn_context", turn), ("response_item", exact_read),
+                  ("response_item", exact_output), done])
+    with pytest.raises(CodexDeliveryError, match="successful read"):
+        native_receipt(
+            tmp_path / "sessions", parent, child, "al-architect", root, profile, prompt
+        )
+    prompt.write_bytes(original_prompt)
+
+    linked_prompt = root / "D2-linked-prompt.md"
+    linked_prompt.symlink_to(prompt)
+    linked_read = dict(
+        exact_read,
+        input=(
+            "text((await tools.exec_command({cmd:"
+            + json.dumps("cat " + shlex.quote(linked_prompt.relative_to(root).as_posix()))
+            + "})).output)\n"
+        ),
+    )
+    linked_output = dict(
+        exact_output,
+        output=[exact_output["output"][0],
+                {"type": "input_text", "text": prompt.read_text(encoding="utf-8")}],
+    )
+    write(child, [child_header, ("turn_context", turn), ("response_item", linked_read),
+                  ("response_item", linked_output), done])
+    with pytest.raises(CodexDeliveryError, match="successful read"):
+        native_receipt(
+            tmp_path / "sessions", parent, child, "al-architect", root, profile, linked_prompt
+        )
+
     with pytest.raises(CodexDeliveryError, match="issued dispatch path"):
         native_receipt(tmp_path / "sessions", parent, child, "al-architect", root, profile, other)
     write(child, [child_header, ("turn_context", turn), done, read, output])
@@ -269,7 +783,9 @@ def test_codex_native_receipt_checks_parent_role_sandbox_and_prompt(tmp_path, mo
     from codex_light_host import CodexHost
 
     issued = dispatch(root, 2, "review-light", "al-architect", fresh=True)["dispatches"][0]
-    host = CodexHost("codex", root, SCRIPT.parents[1], lambda text: text)
+    host = CodexHost(
+        "codex", root, SCRIPT.parents[1], lambda text: text, session_id="frozen"
+    )
     host.sessions = tmp_path / "sessions"
     (root / "D2-codex-launch.json").write_text(
         json.dumps(
@@ -291,7 +807,17 @@ def test_codex_native_receipt_checks_parent_role_sandbox_and_prompt(tmp_path, mo
     def no_spawn(*args, **kwargs):
         pytest.fail("recovery must not start a provider process")
 
-    write(parent, [header, ("response_item", spawn)])
+    write(
+        parent,
+        [
+            header,
+            ("response_item", skill_read),
+            ("response_item", skill_read_output),
+            ("response_item", spawn),
+            ("response_item", list_agents),
+            ("response_item", list_agents_output),
+        ],
+    )
     write(child, [child_header, ("turn_context", turn), read, output, done])
     monkeypatch.setattr(subprocess, "run", no_spawn)
     logs(started, {"type": "turn.failed"})
@@ -322,7 +848,9 @@ def test_codex_timeout_keeps_launch_journal_and_refuses_duplicate(tmp_path, monk
 
     issued = dispatch(tmp_path, 1, "writer", "al-engineer")["dispatches"][0]
     Path(issued["prompt"]).write_text("# AL dispatch D1")
-    host = CodexHost("codex", tmp_path, SCRIPT.parents[1], lambda text: text)
+    host = CodexHost(
+        "codex", tmp_path, SCRIPT.parents[1], lambda text: text, session_id="frozen"
+    )
     launches = []
 
     def interrupted(argv, **kwargs):
@@ -380,7 +908,12 @@ def test_light_codex_handback_suppresses_preceding_dispatch_stop(tmp_path, monke
         stop = {"stop": "DISPATCH", "dispatches": [issued]}
         return subprocess.CompletedProcess(argv, 0, "AL-STEP " + json.dumps(stop), "")
 
-    monkeypatch.setitem(main.__globals__, "native_host", lambda *_: Refused())
+    def create_refused_host(platform, repository, session):
+        assert platform == "codex" and repository == tmp_path
+        assert session == "petshop-240-build"
+        return Refused()
+
+    monkeypatch.setitem(main.__globals__, "native_host", create_refused_host)
     monkeypatch.setattr(subprocess, "run", launch)
     assert main() == 1
     output = capsys.readouterr()
@@ -419,7 +952,9 @@ def test_codex_exact_role_access_refusal_is_retained_as_pending_handback(
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setenv("CODEX_HOME", str(native_home))
     parent = str(uuid4())
-    host = CodexHost("codex", root, SCRIPT.parents[1], lambda text: text)
+    host = CodexHost(
+        "codex", root, SCRIPT.parents[1], lambda text: text, session_id="petshop-240-build"
+    )
     denial = (
         "Dispatch refused. The `al-architect` role is available only through the `$al` "
         "skill. No child was spawned."
@@ -429,6 +964,28 @@ def test_codex_exact_role_access_refusal_is_retained_as_pending_handback(
     def launch(argv, **kwargs):
         launches.append(argv)
         assert kwargs["cwd"] == root
+        from codex_light_host import tomllib
+
+        plugin = SCRIPT.parents[1]
+        with (plugin / "vendor/al/codex/agents/al-engineer.toml").open("rb") as stream:
+            launcher_profile = tomllib.load(stream)
+        with (plugin / "vendor/al/codex/agents/al-architect.toml").open("rb") as stream:
+            role_profile = tomllib.load(stream)
+        role_config = plugin / "vendor/al/codex/agents/al-architect.toml"
+        assert argv[argv.index("-m") + 1] == launcher_profile["model"] == "gpt-6.2-sol"
+        assert 'model_reasoning_effort="low"' in argv
+        assert f"agents.al-architect.config_file={json.dumps(str(role_config))}" in argv
+        request = kwargs["input"]
+        assert request.startswith("$al\n")
+        assert "existing protected run petshop-240-build" in request
+        assert str(root) in request
+        assert str(plugin / "vendor/al/codex/skills/al/SKILL.md") in request
+        assert "Load it using this exact native tool input:" in request
+        assert 'max_output_tokens":7500' in request
+        assert role_profile["model"] == "gpt-6.2-astra"
+        assert role_profile["model_reasoning_effort"] == "medium"
+        assert f"agent_type=al-architect, model={role_profile['model']}" in request
+        assert f"reasoning_effort={role_profile['model_reasoning_effort']}" in request
         session = (
             native_home / "sessions" / datetime.now().strftime("%Y/%m/%d")
             / f"rollout-{parent}.jsonl"
@@ -566,7 +1123,9 @@ def test_codex_warm_refusal_cannot_be_reclassified_as_fresh_pending_dispatch(tmp
     monkeypatch.setenv("CODEX_HOME", str(native_home))
     parent, warm = str(uuid4()), str(uuid4())
     issued["resume"] = warm
-    host = CodexHost("codex", root, SCRIPT.parents[1], lambda text: text)
+    host = CodexHost(
+        "codex", root, SCRIPT.parents[1], lambda text: text, session_id="petshop-240-build"
+    )
     host.continuations[warm] = (parent, "al-architect", "/root/architect")
     host.sessions = native_home / "sessions"
     session = host.sessions / datetime.now().strftime("%Y/%m/%d") / f"rollout-{parent}.jsonl"
