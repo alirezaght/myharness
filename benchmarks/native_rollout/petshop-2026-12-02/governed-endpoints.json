@@ -1,0 +1,345 @@
+{
+  "status": "STOPPED_WITH_BLOCKERS",
+  "initial": {
+    "phase": "governed build",
+    "status": "STOPPED_WITH_BLOCKERS",
+    "correction": {
+      "same_warm_engineer": true,
+      "source_files_changed": 0,
+      "seconds": 78.93783521652222,
+      "role_costs": {
+        "supervisor": {
+          "requests": 6,
+          "usage": {
+            "input_tokens": 257948,
+            "cached_input_tokens": 251904,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 269,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 258217
+          }
+        },
+        "al-engineer": {
+          "requests": 14,
+          "usage": {
+            "input_tokens": 1212361,
+            "cached_input_tokens": 1172480,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 2621,
+            "reasoning_output_tokens": 235,
+            "total_tokens": 1214982
+          }
+        }
+      },
+      "protected_reuse": {
+        "petshop-http": {
+          "receipt": "E1",
+          "passed": 19
+        },
+        "petshop-coverage": {
+          "receipt": "E2",
+          "passed": 23
+        }
+      },
+      "reason": "Both admitted independent reviews requested an executable root service verification binding. Adding CI was outside the frozen writer scope, and there was no declared product architecture rule. The original Engineer reported the finding unresolved."
+    },
+    "maintenance_baseline": {
+      "base": "864d5e39650e4ea282d07c156d8bd99778bd945c",
+      "tree": "cd24e5b02ae5e6c77ddc84eb16a715ff24381ee4",
+      "previous_status": "STOPPED_WITH_BLOCKERS",
+      "withheld_prompt_sha256": "d6173bf7217c071cc7318a96bd665a64114d90a3b8c6050149f3ef22acea1ac5",
+      "issuer_version": "0.1.94"
+    },
+    "context": {
+      "route": "Manual native-supervisor handback, original AL issuer pinned to 0.1.93, installed Codex role profiles 0.1.94",
+      "historical_cell": "Original stopped benchmark row preserved unchanged. Its zero-child refusal took 17.042 seconds and 25,240 launcher tokens.",
+      "unadmitted_attempts": [
+        {
+          "reason": "in-process host selected gpt-6-astra rather than the issued gpt-6.2-astra profile",
+          "child_model": "gpt-6-astra",
+          "requests": 8,
+          "total_tokens": 334342
+        },
+        {
+          "reason": "in-process host selected gpt-6-astra despite an explicit model override",
+          "child_model": "gpt-6-astra",
+          "requests": 4,
+          "total_tokens": 137319
+        },
+        {
+          "reason": "operator configuration parser rejected its first subprocess invocation",
+          "model_requests": 0
+        }
+      ],
+      "timing": "Report actual end-to-end including suspension separately from active dispatch times. Account for all discoverable supervisors, descendants and unsuccessful launches; the interactive operator shares this multi-issue chat and its total usage cannot be attributed exclusively to the petshop.",
+      "constraints": "Signed-in Codex only. No quota-percentage threshold. No Claude inference. The candidate must freeze before revealing the identical original maintenance request in a fresh session."
+    }
+  },
+  "maintenance": {
+    "status": "STOPPED_WITH_BLOCKERS",
+    "reason": "Both independent reviewers retained the unresolved root verification binding. The pinned 0.1.94 correction formatter crashed after recording the correction and before issuing it.",
+    "fingerprint": "245a304ebceeedf1d333650aa80f0ba07585f15f1561f9017278758a0baaa0c3",
+    "unchanged_baseline_gate": "imports-unresolved was already reported by the maintenance baseline",
+    "retries": [
+      "D1 plan changed a fixed template binding",
+      "D2 plan repeated a scenario transition ID",
+      "D3 plan admitted"
+    ],
+    "candidate_changes": [
+      "README.md",
+      "petshop.py",
+      "templates/detail.html",
+      "tests/test_petshop.py"
+    ],
+    "protected_evidence": [
+      {
+        "id": "E1",
+        "area": "pytest-return",
+        "status": "PASS",
+        "counts": {
+          "passed": 6
+        }
+      },
+      {
+        "id": "E2",
+        "area": "pytest-coverage",
+        "status": "PASS",
+        "counts": {
+          "passed": 29
+        }
+      }
+    ],
+    "external_original_maintenance_contract": true,
+    "mutations": [
+      {
+        "mode": "overflow",
+        "active_witness": true,
+        "caught": false
+      },
+      {
+        "mode": "buy-conflict",
+        "active_witness": true,
+        "caught": true
+      },
+      {
+        "mode": "wrong-pet",
+        "active_witness": true,
+        "caught": true
+      }
+    ],
+    "refactor": {
+      "status": "NOT_APPLICABLE",
+      "reason": "no undecorated private module helper"
+    },
+    "raw_price_and_form_controls": [
+      {
+        "raw_price": "-1e-400",
+        "status": 201,
+        "passed": false,
+        "inventory_changed": true,
+        "seconds": 0.0017022500396706164
+      },
+      {
+        "raw_price": "0e-400",
+        "status": 201,
+        "passed": true,
+        "inventory_changed": true,
+        "seconds": 0.001569415966514498
+      },
+      {
+        "raw_price": "-0e-400",
+        "status": 201,
+        "passed": true,
+        "inventory_changed": true,
+        "seconds": 0.001436874968931079
+      },
+      {
+        "case": "valid-form-control",
+        "status": 200,
+        "passed": true,
+        "inventory_changed": true
+      },
+      {
+        "case": "negative-underflow-form",
+        "status": 200,
+        "passed": false,
+        "inventory_changed": true,
+        "validation_message": "",
+        "seconds": 0.002047582995146513
+      }
+    ],
+    "native_dispatches": {
+      "D1": {
+        "model": "gpt-6.2-astra",
+        "effort": "medium",
+        "role": "al-architect",
+        "seconds": 103.207,
+        "started_utc": "2026-12-02T14:47:37.911292+00:00",
+        "finished_utc": "2026-12-02T14:49:21.118586+00:00",
+        "usage": {
+          "al-architect": {
+            "requests": 9,
+            "input_tokens": 357033,
+            "cached_input_tokens": 341632,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3793,
+            "reasoning_output_tokens": 79,
+            "total_tokens": 360826
+          },
+          "supervisor": {
+            "requests": 10,
+            "input_tokens": 347558,
+            "cached_input_tokens": 315648,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 682,
+            "reasoning_output_tokens": 27,
+            "total_tokens": 348240
+          }
+        }
+      },
+      "D2": {
+        "model": "gpt-6.2-astra",
+        "effort": "medium",
+        "role": "al-architect",
+        "seconds": 54.937,
+        "started_utc": "2026-12-02T14:49:22.544657+00:00",
+        "finished_utc": "2026-12-02T14:50:17.482150+00:00",
+        "usage": {
+          "al-architect": {
+            "requests": 2,
+            "input_tokens": 98591,
+            "cached_input_tokens": 98176,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 2593,
+            "reasoning_output_tokens": 10,
+            "total_tokens": 101184
+          },
+          "supervisor": {
+            "requests": 5,
+            "input_tokens": 219781,
+            "cached_input_tokens": 211840,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 255,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 220036
+          }
+        }
+      },
+      "D3": {
+        "model": "gpt-6.2-astra",
+        "effort": "medium",
+        "role": "al-architect",
+        "seconds": 56.252,
+        "started_utc": "2026-12-02T14:50:18.377100+00:00",
+        "finished_utc": "2026-12-02T14:51:14.629584+00:00",
+        "usage": {
+          "al-architect": {
+            "requests": 2,
+            "input_tokens": 104344,
+            "cached_input_tokens": 103808,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 2623,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 106967
+          },
+          "supervisor": {
+            "requests": 4,
+            "input_tokens": 205296,
+            "cached_input_tokens": 197376,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 222,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 205518
+          }
+        }
+      },
+      "D4": {
+        "model": "gpt-6.2-sol",
+        "effort": "medium",
+        "role": "al-engineer",
+        "seconds": 171.331,
+        "started_utc": "2026-12-02T14:51:20.146286+00:00",
+        "finished_utc": "2026-12-02T14:54:11.476854+00:00",
+        "usage": {
+          "supervisor": {
+            "requests": 10,
+            "input_tokens": 367930,
+            "cached_input_tokens": 336640,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 566,
+            "reasoning_output_tokens": 37,
+            "total_tokens": 368496
+          },
+          "al-engineer": {
+            "requests": 21,
+            "input_tokens": 1079214,
+            "cached_input_tokens": 1014528,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 7962,
+            "reasoning_output_tokens": 544,
+            "total_tokens": 1087176
+          }
+        }
+      },
+      "D5": {
+        "model": "gpt-6.2-astra",
+        "effort": "medium",
+        "role": "al-architect",
+        "seconds": 105.205,
+        "started_utc": "2026-12-02T14:54:35.323121+00:00",
+        "finished_utc": "2026-12-02T14:56:20.528065+00:00",
+        "usage": {
+          "al-architect": {
+            "requests": 16,
+            "input_tokens": 796060,
+            "cached_input_tokens": 735616,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3344,
+            "reasoning_output_tokens": 99,
+            "total_tokens": 799404
+          },
+          "supervisor": {
+            "requests": 9,
+            "input_tokens": 370663,
+            "cached_input_tokens": 340352,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 417,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 371080
+          }
+        }
+      },
+      "D6": {
+        "model": "gpt-6.2-astra",
+        "effort": "medium",
+        "role": "al-architect",
+        "seconds": 115.514,
+        "started_utc": "2026-12-02T14:56:24.664270+00:00",
+        "finished_utc": "2026-12-02T14:58:20.177956+00:00",
+        "usage": {
+          "al-architect": {
+            "requests": 16,
+            "input_tokens": 767201,
+            "cached_input_tokens": 725120,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3655,
+            "reasoning_output_tokens": 32,
+            "total_tokens": 770856
+          },
+          "supervisor": {
+            "requests": 7,
+            "input_tokens": 281630,
+            "cached_input_tokens": 235520,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 480,
+            "reasoning_output_tokens": 24,
+            "total_tokens": 282110
+          }
+        }
+      }
+    },
+    "native_stage_seconds": 606.446,
+    "input_plus_output_tokens": 5021893
+  },
+  "conclusion": "HOLD. Both frozen products passed the original external product grader. The product bug and the protected review blocker remained in both phases. The retained build with a manual native handback and concurrent benchmark work is unsuitable for a precise speed ratio to the original direct arm."
+}
