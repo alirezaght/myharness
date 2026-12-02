@@ -1,0 +1,209 @@
+{
+  "kind": "exploratory-claude-standard-no-inference-scheduling-smoke",
+  "release_tag": "v0.1.94",
+  "tag_commit": "e8ba99f3022a44e62dc43a1db3ba1be0f4a6432d",
+  "cli": "2.1.332",
+  "qualification": "Exploratory installed version. Its version is outside the retained native qualification matrix. No changes were made to the matrix.",
+  "control": "macOS kernel blocked all client outbound traffic except the one localhost port per run; preflight confirmed the allowed server, refused another live localhost port, and refused a harmless sentinel outside the public directory. Fresh home, credential-free synthetic API key and local Messages SSE. Real CLI, actual released standard.py + protected launcher, public git repo, shell base hook (four seconds), independent Python component (two seconds, exit 4). Synthetic role reply delayed seven seconds per first planning and writer request. Fixture planned one disjoint component; frozen clean technical inputs.",
+  "jobs": [
+    {
+      "job": "public-rynhixvc",
+      "timing_origin": "public standard.py --drive-work invocation",
+      "standard_elapsed": 33.02,
+      "standard_exit": 1,
+      "synthetic_messages": 3,
+      "clients": [
+        {
+          "role": "myharness:al-architect",
+          "s": 1.278,
+          "e": 15.089,
+          "w": 13.811
+        },
+        {
+          "role": "myharness:al-engineer",
+          "s": 19.358,
+          "e": 32.988,
+          "w": 13.63
+        }
+      ],
+      "checks": [
+        {
+          "id": "E1",
+          "area": "gate-base-hook",
+          "status": "PASS",
+          "exit": 0,
+          "relative_start": 4.4,
+          "relative_end": 10.776,
+          "elapsed": 6.376,
+          "overlap_s": [
+            {
+              "D": 1,
+              "s": 6.376
+            }
+          ],
+          "log_sha256": "d52a8271cc3b9f40d7917d9f07de54fb92eb15a2dd0e8577aaea5feec3a4cf09"
+        },
+        {
+          "id": "E2",
+          "area": "stable-check",
+          "status": "FAIL",
+          "exit": 4,
+          "relative_start": 20.675,
+          "relative_end": 23.568,
+          "elapsed": 2.893,
+          "overlap_s": [
+            {
+              "D": 2,
+              "s": 2.893
+            }
+          ],
+          "log_sha256": "0f2fa98b87e8bb102efa70f035d93f70842b3cb7fbf7b74896e2475246bc3397"
+        }
+      ],
+      "dispatches": [
+        {
+          "id": "D1",
+          "stage": "planning",
+          "status": "consumed",
+          "at": 1796223617.264968
+        },
+        {
+          "id": "D2",
+          "stage": "writer",
+          "status": "issued",
+          "component_areas": [
+            "stable-check"
+          ],
+          "at": 1796223649.709446
+        }
+      ],
+      "receipt_outcomes": [
+        {
+          "file": "D1-claude-result.json",
+          "native_returncode": 0,
+          "is_error": false,
+          "session_id": "0b5cc402-95dd-40c7-b6e1-4eb02728048e",
+          "permission_denials": []
+        },
+        {
+          "file": "D2-claude-result.json",
+          "native_returncode": 0,
+          "is_error": false,
+          "session_id": "878d6b61-0216-4948-89e8-0e405568e22e",
+          "permission_denials": [
+            "Write"
+          ]
+        }
+      ],
+      "route": "alternative result file",
+      "evidence_sha256": {
+        "repo/.claude/al-runtime/claude-scheduling.json": "d840c353516b50234732050131625077fddc58c3742d0c661235b299b191a011",
+        "audit/timing.jsonl": "47e272559c0228571f135bdd2221f9aec4e80c92ebbb5a60b7f83e2ebb547f5e",
+        "audit/standard.err": "d8c36f31b320e49eaeb7af2e2e775c36050489d37e0eff24b5da4c3549e0206f",
+        "repo/.claude/al-runtime/claude-scheduling/step/D1-claude-result.json": "d3042eeae7a70e40ffadb0805a6c511c16af875928b6ab540c14c18b452fd7f6",
+        "repo/.claude/al-runtime/claude-scheduling/step/D2-claude-result.json": "04c235b00ef14e5e68ac0304811d8a31ba31a9abf9415afaaca98e6de161d6c1",
+        "client.sb": "929ae433f1e1fd05bb9a64f766a7c5affd0c4ffcff941c85642743ad2c7b6ecd"
+      }
+    },
+    {
+      "job": "public-4_22z0y8",
+      "timing_origin": "public standard.py --drive-work invocation",
+      "standard_elapsed": 29.67,
+      "standard_exit": 1,
+      "synthetic_messages": 3,
+      "clients": [
+        {
+          "role": "myharness:al-architect",
+          "s": 1.356,
+          "e": 12.694,
+          "w": 11.338
+        },
+        {
+          "role": "myharness:al-engineer",
+          "s": 15.748,
+          "e": 29.659,
+          "w": 13.911
+        }
+      ],
+      "checks": [
+        {
+          "id": "E1",
+          "area": "gate-base-hook",
+          "status": "PASS",
+          "exit": 0,
+          "relative_start": 3.162,
+          "relative_end": 8.58,
+          "elapsed": 5.417,
+          "overlap_s": [
+            {
+              "D": 1,
+              "s": 5.417
+            }
+          ],
+          "log_sha256": "244986a95b6a2961041b570f956fa959c7862d876ef0ee42620936913c836df9"
+        },
+        {
+          "id": "E2",
+          "area": "stable-check",
+          "status": "FAIL",
+          "exit": 4,
+          "relative_start": 16.738,
+          "relative_end": 19.28,
+          "elapsed": 2.542,
+          "overlap_s": [
+            {
+              "D": 2,
+              "s": 2.542
+            }
+          ],
+          "log_sha256": "35560b1d3828aaa29d6650ebaf8781e6a402e6a0b14ee1d58175dbecd11018f0"
+        }
+      ],
+      "dispatches": [
+        {
+          "id": "D1",
+          "stage": "planning",
+          "status": "consumed",
+          "at": 1796223733.84345
+        },
+        {
+          "id": "D2",
+          "stage": "writer",
+          "status": "issued",
+          "component_areas": [
+            "stable-check"
+          ],
+          "at": 1796223760.077941
+        }
+      ],
+      "receipt_outcomes": [
+        {
+          "file": "D1-claude-result.json",
+          "native_returncode": 0,
+          "is_error": false,
+          "session_id": "bd3f0116-2d5e-4be7-8acd-2631e0a35f9d",
+          "permission_denials": []
+        },
+        {
+          "file": "D2-claude-result.json",
+          "native_returncode": 0,
+          "is_error": false,
+          "session_id": "e08b2fd6-ed5d-43c4-a3ac-f63d1bbbdb0d",
+          "permission_denials": [
+            "Bash"
+          ]
+        }
+      ],
+      "route": "documented issued inbox",
+      "evidence_sha256": {
+        "repo/.claude/al-runtime/claude-scheduling.json": "eec0a6db038cb0d7288559d07e4ef5408b607035f49e582f999e4cb45dd19c0f",
+        "audit/timing.jsonl": "180cfe1b46658ae4fa852687bf6f39675f34f897490a3de23dbdd7178cc3cf9c",
+        "audit/standard.err": "f6681aee682777d46162e85dae62a561b1fde747e869cbdca270d22cfde951c6",
+        "repo/.claude/al-runtime/claude-scheduling/step/D1-claude-result.json": "5cb60737c9348607df4ea365e3e7a8fd018f1c905a752ae4dc2c55d146acff75",
+        "repo/.claude/al-runtime/claude-scheduling/step/D2-claude-result.json": "47f4770eac0d73228c428ef111448bf7eed13b442d66301429cfe101fcb5a97f",
+        "client.sb": "8ea68a28ebf2188b6ae256bacfb2a6a69579d84f66b6616638445e983068f0a6"
+      }
+    }
+  ],
+  "observability": "All six HTTP requests were answered by the loopback fixture. D1 was accepted. In both attempts the native CLI refused its D2 reporting tool and the released scheduler stopped with D2 issued and the E2 failure intact. No warm D3 was issued. No hosted token/cost/performance, direct-vs-governed comparison, actual model quality, or solver repair time is established."
+}
