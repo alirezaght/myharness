@@ -276,13 +276,16 @@ def _parse(parent, argv):
     return a
 
 
-def run(parent, sid, argv):
+def run(parent, sid, argv, *, correction_origin=None):
     """(ok, output, refusal) of one fine-grained command, dispatched exactly as if typed."""
     buffer, errors = io.StringIO(), io.StringIO()
     ok, refusal = True, ""
     try:
         with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(errors):
-            al_intent.dispatch(_parse(parent, argv), sid)
+            args = _parse(parent, argv)
+            if correction_origin is not None:
+                args.step_correction_origin = correction_origin
+            al_intent.dispatch(args, sid)
     except SystemExit as exc:
         if exc.code not in (None, 0):
             ok, refusal = False, exc.code if isinstance(exc.code, str) else "exit " + str(exc.code)
@@ -982,19 +985,37 @@ def _fix_writer(parent, sid, writer, problems, d=None, *, base=None, task=None):
 
 # ---------------------------------------------------------------- the loop
 
-def _start_writers(parent, sid, writers, *, extra="", resume=None):
+def _start_writers(parent, sid, writers, *, extra="", resume=None, correction=None):
     """`writer start` each writer (the guarded admission), then one DISPATCH naming them all."""
     records = []
     for w in writers:
-        ok, out, why = run(parent, sid, ["writer", "start", "--id", w["id"], "--role", w["role"], "--files", ",".join(w["files"])])
-        if not ok:
-            if records:
-                break  # the started ones are dispatched; the refused one waits for the next step
-            return _refusal(parent, sid, ["writer", "start", "--id", w["id"]], why)
-        _line("writer " + w["id"] + " started (" + w["role"] + ")")
+        origin = None
+        owner = None
+        if correction is not None:
+            st = _load(sid)
+            origin = _correction_origin(st, correction)
+            owner = st["writers"].get(w["id"])
+        if owner is None:
+            argv = ["writer", "start", "--id", w["id"], "--role", w["role"], "--files", ",".join(w["files"])]
+            ok, out, why = run(parent, sid, argv, **({"correction_origin": origin} if origin else {}))
+            if not ok:
+                if records:
+                    break  # the started ones are dispatched; the refused one waits for the next step
+                return _refusal(parent, sid, ["writer", "start", "--id", w["id"]], why)
+            _line("writer " + w["id"] + " started (" + w["role"] + ")")
+        elif not _owns_correction(st, w["id"], correction):
+            refuse("existing writer does not own this step correction")
         st = _load(sid)
         body = _writer_body(parent, st, sid, w, extra=("PROBLEMS TO FIX:\n" + extra) if extra else "")
         with _edit(sid) as st:
+            if correction is not None:
+                # The assignment and the dispatch are one durable step. A refused start keeps
+                # its exact findings queued for a warm retry.
+                if (st["step"].get("corrections", [])[:1] != [correction]
+                        or not _owns_correction(st, w["id"], correction)):
+                    refuse("correction ownership changed before dispatch")
+                st["step"].setdefault("extra_writers", []).append(w)
+                st["step"]["corrections"].pop(0)
             records.append(new_dispatch(st, sid, role=w["role"], stage="writer", body=body, writer=w["id"],
                                         resume=resume or _warm(st, w["role"], w["id"])))
     return _dispatch_stop(records)
@@ -1090,6 +1111,10 @@ def decide(st):
             return "run", ["phase", nxt[0]["phase"]]
         if nxt:
             return "call", "dispatch-writers"
+        if step.get("corrections"):
+            route = step["corrections"][0]
+            if _owns_correction(st, _correction_id(st, route), route):
+                return "call", "dispatch-correction"
         if any(w["state"] == "ACTIVE" for w in st["writers"].values()):
             return "stop", _done("stopped", "a writer is ACTIVE without a pending dispatch",
                                  "`writer finish --id <id> --outcome success --evidence auto`, then `step`")
@@ -1382,19 +1407,42 @@ def correction_routes(plan, findings, *, light):
             for role in ("al-engineer", "al-builder") if role in groups]
 
 
+def _correction_id(st, route):
+    return "corr" + str(st["correction_iteration"]) + "-" + route["role"].split("-", 1)[1]
+
+
+def _correction_origin(st, route):
+    return {"iteration": st["correction_iteration"], "cycle": st["step"].get("cycle", 0),
+            "route_sha256": A.digest(json.dumps(route, sort_keys=True).encode())}
+
+
+def _owns_correction(st, wid, route):
+    """Only the protected start of this exact correction can resume without a second admission."""
+    import al_parallel
+    owner = st["writers"].get(wid, {})
+    return (st.get("status") == "RUNNING" and st.get("phase") == "CORRECTION"
+            and owner.get("state") == "ACTIVE" and owner.get("phase") == "CORRECTION"
+            and owner.get("role") == route["role"]
+            and owner.get("files") == al_parallel.parse_paths(",".join(route["files"]))
+            and owner.get("step_correction_origin") == _correction_origin(st, route))
+
+
+def _finding_line(finding):
+    # Report locations may be repository paths or a complete evidence reference with an explanation.
+    locations = [loc if isinstance(loc, str) else json.dumps(loc, sort_keys=True, ensure_ascii=False)
+                 for loc in finding.get("locations", [])]
+    line = "- " + finding["id"] + ": " + finding["description"]
+    return line + (" (" + ", ".join(locations) + ")" if locations else "")
+
+
 def _correction_writer(parent, sid, st):
     """The next correction route: a writer with the plan's files for that role, given its findings."""
     route = st["step"]["corrections"][0]
-    wid = "corr" + str(st["correction_iteration"]) + "-" + route["role"].split("-", 1)[1]
+    wid = _correction_id(st, route)
     entry = {"id": wid, "role": route["role"], "files": route["files"],
              "task": "Fix the blocking review findings routed to you.", "group": 0, "finalization": False}
-    with _edit(sid) as st:
-        st["step"].setdefault("extra_writers", []).append(entry)
-        st["step"]["corrections"] = st["step"]["corrections"][1:]
-    text = "BLOCKING REVIEW FINDINGS to fix:\n" + "\n".join(
-        "- " + f["id"] + ": " + f["description"] + (" (" + ", ".join(f["locations"]) + ")" if f.get("locations") else "")
-        for f in route["findings"])
-    return _start_writers(parent, sid, [entry], extra=text, resume=_warm(_load(sid), route["role"]))
+    text = "BLOCKING REVIEW FINDINGS to fix:\n" + "\n".join(_finding_line(f) for f in route["findings"])
+    return _start_writers(parent, sid, [entry], extra=text, resume=_warm(st, route["role"]), correction=route)
 
 
 def _observe(parent, sid, st):

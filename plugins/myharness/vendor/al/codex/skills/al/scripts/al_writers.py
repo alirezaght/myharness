@@ -290,6 +290,10 @@ def _cmd_writer(a,sid):
         from al_task_attribution import begin_contribution
         before = begin_contribution(st, {'id':a.id,'files':files})
         writers[a.id]={'id':a.id,'role':a.role,'files':files,'commands':commands,'phase':st['phase'],'started_at':time.time(),'state':'ACTIVE', **({'task':a.task,'agent':a.agent} if 'integration' in st else {})}
+        # Set only by the step driver's in-process, guarded writer start. The public CLI has
+        # no such option. Commit the occurrence and ownership together for interrupted dispatch.
+        if getattr(a, 'step_correction_origin', None) is not None:
+            writers[a.id]['step_correction_origin'] = a.step_correction_origin
         if before is not None: writers[a.id]['contribution_before']=before
         if degraded:
             writers[a.id]['degraded'] = {'reason': a.reason, 'proof_status': 'pending', 'started_at': time.time()}

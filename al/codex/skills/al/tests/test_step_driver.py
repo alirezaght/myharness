@@ -616,19 +616,65 @@ def test_the_guard_grammar_is_als_own_grammar_for_the_admitted_commands():
 
 
 def test_a_blocking_light_review_goes_back_to_the_writer_and_approval_waits_for_a_clean_review(
-        cli, tmp_path, repo, run_state, monkeypatch):
+        cli, tmp_path, repo, run_state, monkeypatch, capsys):
     first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
     claude_host(monkeypatch)
     (repo / "svc/app.py").write_text(BAD)
     review = only(deliver(cli, tmp_path, first, writer_result(), "agent-eng")[0], "review-light")
-    blocked = light_report(cli, packet_of(review["prompt"]), findings=[BLOCKER], statuses={"R-3": "UNSATISFIED"})
-    stop, out = deliver(cli, tmp_path, review, blocked, "arch-1")
-    # Not approved: one correction, and the findings go to the warm writer agent.
-    fix = only(stop, "writer")
+    import al_step
+    artifact = state(cli)["review"]["packets"]["light"]
+    location = {"artifact": artifact, "explanation": "The packet records the expected negative input behavior."}
+    finding = dict(BLOCKER, locations=["svc/app.py:1", location])
+    blocked = light_report(cli, packet_of(review["prompt"]), findings=[finding], statuses={"R-3": "UNSATISFIED"})
+
+    # A refused writer reservation cannot consume the route or invent ownership. Resume the
+    # already consumed review correction after the transient refusal using the ordinary step.
+    actual_run = al_step.run
+    def refuse_correction_start(parent, sid, argv, **kwargs):
+        if argv[:4] == ["writer", "start", "--id", "corr1-engineer"]:
+            return False, "", "correction writer reservation unavailable"
+        return actual_run(parent, sid, argv, **kwargs)
+    with monkeypatch.context() as transient:
+        transient.setattr(al_step, "run", refuse_correction_start)
+        stop, _ = deliver(cli, tmp_path, review, blocked, "arch-1")
+    assert stop.get("outcome") == "stopped" and "reservation unavailable" in stop["summary"], stop
+    refused = state(cli)
+    route, = refused["step"]["corrections"]
+    assert route["findings"][0]["locations"] == ["svc/app.py:1", location]
+    assert "corr1-engineer" not in refused["writers"] and not refused["step"].get("extra_writers")
+
+    # As in an interrupted supervisor, lose the process after the real protected writer start
+    # and before its dispatch exists. Only that exact admitted occurrence can resume.
+    def interrupt_handoff(*args, **kwargs):
+        raise RuntimeError("interrupted before dispatch")
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(al_step, "_writer_body", interrupt_handoff)
+        with pytest.raises(RuntimeError, match="interrupted before dispatch"):
+            step(cli)
+    capsys.readouterr()  # The intentionally interrupted CLI returned no capture.
+    reserved = state(cli)
+    wid = "corr1-engineer"
+    ownership = reserved["writers"][wid]
+    assert ownership["state"] == "ACTIVE" and reserved["step"]["corrections"] == [route]
+    assert not any(d.get("writer") == wid for d in reserved["step"]["dispatches"])
+    for changed in ({"step_correction_origin": None}, {"role": "al-builder"}, {"files": ["other.py"]},
+                    {"phase": "REWORK"}, {"state": "FINISHED"}):
+        other = dict(reserved, writers={**reserved["writers"], wid: {**ownership, **changed}})
+        assert not al_step._owns_correction(other, wid, route)
+    assert not al_step._owns_correction(dict(reserved, status="STOPPED_WITH_BLOCKERS"), wid, route)
+    # The protected writer-start normalizes harmless alternate path spellings; match its scope.
+    alias_route = dict(route, files=["./svc/app.py", "svc/app.py"])
+    assert al_step._owns_correction(dict(reserved, writers={wid: dict(
+        ownership, step_correction_origin=al_step._correction_origin(reserved, alias_route))}), wid, alias_route)
+    fix = only(step(cli)[0], "writer")
     st = state(cli)
     assert st["status"] == "RUNNING" and st["phase"] == "CORRECTION" and st["correction_iteration"] == 1
     assert fix["writer"] == "corr1-engineer" and fix["resume"] == "agent-eng"
-    assert "LF-1: " + BLOCKER["description"] in Path(fix["prompt"]).read_text()
+    prompt = Path(fix["prompt"]).read_text()
+    assert "LF-1: " + finding["description"] in prompt and "svc/app.py:1" in prompt
+    assert json.dumps(location, sort_keys=True, ensure_ascii=False) in prompt
+    assert st["writers"]["corr1-engineer"]["files"] == route["files"] == ["svc/app.py"]
+    assert st["step"]["corrections"] == [] and [w["id"] for w in st["step"]["extra_writers"]] == ["corr1-engineer"]
     (repo / "svc/app.py").write_text(GOOD)
     review2 = only(deliver(cli, tmp_path, fix, writer_result(writer="corr1-engineer"), "agent-eng")[0], "review-light")
     evidence = [e["id"] for e in state(cli)["evidence"]["entries"] if e["area"] == "suite" and e["status"] == "PASS"][-1:]
