@@ -707,55 +707,55 @@ figure.diagram figcaption {
   font-size: 12px;
 }
 
-.diagram-element {
+:is(.diagram-element, .diagram-strokes) {
   cursor: pointer;
 }
 
-.diagram-element rect {
+:is(.diagram-element, .diagram-strokes) rect {
   fill: Canvas;
   stroke: currentColor;
   stroke-width: 1.25;
 }
 
-.diagram-element rect.frame {
+:is(.diagram-element, .diagram-strokes) rect.frame {
   fill: color-mix(in srgb, currentColor 4%, transparent);
   stroke-dasharray: none;
 }
 
-.diagram-element.undeclared rect {
+:is(.diagram-element, .diagram-strokes).undeclared rect {
   stroke-dasharray: 4 3;
 }
 
-.diagram-element text {
+:is(.diagram-element, .diagram-strokes) text {
   fill: currentColor;
 }
 
-.diagram-element text.label {
+:is(.diagram-element, .diagram-strokes) text.label {
   text-anchor: middle;
   dominant-baseline: central;
 }
 
-.diagram-element text.edge-label {
+:is(.diagram-element, .diagram-strokes) text.edge-label {
   text-anchor: middle;
   font-size: 11px;
 }
 
-.diagram-element text.frame-label {
+:is(.diagram-element, .diagram-strokes) text.frame-label {
   font-weight: 600;
 }
 
-.diagram-element polyline.edge,
-.diagram-element line.lifeline {
+:is(.diagram-element, .diagram-strokes) polyline.edge,
+:is(.diagram-element, .diagram-strokes) line.lifeline {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.25;
 }
 
-.diagram-element line.lifeline {
+:is(.diagram-element, .diagram-strokes) line.lifeline {
   stroke-dasharray: 5 4;
 }
 
-.diagram-element polyline.hit {
+:is(.diagram-element, .diagram-strokes) polyline.hit {
   fill: none;
   stroke: transparent;
   stroke-width: 12;
@@ -765,24 +765,24 @@ figure.diagram figcaption {
   fill: currentColor;
 }
 
-.diagram-element[aria-pressed="true"] rect,
-.diagram-element[aria-pressed="true"] polyline.edge,
-.diagram-element[aria-pressed="true"] line.lifeline {
+:is(.diagram-element, .diagram-strokes)[aria-pressed="true"] rect,
+:is(.diagram-element, .diagram-strokes)[aria-pressed="true"] polyline.edge,
+:is(.diagram-element, .diagram-strokes)[aria-pressed="true"] line.lifeline {
   stroke: Highlight;
   stroke-width: 3;
 }
 
-.diagram-element[aria-pressed="true"] text {
+:is(.diagram-element, .diagram-strokes)[aria-pressed="true"] text {
   fill: Highlight;
   font-weight: 700;
 }
 
-.diagram-element:focus {
+:is(.diagram-element, .diagram-strokes):focus {
   outline: none;
 }
 
-.diagram-element:focus-visible rect,
-.diagram-element:focus-visible polyline.edge {
+:is(.diagram-element, .diagram-strokes):focus-visible rect,
+:is(.diagram-element, .diagram-strokes):focus-visible polyline.edge {
   stroke: Highlight;
   stroke-width: 2;
   stroke-dasharray: 2 2;
@@ -979,38 +979,38 @@ figure.diagram figcaption {
   overflow-wrap: anywhere;
 }
 
-.diagram-element.change-added rect,
-.diagram-element.change-added polyline.edge,
-.diagram-element.change-added line.lifeline {
+:is(.diagram-element, .diagram-strokes).change-added rect,
+:is(.diagram-element, .diagram-strokes).change-added polyline.edge,
+:is(.diagram-element, .diagram-strokes).change-added line.lifeline {
   stroke: #1b7f3b;
   stroke-width: 3;
 }
 
-.diagram-element.change-added rect {
+:is(.diagram-element, .diagram-strokes).change-added rect {
   fill: color-mix(in srgb, #1b7f3b 12%, Canvas);
 }
 
-.diagram-element.change-removed rect,
-.diagram-element.change-removed polyline.edge,
-.diagram-element.change-removed line.lifeline {
+:is(.diagram-element, .diagram-strokes).change-removed rect,
+:is(.diagram-element, .diagram-strokes).change-removed polyline.edge,
+:is(.diagram-element, .diagram-strokes).change-removed line.lifeline {
   stroke: #b00020;
   stroke-width: 3;
   stroke-dasharray: 6 3;
 }
 
-.diagram-element.change-removed rect {
+:is(.diagram-element, .diagram-strokes).change-removed rect {
   fill: color-mix(in srgb, #b00020 10%, Canvas);
 }
 
-.diagram-element.change-changed rect,
-.diagram-element.change-changed polyline.edge,
-.diagram-element.change-changed line.lifeline {
+:is(.diagram-element, .diagram-strokes).change-changed rect,
+:is(.diagram-element, .diagram-strokes).change-changed polyline.edge,
+:is(.diagram-element, .diagram-strokes).change-changed line.lifeline {
   stroke: #b26a00;
   stroke-width: 3;
   stroke-dasharray: 2 2;
 }
 
-.diagram-element.change-changed rect {
+:is(.diagram-element, .diagram-strokes).change-changed rect {
   fill: color-mix(in srgb, #b26a00 12%, Canvas);
 }
 
@@ -1314,3 +1314,15 @@ figure.diagram figcaption {
 #task > details { margin: .8rem 0; }
 #tasks a { display: block; }
 #tasks small { color: GrayText; }
+
+
+.diagram-element[aria-pressed] rect.edge-control {
+  fill: transparent;
+  stroke: none;
+}
+
+.diagram-strokes[data-focused="true"] polyline.edge {
+  stroke: Highlight;
+  stroke-width: 2;
+  stroke-dasharray: 2 2;
+}

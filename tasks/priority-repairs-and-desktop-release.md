@@ -19,7 +19,11 @@ Finish the open priority 1 and priority 2 issues and issue #185. Keep newly disc
 ## Findings included during implementation
 
 - Keep desktop configuration edits recoverable when an editor writes concurrently, reject lossy JSON numbers and preserve access restrictions. A matching existing preview should be read-only. Document recovery of displaced files, temporary storage and owner-only active settings.
-- Verify saved owner actions with disposable tasks. Local testing exercised a saved and reloaded Codex interview follow-up and Chrome approval, comments, diagrams and interview recovery. At narrow Codex pane widths, the workflow tabs scroll horizontally and some diagram labels require zoom or the selector. Native Claude preview acceptance is outstanding.
+- Verify saved owner actions with disposable tasks. In Codex, an interview answer, versioned comment and approval each survived reload. Independent reads confirmed the answer and approval digest. The pointer selected the reverse relationship when the forward connection was targeted in source notation. Real pointer tests now verify both directions, the persisted comment ID and keyboard focus at 390 and 1280 pixels. Native Codex reproduced the original defect; the live post-fix check hit the browser's automatic approval timeout. At narrow pane widths the workflow tabs scroll horizontally and some labels require zoom or the selector. Native Claude preview acceptance is outstanding.
 - Compare broad verification failures with the exact base revision. The isolated desktop branch and its clean base returned the same 106 Ruff diagnostics and the same 13 files needing format changes.
 - Preserve the original gate journal and the identities of prior runs when evaluating retry and supersession. Bind the read-only helper and generated plugin payloads to their actual inputs.
 - Preserve stopped and unavailable benchmark cells. Resume paid comparisons only when their host is available and the run is authorized.
+
+## Native desktop acceptance for #185
+
+In #185 the primary surface is an interactive component rendered by the desktop host through its Apps SDK or MCP Apps bridge. A sidebar browser or a server preview is fallback only. The component must support interview answers, specification and plan, diagrams, scoped comments and guarded owner approval. Establish support for the exact desktop surface and identify limits separately for Codex and Claude. No Claude credits may be used.

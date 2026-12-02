@@ -191,8 +191,8 @@ function openInDiagrams(version, id) {
 function rerenderComparison() {
   const section = document.getElementById("diagram-compare");
   if (!section || !compareState.diagrams) return;
-  withCommentFocus(() => section.replaceWith(renderComparison(compareState.taskId,
-    compareState.diagrams)));
+  withChangeDiagramFocus(() => withCommentFocus(() => section.replaceWith(
+    renderComparison(compareState.taskId, compareState.diagrams))));
 }
 
 function showComparison(from, to) {

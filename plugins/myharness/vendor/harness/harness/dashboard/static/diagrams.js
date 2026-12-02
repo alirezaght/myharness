@@ -101,7 +101,10 @@ function renderItem(item, marker, selected, options = {}) {
   }
   group.append(...shapeOf(item, marker));
   const choose = options.onSelect || select;
-  group.addEventListener("click", () => choose(item.id));
+  group.addEventListener("click", () => {
+    group.focus({preventScroll: true});
+    choose(item.id);
+  });
   group.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -128,17 +131,41 @@ function renderScene(scene, selected, options = {}) {
   });
   const defs = svg("defs");
   const head = svg("marker", { id: marker, viewBox: "0 0 10 10", refX: 10, refY: 5,
-    markerWidth: 8, markerHeight: 8, orient: "auto-start-reverse" });
-  if (options.marks) {
-    // Marked edges are thicker; a fixed-size head keeps arrowheads from growing with them.
-    head.setAttribute("markerUnits", "userSpaceOnUse");
-    head.setAttribute("markerWidth", 10);
-    head.setAttribute("markerHeight", 10);
-  }
+    markerWidth: 10, markerHeight: 10, markerUnits: "userSpaceOnUse",
+    orient: "auto-start-reverse" });
   head.append(svg("path", { d: "M 0 0 L 10 5 L 0 10 z", class: "arrowhead" }));
   defs.append(head);
   drawing.append(defs);
-  for (const item of scene.items) drawing.append(renderItem(item, marker, selected, options));
+  const labels = [];
+  for (const item of scene.items) {
+    const group = renderItem(item, marker, selected, options);
+    if (item.shape !== "arrow") { drawing.append(group); continue; }
+    // A long arrow has a misleading group centre: another edge's label can cover
+    // it. Keep the accessible button on its own label/control and link its strokes.
+    const strokes = svg("g", {
+      class: group.getAttribute("class").replace("diagram-element", "diagram-strokes"),
+      "aria-hidden": "true", "aria-pressed": item.id === selected ? "true" : "false",
+      "data-stroke-element": item.id, "data-stroke-for": options.idAttr || "data-element-id",
+    });
+    strokes.append(...group.querySelectorAll("polyline"));
+    strokes.addEventListener("click", () => {
+      group.focus({preventScroll: true});
+      (options.onSelect || select)(item.id);
+    });
+    group.addEventListener("focus", () => {
+      strokes.dataset.focused = String(group.matches(":focus-visible"));
+    });
+    group.addEventListener("blur", () => { delete strokes.dataset.focused; });
+    if (!item.text) {
+      const index = Math.floor((item.points.length - 2) / 2);
+      const [a, b] = [item.points[index], item.points[index + 1]];
+      group.append(svg("rect", {class: "edge-control",
+        x: (a[0] + b[0]) / 2 - 6, y: (a[1] + b[1]) / 2 - 6, width: 12, height: 12}));
+    }
+    drawing.append(strokes);
+    labels.push(group);
+  }
+  drawing.append(...labels);
   canvas.append(drawing);
   figure.append(canvas);
   return figure;
@@ -343,6 +370,8 @@ function refreshSelection(element) {
     const pressed = group.getAttribute("data-element-id") === element;
     group.setAttribute("aria-pressed", pressed ? "true" : "false");
   }
+  for (const group of document.querySelectorAll('#diagrams [data-stroke-for="data-element-id"]'))
+    group.setAttribute("aria-pressed", String(group.dataset.strokeElement === element));
   const panel = document.getElementById("diagram-selection");
   if (panel) fillSelection(panel, currentView().view, element);
 }
@@ -397,8 +426,10 @@ function renderChangeIllustration(view) {
     detail.append(el("strong", `${part.change}${part.inferred ? " · inferred relationship" : " · source-backed illustration"}`),
       el("p", part.explanation));
     for (const ref of part.sources) detail.append(el("p", `${ref}: ${view.sources[ref]}`));
-    for (const item of section.querySelectorAll("[data-change-element]"))
-      item.setAttribute("aria-pressed", String(item.dataset.changeElement === id));
+    for (const item of section.querySelectorAll(
+      '[data-change-element], [data-stroke-for="data-change-element"]'))
+      item.setAttribute("aria-pressed",
+        String((item.dataset.changeElement || item.dataset.strokeElement) === id));
   }
   for (const scene of view.scenes) {
     const flows = scene.items.filter(item => item.shape === "arrow");
@@ -433,7 +464,17 @@ function renderChangeIllustration(view) {
 
 function withChangeDiagramFocus(fn) {
   const identity = document.querySelector("#task")?.dataset.viewIdentity;
-  const focused = document.activeElement?.getAttribute("data-change-element");
+  const active = document.activeElement;
+  const attribute = ["data-change-element", "data-compare-element", "data-element-id"]
+    .find(name => active?.hasAttribute(name));
+  const figure = active?.closest("figure.diagram")?.dataset.diagram;
+  const side = active?.closest("[data-side]")?.dataset.side;
+  const root = attribute === "data-compare-element"
+    ? '#diagram-compare [data-side="' + side + '"]'
+    : attribute === "data-change-element" ? ".change-illustration" : "#diagrams";
+  const focused = attribute && figure
+    ? root + ' figure[data-diagram="' + CSS.escape(figure) + '"] [' + attribute
+      + '="' + CSS.escape(active.getAttribute(attribute)) + '"]' : null;
   const pans = new Map([...document.querySelectorAll(".change-illustration .diagram-canvas")]
     .map(node => [node.closest("figure").dataset.diagram, [node.scrollLeft, node.scrollTop]]));
   const result = fn();
@@ -442,6 +483,6 @@ function withChangeDiagramFocus(fn) {
     const pan = pans.get(node.closest("figure").dataset.diagram);
     if (pan) { node.scrollLeft = pan[0]; node.scrollTop = pan[1]; }
   }
-  if (focused) document.querySelector(`[data-change-element="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
+  if (focused) document.querySelector(focused)?.focus({preventScroll:true});
   return result;
 }

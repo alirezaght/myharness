@@ -279,3 +279,258 @@ def test_each_comment_state_offers_only_its_legal_actions(db_path, tmp_path):
             writes = [r for r in page.requests if r["method"] != "GET"]
     assert offered == {"open": [], "addressed": ["Resolve", "Re-open"], "resolved": ["Re-open"]}
     assert writes == []
+
+
+def _pointer_target(call, selector, *, label=False):
+    from tests.test_dashboard_live_view_state_browser import evaluate
+
+    return evaluate(
+        call,
+        """(() => {
+          const owner=document.querySelector(SELECTOR);
+          for(let node=owner.parentElement;node;node=node.parentElement)
+            if(node.tagName==='DETAILS')node.open=true;
+          const target=LABEL ? owner.querySelector('text.edge-label') : owner;
+          target.scrollIntoView({block:'center',inline:'center'});
+          const rect=target.getBoundingClientRect();
+          const fraction=LABEL==='start' ? 0.15 : LABEL==='end' ? 0.85 : 0.5;
+          const point={x:rect.left+rect.width*fraction,y:rect.top+rect.height/2};
+          const top=document.elementFromPoint(point.x,point.y);
+          return {...point, target:top?.closest('[data-element-id],[data-compare-element]')
+            ?.getAttribute('data-element-id')||top?.closest('[data-compare-element]')
+            ?.getAttribute('data-compare-element'),tag:top?.tagName,
+            role:owner.getAttribute('role'),tabindex:owner.getAttribute('tabindex'),
+            label:owner.getAttribute('aria-label')};
+        })()""".replace("SELECTOR", json.dumps(selector)).replace("LABEL", json.dumps(label)),
+    )
+
+
+def _pointer_click(call, point):
+    call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": point["x"], "y": point["y"]})
+    for kind in ("mousePressed", "mouseReleased"):
+        call(
+            "Input.dispatchMouseEvent",
+            {"type": kind, "x": point["x"], "y": point["y"], "button": "left", "clickCount": 1},
+        )
+
+
+def _selected_edge(call):
+    from tests.test_dashboard_live_view_state_browser import evaluate
+
+    return evaluate(
+        call,
+        """({pressed:[...document.querySelectorAll(
+             '#diagrams [data-element-id][aria-pressed=true]')]
+             .map(node=>node.dataset.elementId),
+           detail:document.querySelector('#diagram-selection dd')?.textContent,
+           hash:new URLSearchParams(location.hash.slice(1)).get('element'),
+           active:document.activeElement?.dataset.elementId,
+           strokes:[...document.querySelectorAll(
+             '#diagrams [data-stroke-for="data-element-id"][aria-pressed=true]')]
+             .map(node=>node.dataset.strokeElement)})""",
+    )
+
+
+def _save_pointer_screenshot(call, tmp_path, width, name):
+    import base64
+
+    directory = Path(os.environ.get("HARNESS_DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    directory.mkdir(parents=True, exist_ok=True)
+    screenshot = call("Page.captureScreenshot", {"format": "png"})
+    (directory / f"{name}-{width}.png").write_bytes(base64.b64decode(screenshot["data"]))
+
+
+@pytest.mark.parametrize("width,height", [(1280, 800), (390, 844)])
+def test_reverse_edge_pointer_selects_each_direction_and_persists_comments(
+    db_path, tmp_path, width, height
+):
+    """Use browser hit-testing, not dispatchEvent on the already-chosen SVG group."""
+    from tests.test_dashboard_live_view_state_browser import chrome, evaluate, wait
+
+    task_id = _sample(db_path)
+    forward, reverse = "connection:browser->local-server", "connection:local-server->browser"
+    expected, observations = {}, []
+    with serve(db_path, task_id) as server:
+        api(server)
+        url = server.url + "?workspace=design&tab=diagram"
+        with chrome(tmp_path / "pointer-profile", url, width, height) as call:
+            wait(call, "Boolean(document.querySelector('#diagrams [data-element-id]'))")
+            for element in (forward, reverse):
+                selector = (
+                    "#diagrams figure[data-diagram=component] [data-element-id="
+                    + json.dumps(element)
+                    + "]"
+                )
+                point = _pointer_target(call, selector)
+                assert point["role"] == "button" and point["tabindex"] == "0"
+                assert point["label"].startswith("connection ")
+                _pointer_click(call, point)
+                selected = _selected_edge(call)
+                observations.append({"wanted": element, "hit": point, "selected": selected})
+                text = f"pointer-{width}-{element}"
+                expected[text] = element
+                _pointer_click(call, _pointer_target(call, "#comment-text"))
+                call("Input.insertText", {"text": text})
+                _pointer_click(call, _pointer_target(call, "#comment-submit"))
+                wait(
+                    call,
+                    "document.querySelector('#comments')?.textContent.includes("
+                    + json.dumps(text)
+                    + ")",
+                )
+            with sqlite3.connect(db_path) as connection:
+                rows = connection.execute(
+                    "SELECT text,element_id FROM comments WHERE task_id=? ORDER BY id", (task_id,)
+                ).fetchall()
+            persisted = dict(rows)
+            call("Page.navigate", {"url": url})
+            wait(call, "Boolean(document.querySelector('#diagrams [data-element-id]'))")
+            for element in (forward, reverse):
+                selector = (
+                    "#diagrams figure[data-diagram=component] [data-element-id="
+                    + json.dumps(element)
+                    + "]"
+                )
+                _pointer_click(call, _pointer_target(call, selector))
+                observations.append({"wanted": element, "reloaded": _selected_edge(call)})
+            assert not evaluate(call, "document.documentElement.scrollWidth > innerWidth")
+            _save_pointer_screenshot(call, tmp_path, width, "reciprocal-pointer")
+    mismatches = [
+        row
+        for row in observations
+        if (row.get("selected") or row["reloaded"])
+        != {
+            "pressed": [row["wanted"]],
+            "detail": row["wanted"],
+            "hash": row["wanted"],
+            "active": row["wanted"],
+            "strokes": [row["wanted"]],
+        }
+    ]
+    assert persisted == expected and not mismatches, {
+        "persisted": persisted,
+        "expected": expected,
+        "mismatches": mismatches,
+    }
+
+
+def _marker_size(call, element):
+    from tests.test_dashboard_live_view_state_browser import evaluate
+
+    return evaluate(
+        call,
+        """(() => {
+          const line=[...document.querySelectorAll('#diagrams [data-stroke-element]')]
+            .find(node=>node.dataset.strokeElement===ELEMENT).querySelector('polyline.edge');
+          const id=line.getAttribute('marker-end').slice(5,-1);
+          const marker=line.ownerSVGElement.querySelector('#'+CSS.escape(id));
+          const scale=marker.markerUnits.baseVal===1
+            ? 1 : parseFloat(getComputedStyle(line).strokeWidth);
+          return [marker.markerWidth.baseVal.value*scale,marker.markerHeight.baseVal.value*scale];
+        })()""".replace("ELEMENT", json.dumps(element)),
+    )
+
+
+@pytest.mark.parametrize("width,height", [(1280, 800), (390, 844)])
+def test_reverse_edge_pointer_preserves_labels_nodes_keyboard_and_comparison(
+    db_path, tmp_path, width, height
+):
+    from tests.test_dashboard_live_view_state_browser import chrome, evaluate, wait
+
+    task_id = _sample(db_path)
+    forward, reverse = "connection:browser->local-server", "connection:local-server->browser"
+    base = "#diagrams figure[data-diagram=component] "
+    with serve(db_path, task_id) as server:
+        api(server)
+        _state(db_path, task_id, "component Fixture Revision: comparison version")
+        api(server)
+        with chrome(
+            tmp_path / "guard-profile", server.url + "?workspace=design&tab=diagram", width, height
+        ) as call:
+            wait(call, "Boolean(document.querySelector('#diagrams [data-element-id]'))")
+            initial_markers = {
+                element: _marker_size(call, element) for element in (forward, reverse)
+            }
+            for element, outside in ((forward, "start"), (reverse, "end")):
+                selector = base + "[data-element-id=" + json.dumps(element) + "]"
+                for label in (True, outside):
+                    point = _pointer_target(call, selector, label=label)
+                    assert point["target"] == element, point
+                    _pointer_click(call, point)
+                    assert _selected_edge(call) == {
+                        "pressed": [element],
+                        "detail": element,
+                        "hash": element,
+                        "active": element,
+                        "strokes": [element],
+                    }
+                    for key, code in (("Enter", "Enter"), (" ", "Space")):
+                        call(
+                            "Input.dispatchKeyEvent", {"type": "keyDown", "key": key, "code": code}
+                        )
+                        call("Input.dispatchKeyEvent", {"type": "keyUp", "key": key, "code": code})
+                        assert _selected_edge(call)["detail"] == element
+                        assert evaluate(call, "document.activeElement.dataset.elementId") == element
+                # A non-overlapped visible stroke selects and focuses the same label button.
+                stroke = base + "[data-stroke-element=" + json.dumps(element) + "] polyline.edge"
+                fraction = 0.85 if element == forward else 0.15
+                point = evaluate(
+                    call,
+                    """(() => {
+                    const path=document.querySelector(SELECTOR);
+                    path.scrollIntoView({block:'center',inline:'center'});
+                    const local=path.getPointAtLength(path.getTotalLength()*FRACTION);
+                    const point=local.matrixTransform(path.getScreenCTM());
+                    return {x:point.x,y:point.y,
+                      target:document.elementFromPoint(point.x,point.y)
+                        ?.closest('[data-stroke-element]')?.dataset.strokeElement};
+                })()""".replace("SELECTOR", json.dumps(stroke)).replace("FRACTION", str(fraction)),
+                )
+                assert point["target"] == element, point
+                _pointer_click(call, point)
+                assert _selected_edge(call)["active"] == element
+                assert _selected_edge(call)["strokes"] == [element]
+                assert _marker_size(call, element) == initial_markers[element]
+            # This painted part of the reverse label overlaps the forward line.
+            # It must continue to activate its visible owning label, not a heuristic neighbour.
+            reverse_selector = base + "[data-element-id=" + json.dumps(reverse) + "]"
+            collision = _pointer_target(call, reverse_selector, label="start")
+            assert collision["target"] == reverse and collision["tag"] == "text", collision
+            _pointer_click(call, collision)
+            assert _selected_edge(call)["detail"] == reverse
+            node = base + '[data-element-id="component:browser"]'
+            _pointer_click(call, _pointer_target(call, node))
+            selected = _selected_edge(call)
+            assert (
+                selected["detail"] == selected["hash"] == selected["active"] == "component:browser"
+            )
+            assert selected["pressed"] and set(selected["pressed"]) == {"component:browser"}
+            assert selected["strokes"] == []
+            wait(call, "Boolean(document.querySelector('#diagram-compare [data-compare-element]'))")
+            for side, version in (("from", 1), ("to", 2)):
+                for element in (forward, reverse):
+                    selector = (
+                        '#diagram-compare [data-side="'
+                        + side
+                        + '"] figure[data-diagram=component] [data-compare-element='
+                        + json.dumps(element)
+                        + "]"
+                    )
+                    _pointer_click(call, _pointer_target(call, selector))
+                    wait(
+                        call,
+                        "document.querySelector('#diagram-selection dd')?.textContent==="
+                        + json.dumps(element),
+                    )
+                    assert evaluate(
+                        call, "document.querySelector('#diagrams').dataset.version"
+                    ) == str(version)
+                    assert (
+                        evaluate(call, "new URLSearchParams(location.hash.slice(1)).get('element')")
+                        == element
+                    )
+                    assert (
+                        evaluate(call, "document.activeElement.dataset.compareElement") == element
+                    )
+            assert not evaluate(call, "document.documentElement.scrollWidth > innerWidth")
+            _save_pointer_screenshot(call, tmp_path, width, "reciprocal-controls")
