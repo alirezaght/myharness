@@ -75,7 +75,18 @@ def cmd_skill_show(args):
     protocol = root / "protocol.md"
     if not protocol.is_file():
         raise ValueError("Bundled cooperative protocol reference is unavailable in this package.")
-    print(shared.read_text() + "\n" + protocol.read_text() + "\n" + entry.read_text())
+    desktop = root / "desktop.md"
+    if not desktop.is_file():
+        raise ValueError("Bundled desktop opening reference is unavailable in this package.")
+    print(
+        shared.read_text()
+        + "\n"
+        + protocol.read_text()
+        + "\n"
+        + desktop.read_text()
+        + "\n"
+        + entry.read_text()
+    )
     return 0
 
 

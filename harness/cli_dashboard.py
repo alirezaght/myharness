@@ -4,6 +4,9 @@ import argparse
 
 
 def add_dashboard_parser(subparsers: argparse._SubParsersAction) -> None:
+    from harness.dashboard.desktop import add_desktop_parser
+
+    add_desktop_parser(subparsers)
     parser = subparsers.add_parser("dashboard", help="serve the local task dashboard")
     parser.add_argument("task_id", nargs="?", help="the active task (omit to list tasks)")
     parser.add_argument("--db", dest="dashboard_db", metavar="PATH", help="state database")

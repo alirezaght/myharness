@@ -33,6 +33,11 @@ def test_skill_show_prints_shared_workflow_and_provider_entry(provider, provider
     assert "source_bundle" in result.stdout
     assert "sha256" in result.stdout
     assert "citation" in result.stdout.lower()
+    assert "dashboard-desktop prepare-claude" in result.stdout
+    assert "dashboard-desktop external" in result.stdout
+    assert "visible: true" in result.stdout
+    assert "Host names and environment variables alone" in result.stdout
+    assert "Opening it does not answer" in result.stdout
     assert "dashboard_command" in result.stdout
     assert "dashboard_origin" in result.stdout.lower()
     assert "workspace.proposed" in result.stdout

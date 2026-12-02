@@ -37,6 +37,10 @@ deliberately create a new directory first, use mode `0700`; capability files
 must remain mode `0600`. Never read or copy capability contents, and never
 change permissions broadly on an existing directory.
 
+Before opening the dashboard, read [desktop.md](desktop.md) and select the
+opening surface from actual available host capabilities. Preserve explicit
+no-browser choices and remote limitations.
+
 After start or attach, launch or reuse the local dashboard using the exact
 `dashboard_command` in the receipt and open its `dashboard_path`. Keep the
 dashboard server owned until the user pauses or the task is complete. Its shell

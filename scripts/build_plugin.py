@@ -67,10 +67,12 @@ AL_SKILL_REWRITES = (
 # `/al` as a command: not part of a path (`skills/al/`, `al/claude`) or a longer word.
 SLASH_AL = re.compile(r"(?<![\w/.:$-])/al(?![\w/.:-])")
 HARNESS_REWRITES = (
+    ("../../harness/skills/harness/desktop.md", "desktop.md"),
     ("uv run python -m harness.dashboard", HARNESS + " dashboard"),
     ("uv run python -m harness.", HARNESS + " -m harness."),
     ("uv run harness", HARNESS),
     ("`harness ", "`" + HARNESS + " "),
+    ("\n   harness dashboard-desktop ", "\n   " + HARNESS + " dashboard-desktop "),
 )
 
 
@@ -104,13 +106,17 @@ def rewrite_harness_skill(text):
     if not match:
         raise BuildError(".claude/commands/harness.md has no frontmatter")
     head = [line for line in match.group(1).splitlines() if not line.startswith("name:")]
-    body = text[match.end() :]
+    body = rewrite_harness_body(text[match.end() :])
+    return "---\nname: harness\n" + "\n".join(head) + "\n---\n" + body
+
+
+def rewrite_harness_body(body):
     for old, new in HARNESS_REWRITES:
         body = body.replace(old, new)
     body = SLASH_AL.sub("/myharness:al", body)
     if "uv run" in body or "python -m harness" in body:
         raise BuildError("Harness skill keeps a `uv run` form the build does not know")
-    return "---\nname: harness\n" + "\n".join(head) + "\n---\n" + body
+    return body
 
 
 def strip_hooks(text, name):
@@ -173,6 +179,10 @@ def expected_files():
     put(
         "skills/harness/SKILL.md",
         rewrite_harness_skill((ROOT / ".claude/commands/harness.md").read_text()),
+    )
+    put(
+        "skills/harness/desktop.md",
+        rewrite_harness_body((ROOT / "harness/skills/harness/desktop.md").read_text()),
     )
     for path in harness_files():
         put("vendor/harness/" + path.relative_to(ROOT).as_posix(), path.read_bytes(), mode_of(path))
