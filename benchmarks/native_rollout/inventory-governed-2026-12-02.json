@@ -848,6 +848,12 @@
           "wrong-item": true,
           "corrupt-reject": true
         }
+      },
+      "churn": {
+        "basis": "empty seed to initial snapshot",
+        "files_changed": 4,
+        "insertions": 298,
+        "deletions": 0
       }
     },
     {
@@ -1206,6 +1212,12 @@
           "swap-response": true,
           "corrupt-transfer-reject": true
         }
+      },
+      "churn": {
+        "basis": "initial snapshot to maintenance snapshot",
+        "files_changed": 2,
+        "insertions": 164,
+        "deletions": 2
       }
     }
   ],
