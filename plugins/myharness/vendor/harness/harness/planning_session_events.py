@@ -6,6 +6,7 @@ from contextvars import ContextVar
 SCOPES = ContextVar("harness_session_mutation_scopes", default=())
 BROWSER_TASK = ContextVar("harness_session_browser_task", default=None)
 LEGACY_TASK = ContextVar("harness_session_legacy_task", default=None)
+TRANSACTION_GUARD = ContextVar("harness_transaction_guard", default=None)
 
 
 @contextmanager
@@ -67,6 +68,9 @@ def guard_legacy_transaction(conn):
     from harness.planning_session_contract import SessionError
     from harness.planning_session_store import PlanningSessionStore, schema_available
 
+    guard = TRANSACTION_GUARD.get()
+    if guard is not None:
+        guard(conn)
     task_id = LEGACY_TASK.get()
     if task_id and schema_available(conn):
         owner = PlanningSessionStore(conn, task_id).owner()

@@ -1,3 +1,19 @@
+# Open task review in the available desktop host
+
+For an existing task, first check whether this conversation exposes the
+`harness_open` MCP Apps tool. If it does, call it with the task ID from the
+Harness receipt. The desktop host should render the task review component. Use
+its interview, specification, plan, diagram, comment and approval controls in
+the component. The component uses the project and database selected when the
+trusted server started. Never pass a project path, database path or component
+capability through model-facing tool arguments.
+
+If `harness_open` is unavailable or the component cannot connect, continue with
+the dashboard procedure below. Follow [native-ui.md](native-ui.md)
+for the host-specific server registration and qualification requirements. A
+sidebar browser or preview remains the dashboard fallback and does not count as
+native component rendering.
+
 # Open the task dashboard in the available host
 
 The dashboard is the existing guarded web app. Opening it does not answer an

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "harness-review": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/scripts/harness-native-ui",
+      "args": ["--provider", "claude", "--in-session"],
+      "cwd": "${CLAUDE_PLUGIN_ROOT}"
+    }
+  }
+}

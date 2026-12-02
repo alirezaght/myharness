@@ -187,10 +187,29 @@ function planning(parent) {
   const section = append(el("section"), el("h2", "Plan"));
   const planning = state.authoring?.planning;
   const entries = planning?.design || [];
-  if (entries.length)
-    for (const item of entries)
-      section.append(el("p", item.text || item.title || item.section));
-  else
+  const effectiveText = (item) =>
+    item.status === "modified" && item.response
+      ? item.response
+      : item.statement;
+  for (const item of entries) {
+    const record = append(
+      el("article"),
+      el("small", `E${item.id} · ${item.section} · ${item.status}`),
+      el("p", effectiveText(item)),
+    );
+    if (item.rationale) record.append(el("p", item.rationale));
+    if (item.status === "modified" && item.response) {
+      record.append(
+        append(
+          el("details"),
+          el("summary", "Original recommendation"),
+          el("p", item.statement),
+        ),
+      );
+    }
+    section.append(record);
+  }
+  if (!entries.length)
     section.append(
       el(
         "p",
@@ -199,6 +218,43 @@ function planning(parent) {
           : "No plan recorded.",
       ),
     );
+  section.append(el("h3", "Test scenarios"));
+  const scenarios = planning?.scenarios || [];
+  for (const item of scenarios) {
+    const record = append(
+      el("article"),
+      el("small", `S${item.id} · ${item.category} · ${item.status}`),
+      el("p", effectiveText(item)),
+    );
+    if (item.covers?.length)
+      record.append(el("small", `Covers ${item.covers.join(", ")}`));
+    if (item.mock) record.append(el("p", `Simulated boundary · ${item.mock}`));
+    if (item.mock_justification)
+      record.append(el("p", item.mock_justification));
+    if (item.concern) record.append(el("p", item.concern, { class: "notice" }));
+    section.append(record);
+  }
+  if (!scenarios.length)
+    section.append(el("p", "No test scenarios are recorded."));
+  const testPlan = planning?.test_plan;
+  if (testPlan) {
+    section.append(
+      el(
+        "p",
+        testPlan.approved ? "Test plan approved." : "Test plan needs review.",
+      ),
+    );
+    if (testPlan.review?.approval)
+      section.append(el("small", testPlan.review.approval.content_hash));
+    for (const item of testPlan.review?.unresolved || []) {
+      section.append(
+        el(
+          "p",
+          `${item.ref} · ${item.state}${item.text ? ` · ${item.text}` : ""}`,
+        ),
+      );
+    }
+  }
   const [box, input] = field("Plan note", "plan-note", "");
   section.append(box);
   section.append(

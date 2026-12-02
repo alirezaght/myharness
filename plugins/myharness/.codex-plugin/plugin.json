@@ -2,11 +2,18 @@
   "name": "myharness",
   "version": "0.1.91",
   "description": "Harness planning and the AL orchestrator, self-contained: the AL skill, role agents, alctl and harness ship inside the plugin.",
-  "author": {"name": "alirezaght"},
+  "author": {
+    "name": "alirezaght"
+  },
   "homepage": "https://github.com/alirezaght/myharness",
   "repository": "https://github.com/alirezaght/myharness",
   "license": "UNLICENSED",
-  "keywords": ["harness", "al", "orchestration", "planning"],
+  "keywords": [
+    "harness",
+    "al",
+    "orchestration",
+    "planning"
+  ],
   "skills": "./codex-skills/",
   "hooks": "./hooks/codex-hooks.json",
   "interface": {
@@ -14,5 +21,6 @@
     "shortDescription": "Harness + AL, kept at the newest release",
     "developerName": "alirezaght",
     "category": "Developer Tools"
-  }
+  },
+  "mcpServers": "./codex-server.json"
 }

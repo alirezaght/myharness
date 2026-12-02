@@ -37,9 +37,16 @@ deliberately create a new directory first, use mode `0700`; capability files
 must remain mode `0600`. Never read or copy capability contents, and never
 change permissions broadly on an existing directory.
 
-Before opening the dashboard, read [desktop.md](desktop.md) and select the
-opening surface from actual available host capabilities. Preserve explicit
-no-browser choices and remote limitations.
+Before opening a dashboard, read [desktop.md](desktop.md). When the current
+host exposes the `harness_open` MCP Apps tool, open the existing task in its
+native review component first. This tool only opens a task. It does not answer,
+edit, approve or start work. The native component uses the trusted project and
+database selected when the MCP server started. Never provide those paths or a
+component capability to a model-facing tool.
+
+If the native tool or rendered component is unavailable, use the dashboard
+fallback described in [desktop.md](desktop.md). Preserve explicit no-browser
+choices and remote limitations.
 
 After start or attach, launch or reuse the local dashboard using the exact
 `dashboard_command` in the receipt and open its `dashboard_path`. Keep the

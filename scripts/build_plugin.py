@@ -68,6 +68,7 @@ AL_SKILL_REWRITES = (
 SLASH_AL = re.compile(r"(?<![\w/.:$-])/al(?![\w/.:-])")
 HARNESS_REWRITES = (
     ("../../harness/skills/harness/desktop.md", "desktop.md"),
+    ("../../../docs/native-ui.md", "native-ui.md"),
     ("uv run python -m harness.dashboard", HARNESS + " dashboard"),
     ("uv run python -m harness.", HARNESS + " -m harness."),
     ("uv run harness", HARNESS),
@@ -184,6 +185,7 @@ def expected_files():
         "skills/harness/desktop.md",
         rewrite_harness_body((ROOT / "harness/skills/harness/desktop.md").read_text()),
     )
+    put("skills/harness/native-ui.md", (ROOT / "docs/native-ui.md").read_bytes())
     for path in harness_files():
         put("vendor/harness/" + path.relative_to(ROOT).as_posix(), path.read_bytes(), mode_of(path))
     for name in ("myharness", "native-work"):

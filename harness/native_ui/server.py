@@ -1,6 +1,7 @@
 """Task-bound MCP Apps tools; owner capabilities never enter model-visible output."""
 
 import secrets
+import shlex
 import sqlite3
 import time
 from collections import OrderedDict
@@ -29,6 +30,7 @@ class Server:
     def __init__(self, context):
         self.context = context
         self.initialized = False
+        self.render_ui = False
         self.ready = False
         self.components = OrderedDict()
 
@@ -61,6 +63,7 @@ class Server:
                 and isinstance(extension.get("mimeTypes", []), list)
                 and MIME in extension.get("mimeTypes", [])
             )
+            self.render_ui = qualified
             self.context = replace(
                 self.context, app_authority=self.context.app_authority and qualified
             )
@@ -170,6 +173,28 @@ class Server:
             },
         }
 
+    def _fallback(self, task):
+        argv = ["harness", "show", task]
+        text = (
+            "This client cannot render the Harness review component. "
+            "In the selected project, run " + shlex.join(argv) + ". "
+            "Use the same owner-configured HARNESS_DB or --db selection used to start Harness. "
+            "The installed plugin's scripts/harness accepts the same arguments."
+        )
+        return {
+            "content": [{"type": "text", "text": text}],
+            "structuredContent": {
+                "task": task,
+                "status": 200,
+                "continuation": {
+                    "kind": "cli",
+                    "argv": argv,
+                    "configuration": "selected-project-and-startup-database",
+                },
+            },
+            "isError": False,
+        }
+
     def call(self, params):
         try:
             if set(params) - {"name", "arguments", "_meta"}:
@@ -182,6 +207,8 @@ class Server:
                     raise ValueError("Existing task identity required")
                 task = arguments["task"]
                 owner = actions.owner(self.context, task)
+                if not self.render_ui:
+                    return self._fallback(task)
                 capability = secrets.token_urlsafe(32)
                 self.components[capability] = (task, owner, time.monotonic() + TTL)
                 if len(self.components) > MAX_COMPONENTS:

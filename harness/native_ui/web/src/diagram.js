@@ -10,7 +10,12 @@ function control(node, item, key, selected, choose) {
   node.setAttribute("role", "button");
   node.setAttribute("tabindex", "0");
   node.setAttribute("data-focus", key);
-  node.setAttribute("aria-label", `Select ${item.kind} ${item.label}`);
+  const visibleLabel = item.text || item.label;
+  const directionalLabel =
+    visibleLabel === item.label
+      ? visibleLabel
+      : `${visibleLabel} · ${item.label}`;
+  node.setAttribute("aria-label", `Select ${item.kind} ${directionalLabel}`);
   node.setAttribute("aria-pressed", String(item.id === selected));
   node.addEventListener("click", () => choose(item.id, key));
   node.addEventListener("keydown", (event) => {
@@ -46,6 +51,23 @@ export function renderDiagram(scene, index, selected, choose) {
   const definitions = svg("defs", {});
   definitions.append(marker);
   drawing.append(definitions);
+  for (const item of scene.items || []) {
+    if (item.shape !== "lifeline") continue;
+    const center = item.x + item.width / 2;
+    drawing.append(
+      svg("line", {
+        x1: center,
+        y1: item.y + item.height,
+        x2: center,
+        y2: item.bottom,
+        stroke: "currentColor",
+        "stroke-width": 1,
+        "stroke-dasharray": "5 4",
+        "aria-hidden": "true",
+        "pointer-events": "none",
+      }),
+    );
+  }
   for (const item of scene.items || []) {
     if (item.shape !== "arrow") continue;
     const path = svg("polyline", {

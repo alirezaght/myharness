@@ -2,8 +2,10 @@
 
 import io
 import json
+import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -135,3 +137,79 @@ print(json.dumps({"task": task.id, "created": True}))
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["created"] is True
+
+
+def test_text_only_stdio_continuation_reads_the_same_task_without_mutation(
+    controller, db_path, tmp_path
+):
+    from tests.test_dashboard import _db_dump
+    from tests.test_dashboard_interview_recovery import interview_fixture
+
+    unselected, _, _ = interview_fixture(controller, tmp_path)
+    selected, _, _ = interview_fixture(controller, tmp_path)
+    before = _db_dump(db_path)
+    requests = [
+        {"id": 1, "method": "initialize", "params": {"capabilities": {}}},
+        {"method": "notifications/initialized"},
+        {
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "harness_open",
+                "arguments": {"task": selected.task_id},
+            },
+        },
+    ]
+    environment = {**os.environ, "HARNESS_DB": str(db_path)}
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "harness.native_ui",
+            "--project",
+            str(tmp_path),
+            "--db",
+            str(db_path),
+        ],
+        input="".join(json.dumps({"jsonrpc": "2.0", **request}) + "\n" for request in requests),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env=environment,
+    )
+    assert result.returncode == 0, result.stderr
+    response = [json.loads(line) for line in result.stdout.splitlines()][-1]["result"]
+    assert not response["isError"] and "_meta" not in response
+    continuation = response["structuredContent"]["continuation"]
+    assert continuation["argv"] == ["harness", "show", selected.task_id]
+    visible = json.dumps(response)
+    assert "cannot render" in visible and "HARNESS_DB" in visible
+    assert str(tmp_path) not in visible and str(db_path) not in visible
+    assert "PYTHONPATH" not in visible and "capability" not in visible
+    environment["PATH"] = str(Path(sys.executable).parent) + os.pathsep + environment["PATH"]
+    readback = subprocess.run(
+        continuation["argv"],
+        cwd=tmp_path,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert readback.returncode == 0, readback.stderr
+    assert f"task {selected.task_id}" in readback.stdout
+    assert unselected.task_id not in readback.stdout
+    assert _db_dump(db_path) == before
+
+
+def test_render_capable_read_only_host_still_gets_the_component(controller, db_path, tmp_path):
+    from tests.test_dashboard_interview_recovery import interview_fixture
+
+    service, _, _ = interview_fixture(controller, tmp_path)
+    server = initialized(Context.create(tmp_path, db_path, app_authority=False))
+    result = server.call({"name": "harness_open", "arguments": {"task": service.task_id}})
+    assert not result["isError"]
+    assert "continuation" not in result["structuredContent"]
+    component = result["_meta"]["harness"]
+    assert component["snapshot"]["task"]["id"] == service.task_id
+    assert component["snapshot"]["native"]["writes"] is False
+    assert component["capability"] in server.components

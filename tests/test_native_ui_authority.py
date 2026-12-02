@@ -65,9 +65,37 @@ def test_unqualified_host_remains_read_only(controller, db_path, tmp_path, opt_i
             {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}}}
         )
         server.request({"jsonrpc": "2.0", "method": "notifications/initialized"})
-    component = open_task(server, service.task_id)
-    assert component["snapshot"]["native"]["writes"] is False
-    assert action(server, component, "answer", {})["isError"]
+    response = server.call({"name": "harness_open", "arguments": {"task": service.task_id}})
+    assert not response["isError"]
+    if capable:
+        component = response["_meta"]["harness"]
+        assert component["snapshot"]["native"]["writes"] is False
+        assert "continuation" not in response["structuredContent"]
+    else:
+        assert "_meta" not in response and not server.components
+        assert response["structuredContent"]["continuation"]["argv"] == [
+            "harness",
+            "show",
+            service.task_id,
+        ]
+        assert "cannot render" in response["content"][0]["text"]
+        assert "capability" not in json.dumps(response)
+        component = {"capability": "unissued-model-owner-authority"}
+    denied = action(
+        server,
+        component,
+        "answer",
+        {
+            "expected": service.store.base(),
+            "request_id": "unqualified-owner-answer",
+            "question": q.id,
+            "mode": "answer",
+            "answer": "Export a CSV including archived items",
+            "source": None,
+            "ref": None,
+        },
+    )
+    assert denied["isError"]
     assert controller.workspace(service.task_id).question(q.id).answer is None
 
 
