@@ -1026,5 +1026,10 @@
     "method": "Post-hoc regression requested by independent review. Same test bytes and immutable Python dependencies for both products. Excluded from the 36 predeclared external checks and from measured writer time."
   },
   "candidate_note": "Frozen 0.1.98 candidate. Final host edits sort imports from a single module and apply formatting; normalized host syntax and protected core sources match. Benchmark fixtures and provider runs are Codex only.",
-  "decision": "Hold promotion for this workload until the governed route meets the time and token targets. Single paired measurement."
+  "decision": "Hold promotion for this workload until the governed route meets the time and token targets. Single paired measurement.",
+  "primary_evidence": {
+    "file": "public-access-v98-primary-2026-12-03.json.gz",
+    "sha256": "fb943f30fdd93ebd4b08a7f33f0aa354f4a97238ca06cad02e8fd15da6b1ddca",
+    "description": "Individual native request usage, actual grader output, and exact ledger/receipt locators and hashes in owner-retained private archives. Session and response identifiers are hashed. The raw fixture run ledgers and transcripts remain private."
+  }
 }

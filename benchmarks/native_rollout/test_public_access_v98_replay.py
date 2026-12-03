@@ -129,3 +129,45 @@ def test_public_seed_and_protocol_reproduce_measured_inputs(result, tmp_path):
     subprocess.run(["git", "add", "--all"], cwd=seed, check=True)
     tree = subprocess.check_output(["git", "write-tree"], cwd=seed, text=True).strip()
     assert {p["baseline_tree"] for p in result["phases"] if p["phase"] == "initial"} == {tree}
+
+
+def test_primary_evidence_matches_completed_phases(result):
+    import gzip
+
+    bound = result["primary_evidence"]
+    data = (HERE / bound["file"]).read_bytes()
+    assert digest(data) == bound["sha256"]
+    proof = json.loads(gzip.decompress(data))
+    for actual, expected in zip(proof["phases"], result["phases"], strict=True):
+        assert (actual["arm"], actual["phase"]) == (expected["arm"], expected["phase"])
+        requests = actual["native_requests"]
+        assert (
+            len({(r["thread_hash"], r["response_hash"]) for r in requests}) == expected["requests"]
+        )
+        for dimension, total in expected["tokens"].items():
+            assert sum(r["usage"][dimension] for r in requests) == total
+        times = actual["epoch_seconds"]
+        assert times["end"] - times["begin"] == pytest.approx(expected["elapsed"])
+        for group in ("delivered", "external"):
+            tests = actual["actual_grader"][group]
+            assert (
+                tests["exit"] == 0
+                and f"{expected['grade'][group]['passed']} passed" in tests["log"]
+            )
+        if actual["arm"] == "governed":
+            ledger = actual["protected_ledger"]
+            assert (ledger["status"], ledger["phase"], ledger["review_status"]) == (
+                "APPROVED",
+                "DONE",
+                "APPROVED",
+            )
+            accepted = [
+                d
+                for d in ledger["dispatches"]
+                if d["status"] == "consumed" and d["stage"] == "writer"
+            ]
+            assert accepted
+            for d in accepted:
+                assert d["host_receipt"]["agent_hash"] == d["agent_hash"]
+                assert d["host_receipt"]["result_sha256"] == d["result"]["sha256"]
+                assert d["host_receipt"]["delivery_mode"] == "native-final"
