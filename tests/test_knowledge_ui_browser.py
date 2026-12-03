@@ -696,9 +696,9 @@ def test_mounted_history_knowledge_survives_real_sse_and_stays_task_scoped(
             "keptKnowledge.open=true;"
             "window.keptKnowledgeInput=keptKnowledge.querySelector('.knowledge-query-form input');"
             f"keptKnowledgeInput.value={json.dumps(marker)};"
-            "keptKnowledge.querySelector('form').requestSubmit();",
+            "keptKnowledge.querySelector('.knowledge-query-form').requestSubmit();",
         )
-        wait(call, "Boolean(document.querySelector('.knowledge-assertion'))")
+        wait(call, "Boolean(document.querySelector('.knowledge-results .knowledge-assertion'))")
         before = evaluate(
             call,
             "(() => {window.keptResults=keptKnowledge"
@@ -739,6 +739,97 @@ def test_mounted_history_knowledge_survives_real_sse_and_stays_task_scoped(
             "timer": True,
             "count": 1,
         }
+        wait(
+            call,
+            "Boolean(document.querySelector("
+            + json.dumps(".knowledge-explorer-content [data-context-node]")
+            + "))",
+        )
+        evaluate(
+            call,
+            """(() => {
+              window.keptExplorer=document.querySelector('.knowledge-explorer');
+              keptExplorer.querySelector('.knowledge-component-groups > details').open=true;
+            })()""",
+        )
+        evaluate(
+            call,
+            """(() => {
+              const node=keptExplorer.querySelector('[data-context-node]');
+              node.closest('details').open=true;node.focus();node.click();
+            })()""",
+        )
+        wait(
+            call,
+            "Boolean(document.querySelector('[data-context-node][aria-pressed=true]'))",
+        )
+        evaluate(
+            call,
+            """(() => {
+              const e=keptExplorer;
+              const source=[...e.querySelectorAll('summary')].find(
+                x=>x.textContent.includes('Source observations'));
+              const paths=[...e.querySelectorAll('summary')].find(
+                x=>x.textContent.includes('Typed paths'));
+              if(source)source.click();if(paths)paths.click();
+              const relationship=e.querySelector('[data-relationship]');
+              if(relationship)relationship.open=true;
+              const zoom=e.querySelector('[aria-label="Graph zoom"]');
+              zoom.value='125';zoom.dispatchEvent(new Event('input',{bubbles:true}));
+              const focus=e.querySelector('.knowledge-directed-relationships summary');
+              if(focus)focus.focus();
+            })()""",
+        )
+        explorer_before = evaluate(
+            call,
+            """(() => {
+              const e=keptExplorer;
+              return {
+                selected:e.querySelector('[aria-pressed=true]')?.dataset.contextNode,
+                focus:document.activeElement?.textContent,
+                zoom:e.querySelector('[aria-label="Graph zoom"]').value,
+                groupOpen:[...e.querySelectorAll('.knowledge-component-groups > details')]
+                  .some(x=>x.open),
+                sourceOpen:[...e.querySelectorAll('summary')]
+                  .some(x=>x.textContent.includes('Source observations')&&x.parentElement.open),
+                pathsOpen:[...e.querySelectorAll('summary')]
+                  .some(x=>x.textContent.includes('Typed paths')&&x.parentElement.open),
+                relationshipOpen:!!e.querySelector('[data-relationship][open]')
+              };
+            })()""",
+        )
+        assert explorer_before["selected"]
+        assert explorer_before["zoom"] == "125"
+        assert explorer_before["groupOpen"] and explorer_before["sourceOpen"]
+        assert explorer_before["pathsOpen"] and explorer_before["relationshipOpen"]
+        conn = connect(db_path)
+        try:
+            HarnessController(conn).workspace(task_id).record_event(
+                "test.knowledge.explorer.sse", {}
+            )
+        finally:
+            conn.close()
+        wait(call, "workspaceData.task.latest_activity?.kind==='test.knowledge.explorer.sse'")
+        explorer_after = evaluate(
+            call,
+            """(() => {
+              const e=document.querySelector('.knowledge-explorer');
+              return {
+                same:e===keptExplorer,
+                selected:e.querySelector('[aria-pressed=true]')?.dataset.contextNode,
+                focus:document.activeElement?.textContent,
+                zoom:e.querySelector('[aria-label="Graph zoom"]').value,
+                groupOpen:[...e.querySelectorAll('.knowledge-component-groups > details')]
+                  .some(x=>x.open),
+                sourceOpen:[...e.querySelectorAll('summary')]
+                  .some(x=>x.textContent.includes('Source observations')&&x.parentElement.open),
+                pathsOpen:[...e.querySelectorAll('summary')]
+                  .some(x=>x.textContent.includes('Typed paths')&&x.parentElement.open),
+                relationshipOpen:!!e.querySelector('[data-relationship][open]')
+              };
+            })()""",
+        )
+        assert explorer_after == {"same": True, **explorer_before}
         evaluate(
             call,
             "source.close();window.clearedKnowledgeTimers=[];"
