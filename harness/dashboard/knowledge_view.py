@@ -5,8 +5,10 @@ import sqlite3
 from pathlib import Path
 
 from harness.cli_knowledge import (
+    context_knowledge,
     evidence_knowledge,
     explain_knowledge,
+    explore_knowledge,
     inspect_knowledge,
     query_knowledge,
     refresh_knowledge,
@@ -41,19 +43,39 @@ def knowledge_action(db_path, body, action):
         if not isinstance(data, dict):
             raise ValueError("body must be a JSON object")
         fields = {"task"}
-        if action == "query":
+        allowed = fields
+        if action == "explore":
+            allowed = fields | {"view", "focus", "search", "relation", "direction", "snapshot_id"}
+        elif action == "context":
+            allowed = fields | {"receipt_id", "snapshot_id"}
+        elif action == "query":
             fields.add("query")
             if not isinstance(data, dict) or not isinstance(data.get("query"), str):
                 raise ValueError("query text is required")
         elif action == "explain":
             fields |= {"bundle_hash", "assertion_id"}
-        if not isinstance(data, dict) or set(data) != fields:
+        if action not in {"refresh", "query", "explain", "explore", "context"}:
+            raise ValueError("unsupported knowledge action")
+        if action not in {"explore", "context"}:
+            allowed = fields
+        if not fields <= set(data) <= allowed:
             raise ValueError("unexpected knowledge action fields")
         if not isinstance(data["task"], str) or not data["task"]:
             raise ValueError("explicit task ID required")
         with open_state(db_path) as controller:
             repository = repository_for_task(controller, data["task"])
-            if action == "refresh":
+            if action in {"explore", "context"}:
+                for key, value in data.items():
+                    if key != "task" and (not isinstance(value, str) or not value):
+                        raise ValueError("explicit non-empty selection fields required")
+                method = explore_knowledge if action == "explore" else context_knowledge
+                result = method(
+                    controller,
+                    repository,
+                    task_id=data["task"],
+                    **{k: v for k, v in data.items() if k != "task"},
+                )
+            elif action == "refresh":
                 result = refresh_knowledge(controller, repository, task_id=data["task"])
             elif action == "query":
                 result = query_knowledge(
