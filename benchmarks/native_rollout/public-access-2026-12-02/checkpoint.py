@@ -143,6 +143,12 @@ def important_requirements(stage):
             "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
         ],
         "Session tokens must use unpredictable, cryptographically strong opaque values": [],
+        "Delivered tests demonstrate that login, rotation and logout affect "
+        "only the presented session, "
+        "with an independently usable sibling session for the same account": [],
+        "On the session lifecycle path, request-local preparation and token generation "
+        "stay outside "
+        "shared critical sections, with shared mutations kept atomic": [],
     }
     if stage == "listing-repair":
         return {

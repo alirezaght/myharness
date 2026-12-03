@@ -1,0 +1,3 @@
+For a change to shared state, identify which resource the operation owns. In the delivered tests, create two independent resources under the same logical owner. Exercise the transition on one, then check the observable results for both, including that the sibling remains usable. Cover creation or replacement as well as removal when they have separate handlers. Use normal public behavior and independent clients where the contract calls for them.
+
+Keep the atomic read/check/update of shared state together. Prepare request-local inputs and generate independent values before acquiring a shared lock. Serialize responses after releasing it. Preserve synchronization for decisions that depend on the shared state. Check the code path that unrelated callers will share.

@@ -17,6 +17,10 @@ Surface the comparison to the supervisor before choosing a repair.
 Obtain a scope decision only if the recommended change exceeds authorization.
 A demonstrated single-owner local bug follows the normal fast path.
 
+## Shared state
+
+When callers can independently create, replace, or remove resources under one owner, use the packaged `scripts/native_shared_state_handoff.md` in the initial writer instructions. The same guidance applies when this conversation is the writer. Include any affected test files in the authorized review sources. If delivered regression coverage or contention is an acceptance requirement, map it separately from the functional checks. Leave its mapping empty for independent review when the operator's tests establish only functional behavior.
+
 ## Operator-verified regressions
 
 When the operator already runs the writer's delivered regression against the original and fixed revisions as a mandatory condition of approval, give the writer the packaged `scripts/native_regression_handoff.md` with the task, focused test command, exact edit boundary and any already observed baseline failure. Include the failing check and a brief observation from its receipt. Put these details in the initial handoff so the writer can go straight to the relevant code. Keep the same writer. Use this handoff only after the owner has selected the single-writer route and the two-version check applies to this repair. It assigns the proof to the operator and the local feedback check to the writer. A routing or permission conflict in the actual project still goes to its owner.

@@ -343,6 +343,10 @@ def run_review(repo, folder, expected, provider, timeout):
         raise ValueError("invalid review requirements")
     instruction = (
         "Independently assess the uncovered requirements listed in the packet. "
+        "For a delivered-test requirement, identify the candidate test and its "
+        "distinguishing assertions. "
+        "If the supplied source cannot establish the requirement, return BLOCK and name the "
+        "missing evidence. "
         if gaps
         else "Independently review this fixed change for correctness and security. "
     )

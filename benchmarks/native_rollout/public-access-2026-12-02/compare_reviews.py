@@ -151,8 +151,7 @@ def record_approval(out, stage, count, approval, start, attempt, head, base, gra
 
 def checkpoint_input(repo, paths, stage, attempt, d, policy):
     sources = set(paths) | {"service.py", "inventory/__init__.py"}
-    if stage == "listing-repair":
-        sources.update(git(repo, "ls-files", "tests").splitlines())
+    sources.update(git(repo, "ls-files", "tests").splitlines())
     c = d / "contract.json"
     save(c, contract(stage, sources, policy))
     task = f"{stage}-{attempt}"
@@ -195,6 +194,8 @@ def phase(repo, out, stage, count, image, previous=None, continuous=False):
             "The operator owns operator_checks, CI, grading and publication. "
             f"Run the delivered and owner tests using {sys.executable} -B -m pytest -q.\n"
         )
+    if count == "active" and stage in {"build", "maintenance"}:
+        prompt += "\n" + (SCRIPTS / "native_shared_state_handoff.md").read_text()
     prompt += "Follow this fixture's AGENTS.md. Work locally. Leave Git metadata to the operator.\n"
     feedback = ""
     operator_head = base

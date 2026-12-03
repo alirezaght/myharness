@@ -268,3 +268,20 @@ def test_listing_trace_reconciles_usage_and_preserves_grouped_actions(monkeypatc
         trace(events + [events[1]], "one", meta, set())
     with pytest.raises(ValueError, match="disagrees"):
         trace(events, "one", dict(meta, turn_usage=dict(usage, output_tokens=8)), set())
+
+
+def test_passing_operator_checks_leave_shared_state_delivery_for_independent_review(monkeypatch):
+    monkeypatch.syspath_prepend(str(path.parent / "public-access-2026-12-02"))
+    monkeypatch.syspath_prepend(str(path.parents[2] / "plugins/myharness/scripts"))
+    import native_pytest_gate
+    from checkpoint import important_requirements
+
+    for stage in ("build", "maintenance", "listing-repair"):
+        policy = {"important_requirements": important_requirements(stage)}
+        result = {"passed_checks": sorted(native_pytest_gate.selected_checks(policy))}
+        gaps = native_pytest_gate.review_gaps(policy, result)
+        if stage == "listing-repair":
+            assert gaps == []
+        else:
+            assert any("sibling session" in requirement for requirement in gaps)
+            assert any("critical sections" in requirement for requirement in gaps)
