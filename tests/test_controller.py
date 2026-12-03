@@ -143,70 +143,18 @@ def test_two_connections_observe_each_committed_advance(db_path):
         b.close()
 
 
-def test_migrations_are_tracked_and_idempotent(conn):
+def test_migrations_are_tracked_and_idempotent(conn, expected_migration_names):
     assert apply_migrations(conn) == []
     rows = conn.execute("SELECT version, name FROM schema_migrations").fetchall()
-    assert [tuple(r) for r in rows] == [
-        (1, "0001_tasks.sql"),
-        (2, "0002_workspace.sql"),
-        (3, "0003_interview.sql"),
-        (4, "0004_design.sql"),
-        (5, "0005_decision_changes.sql"),
-        (6, "0006_spec_versions.sql"),
-        (7, "0007_test_plan.sql"),
-        (8, "0008_approvals.sql"),
-        (9, "0009_diagram_versions.sql"),
-        (10, "0010_comments.sql"),
-        (11, "0011_executions.sql"),
-        (12, "0012_delivery.sql"),
-        (13, "0013_browser_validation.sql"),
-        (14, "0014_execution_epochs.sql"),
-        (15, "0015_knowledge.sql"),
-        (16, "0016_knowledge_index.sql"),
-        (17, "0017_workspace_proposals.sql"),
-        (18, "0018_authoring.sql"),
-        (19, "0019_investigation_sources.sql"),
-        (20, "0020_planning_sessions.sql"),
-        (21, "0021_reliability_observations.sql"),
-        (22, "0022_reliability_timeline.sql"),
-        (23, "0023_runtime_policy.sql"),
-        (24, "0024_dependency_launch_fencing.sql"),
-        (25, "0025_incident_catalog.sql"),
-    ]
+    assert [tuple(r) for r in rows] == list(enumerate(expected_migration_names, 1))
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
 
 
-def test_fresh_connect_reports_applied_migration(tmp_path):
+def test_fresh_connect_reports_applied_migration(tmp_path, expected_migration_names):
     raw = sqlite3.connect(tmp_path / "raw.db", autocommit=True)
     try:
-        assert apply_migrations(raw) == [
-            "0001_tasks.sql",
-            "0002_workspace.sql",
-            "0003_interview.sql",
-            "0004_design.sql",
-            "0005_decision_changes.sql",
-            "0006_spec_versions.sql",
-            "0007_test_plan.sql",
-            "0008_approvals.sql",
-            "0009_diagram_versions.sql",
-            "0010_comments.sql",
-            "0011_executions.sql",
-            "0012_delivery.sql",
-            "0013_browser_validation.sql",
-            "0014_execution_epochs.sql",
-            "0015_knowledge.sql",
-            "0016_knowledge_index.sql",
-            "0017_workspace_proposals.sql",
-            "0018_authoring.sql",
-            "0019_investigation_sources.sql",
-            "0020_planning_sessions.sql",
-            "0021_reliability_observations.sql",
-            "0022_reliability_timeline.sql",
-            "0023_runtime_policy.sql",
-            "0024_dependency_launch_fencing.sql",
-            "0025_incident_catalog.sql",
-        ]
+        assert apply_migrations(raw) == expected_migration_names
         assert apply_migrations(raw) == []
     finally:
         raw.close()
