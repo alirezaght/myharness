@@ -122,6 +122,9 @@ def packet(st, *, current_source=True, moved=None):
     if not isinstance(current, dict) or not {"packet", "attempt"} <= current.keys():
         refuse("no issued Architect planning packet")
     value = J.read(current["packet"])
+    plan_required = "implementation_plan_required" in value
+    if plan_required and value["implementation_plan_required"] is not True:
+        refuse("invalid implementation plan requirement in issued packet")
     J.closed(
         value,
         {
@@ -133,7 +136,7 @@ def packet(st, *, current_source=True, moved=None):
             "accepted_amendments",
             "routing",
             "source_observation",
-        },
+        } | ({"implementation_plan_required"} if plan_required else set()),
         "Architect planning packet",
     )
     if value["schema_version"] != 1 or value["kind"] != "architect-planning-packet-v1":
@@ -191,7 +194,10 @@ def validate_report(st, report, current, contents, attempt, report_ref, *, curre
     if isinstance(report, dict) and Template.placeholders(report.get("invocation_id")):
         refuse("Architect planning report invocation_id is still a FILL: placeholder; pass the Architect "
                "invocation id the host reported with `planning report --file FILE --invocation-id ID`")
-    J.closed(report, REPORT, "Architect planning report")
+    plan_required = contents.get("implementation_plan_required", False)
+    J.closed(report, REPORT | ({"implementation_plan"} if plan_required else set()), "Architect planning report")
+    if plan_required:
+        J.text(report["implementation_plan"], "Architect implementation plan")
     J.closed(
         report["specification"],
         {"status", "reason"},
@@ -290,6 +296,7 @@ def cmd_packet(a, sid):
         "accepted_amendments": [entry["artifact"] for entry in st["amendments"]],
         "routing": routing(st),
         "source_observation": observation,
+        "implementation_plan_required": True,
     }
     reference = J.snapshot(sid, value, "architect-planning-packet-v1")
     if previous:

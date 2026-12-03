@@ -200,5 +200,8 @@ def report_for(packet):
             "reason": "The accepted protocol task has concrete observable outcomes.",
         },
         "routing": value["routing"],
+        **({"implementation_plan": "Validate the received planning report, retain its canonical bytes, "
+                                  "then verify the separate admission with the real launcher."}
+           if value.get("implementation_plan_required") else {}),
         "authored_obligations": behavior,
     }

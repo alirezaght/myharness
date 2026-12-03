@@ -101,6 +101,9 @@ def template(packet_ref, value, *, partially_built=False, lineage=None):
         'model': attempt['model'], 'effort': attempt['effort'], 'policy_digest': attempt['policy_digest'],
         'packet_sha256': packet_ref['sha256'], 'binding': copy.deepcopy(binding),
         'specification': {'status': 'SPEC_READY', 'reason': _fill('why the specification is ready')},
+        **({'implementation_plan': _fill('give the complete ordered implementation plan, including ownership, '
+                                       'interfaces, concrete decisions, tests and evidence commands for writers')}
+           if value.get('implementation_plan_required') else {}),
         'routing': value['routing'], 'authored_obligations': behavior,
     }
 
