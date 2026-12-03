@@ -4,6 +4,9 @@ import base64
 import hashlib
 import json
 import os
+import subprocess
+import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -17,6 +20,51 @@ pytestmark = [
     pytest.mark.browser,
     pytest.mark.skipif(CHROME is None, reason="Chrome/Chromium not installed"),
 ]
+
+
+def _public_checked_in_repository(root):
+    checkout = Path(__file__).resolve().parents[1]
+    repository = root / "public-dashboard"
+    repository.mkdir()
+    source_paths = (
+        "harness/dashboard/server.py",
+        "harness/dashboard/static/app.js",
+        "tests/test_dashboard_stream.py",
+        "docs/decisions/DEC-0010-dashboard-component-communication.md",
+    )
+    source_hashes = {}
+    for relative in source_paths:
+        content = subprocess.check_output(["git", "show", f"HEAD:{relative}"], cwd=checkout)
+        destination = repository / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(content)
+        source_hashes[relative] = hashlib.sha256(content).hexdigest()
+
+    environment = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Public browser fixture",
+        "GIT_AUTHOR_EMAIL": "public-fixture@example.invalid",
+        "GIT_COMMITTER_NAME": "Public browser fixture",
+        "GIT_COMMITTER_EMAIL": "public-fixture@example.invalid",
+        "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z",
+        "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
+    }
+    subprocess.run(["git", "init", "-q", str(repository)], check=True, env=environment)
+    subprocess.run(["git", "-C", str(repository), "add", "."], check=True, env=environment)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repository),
+            "commit",
+            "-q",
+            "-m",
+            "Public checked-in dashboard sources",
+        ],
+        check=True,
+        env=environment,
+    )
+    return repository, source_hashes, environment
 
 
 def test_explorer_keeps_scope_identity_accessible_without_dominating_overview(tmp_path):
@@ -376,3 +424,616 @@ def test_authenticated_receipt_selection_and_stale_refusal_in_dashboard(operatio
         evaluate(call, "document.querySelector('.knowledge-explorer')._reloadContext()")
         wait(call, "document.querySelector('.knowledge-context').textContent.includes('stale')")
         assert not evaluate(call, "Boolean(document.querySelector('.knowledge-context pre'))")
+
+
+def test_public_dashboard_explorer_reuses_history_and_retains_live_state(tmp_path):
+    from harness.controller import HarnessController
+    from harness.dashboard.knowledge_view import knowledge_action
+    from harness.db import connect
+    from tests.test_dashboard import serve
+    from tests.test_knowledge_dashboard import _task
+
+    public_repo, source_hashes, git_environment = _public_checked_in_repository(tmp_path)
+    db_path = tmp_path / "public-dashboard.sqlite"
+    first_task = _task(db_path, public_repo)
+    status, first_refresh = knowledge_action(
+        db_path, json.dumps({"task": first_task}).encode(), "refresh"
+    )
+    assert status == 200 and first_refresh["status"] in {"published", "published-partial"}
+
+    later_task = _task(db_path, public_repo)
+    status, reused_overview = knowledge_action(
+        db_path, json.dumps({"task": later_task}).encode(), "explore"
+    )
+    assert status == 200
+    assert reused_overview["snapshot_id"] == first_refresh["snapshot_id"]
+    assert reused_overview["paths"] and reused_overview["edges"]
+
+    changed_source = public_repo / "tests/test_dashboard_stream.py"
+    changed_source.write_bytes(changed_source.read_bytes() + b"\n# second public source revision\n")
+    git_environment = {
+        **git_environment,
+        "GIT_AUTHOR_DATE": "2026-01-02T00:00:00Z",
+        "GIT_COMMITTER_DATE": "2026-01-02T00:00:00Z",
+    }
+    subprocess.run(["git", "-C", str(public_repo), "add", "."], check=True, env=git_environment)
+    subprocess.run(
+        ["git", "-C", str(public_repo), "commit", "-q", "-m", "Second public source revision"],
+        check=True,
+        env=git_environment,
+    )
+    status, second_refresh = knowledge_action(
+        db_path, json.dumps({"task": later_task}).encode(), "refresh"
+    )
+    assert status == 200 and second_refresh["status"] in {"published", "published-partial"}
+    assert second_refresh["snapshot_id"] != first_refresh["snapshot_id"]
+    status, current_overview = knowledge_action(
+        db_path, json.dumps({"task": later_task}).encode(), "explore"
+    )
+    assert status == 200
+    assert first_refresh["snapshot_id"] in {
+        snapshot["snapshot_id"] for snapshot in current_overview["snapshots"]
+    }
+
+    # Select a node from a real typed path, then verify the focused API view has
+    # an incident relationship and cited assertion before driving the browser.
+    candidates = []
+    for path in current_overview["paths"]:
+        for edge in path["edges"]:
+            candidates.extend((edge["from"], edge["to"]))
+    selected_node = None
+    focused_overview = None
+    for node_id in dict.fromkeys(candidates):
+        focused_status, focused = knowledge_action(
+            db_path,
+            json.dumps(
+                {
+                    "task": later_task,
+                    "view": "architecture",
+                    "direction": "both",
+                    "focus": node_id,
+                }
+            ).encode(),
+            "explore",
+        )
+        if focused_status == 200 and focused["paths"] and focused["edges"]:
+            incident = [
+                edge
+                for edge in focused["edges"]
+                if node_id in {edge["from"], edge["to"]} and edge["citations"]
+            ]
+            if incident:
+                selected_node = node_id
+                focused_overview = focused
+                break
+    assert selected_node and focused_overview
+    selected_edge = next(
+        edge
+        for edge in focused_overview["edges"]
+        if selected_node in {edge["from"], edge["to"]} and edge["citations"]
+    )
+    assert any(selected_edge["id"] in path["assertion_ids"] for path in focused_overview["paths"])
+    expected_locator = selected_edge["citations"][0]["locator"]
+
+    artifact_base = Path(
+        os.environ.get("HARNESS_EXPLORER_ARTIFACTS", str(tmp_path / "mounted-explorer-artifacts"))
+    )
+    artifact_base.mkdir(parents=True, exist_ok=True)
+    artifact_dir = Path(tempfile.mkdtemp(prefix="public-run-", dir=artifact_base))
+    screenshot_records = []
+    viewport_records = []
+
+    with serve(db_path, later_task) as server:
+        for width, height in ((1280, 840), (390, 840)):
+            with chrome(
+                artifact_dir / f"chrome-profile-{width}",
+                f"{server.url}?task={later_task}&workspace=run&tab=history&details=records",
+                width,
+                height,
+            ) as call:
+                wait(
+                    call,
+                    "Boolean(document.querySelector("
+                    + json.dumps(".knowledge-explorer-content [data-context-node]")
+                    + "))",
+                )
+                evaluate(
+                    call,
+                    "(() => {const original=renderExplorerContent;window.__renderTrace=[];"
+                    "renderExplorerContent=(container,data,...args)=>{"
+                    "window.__renderTrace.push({at:performance.now(),snapshot:data.snapshot_id,"
+                    "bundle:data.bundle?.bundle_hash,view:data.view,focus:data.focus,"
+                    "edgeCount:data.edges?.length,pathCount:data.paths?.length});"
+                    "return original(container,data,...args);};})()",
+                )
+                evaluate(
+                    call,
+                    """(() => {
+                      const e=document.querySelector('.knowledge-explorer');
+                      for(let p=e.parentElement;p;p=p.parentElement){
+                        if(p.tagName==='DETAILS')p.open=true;
+                      }
+                      e.scrollIntoView({block:'start'});
+                    })()""",
+                )
+                overview_metrics = evaluate(
+                    call,
+                    """(() => {
+                      const e=document.querySelector('.knowledge-explorer');
+                      return {
+                        viewport:innerWidth,
+                        documentWidth:document.documentElement.scrollWidth,
+                        explorerWidth:e.clientWidth,
+                        explorerScrollWidth:e.scrollWidth,
+                        nodeCount:e.querySelectorAll('[data-context-node]').length,
+                        placeholder:e.querySelector('[type=search]').placeholder,
+                        status:e.querySelector('[role=status]').textContent
+                      };
+                    })()""",
+                )
+                assert overview_metrics["viewport"] == width
+                assert overview_metrics["documentWidth"] <= width
+                assert overview_metrics["explorerScrollWidth"] <= overview_metrics["explorerWidth"]
+                assert overview_metrics["nodeCount"] > 0
+                assert overview_metrics["placeholder"] == "Search project context"
+                assert second_refresh["snapshot_id"][:12] in overview_metrics["status"]
+                assert "Current snapshot" in overview_metrics["status"]
+
+                overview_png = artifact_dir / f"public-overview-{width}.png"
+                shot = call(
+                    "Page.captureScreenshot",
+                    {"format": "png", "captureBeyondViewport": False},
+                )
+                overview_png.write_bytes(base64.b64decode(shot["data"]))
+
+                evaluate(
+                    call,
+                    f"""(() => {{
+                      const e=document.querySelector('.knowledge-explorer');
+                      window.keptExplorer=e;
+                      const node=[...e.querySelectorAll('[data-context-node]')]
+                        .find(item=>item.dataset.contextNode==={json.dumps(selected_node)});
+                      if(!node)throw new Error('chosen incident node is missing');
+                      node.closest('details').open=true;node.focus();node.click();
+                    }})()""",
+                )
+                wait(
+                    call,
+                    "Boolean(document.querySelector('[data-context-node][aria-pressed=true]'))",
+                )
+                wait(
+                    call,
+                    "Boolean(document.querySelector('.knowledge-explorer [data-relationship]'))",
+                )
+                relation_selector = json.dumps(f"[data-relationship='{selected_edge['id']}']")
+                assert evaluate(
+                    call,
+                    "Boolean(document.querySelector('.knowledge-explorer ' + "
+                    + relation_selector
+                    + "))",
+                )
+                path_summary = evaluate(
+                    call,
+                    "[...document.querySelectorAll('.knowledge-explorer-content summary')]"
+                    ".find(s=>s.textContent.includes('Typed paths'))?.textContent",
+                )
+                assert path_summary == "Typed paths and likely impact"
+                evaluate(
+                    call,
+                    "[...document.querySelectorAll('.knowledge-explorer-content summary')]"
+                    ".find(s=>s.textContent.includes('Typed paths')).click()",
+                )
+                path_text = evaluate(
+                    call,
+                    "[...document.querySelectorAll('.knowledge-explorer-content details')]"
+                    ".find(d=>d.querySelector('summary')?.textContent.includes('Typed paths'))"
+                    ".innerText",
+                )
+                assert selected_node in path_text
+
+                edge_id = json.dumps(selected_edge["id"])
+                key_result = evaluate(
+                    call,
+                    f"""(() => {{
+                      const e=document.querySelector('.knowledge-explorer');
+                      const edge=[...e.querySelectorAll('[data-knowledge-edge]')]
+                        .find(item=>item.dataset.knowledgeEdge==={edge_id});
+                      if(!edge)return false;
+                      edge.focus();edge.dispatchEvent(new KeyboardEvent('keydown',{{
+                        key:'Enter',bubbles:true}}));
+                      const relation=e.querySelector(
+                        '[data-relationship="'+edge.dataset.knowledgeEdge+'"]');
+                      return Boolean(relation?.open&&document.activeElement===
+                        relation.querySelector('summary'));
+                    }})()""",
+                )
+                assert key_result
+                evaluate(
+                    call,
+                    "document.querySelector("
+                    + relation_selector
+                    + ")"
+                    + ".querySelector('button').click()",
+                )
+                wait(
+                    call,
+                    "document.querySelector('[data-context-node][aria-pressed=true]')"
+                    f"?.dataset.contextNode==={json.dumps(selected_edge['to'])}",
+                )
+                # Return to the deterministic incident node for state persistence.
+                evaluate(
+                    call,
+                    f"""(() => {{
+                      const node=[...document.querySelectorAll(
+                        '.knowledge-explorer [data-context-node]')]
+                        .find(item=>item.dataset.contextNode==={json.dumps(selected_node)});
+                      node.click();
+                    }})()""",
+                )
+                wait(
+                    call,
+                    "document.querySelector('[data-context-node][aria-pressed=true]')"
+                    f"?.dataset.contextNode==={json.dumps(selected_node)}",
+                )
+
+                evaluate(
+                    call,
+                    """(() => {
+                      const e=document.querySelector('.knowledge-explorer');
+                      const source=[...e.querySelectorAll('summary')].find(
+                        item=>item.textContent.includes('Source observations'));
+                      if(!source)throw new Error('source observations are unavailable');
+                      source.click();
+                      const path=[...e.querySelectorAll('summary')].find(
+                        item=>item.textContent.includes('Typed paths'));
+                      if(path&&!path.parentElement.open)path.click();
+                      const group=[...e.querySelectorAll('.knowledge-component-groups > details')]
+                        .find(item=>item.querySelector('[aria-pressed=true]'));
+                      if(group)group.open=true;
+                    })()""",
+                )
+                article_id = json.dumps(selected_edge["id"])
+                source_article = evaluate(
+                    call,
+                    "([...document.querySelectorAll("
+                    + json.dumps(".knowledge-explorer-content .knowledge-assertion")
+                    + ")])"
+                    ".find(item=>item.id.endsWith(" + article_id + "))?.id",
+                )
+                assert source_article
+                source_article_js = json.dumps(source_article)
+                evaluate(
+                    call,
+                    "(() => {"
+                    "window.__sourceArticle=document.getElementById("
+                    + source_article_js
+                    + ");window.__sourceFetches=[];"
+                    "window.__evidenceResponseArrived=false;window.__releaseEvidence=null;"
+                    "const originalFetch=window.fetch;"
+                    "window.fetch=async(...args)=>{const response=await originalFetch(...args);"
+                    "if(String(args[0]).includes('/api/knowledge/explain')||"
+                    "String(args[0]).includes('/api/knowledge/evidence')){"
+                    "const body=await response.clone().text();"
+                    "window.__sourceFetches.push({url:String(args[0]),status:response.status,"
+                    "body});"
+                    "if(String(args[0]).includes('/api/knowledge/evidence')){"
+                    "window.__evidenceResponseArrived=true;"
+                    "return await new Promise(resolve=>{window.__releaseEvidence=()=>"
+                    "resolve(new Response(body,"
+                    "{status:response.status,headers:response.headers}));});"
+                    "}return response;}return response;};"
+                    "})()",
+                )
+                evaluate(
+                    call,
+                    "document.getElementById("
+                    + source_article_js
+                    + ").querySelector('button').click()",
+                )
+                source_button = (
+                    "[...document.getElementById("
+                    + source_article_js
+                    + ").querySelectorAll('button')]"
+                    ".find(button=>button.textContent==='View cited source text')"
+                )
+                wait(call, "Boolean(" + source_button + ")")
+                evaluate(
+                    call,
+                    "(" + source_button + ").click()",
+                )
+                wait(call, "window.__evidenceResponseArrived")
+                source_scope_before_redraw = evaluate(
+                    call,
+                    "(()=>{const data=JSON.parse(document.querySelector("
+                    + json.dumps(".knowledge-explorer-content")
+                    + ")._identity);window.__sourceEvidenceIdentity="
+                    + "value=>JSON.stringify({task:"
+                    + json.dumps(later_task)
+                    + ",snapshot:value.snapshot_id,bundle:value.bundle?.bundle_hash,"
+                    + "view:value.view,focus:value.focus,search:value.search,"
+                    + "direction:value.direction,relation:value.relation,"
+                    + "assertions:value.bundle?.assertions,citations:value.bundle?.citations,"
+                    + "coverage:value.bundle?.coverage,conflicts:value.bundle?.conflicts,"
+                    + "staleness:value.bundle?.staleness,ambiguities:value.bundle?.ambiguities,"
+                    + "exclusions:value.bundle?.exclusions,truncation:value.bundle?.truncation});"
+                    + "window.__oldEvidenceIdentity=window.__sourceEvidenceIdentity(data);"
+                    + "return {snapshot:data.snapshot_id,bundle:data.bundle?.bundle_hash,"
+                    + "view:data.view,focus:data.focus,assertions:data.bundle?.assertions?.length,"
+                    + "citations:data.bundle?.citations?.length};})()",
+                )
+                render_count = evaluate(call, "window.__renderTrace.length")
+                evaluate(call, "document.querySelector('.knowledge-explorer')._reloadExplorer()")
+                wait(call, f"window.__renderTrace.length>{render_count}")
+                source_scope_after_redraw = evaluate(
+                    call,
+                    "(()=>{const data=JSON.parse(document.querySelector("
+                    + json.dumps(".knowledge-explorer-content")
+                    + ")._identity);return {snapshot:data.snapshot_id,"
+                    + "bundle:data.bundle?.bundle_hash,view:data.view,focus:data.focus,"
+                    + "assertions:data.bundle?.assertions?.length,"
+                    + "citations:data.bundle?.citations?.length,"
+                    + "sameEvidenceIdentity:window.__oldEvidenceIdentity==="
+                    + "window.__sourceEvidenceIdentity(data)};})()",
+                )
+                print(
+                    "PUBLIC_SOURCE_REDRAW "
+                    + json.dumps(
+                        {
+                            "width": width,
+                            "before": source_scope_before_redraw,
+                            "after": source_scope_after_redraw,
+                            "sameEvidenceIdentity": source_scope_after_redraw[
+                                "sameEvidenceIdentity"
+                            ],
+                        },
+                        sort_keys=True,
+                    )
+                )
+                evaluate(call, "window.__releaseEvidence()")
+                expected_locator_js = json.dumps(expected_locator)
+                source_loaded = False
+                source_deadline = time.monotonic() + 8
+                while time.monotonic() < source_deadline:
+                    source_loaded = evaluate(
+                        call,
+                        "document.getElementById("
+                        + source_article_js
+                        + ")?.querySelector('.knowledge-source-text')?.textContent.includes("
+                        + expected_locator_js
+                        + ")",
+                    )
+                    if source_loaded:
+                        break
+                    time.sleep(0.05)
+                if not source_loaded:
+                    source_result = evaluate(
+                        call,
+                        "({article:!!document.getElementById("
+                        + source_article_js
+                        + "),sameNode:document.getElementById("
+                        + source_article_js
+                        + ")===window.__sourceArticle,text:document.getElementById("
+                        + source_article_js
+                        + ")?.querySelector('.knowledge-source-text')?.textContent,"
+                        + "buttons:[...document.getElementById("
+                        + source_article_js
+                        + ")?.querySelectorAll('button')||[]].map(button=>button.textContent),"
+                        + "articleText:document.getElementById("
+                        + source_article_js
+                        + ")?.innerText,fetches:window.__sourceFetches,"
+                        + "renders:window.__renderTrace})",
+                    )
+                    pytest.fail(f"cited source did not load {expected_locator}: {source_result}")
+                cited_source_text = evaluate(
+                    call,
+                    "document.getElementById("
+                    + source_article_js
+                    + ").querySelector('.knowledge-source-text').textContent",
+                )
+                assert expected_locator in cited_source_text
+                assert evaluate(
+                    call,
+                    "document.getElementById(" + source_article_js + ")===window.__sourceArticle",
+                )
+
+                evaluate(
+                    call,
+                    """(() => {
+                      const e=document.querySelector('.knowledge-explorer');
+                      const zoom=e.querySelector('[aria-label="Graph zoom"]');
+                      zoom.value='125';zoom.dispatchEvent(new Event('input',{bubbles:true}));
+                      const groups=e.querySelector('.knowledge-component-groups');
+                      groups.scrollTop=24;
+                      const graph=e.querySelector('.knowledge-graph-scroll');
+                      graph.scrollLeft=18;
+                      const summary=e.querySelector('.knowledge-directed-relationships summary');
+                      if(summary)summary.focus();
+                    })()""",
+                )
+                wait(
+                    call,
+                    "document.querySelector('.knowledge-explorer')._explorerState"
+                    ".scrollOffsets.get('groups')?.[1]===24&&document.querySelector("
+                    "'.knowledge-explorer')._explorerState.scrollOffsets.get('diagram')?.[0]===18",
+                )
+                before = evaluate(
+                    call,
+                    """(() => {
+                      const e=document.querySelector('.knowledge-explorer');
+                      return {
+                        selected:e.querySelector('[aria-pressed=true]')?.dataset.contextNode,
+                        focus:document.activeElement?.textContent,
+                        zoom:e.querySelector('[aria-label="Graph zoom"]').value,
+                        groupOpen:[...e.querySelectorAll('.knowledge-component-groups > details')]
+                          .some(item=>item.open),
+                        sourceOpen:[...e.querySelectorAll('summary')]
+                          .some(item=>item.textContent.includes('Source observations')&&
+                            item.parentElement.open),
+                        pathsOpen:[...e.querySelectorAll('summary')]
+                          .some(item=>item.textContent.includes('Typed paths')&&
+                            item.parentElement.open),
+                        relationshipOpen:Boolean(e.querySelector('[data-relationship][open]')),
+                        groupScroll:e.querySelector('.knowledge-component-groups').scrollTop,
+                        graphScroll:e.querySelector('.knowledge-graph-scroll').scrollLeft,
+                        bodyWidth:document.documentElement.scrollWidth,
+                        viewport:innerWidth
+                      };
+                    })()""",
+                )
+                assert before["selected"] == selected_node
+                assert before["zoom"] == "125"
+                assert before["groupOpen"] and before["sourceOpen"]
+                assert before["pathsOpen"] and before["relationshipOpen"]
+                assert before["groupScroll"] == 24 and before["graphScroll"] == 18
+                assert before["bodyWidth"] <= width and before["viewport"] == width
+
+                conn = connect(db_path)
+                try:
+                    HarnessController(conn).workspace(later_task).record_event(
+                        "d1.public.explorer.sse", {"viewport": width}
+                    )
+                finally:
+                    conn.close()
+                wait(call, "workspaceData.task.latest_activity?.kind==='d1.public.explorer.sse'")
+                after = evaluate(
+                    call,
+                    """(() => {
+                      const e=document.querySelector('.knowledge-explorer');
+                      return {
+                        same:e===window.keptExplorer,
+                        selected:e.querySelector('[aria-pressed=true]')?.dataset.contextNode,
+                        focus:document.activeElement?.textContent,
+                        zoom:e.querySelector('[aria-label="Graph zoom"]').value,
+                        groupOpen:[...e.querySelectorAll('.knowledge-component-groups > details')]
+                          .some(item=>item.open),
+                        sourceOpen:[...e.querySelectorAll('summary')]
+                          .some(item=>item.textContent.includes('Source observations')&&
+                            item.parentElement.open),
+                        pathsOpen:[...e.querySelectorAll('summary')]
+                          .some(item=>item.textContent.includes('Typed paths')&&
+                            item.parentElement.open),
+                        relationshipOpen:Boolean(e.querySelector('[data-relationship][open]')),
+                        groupScroll:e.querySelector('.knowledge-component-groups').scrollTop,
+                        graphScroll:e.querySelector('.knowledge-graph-scroll').scrollLeft,
+                        bodyWidth:document.documentElement.scrollWidth,
+                        viewport:innerWidth
+                      };
+                    })()""",
+                )
+                assert after == {"same": True, **before}
+
+                selected_png = artifact_dir / f"public-after-sse-{width}.png"
+                shot = call(
+                    "Page.captureScreenshot",
+                    {"format": "png", "captureBeyondViewport": False},
+                )
+                selected_png.write_bytes(base64.b64decode(shot["data"]))
+                screenshot_records.extend(
+                    {
+                        "stage": stage,
+                        "width": width,
+                        "path": str(path),
+                        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                    }
+                    for stage, path in (("overview", overview_png), ("after-sse", selected_png))
+                )
+
+                evaluate(
+                    call,
+                    """(() => {
+                      const select=document.querySelector(
+                        '.knowledge-explorer select[name=snapshot]');
+                      select.value="""
+                    + json.dumps(first_refresh["snapshot_id"])
+                    + """;
+                      select.dispatchEvent(new Event('change',{bubbles:true}));
+                    })()""",
+                )
+                wait(
+                    call,
+                    "document.querySelector('.knowledge-explorer [role=status]')"
+                    ".textContent.includes('Historical')",
+                )
+                historical_status = evaluate(
+                    call, "document.querySelector('.knowledge-explorer [role=status]').textContent"
+                )
+                evaluate(
+                    call,
+                    """(() => {
+                      const select=document.querySelector(
+                        '.knowledge-explorer select[name=snapshot]');
+                      select.value='';select.dispatchEvent(new Event('change',{bubbles:true}));
+                    })()""",
+                )
+                wait(
+                    call,
+                    "document.querySelector('.knowledge-explorer [role=status]')"
+                    ".textContent.includes('Current')",
+                )
+                current_status = evaluate(
+                    call, "document.querySelector('.knowledge-explorer [role=status]').textContent"
+                )
+                viewport_records.append(
+                    {
+                        "width": width,
+                        "overview": overview_metrics,
+                        "selected_node": selected_node,
+                        "incident_edge": selected_edge["id"],
+                        "path_count": len(focused_overview["paths"]),
+                        "source_locator": expected_locator,
+                        "before_sse": before,
+                        "after_sse": after,
+                        "historical_status": historical_status,
+                        "current_status": current_status,
+                    }
+                )
+
+    manifest = {
+        "schema_version": 1,
+        "scenario": "public mounted dashboard Explorer, later task, SSE, and snapshot history",
+        "fixture_commit": subprocess.check_output(
+            ["git", "-C", str(public_repo), "rev-parse", "HEAD"], text=True
+        ).strip(),
+        "checked_in_source_sha256": source_hashes,
+        "first_task": first_task,
+        "later_task": later_task,
+        "initial_snapshot": first_refresh["snapshot_id"],
+        "later_task_reused_initial_snapshot": reused_overview["snapshot_id"]
+        == first_refresh["snapshot_id"],
+        "current_snapshot": second_refresh["snapshot_id"],
+        "selected_node": selected_node,
+        "selected_edge": selected_edge,
+        "selected_path": next(
+            path
+            for path in focused_overview["paths"]
+            if selected_edge["id"] in path["assertion_ids"]
+        ),
+        "source_locator": expected_locator,
+        "source_excerpt_sha256": hashlib.sha256(cited_source_text.encode()).hexdigest(),
+        "screenshots": screenshot_records,
+        "viewports": viewport_records,
+        "limitations": [
+            (
+                "Receipt selection, cross-task refusal, and stale receipt withholding are covered "
+                "by the separate authenticated browser fixture."
+            ),
+            (
+                "Partial-refresh/retry UI uses a focused simulated status fixture and is not part "
+                "of this public-source browser journey."
+            ),
+        ],
+    }
+    manifest_path = artifact_dir / "public-explorer-manifest.json"
+    manifest_bytes = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
+    manifest_path.write_bytes(manifest_bytes)
+    manifest_hash = hashlib.sha256(manifest_bytes).hexdigest()
+    print(f"PUBLIC_EXPLORER_MANIFEST path={manifest_path} sha256={manifest_hash}")
+    for record in screenshot_records:
+        print(
+            "PUBLIC_EXPLORER_SCREENSHOT "
+            f"stage={record['stage']} width={record['width']} "
+            f"path={record['path']} sha256={record['sha256']}"
+        )
+    assert manifest_path.is_file() and all(
+        Path(item["path"]).is_file() for item in screenshot_records
+    )
