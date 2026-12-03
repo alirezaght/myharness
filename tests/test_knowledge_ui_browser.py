@@ -680,6 +680,27 @@ def test_mounted_history_knowledge_survives_real_sse_and_stays_task_scoped(
     other = _task(db_path, sample_repo)
     status, result = knowledge_action(db_path, json.dumps({"task": task_id}).encode(), "refresh")
     assert status == 200 and result["status"] in {"published", "published-partial"}
+    status, overview = knowledge_action(db_path, json.dumps({"task": task_id}).encode(), "explore")
+    assert status == 200 and overview["paths"]
+    candidate_nodes = []
+    for path in overview["paths"]:
+        for edge in path["edges"]:
+            candidate_nodes.extend((edge["from"], edge["to"]))
+    selected_node = None
+    focused_overview = None
+    for node_id in dict.fromkeys(candidate_nodes):
+        status, focused = knowledge_action(
+            db_path,
+            json.dumps(
+                {"task": task_id, "view": "architecture", "direction": "both", "focus": node_id}
+            ).encode(),
+            "explore",
+        )
+        if status == 200 and focused["paths"] and focused["edges"]:
+            selected_node = node_id
+            focused_overview = focused
+            break
+    assert selected_node and focused_overview
     with (
         serve(db_path, task_id) as server,
         chrome(
@@ -754,10 +775,12 @@ def test_mounted_history_knowledge_survives_real_sse_and_stays_task_scoped(
         )
         evaluate(
             call,
-            """(() => {
-              const node=keptExplorer.querySelector('[data-context-node]');
+            f"""(() => {{
+              const node=[...keptExplorer.querySelectorAll('[data-context-node]')]
+                .find(item=>item.dataset.contextNode==={json.dumps(selected_node)});
+              if(!node)throw new Error('selected relationship endpoint is absent');
               node.closest('details').open=true;node.focus();node.click();
-            })()""",
+            }})()""",
         )
         wait(
             call,
