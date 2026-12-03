@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from dataclasses import replace
+from time import perf_counter
 
 from harness.db import transaction
 from harness.knowledge.extract import extract_source, with_code_edges
@@ -21,6 +22,8 @@ from harness.knowledge.models import (
     version_identity,
 )
 from harness.knowledge.policy import validate_scope
+from harness.knowledge.refresh_metrics import finish, sqlite_space
+from harness.knowledge.refresh_state import cached_versions, extraction_coverage, purged_versions
 from harness.knowledge.sources import (
     ExcludedSource,
     _git,
@@ -151,24 +154,40 @@ _AUTO_FACTS = object()
 def refresh(
     conn, scope, request: RefreshRequest = _DEFAULT_REFRESH_REQUEST, *, facts=_AUTO_FACTS
 ) -> RefreshResult:
+    started = perf_counter()
+    metrics = {
+        "extraction_seconds": 0.0,
+        "extracted_sources": 0,
+        "extraction_attempts": 0,
+        "extraction_failures": 0,
+        "reused_sources": 0,
+        "revalidation_files_read": 0,
+        "revalidation_bytes_read": 0,
+        "revalidation_read_attempts": 0,
+    }
+    # Scope is checked before diagnostics can inspect persistent project history.
+    ensure_project(conn, scope)
+    validate_scope(conn, scope)
+    before = sqlite_space(conn)
+    result = _refresh(conn, scope, request, facts=facts, metrics=metrics)
+    return replace(
+        result, diagnostics=finish(conn, scope.project_id, result, metrics, started, before)
+    )
+
+
+def _refresh(conn, scope, request, *, facts, metrics):
     ensure_project(conn, scope)
     project = validate_scope(conn, scope)
     if scope.purpose not in {"operator", "investigation"}:
         raise PermissionError("refresh requires an operator or investigation scope")
     from harness.knowledge.commit_sources import pin_request
-    from harness.knowledge.retention import version_purged
 
     request = pin_request(scope.repository, request)
     expected = project["active_snapshot_id"]
     try:
-        cached = frozenset(
-            row[0]
-            for row in conn.execute(
-                "SELECT version_id FROM knowledge_extraction_cache "
-                "WHERE extractor_version IN (" + ",".join("?" for _ in EXTRACTORS) + ")",
-                EXTRACTORS,
-            )
-        )
+        cache_started = perf_counter()
+        cached = cached_versions(conn, scope.project_id, EXTRACTORS)
+        metrics["cache_seconds"] = perf_counter() - cache_started
         from harness.knowledge import al_facts
 
         if facts is _AUTO_FACTS:
@@ -177,7 +196,9 @@ def refresh(
     except (OSError, ValueError):
         _record_incomplete(conn, scope, [{"status": "unreadable", "kind": "inventory"}])
         raise
+    metrics.update(inventory.diagnostics)
     coverage = list(inventory.coverage)
+    facts_started = perf_counter()
     found = _code_facts(facts, inventory.sources, cached, request.commit, coverage)
     code_edges, code_gaps, adjusted = {}, {}, []
     for source in inventory.sources:
@@ -186,7 +207,14 @@ def refresh(
             code_edges[source.version_id] = edges
             code_gaps[source.version_id] = found[source.locator][3]
         adjusted.append(source)
+    metrics["facts_seconds"] = perf_counter() - facts_started
     inventory = replace(inventory, sources=tuple(adjusted))
+    cache_started = perf_counter()
+    cache_coverage = extraction_coverage(
+        conn, scope.project_id, (s.version_id for s in inventory.sources)
+    )
+    purged = purged_versions(conn, (s.version_id for s in inventory.sources))
+    metrics["cache_seconds"] += perf_counter() - cache_started
     unknown = [dict(c, reason=c.get("reason", c["status"])) for c in coverage if c.get("locator")]
     stable, extractions, reused = [], [], set()
     previous = {
@@ -208,6 +236,11 @@ def refresh(
 
             try:
                 source = admit_import(conn, scope, source)
+                # Admission changes lesson kind/version after repository inventory.
+                cache_coverage.update(
+                    extraction_coverage(conn, scope.project_id, [source.version_id])
+                )
+                purged.update(purged_versions(conn, [source.version_id]))
                 mapping = conn.execute(
                     "SELECT grant_id FROM knowledge_import_sources WHERE version_id=?",
                     (source.version_id,),
@@ -225,7 +258,7 @@ def refresh(
                 coverage.append(gap)
                 unknown.append(gap)
                 continue
-        if version_purged(conn, source.version_id):
+        if source.version_id in purged:
             gap = {
                 "locator": source.locator,
                 "status": "purged",
@@ -252,12 +285,8 @@ def refresh(
             coverage.append(gap)
             unknown.append(gap)
             continue
-        cache = conn.execute(
-            "SELECT coverage_json FROM knowledge_extraction_cache "
-            "WHERE version_id=? AND extractor_version=?",
-            (source.version_id, source.extractor),
-        ).fetchone()
-        if not cache and not source.raw_retained:
+        cache = cache_coverage.get((source.version_id, source.extractor))
+        if cache is None and not source.raw_retained:
             # The cache entry disappeared after inventory (purge): extract it next refresh.
             gap = {
                 "locator": source.locator,
@@ -268,22 +297,28 @@ def refresh(
             coverage.append(gap)
             unknown.append(gap)
             continue
+        extraction_started = perf_counter()
+        if cache is None:
+            metrics["extraction_attempts"] += 1
         try:
             if source.kind == "lesson":
                 from harness.knowledge.lessons import extract_import
 
                 extraction = (
-                    Extraction((), tuple(json.loads(cache[0]))) if cache else extract_import(source)
+                    Extraction((), tuple(json.loads(cache)))
+                    if cache is not None
+                    else extract_import(source)
                 )
             else:
                 extraction = (
-                    Extraction((), tuple(json.loads(cache[0])))
-                    if cache
+                    Extraction((), tuple(json.loads(cache)))
+                    if cache is not None
                     else with_code_edges(
                         extract_source(source), source, code_edges.get(source.version_id)
                     )
                 )
         except (OSError, ValueError, SyntaxError):
+            metrics["extraction_failures"] += 1
             gap = {
                 "locator": source.locator,
                 "status": "failed",
@@ -293,7 +328,10 @@ def refresh(
             coverage.append(gap)
             unknown.append(gap)
             continue
-        if not cache:
+        finally:
+            metrics["extraction_seconds"] += perf_counter() - extraction_started
+        metrics["extracted_sources" if cache is None else "reused_sources"] += 1
+        if cache is None:
             extraction = replace(
                 extraction,
                 coverage=extraction.coverage + tuple(code_gaps.get(source.version_id, ())),
@@ -305,11 +343,12 @@ def refresh(
                 for gap in extraction.coverage
             ),
         )
-        if cache:
+        if cache is not None:
             reused.add(source.version_id)
         stable.append(source)
         extractions.append(extraction)
         changed_count += int(changed)
+    revalidation_started = perf_counter()
     try:
         names, observation = inventory_names(scope.repository, request)
     except (OSError, ValueError):
@@ -340,6 +379,7 @@ def refresh(
                 if source.raw_retained
                 else request.max_file_bytes
             )
+            metrics["revalidation_read_attempts"] += 1
             if request.commit:
                 from harness.knowledge.commit_sources import read_blob
 
@@ -348,6 +388,8 @@ def refresh(
                 )
             else:
                 raw = read_source(scope.repository, source.locator, limit)
+            metrics["revalidation_files_read"] += 1
+            metrics["revalidation_bytes_read"] += len(raw)
             retained_bytes += len(raw) if source.raw_retained else 0
             if digest(raw) != source.content_sha256:
                 raise ValueError("source changed")
@@ -365,6 +407,7 @@ def refresh(
             continue
         valid_sources.append(source)
         valid_extractions.append(extraction)
+    metrics["revalidation_seconds"] = perf_counter() - revalidation_started
     names = inventory.names if inventory.names is not None else frozenset(names)
     changed = import_changed or any(
         not previous.get(s.source_id)
@@ -417,8 +460,12 @@ def refresh(
         reused=frozenset(reused),
     )
     try:
+        phase_started = perf_counter()
         prepared = replace(prepared, rows=prepare_rows(prepared))
+        metrics["prepare_seconds"] = perf_counter() - phase_started
+        phase_started = perf_counter()
         snapshot = publish_snapshot(conn, prepared, expected_active=expected)
+        metrics["publication_seconds"] = perf_counter() - phase_started
     except (OSError, ValueError, sqlite3.Error):
         try:
             _record_incomplete(conn, scope, [{"status": "failed", "kind": "publication"}])
