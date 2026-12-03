@@ -9,7 +9,7 @@ import pytest
 from harness.db import connect
 from harness.knowledge.models import (
     CODE_FACTS_EXTRACTOR,
-    PREVIOUS_CODE_FACTS_EXTRACTOR,
+    EARLIER_CODE_FACTS_EXTRACTOR,
     ContextRequest,
 )
 from harness.knowledge.policy import operator_scope
@@ -149,6 +149,26 @@ def test_receiver_iteration_increment_and_listener_mutations_remain_unresolved(m
 def test_unchanged_sources_supersede_persisted_v1_false_edges_and_reject_old_providers(
     tmp_path, monkeypatch, source, target, older_provider_first
 ):
+    assert_provider_cache_upgrade(
+        tmp_path,
+        monkeypatch,
+        source,
+        target,
+        older_provider_first,
+        EARLIER_CODE_FACTS_EXTRACTOR,
+        "engineering-sse-v1",
+    )
+
+
+def assert_provider_cache_upgrade(
+    tmp_path,
+    monkeypatch,
+    source,
+    target,
+    older_provider_first,
+    previous_extractor,
+    previous_capability,
+):
     root = tmp_path / "repo"
     root.mkdir()
     raw = source.encode()
@@ -161,7 +181,7 @@ def test_unchanged_sources_supersede_persisted_v1_false_edges_and_reject_old_pro
     class PreviousProvider:
         def query(self, *args):
             answer = facts.query(*args)
-            answer["capabilities"] = ["engineering-sse-v1"]
+            answer["capabilities"] = [previous_capability]
             answer["gaps"] = []
             answer["edges"] = [
                 edge
@@ -191,9 +211,9 @@ def test_unchanged_sources_supersede_persisted_v1_false_edges_and_reject_old_pro
     # Seed the observable prior-reader behavior using the previously published extractor
     # and provider capability. Production code then upgrades the same database/bytes.
     with monkeypatch.context() as previous:
-        previous.setattr(refresh_module, "CODE_FACTS_EXTRACTOR", PREVIOUS_CODE_FACTS_EXTRACTOR)
-        previous.setattr(sources_module, "CODE_FACTS_EXTRACTOR", PREVIOUS_CODE_FACTS_EXTRACTOR)
-        previous.setattr(refresh_module, "ENGINEERING_FACTS_CAPABILITY", "engineering-sse-v1")
+        previous.setattr(refresh_module, "CODE_FACTS_EXTRACTOR", previous_extractor)
+        previous.setattr(sources_module, "CODE_FACTS_EXTRACTOR", previous_extractor)
+        previous.setattr(refresh_module, "ENGINEERING_FACTS_CAPABILITY", previous_capability)
         before = refresh(conn, scope, facts=PreviousProvider())
         old = query(conn, scope, ContextRequest(entity_refs=(event,)))
         old_edge = next(a for a in old.payload["assertions"] if a["predicate"] == "consumes")
@@ -220,7 +240,7 @@ def test_unchanged_sources_supersede_persisted_v1_false_edges_and_reject_old_pro
             "JOIN knowledge_source_versions v USING(version_id) WHERE m.snapshot_id=?",
             (current.snapshot_id,),
         ).fetchone()[0]
-        assert extractor == CODE_FACTS_EXTRACTOR != PREVIOUS_CODE_FACTS_EXTRACTOR
+        assert extractor == CODE_FACTS_EXTRACTOR != previous_extractor
         assert (
             check.execute(
                 "SELECT count(*) FROM knowledge_assertions WHERE assertion_id=?",

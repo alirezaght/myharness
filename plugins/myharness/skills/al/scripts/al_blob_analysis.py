@@ -592,13 +592,101 @@ def python_engineering_edges(locator, raw, tree):
 
 
 # Lex strings/comments as indivisible tokens so example code is never executable syntax.
-_JS_TOKEN = re.compile(r'''/\*.*?\*/|//[^\n]*|/(?:\\.|[^/\\\n])+/[a-z]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|[A-Za-z_$][\w$]*|>>>=|\*\*=|&&=|\|\|=|\?\?=|<<=|>>=|[+*/%&|^-]=|\+\+|--|=>|===|!==|==|!=|[^\s]''', re.S)
+_JS_TOKEN = re.compile(r'''/\*.*?\*/|//[^\n]*|/(?:\\.|[^/\\\n])+/[a-z]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|[A-Za-z_$][\w$]*|\.\.\.|>>>=|\*\*=|&&=|\|\|=|\?\?=|<<=|>>=|[+*/%&|^-]=|\+\+|--|=>|===|!==|==|!=|[^\s]''', re.S)
+
+
+def _js_delimiters(words):
+    pairs, stack = {}, []
+    closes = {')': '(', ']': '[', '}': '{'}
+    for i, word in enumerate(words):
+        if word in ('(', '[', '{'):
+            stack.append(i)
+        elif word in closes:
+            if not stack or words[stack[-1]] != closes[word]:
+                return None
+            start = stack.pop();pairs[start] = i;pairs[i] = start
+    return None if stack else pairs
+
+
+def _js_pattern_writes(words, pairs):
+    """Written roots in a bounded assignment-pattern grammar; unknown targets taint names.
+
+    Keys, computed-key reads and default-value reads are not bindings. Every assignment
+    pattern is inspected independently, including assignments nested in those expressions.
+    """
+    def names(start, end):
+        return {word for word in words[start:end] if re.fullmatch(r'[A-Za-z_$][\w$]*', word)}
+
+    def parts(start, end):
+        first, i = start, start
+        while i < end:
+            if words[i] in ('(', '[', '{'):
+                i = pairs[i] + 1
+            elif words[i] == ',':
+                yield first, i;first = i + 1;i += 1
+            else:
+                i += 1
+        yield first, end
+
+    def target(start, end, depth=0):
+        if start >= end:
+            return set()
+        if depth > 32:
+            return names(start, end)
+        if words[start] == '...':
+            return target(start + 1, end, depth + 1)
+        first = words[start]
+        if first in ('[', '{', '('):
+            close = pairs[start]
+            if close >= end or (close + 1 < end and words[close + 1] != '='):
+                return names(start, end)
+            if first == '(':
+                return target(start + 1, close, depth + 1)
+            written = set()
+            for left, right in parts(start + 1, close):
+                if first == '{' and left < right and words[left] != '...':
+                    # A shorthand/default starts with its actual target. Other properties
+                    # select their target after a top-level colon, skipping computed keys.
+                    if left + 1 < right and words[left + 1] == '=':
+                        written.update(target(left, right, depth + 1));continue
+                    i = left
+                    while i < right and words[i] != ':':
+                        i = pairs[i] + 1 if words[i] in ('(', '[', '{') else i + 1
+                    if i < right:
+                        left = i + 1
+                written.update(target(left, right, depth + 1))
+            return written
+        if re.fullmatch(r'[A-Za-z_$][\w$]*', first):
+            if start + 1 == end or words[start + 1] in ('=', '.', '['):
+                return {first}
+        return names(start, end)
+
+    written = set()
+    keywords = {'return', 'yield', 'await', 'throw', 'case', 'of', 'in', 'const', 'let', 'var',
+                'else', 'delete', 'typeof', 'void', 'new'}
+    for start, close in pairs.items():
+        if words[start] not in ('[', '{') or words[close+1:close+2] not in (['='], ['of'], ['in']):
+            continue
+        if words[start] == '[' and start and re.fullmatch(r'[A-Za-z_$][\w$]*', words[start-1]) and words[start-1] not in keywords:
+            # A computed member write, not a standalone pattern: the receiver root is
+            # uncertain even when the property name is calculated at runtime.
+            root = start - 1
+            while root >= 2 and words[root-1] == '.':
+                root -= 2
+            written.add(words[root])
+        else:
+            written.update(target(start, close + 1))
+    return written
 
 
 def script_engineering_edges(locator, text):
     tokens = [(m[0], m.start(), m.end()) for m in _JS_TOKEN.finditer(text)
               if not m[0].startswith(('//', '/*'))]
     words = [t[0] for t in tokens]
+    pairs = _js_delimiters(words)
+    if pairs is None:
+        return [], [{'status': 'unresolved', 'reason': 'sse-lexical-scope-unresolved', 'start': 0}]
+    pattern_writes = _js_pattern_writes(words, pairs)
     offset = _byte_offsets(text)
     edges, gaps, constants = [], [], {}
     def string(token):
@@ -618,27 +706,21 @@ def script_engineering_edges(locator, text):
             while j < len(words) and words[j] not in ('(', '{', ';'):
                 j += 1
             if j < len(words) and words[j] == '(':
-                j += 1
-                while j < len(words) and words[j] != ')':
-                    parameters.add(words[j]);j += 1
+                parameters.update(words[j+1:pairs[j]])
         if word == 'catch' and words[i+1:i+2] == ['(']:
             parameters.update(words[i+2:i+3])
         if word == '=>':
             if i and words[i-1] == ')':
-                j = i - 2
-                while j >= 0 and words[j] != '(':
-                    parameters.add(words[j]);j -= 1
+                parameters.update(words[pairs[i-1]+1:i-1])
             elif i:
                 parameters.add(words[i-1])
     # Object/class method parameters are bindings too. Control-flow parentheses are
     # expressions, while catch's single binding was handled above.
     for i, word in enumerate(words):
-        if word != '(' or not i or not re.fullmatch(r'[A-Za-z_$][\w$]*', words[i-1]) or words[i-1] in {'if', 'while', 'for', 'switch', 'with'}:
+        if word != '(' or not i or words[i-1] in {'if', 'while', 'for', 'switch', 'with'}:
             continue
-        j, depth = i + 1, 1
-        while j < len(words) and depth:
-            depth += (words[j] == '(') - (words[j] == ')');j += 1
-        if words[j:j+1] == ['{']:
+        j = pairs[i] + 1
+        if words[j:j+1] in (['{'], [':']):
             parameters.update(words[i+1:j-1])
     assignments = {'=', '+=', '-=', '*=', '/=', '%=', '**=', '<<=', '>>=', '>>>=',
                    '&=', '|=', '^=', '&&=', '||=', '??='}
@@ -651,28 +733,24 @@ def script_engineering_edges(locator, text):
     def mutated(name):
         increment = any(word == name and (words[i+1:i+2] in (['++'], ['--'])
                         or i and words[i-1] in ('++', '--')) for i, word in enumerate(words))
-        destructured = any(words[i] == name and words[i+1:i+2] in ([']'], ['}'])
-                           and '=' in words[i+2:i+5] for i in range(len(words)))
+        # Templates are opaque to the bounded lexer. Possible writes mentioning the
+        # binding inside an interpolation are uncertainty, never a proven original binding.
+        template_write = any(token.startswith('`') and '${' in token
+                             and re.search(r'\b' + re.escape(name) + r'\b', token)
+                             and re.search(r'(?<![=<>!])=(?!=|>)|\+\+|--|\b(?:of|in)\b', token)
+                             for token in words)
         iteration = any(words[i] == name and words[i+1:i+2] in (['of'], ['in'])
                         for i in range(len(words)))
         listener_rebound = any(words[i:i+3] == [name, '.', 'addEventListener']
                                and words[i+3:i+4] and words[i+3] in assignments
                                for i in range(len(words)))
-        return increment or destructured or iteration or listener_rebound
+        return increment or name in pattern_writes or template_write or iteration or listener_rebound
     def unique(name):
         return stores(name) == 1 and declarations(name) == 1 and name not in parameters and not mutated(name)
     constructor_safe = 'EventSource' not in parameters and all(
         word != 'EventSource' or (i and words[i-1] == 'new') or words[i+1:i+2] == ['.']
         for i, word in enumerate(words))
-    scopes, stack, scope_error = {}, [], False
-    for i, word in enumerate(words):
-        if word == '{':
-            stack.append(i)
-        elif word == '}':
-            if stack:
-                scopes[stack.pop()] = i
-            else:
-                scope_error = True
+    scopes = {start: end for start, end in pairs.items() if words[start] == '{'}
     def scope_end(i):
         enclosing = [end for start, end in scopes.items() if start < i < end]
         return min(enclosing, default=len(words))
@@ -681,8 +759,6 @@ def script_engineering_edges(locator, text):
         return i == 0 or words[i-1] in (';', '{', '}', 'export')
     def visible(declaration, use):
         return declaration < use < scope_end(declaration)
-    if stack or scope_error:
-        return [], [{'status': 'unresolved', 'reason': 'sse-lexical-scope-unresolved', 'start': 0}]
     for i in range(len(words) - 4):
         if statement(i) and words[i] == 'const' and words[i+2] == '=' and words[i+4] == ';' and unique(words[i+1]):
             value = string(words[i+3])
