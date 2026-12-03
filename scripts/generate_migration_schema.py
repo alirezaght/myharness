@@ -23,6 +23,11 @@ def generate():
         int(p.name[:4]): (p.name, p.read_bytes())
         for p in sorted((ROOT / "harness/migrations").glob("[0-9]*.sql"))
     }
+    # Appended histories are recognized only after both published tracks have
+    # completed. Require a real contiguous numbered sequence so this generator
+    # cannot invent identities for missing migrations or silently skip a hole.
+    if any(version not in scripts for version in range(1, max(scripts, default=0) + 1)):
+        raise ValueError("canonical migrations must form a complete numbered sequence")
 
     def connection():
         conn = sqlite3.connect(":memory:", autocommit=True)
@@ -51,6 +56,19 @@ def generate():
                 managed.update(value)
             finally:
                 conn.close()
+    appended_versions = range(26, max(scripts, default=25) + 1)
+    if max(scripts, default=25) >= 26:
+        conn = connection()
+        try:
+            for version in range(1, 26):
+                execute_migration(conn, scripts[version][1].decode())
+            for version in appended_versions:
+                execute_migration(conn, scripts[version][1].decode())
+                value = identities(conn)
+                histories[f"p{version}"] = value
+                managed.update(value)
+        finally:
+            conn.close()
     return {
         "schema_version": 1,
         "managed_objects": sorted(managed),

@@ -1,17 +1,35 @@
 """Pure bounded relevance and presentation helpers; inferred relevance is not authority."""
 
+import json
 import re
 from collections import defaultdict, deque
 from pathlib import PurePosixPath
 
 from harness.knowledge.models import canonical
 
-RANKING_VERSION = "task-context-3"
+RANKING_VERSION = "task-context-4"
 STAGE_PREDICATES = {
     "investigation": ("defines", "references", "imports"),
-    "planning": ("governed-by", "designed-by", "imports", "references"),
+    "planning": (
+        "governed-by",
+        "produces",
+        "consumes",
+        "routes-to",
+        "relevant-test",
+        "designed-by",
+        "imports",
+        "references",
+    ),
     "implementation": ("decision", "status", "defines", "binding", "imports"),
-    "verification": ("governed-by", "defines", "references", "imports"),
+    "verification": (
+        "relevant-test",
+        "produces",
+        "consumes",
+        "governed-by",
+        "defines",
+        "references",
+        "imports",
+    ),
     "recovery": ("event-kind", "observed-status", "observed-at", "phase"),
 }
 
@@ -90,6 +108,15 @@ def diverse_sources(ordered, located):
     return result
 
 
+def declared_test_relevance(row):
+    """Explicit relevance outranks incidental imports, without claiming coverage."""
+    return (
+        row["predicate"] == "relevant-test"
+        and row["origin"] == "attributed-inference"
+        and json.loads(row["applicability_json"]).get("evidence_kind") == "declaration"
+    )
+
+
 def rank_key(row, request, locators=()):
     why = reasons(row, request, locators)
     text = f"{row['subject']} {row.get('object') or ''} {row['text']}".lower()
@@ -97,6 +124,7 @@ def rank_key(row, request, locators=()):
     return (
         -int(row.get("_reference_definition", False)),
         -int(row.get("_resolved_reference", False) or "exact-affected-entity" in why),
+        -int(declared_test_relevance(row)),
         -int("directory-guidance-candidate" in why),
         -int("test-focused-objective" in why),
         -int("exact-affected-source" in why),
@@ -105,6 +133,7 @@ def rank_key(row, request, locators=()):
             row["predicate"] == "defines"
             and ("test-focused-objective" in why or "exact-affected-source" in why)
         ),
+        -row.get("_fusion", 0),
         -name_relevance(row, request),
         -sum(token in text for token in tokens(request)),
         priorities.index(row["predicate"]) if row["predicate"] in priorities else len(priorities),
@@ -179,6 +208,8 @@ def presentation(payload, request):
         aid = assertion["assertion_id"]
         names = sorted(locators.get(aid, ()))
         why = reasons(assertion, request, names)
+        if aid in payload.get("semantic_selection", {}):
+            why.append("semantic-association")
         if name_relevance(assertion, request):
             why.append("approximate-symbol-name-match")
         selection.append(
