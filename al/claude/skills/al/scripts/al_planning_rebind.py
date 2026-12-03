@@ -86,6 +86,8 @@ def draft_report(original, current_template):
     draft = copy.deepcopy(original)
     for field in ('attempt_id', 'model', 'effort', 'policy_digest', 'packet_sha256', 'binding', 'routing'):
         draft[field] = copy.deepcopy(current_template[field])
+    if 'implementation_plan' in current_template:
+        draft.setdefault('implementation_plan', current_template['implementation_plan'])
     draft['invocation_id'] = 'FILL: actual Architect invocation that revalidates this draft'
     draft['specification'] = {
         'status': 'FILL: revalidate current specification readiness',

@@ -185,7 +185,8 @@ These invocation checks do not replace the host's filesystem permissions.
 After `classify` and `gates plan`, continue the same Architect agent with the
 output of `"${STATE[@]}" planning packet`: the packet and its `report_template`.
 State: `Return the report_template as JSON with every FILL: text replaced and the
-example states, transitions, outcomes, failures and scenarios rewritten to describe
+full ordered IMPLEMENTATION_PLAN in implementation_plan, including concrete writer steps,
+file contracts, test commands and evidence areas. Rewrite the example states, transitions, outcomes, failures and scenarios to describe
 this task's observable behavior. Keep every identity, binding and routing field
 exactly as given. Set invocation_id to your invocation id if you can see it;
 otherwise leave it, the supervisor stamps it.`
