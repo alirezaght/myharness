@@ -381,9 +381,9 @@ def publish_snapshot(conn, prepared: PreparedSnapshot, *, expected_active: str |
             current["policy_generation"] != prepared.expected_policy_generation
         ):
             raise SnapshotConflict("active snapshot or policy changed during extraction")
-        from harness.knowledge.retention import version_purged
+        from harness.knowledge.refresh_state import purged_versions
 
-        if any(version_purged(conn, source.version_id) for source in prepared.inventory.sources):
+        if purged_versions(conn, (source.version_id for source in prepared.inventory.sources)):
             raise SnapshotConflict("source version was purged during extraction")
         if any(
             conn.execute(
