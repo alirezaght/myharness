@@ -49,6 +49,8 @@ def invalidate(conn, bundles, reason, cause):
 def invalidate_versions(conn, project, versions, reason, cause):
     bundles = set()
     for version in versions:
+        conn.execute("DELETE FROM knowledge_semantic_vectors WHERE version_id=?", (version,))
+        conn.execute("DELETE FROM knowledge_semantic_progress WHERE version_id=?", (version,))
         conn.execute(
             "UPDATE knowledge_summaries SET payload=NULL,evidence_json='{}',"
             "invalidated_at=coalesce(invalidated_at,?) "
@@ -226,4 +228,33 @@ def retain(conn, scope, *, now=None, limit=500):
             "AND julianday(created_at)<julianday(?) ORDER BY created_at,summary_id LIMIT ?)",
             (utcnow(), scope.project_id, cutoff, limit),
         )
-    return {"status": "expired", "bundles": len(bundles), "cutoff": cutoff}
+    remaining = conn.execute(
+        "SELECT count(*),coalesce(sum(length(CAST(b.payload AS BLOB))),0) "
+        "FROM knowledge_bundles b WHERE b.project_id=? AND b.payload IS NOT NULL "
+        "AND julianday(b.created_at)<julianday(?) AND NOT EXISTS "
+        "(SELECT 1 FROM knowledge_bundle_pins p WHERE p.bundle_hash=b.bundle_hash)",
+        (scope.project_id, cutoff),
+    ).fetchone()
+    protected = conn.execute(
+        "SELECT count(*),coalesce(sum(length(CAST(b.payload AS BLOB))),0) "
+        "FROM knowledge_bundles b WHERE b.project_id=? AND b.payload IS NOT NULL "
+        "AND EXISTS (SELECT 1 FROM knowledge_bundle_pins p WHERE p.bundle_hash=b.bundle_hash)",
+        (scope.project_id,),
+    ).fetchone()
+    return {
+        "status": "expired",
+        "bundles": len(bundles),
+        "cutoff": cutoff,
+        "limit": limit,
+        "eligible_remaining": remaining[0],
+        "eligible_payload_bytes": remaining[1],
+        "protected_bundles": protected[0],
+        "protected_payload_bytes": protected[1],
+        "history": history_counts(conn, scope.project_id),
+        "storage_before": before,
+        "storage_after": sqlite_space(conn),
+        "compaction": "payload expiry only; SQLite may reuse pages; no VACUUM or history deletion",
+        "retained_history": (
+            "all snapshot, version and evidence metadata; active snapshots and pins preserved"
+        ),
+    }

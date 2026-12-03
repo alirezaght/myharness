@@ -20,13 +20,6 @@ from harness.knowledge.summary_store import read
 
 @pytest.fixture
 def summary_graph(tmp_path, monkeypatch):
-    # Temporary isolated 0025 -> explicit 0027 seam until #61's shared lineage upgrade lands.
-    # This never claims public migration coverage; combined public upgrades are a separate gate.
-    import harness.db as db
-    from harness.migration_compatibility import execute_migration
-
-    packaged = db._migrations()
-    monkeypatch.setattr(db, "_migrations", lambda: [m for m in packaged if m[0] <= 25])
     repository = tmp_path / "repo"
     repository.mkdir()
     subprocess.run(["git", "init", "-q", str(repository)], check=True)
@@ -46,8 +39,6 @@ def summary_graph(tmp_path, monkeypatch):
     subprocess.run(["git", "-C", str(repository), "add", "."], check=True)
     path = tmp_path / "state.db"
     conn = connect(path)
-    sql = next(m[2] for m in packaged if m[0] == 27)
-    execute_migration(conn, sql)
     scope = operator_scope(repository)
     refresh(conn, scope)
     yield conn, scope, path
@@ -294,3 +285,69 @@ def test_credential_like_generated_claim_is_omitted_while_raw_sources_remain(sum
     assert explain(
         conn, scope, current.bundle_hash, current.payload["assertions"][0]["assertion_id"]
     )["citations"]
+
+
+@pytest.mark.parametrize("model_mode", ["missing", "local"])
+def test_combined_public_cli_and_dashboard_routes(summary_graph, monkeypatch, capsys, model_mode):
+    import os
+    from importlib import import_module
+
+    from harness.cli import main
+    from harness.controller import HarnessController
+    from harness.dashboard.knowledge_view import knowledge_action
+
+    conn, scope, path = summary_graph
+    controller = HarnessController(conn)
+    task = controller.create_task("inspect combined knowledge")
+    controller.workspace(task.id).checkpoint("investigation", {"repo_root": str(scope.repository)})
+    provider = Provider()
+    monkeypatch.setattr(
+        import_module("harness.knowledge.summary_native"), "NativeSummaryProvider", lambda: provider
+    )
+    model = os.environ.get("HARNESS_TEST_KNOWLEDGE_MODEL")
+    if model_mode == "local" and not model:
+        pytest.skip("pinned model not provisioned")
+    monkeypatch.setenv(
+        "HARNESS_KNOWLEDGE_MODEL",
+        model if model_mode == "local" else str(scope.repository / "missing-model"),
+    )
+
+    def run(*args):
+        assert main(["--db", str(path), "knowledge", *args]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    snapshot = run("refresh", task.id)["snapshot_id"]
+    generated = run("summarize", task.id, "queue", "--kind", "component")
+    assert generated["status"] == "generated" and provider.calls == 1
+    item = run("summary", task.id, generated["summary"]["summary_id"])
+    assert item["claims"] == generated["summary"]["claims"]
+    bundle = run("query", task.id, "queue", "--as-of", snapshot)
+    assert bundle["assertions"] and bundle["summaries"]
+    assert bundle["retrieval"]["effective_mode"] == ("hybrid" if model_mode == "local" else "graph")
+    if model_mode == "local":
+        assert bundle["retrieval"]["availability"] == "available"
+        assert bundle["retrieval"]["cache_hits"] > 0
+    view = run(
+        "explore",
+        task.id,
+        "--view",
+        "code",
+        "--focus",
+        "module:service",
+        "--search",
+        "queue",
+        "--relation",
+        "defines",
+        "--direction",
+        "outgoing",
+        "--as-of",
+        snapshot,
+    )
+    assert view["nodes"] and view["edges"]
+    assert view["view"] == "code" and view["direction"] == "outgoing"
+    assert run("context", task.id, "--as-of", snapshot)["deliveries"] == []
+    status, dashboard = knowledge_action(
+        path, json.dumps({"task": task.id, "query": "queue"}).encode(), "query"
+    )
+    assert status == 200 and dashboard["assertions"] and dashboard["summaries"]
+    assert provider.calls == 1  # Retrieval never generates explanatory text.

@@ -146,14 +146,12 @@ def test_pinned_or_foreign_task_cannot_receive_cached_summary(summary_graph):
 def test_actual_lesson_grant_revocation_erases_cached_derived_text(summary_graph, tmp_path):
     import sqlite3
     import subprocess
-    from pathlib import Path
 
     from harness.db import connect
     from harness.knowledge.lessons import export_lesson, grant, lesson_body, revoke
     from harness.knowledge.policy import operator_scope
     from harness.knowledge.store import ensure_project
     from harness.knowledge.summary_contract import SummaryRequest
-    from harness.migration_compatibility import execute_migration
     from tests.test_knowledge_lessons import approve, install
 
     conn, scope, _ = summary_graph
@@ -168,12 +166,6 @@ def test_actual_lesson_grant_revocation_erases_cached_derived_text(summary_graph
     destination = tmp_path / "destination.db"
     other = connect(destination)
     try:
-        execute_migration(
-            other,
-            (
-                Path(__file__).parents[1] / "harness/migrations/0027_knowledge_summaries.sql"
-            ).read_text(),
-        )
         target = operator_scope(repository)
         ensure_project(other, target)
         grant(conn, scope, other, target, "portable", 1, grant_id="summary-sharing")
@@ -214,3 +206,101 @@ def test_actual_lesson_grant_revocation_erases_cached_derived_text(summary_graph
         ]
     finally:
         other.close()
+
+
+def test_combined_purge_removes_vectors_progress_and_summary_dependencies(
+    summary_graph, monkeypatch
+):
+    from importlib import import_module
+
+    from tests.test_knowledge_semantic import RecordingEmbedder
+
+    conn, scope, path = summary_graph
+    monkeypatch.setattr(
+        import_module("harness.knowledge.semantic"), "resolve_embedder", RecordingEmbedder
+    )
+    semantic_request = replace(
+        request(), context=replace(request().context, retrieval_mode="hybrid")
+    )
+    item = generate(conn, scope, semantic_request, provider=Provider())["summary"]
+    before_vectors = {
+        r[0] for r in conn.execute("SELECT version_id FROM knowledge_semantic_vectors")
+    }
+    before_progress = {
+        r[0] for r in conn.execute("SELECT version_id FROM knowledge_semantic_progress")
+    }
+    target = item["subgraph"]["citations"][0]["version_id"]
+    assert target in before_vectors and target in before_progress
+    assert len(before_vectors) > 1
+    purge(conn, scope, [target])
+    with __import__("sqlite3").connect(path) as other:
+        assert {
+            r[0] for r in other.execute("SELECT version_id FROM knowledge_semantic_vectors")
+        } == before_vectors - {target}
+        assert {
+            r[0] for r in other.execute("SELECT version_id FROM knowledge_semantic_progress")
+        } == before_progress - {target}
+        assert other.execute(
+            "SELECT payload,evidence_json FROM knowledge_summaries"
+        ).fetchone() == (None, "{}")
+        assert (
+            other.execute("SELECT count(*) FROM knowledge_summary_dependencies").fetchone()[0] > 0
+        )
+        assert other.execute(
+            "SELECT 1 FROM knowledge_source_versions WHERE version_id=?", (target,)
+        ).fetchone()
+
+
+def test_combined_retention_bounds_payloads_preserves_pins_and_history(summary_graph, tmp_path):
+    from datetime import UTC, datetime
+
+    conn, scope, path = summary_graph
+    first = generate(conn, scope, request(), provider=Provider())["summary"]
+    second = generate(conn, scope, request("project"), provider=Provider())["summary"]
+    import shutil
+
+    from harness.knowledge.policy import operator_scope
+
+    foreign_root = tmp_path / "foreign"
+    shutil.copytree(scope.repository, foreign_root)
+    foreign = operator_scope(foreign_root)
+    refresh(conn, foreign)
+    foreign_item = generate(conn, foreign, request(), provider=Provider())["summary"]
+    bundles = [query(conn, scope, ContextRequest(text)) for text in ("queue", "service")]
+    conn.execute("UPDATE knowledge_summaries SET created_at='2000-01-01T00:00:00+00:00'")
+    recent = generate(
+        conn, scope, replace(request(), subject="queue purpose"), provider=Provider()
+    )["summary"]
+    conn.execute("UPDATE knowledge_bundles SET created_at='2000-01-01T00:00:00+00:00'")
+    conn.execute(
+        "INSERT INTO knowledge_bundle_pins VALUES (?,?)",
+        (bundles[0].bundle_hash, "execution:active"),
+    )
+    history = conn.execute("SELECT count(*) FROM knowledge_snapshots").fetchone()[0]
+    result = retain(conn, scope, now=datetime(2026, 12, 3, tzinfo=UTC), limit=1)
+    assert result["limit"] == 1 and result["bundles"] == 1
+    assert result["protected_bundles"] == 1 and result["protected_payload_bytes"] > 0
+    assert result["storage_before"] and result["storage_after"] and result["history"]
+    with __import__("sqlite3").connect(path) as other:
+        rows = other.execute(
+            "SELECT summary_id,payload,evidence_json FROM knowledge_summaries WHERE project_id=?",
+            (scope.project_id,),
+        ).fetchall()
+        assert {r[0] for r in rows} == {
+            first["summary_id"],
+            second["summary_id"],
+            recent["summary_id"],
+        }
+        assert sum(r[1] is None and r[2] == "{}" for r in rows) == 1
+        assert other.execute(
+            "SELECT payload FROM knowledge_bundles WHERE bundle_hash=?", (bundles[0].bundle_hash,)
+        ).fetchone()[0]
+        assert other.execute("SELECT count(*) FROM knowledge_snapshots").fetchone()[0] == history
+    retain(conn, scope, limit=1)
+    remaining = {
+        r[0]
+        for r in conn.execute(
+            "SELECT summary_id FROM knowledge_summaries WHERE payload IS NOT NULL"
+        )
+    }
+    assert remaining == {recent["summary_id"], foreign_item["summary_id"]}

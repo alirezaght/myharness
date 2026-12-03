@@ -60,7 +60,15 @@ def knowledge_action(db_path, body, action):
             fields.add("summary_id")
         elif action == "explain":
             fields |= {"bundle_hash", "assertion_id"}
-        if action not in {"refresh", "query", "explain", "explore", "context"}:
+        if action not in {
+            "refresh",
+            "query",
+            "explain",
+            "explore",
+            "context",
+            "summarize",
+            "summary",
+        }:
             raise ValueError("unsupported knowledge action")
         if action not in {"explore", "context"}:
             allowed = fields
@@ -68,6 +76,10 @@ def knowledge_action(db_path, body, action):
             raise ValueError("unexpected knowledge action fields")
         if not isinstance(data["task"], str) or not data["task"]:
             raise ValueError("explicit task ID required")
+        if action == "summary" and (
+            not isinstance(data["summary_id"], str) or not data["summary_id"]
+        ):
+            raise ValueError("explicit summary ID required")
         with open_state(db_path) as controller:
             repository = repository_for_task(controller, data["task"])
             if action in {"explore", "context"}:
