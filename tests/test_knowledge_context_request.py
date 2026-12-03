@@ -531,3 +531,46 @@ def test_legacy_explanation_does_not_derive_task_binding(graph, monkeypatch):
     assert module.explain(
         conn, scope, bundle.bundle_hash, bundle.payload["assertions"][0]["assertion_id"]
     )["citations"]
+
+
+def test_typed_candidate_cap_preserves_permitted_relevance_and_exact_entities(graph, monkeypatch):
+    import subprocess
+    from importlib import import_module
+
+    from harness.knowledge.models import ContextRequest
+    from harness.knowledge.policy import operator_scope
+    from harness.knowledge.refresh import refresh
+
+    module = import_module("harness.knowledge.query")
+    conn, scope = graph
+    for number in range(20):
+        (scope.repository / f"noise{number}.py").write_text("def cache():\n    return 'cache'\n")
+    target = scope.repository / "boundary.py"
+    target.write_text(
+        "def invalidate():\n"
+        "    # cache invalidation enforces expired entry boundaries\n"
+        "    return None\n"
+    )
+    subprocess.run(["git", "-C", str(scope.repository), "add", "."], check=True)
+    refresh(conn, scope, facts=None)
+    foreign = scope.repository.parent / "foreign"
+    foreign.mkdir()
+    subprocess.run(["git", "init", "-q", str(foreign)], check=True)
+    for number in range(8):
+        (foreign / f"private{number}.py").write_text(target.read_text())
+    subprocess.run(["git", "-C", str(foreign), "add", "."], check=True)
+    refresh(conn, operator_scope(foreign), facts=None)
+    monkeypatch.setattr(module, "CANDIDATE_CAP", 3)
+    request = ContextRequest(
+        "How does cache invalidation enforce expired entry boundaries?", stage="implementation"
+    )
+    result = module.query(conn, scope, request).to_dict()
+    assert result["assertions"]
+    assert "boundary.py" in {citation["locator"] for citation in result["citations"]}
+    assert all("private" not in citation["locator"] for citation in result["citations"])
+    explicit = module.query(
+        conn,
+        scope,
+        ContextRequest(request.query, entity_refs=("module:service",), stage="implementation"),
+    ).to_dict()
+    assert "service.py" in {citation["locator"] for citation in explicit["citations"]}

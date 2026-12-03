@@ -3,11 +3,12 @@
 import json
 import re
 from collections import defaultdict, deque
+from math import sqrt
 from pathlib import PurePosixPath
 
 from harness.knowledge.models import canonical
 
-RANKING_VERSION = "task-context-4"
+RANKING_VERSION = "task-context-8"
 STAGE_PREDICATES = {
     "investigation": ("defines", "references", "imports"),
     "planning": (
@@ -34,10 +35,107 @@ STAGE_PREDICATES = {
 }
 
 
+QUESTION_WORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "can",
+        "do",
+        "does",
+        "for",
+        "from",
+        "how",
+        "in",
+        "into",
+        "is",
+        "it",
+        "of",
+        "on",
+        "or",
+        "that",
+        "the",
+        "these",
+        "this",
+        "to",
+        "was",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "with",
+        "without",
+        "would",
+    }
+)
+TEST_WORDS = {"test", "tests", "testing", "regression", "regressions", "verification"}
+CODE_SUFFIXES = {
+    ".py",
+    ".js",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".go",
+    ".rs",
+    ".java",
+    ".rb",
+    ".cs",
+    ".c",
+    ".cpp",
+}
+
+
 def tokens(request):
-    return sorted(set(re.findall(r"[\w.-]+", (request.query + " " + request.objective).lower())))[
-        :64
-    ]
+    words = sorted(set(re.findall(r"[\w.-]+", (request.query + " " + request.objective).lower())))
+    if request.stage or request.objective or request.affected_entities or request.estimated_tokens:
+        meaningful = [word for word in words if word not in QUESTION_WORDS]
+        words = meaningful or words
+    return words[:64]
+
+
+def _test_source(name):
+    path = PurePosixPath(name)
+    return (
+        bool(set(path.parts) & {"test", "tests", "__tests__", "spec", "specs"})
+        or path.name.startswith("test_")
+        or "_test." in path.name
+        or ".test." in path.name
+        or ".spec." in path.name
+    )
+
+
+def _intent(request):
+    return set(re.findall(r"[a-z]+", (request.query + " " + request.objective).lower()))
+
+
+def _words(text):
+    # Keep whole identifiers as well as their snake_case/camelCase components.
+    identifiers = {
+        word.lower()
+        for word in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", text)
+        if "_" in word or any(char.isupper() for char in word[1:])
+    }
+    split = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])|(?<=[a-z0-9])(?=[A-Z])", " ", text)
+    return (set(re.findall(r"[^\W_]+", split.lower())) | identifiers) - QUESTION_WORDS
+
+
+def lexical_relevance(row, request):
+    """Binary cosine overlap: word boundaries and source length, without fitted weights."""
+    wanted = _words(request.query + " " + request.objective)
+    topic = (
+        wanted
+        - TEST_WORDS
+        - {"production", "code", "approved", "approval", "decision", "decisions", "architecture"}
+    )
+    wanted = topic or wanted
+    source = _words(f"{row['subject']} {row.get('object') or ''} {row['text']}")
+    return len(wanted & source) / sqrt(len(wanted) * len(source)) if wanted and source else 0
 
 
 def affected_paths(request):
@@ -70,12 +168,33 @@ def reasons(row, request, locators=()):
         result.append("directory-guidance-candidate")
     if row["predicate"] in STAGE_PREDICATES.get(request.stage, ()):
         result.append("stage-predicate")
-    text = (request.query + " " + request.objective).lower()
-    if any(word in text for word in ("test", "regression", "verification")) and any(
-        PurePosixPath(name).name.startswith("test_") or "tests" in PurePosixPath(name).parts
-        for name in locators
-    ):
+    intent = _intent(request)
+    if intent & TEST_WORDS and any(_test_source(name) for name in locators):
         result.append("test-focused-objective")
+    if lexical_relevance(row, request):
+        result.append("word-boundary-length-normalized-relevance")
+        if (
+            request.stage == "implementation"
+            and not intent & TEST_WORDS
+            and any(
+                PurePosixPath(name).suffix in CODE_SUFFIXES and not _test_source(name)
+                for name in locators
+            )
+        ):
+            result.append("implementation-source-candidate")
+        topic = set(tokens(request)) - {
+            "decision",
+            "decisions",
+            "architecture",
+            "approved",
+            "approval",
+        }
+        if (
+            intent & {"decision", "decisions", "architecture"}
+            and row.get("_approved_decision")
+            and any(term in row["text"].lower() for term in topic)
+        ):
+            result.append("recorded-approved-decision-objective")
     return result
 
 
@@ -119,7 +238,6 @@ def declared_test_relevance(row):
 
 def rank_key(row, request, locators=()):
     why = reasons(row, request, locators)
-    text = f"{row['subject']} {row.get('object') or ''} {row['text']}".lower()
     priorities = STAGE_PREDICATES.get(request.stage, ())
     return (
         -int(row.get("_reference_definition", False)),
@@ -128,14 +246,14 @@ def rank_key(row, request, locators=()):
         -int("directory-guidance-candidate" in why),
         -int("test-focused-objective" in why),
         -int("exact-affected-source" in why),
-        -int(request.stage == "implementation" and row.get("_approved_decision", False)),
-        -int(
-            row["predicate"] == "defines"
-            and ("test-focused-objective" in why or "exact-affected-source" in why)
-        ),
+        -int("recorded-approved-decision-objective" in why),
+        -int("implementation-source-candidate" in why),
+        # A check's own name is more specific than repeated module/body vocabulary.
+        -name_relevance(row, request) if _intent(request) & TEST_WORDS else 0,
         -row.get("_fusion", 0),
+        -lexical_relevance(row, request),
         -name_relevance(row, request),
-        -sum(token in text for token in tokens(request)),
+        -int(request.stage == "implementation" and row.get("_approved_decision", False)),
         priorities.index(row["predicate"]) if row["predicate"] in priorities else len(priorities),
         row["assertion_id"],
     )
@@ -174,7 +292,11 @@ def ranked_candidates(rows, request, located, exclusions=None):
     # A test objective needs both check evidence and the affected implementation.
     # Reserve no assertions: alternate bounded candidates, leaving normal packing intact.
     if tests and support:
-        tests = diverse_sources(tests, located)
+        # Diversify within relevance tiers so another source's boilerplate cannot
+        # displace a named check from a source that already contributed one.
+        named = [aid for aid in tests if name_relevance(rows[aid], request)]
+        unnamed = [aid for aid in tests if not name_relevance(rows[aid], request)]
+        tests = diverse_sources(named, located) + diverse_sources(unnamed, located)
         mixed = []
         while tests or support:
             mixed.extend(tests[:2])

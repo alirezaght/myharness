@@ -123,7 +123,14 @@ def test_light_happy_path_reaches_approved_without_planning_or_comparison(cli, t
     assert "behavior_observations" not in st
     code, out, err = invoke(cli, "review-packet", "--stage", "light")
     packet = json.loads(out)["content"]
-    assert packet["kind"] == "light-review-packet-v1" and packet["knowledge"]["items"] == []
+    assert packet["kind"] == "light-review-packet-v1"
+    assert {item["reference"] for item in packet["knowledge"]["items"]} == {
+        "packet:#/task_package", "packet:#/amendments", "packet:#/candidate",
+        "packet:#/repository_review_rules", "packet:#/evidence", "packet:#/gates",
+        "packet:#/unverified", "packet:#/coverage", "packet:#/rework_recovery_lineage",
+    }
+    assert "corpus retrieval refused" in packet["knowledge_metadata"]["source_basis"]
+    assert packet["knowledge_metadata"]["observation"] == "prepared; host delivery and model use unobserved"
     assert packet["candidate"]["diff"] and packet["criteria"] == ["AC-01"]
     assert "behavior" not in packet
     assert packet["coverage"] == {"blockers": [], "notes": []}
@@ -671,7 +678,12 @@ def test_the_knowledge_slot_is_bounded_and_cited_by_reference(cli, tmp_path, rep
     body = tmp_path / "body.md"
     body.write_text("Implement parse_quantity.\n")
     code, out, err = invoke(cli, "writer", "handoff", "--id", "engineer", "--body-file", str(body))
-    assert "KNOWLEDGE — task-relevant context, cited by reference and revision" in out and "none supplied" in out
+    assert "KNOWLEDGE — bounded advisory context; preparation only" in out
+    handoff = state(cli)["writers"]["engineer"]["handoffs"][-1]
+    context = handoff["knowledge_context"]
+    assert context["items"] and context["items_bytes"] <= slot["max_bytes"]
+    assert context["graph_context"]["status"] == "unavailable"
+    assert any(item["reference"].endswith("/" + context["task_revision"]) for item in context["items"])
 
 
 def test_an_amendment_stales_the_light_authority_until_classify_light_renews_it(cli, tmp_path, repo, run_state):
