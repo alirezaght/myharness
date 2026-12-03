@@ -97,3 +97,41 @@ def sample_repo(tmp_path):
     from tests.sample_repo import make_sample_repo
 
     return make_sample_repo(tmp_path / "sample")
+
+
+@pytest.fixture
+def expected_migration_names():
+    """Independent canonical chain for #61 and its #62 summaries extension."""
+    from harness.db import MIGRATIONS_DIR
+
+    names = [
+        "0001_tasks.sql",
+        "0002_workspace.sql",
+        "0003_interview.sql",
+        "0004_design.sql",
+        "0005_decision_changes.sql",
+        "0006_spec_versions.sql",
+        "0007_test_plan.sql",
+        "0008_approvals.sql",
+        "0009_diagram_versions.sql",
+        "0010_comments.sql",
+        "0011_executions.sql",
+        "0012_delivery.sql",
+        "0013_browser_validation.sql",
+        "0014_execution_epochs.sql",
+        "0015_knowledge.sql",
+        "0016_knowledge_index.sql",
+        "0017_workspace_proposals.sql",
+        "0018_authoring.sql",
+        "0019_investigation_sources.sql",
+        "0020_planning_sessions.sql",
+        "0021_reliability_observations.sql",
+        "0022_reliability_timeline.sql",
+        "0023_runtime_policy.sql",
+        "0024_dependency_launch_fencing.sql",
+        "0025_incident_catalog.sql",
+        "0026_knowledge_semantic.sql",
+    ]
+    if (MIGRATIONS_DIR / "0027_knowledge_summaries.sql").is_file():
+        names.append("0027_knowledge_summaries.sql")
+    return names
