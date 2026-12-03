@@ -147,6 +147,28 @@ function renderExplorerContent(container, data, state, select) {
   const old = container._identity;
   const identity = JSON.stringify(data);
   if (old === identity) return;
+  const bundle = data.bundle ? { ...data.bundle } : null;
+  if (bundle) delete bundle.receipt_id;
+  const evidenceIdentity = JSON.stringify({
+    task: state.taskId,
+    repository: data.repository,
+    project: data.project_id,
+    snapshot: data.snapshot_id,
+    activeSnapshot: data.active_snapshot_id,
+    historical: data.historical,
+    scope: {
+      view: data.view,
+      focus: data.focus ?? null,
+      search: data.search ?? "",
+      direction: data.direction ?? "both",
+      relation: data.relation ?? "",
+    },
+    bundle,
+  });
+  const retainedAssertions = container._evidenceIdentity === evidenceIdentity
+    ? new Map([...container.querySelectorAll(".knowledge-assertion")]
+      .map(article => [article.id, article]))
+    : null;
   const view = captureKnowledgeStatusView(container);
   const openDisclosures = new Set([...container.querySelectorAll("details")]
     .filter(n => n.open).map(n => n.dataset.explorerKey || n.querySelector("summary")?.textContent));
@@ -293,8 +315,15 @@ function renderExplorerContent(container, data, state, select) {
     sources.append(evidence);
     fragment.append(sources);
   }
+  if (retainedAssertions) {
+    for (const article of fragment.querySelectorAll(".knowledge-assertion")) {
+      const previous = retainedAssertions.get(article.id);
+      if (previous) article.replaceWith(previous);
+    }
+  }
   container.replaceChildren(fragment);
   container._identity = identity;
+  container._evidenceIdentity = evidenceIdentity;
   for (const disclosure of container.querySelectorAll("details")) {
     if (openDisclosures.has(disclosure.dataset.explorerKey || disclosure.querySelector("summary")?.textContent)) disclosure.open = true;
   }
