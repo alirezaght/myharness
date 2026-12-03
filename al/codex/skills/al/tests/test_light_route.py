@@ -871,3 +871,24 @@ def test_light_packet_carries_advisory_coverage_as_unverified(run_state, cli, tm
     assert packet["coverage"]["notes"] == [
         "coverage unverified (in the change's scope; AL could not establish this check): missing-check: . no executable binding"
     ]
+
+
+def test_authored_review_reports_provenance_location_and_itemization_together(repo, monkeypatch):
+    import al_light_review as review
+    digest = 'a' * 64
+    criterion = 'AC-01: Return the requested quantity.'
+    packet = {'criteria': [criterion]}
+    monkeypatch.setattr(review.A, 'read_json', lambda ref: packet)
+    state = {'review': {'packets': {'light': {'sha256': digest}}}}
+    authored = {key: ('reviewer' if expected == 'string' else [])
+                for key, expected in review.AUTHORED_FIELDS.items()}
+    authored.update(packet_hash=digest, inspected_artifacts=[{'sha256': digest}],
+                    requirements=[{'id': 'R1', 'status': 'SATISFIED', 'criterion': 'AC-01',
+                                   'text': 'Reject a different condition.', 'locations': ['/external/log'],
+                                   'evidence': ['E1']}])
+    with pytest.raises(SystemExit) as caught:
+        review._assemble(state, authored)
+    message = str(caught.value)
+    assert 'inspected_artifacts: expected array of strings' in message
+    assert 'requirements[0].locations' in message
+    assert 'needs its own requirement quoting it' in message and criterion in message

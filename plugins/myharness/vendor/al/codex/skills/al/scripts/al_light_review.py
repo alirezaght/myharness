@@ -306,6 +306,14 @@ def _evidence(st, ids, where):
         refuse(where + " evidence must list passing ledger ids; accepted: " + (", ".join(passing) or "none yet"))
 
 
+def _needs_criterion_quote(criterion, criteria, rows):
+    return len(criterion.split()) > 1 and not any(
+        resolve(row.get("criterion"), criteria) == criterion
+        and row.get("status") != "NOT_APPLICABLE"
+        and isinstance(row.get("text"), str) and canon(row["text"])
+        and canon(row["text"]) in canon(criterion) for row in rows)
+
+
 def _requirements(st, report, current):
     rows = report["requirements"]
     if not isinstance(rows, list) or not rows:
@@ -371,9 +379,7 @@ def _requirements(st, report, current):
         refuse("the light review must cover every task package criterion; link each with `criterion`: "
                + ", ".join(short.get(c, c) for c in uncovered))
     for criterion in criteria:
-        if len(criterion.split()) > 1 and not any(
-                resolve(row.get("criterion"), criteria) == criterion and row["status"] != "NOT_APPLICABLE"
-                and canon(row["text"]) in canon(criterion) for row in rows):
+        if _needs_criterion_quote(criterion, criteria, rows):
             aliases = {full: key for key, full in criterion_ids(criteria).items()}
             refuse("itemised package criterion " + repr(criterion[:60]) + " needs its own requirement quoting it: "
                    "a row with `criterion` " + repr(aliases.get(criterion, criterion))
@@ -518,6 +524,8 @@ def _assemble(st, authored):
         for criterion in criteria:
             if criterion not in linked:
                 errors.append(f"requirements: missing criterion {criterion}")
+            elif _needs_criterion_quote(criterion, criteria, rows):
+                errors.append(f"requirements: itemised package criterion {criterion!r} needs its own requirement quoting it")
     if errors:
         refuse("light authored report fields: " + "; ".join(errors))
     attempt = packet["attempt"]
