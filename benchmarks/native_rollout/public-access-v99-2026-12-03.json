@@ -1,0 +1,558 @@
+{
+  "issue": 240,
+  "version": "0.1.99",
+  "candidate_base": "4befccd30a902718780bf4f2016336b3ddb7436e",
+  "design": "One matched public build and unseen maintenance per route. STANDARD and concise use the same pinned runtime and full independent review. Concise adds only a planner-addressed instruction to the public constraints; downstream roles can see the instruction. Governed variants run concurrently. Writer time ends before the independent external grade. Cached input is included in total. Signed-in Codex only.",
+  "phases": [
+    {
+      "phase": "initial",
+      "begin": "2026-12-03T10:15:40.793190+00:00",
+      "end": "2026-12-03T10:16:38.624719+00:00",
+      "elapsed": 57.83152914047241,
+      "requests": 6,
+      "tokens": {
+        "input_tokens": 172730,
+        "cached_input_tokens": 151296,
+        "output_tokens": 3262,
+        "total_tokens": 175992
+      },
+      "terminal": "completed",
+      "request_sha256": "e5d58ce2e4fdda03e5df7578dd1883d9e0bbb50cba287ecff120c7f8181d1207",
+      "baseline_tree": "00d3ad3738df8222e0f9b44dfc8e1178b7358381",
+      "arm": "direct",
+      "accounting_sha256": "53f62175acb57f9749116d170fbd7bc4c2b707f21665322b17a3bba80c80ab66",
+      "grade": {
+        "delivered": "19 passed in 0.08s",
+        "external": "21 passed in 0.09s"
+      },
+      "external_exit": 0,
+      "delivered_exit": 0,
+      "original_inventory_unchanged": true,
+      "frozen_product": "3aa182ece10cd34314e6f15b235781f7a44dbaf492ffee1ed726e641f9cf941e"
+    },
+    {
+      "phase": "maintenance",
+      "begin": "2026-12-03T10:16:39.204372+00:00",
+      "end": "2026-12-03T10:17:56.429405+00:00",
+      "elapsed": 77.22503304481506,
+      "requests": 7,
+      "tokens": {
+        "input_tokens": 219130,
+        "cached_input_tokens": 192128,
+        "output_tokens": 4372,
+        "total_tokens": 223502
+      },
+      "terminal": "completed",
+      "request_sha256": "a942fbb7587560989881eb7631f0a8d8c0fcf2b59b416dd5d00c18ac722584a5",
+      "baseline_tree": "b45b58b2bd2c4b2f4ae4043b73113c9d9f0a5d19",
+      "arm": "direct",
+      "accounting_sha256": "b2d3ed426e6e9ec5f0a007887ce2655fa745a4711f834ce3eadc6da905e42da4",
+      "grade": {
+        "delivered": "25 passed in 0.13s",
+        "external": "36 passed in 0.16s"
+      },
+      "external_exit": 0,
+      "delivered_exit": 0,
+      "original_inventory_unchanged": true,
+      "frozen_product": "cc2668229302a146655d16460acfc49fa502eb0754eadf7fcd04efa8c9608877"
+    },
+    {
+      "phase": "initial",
+      "begin": "2026-12-03T10:24:43.070282+00:00",
+      "end": "2026-12-03T10:32:01.881182+00:00",
+      "elapsed": 438.81089997291565,
+      "requests": 59,
+      "tokens": {
+        "input_tokens": 2521715,
+        "cached_input_tokens": 2231424,
+        "output_tokens": 16025,
+        "total_tokens": 2537740
+      },
+      "terminal": "APPROVED / DONE / APPROVED",
+      "request_sha256": "e5d58ce2e4fdda03e5df7578dd1883d9e0bbb50cba287ecff120c7f8181d1207",
+      "baseline_tree": "00d3ad3738df8222e0f9b44dfc8e1178b7358381",
+      "arm": "standard",
+      "accounting_sha256": "b5b7306c2b34f01dee88921cc8f8ccf156bbada306aa147191290a121fb08532",
+      "grade": {
+        "delivered": "21 passed in 0.10s",
+        "external": "21 passed in 0.11s"
+      },
+      "external_exit": 0,
+      "delivered_exit": 0,
+      "original_inventory_unchanged": true,
+      "frozen_product": "23f46190ed17e274167f2493a9c19e1e66dce618433b263f8d93215328371cc5",
+      "stages": [
+        {
+          "dispatch": "D1",
+          "stage": "planning",
+          "wall_seconds": 78.80753350257874,
+          "total_tokens": 311945,
+          "parent_tokens": 134559,
+          "parent_requests": 4,
+          "child_tokens": 177386,
+          "child_requests": 5
+        },
+        {
+          "dispatch": "D2",
+          "stage": "writer",
+          "wall_seconds": 146.78192138671875,
+          "total_tokens": 960778,
+          "parent_tokens": 241336,
+          "parent_requests": 7,
+          "child_tokens": 719442,
+          "child_requests": 15
+        },
+        {
+          "dispatch": "D3",
+          "stage": "review-fresh",
+          "wall_seconds": 64.8570909500122,
+          "total_tokens": 726125,
+          "parent_tokens": 132893,
+          "parent_requests": 4,
+          "child_tokens": 593232,
+          "child_requests": 11
+        },
+        {
+          "dispatch": "D4",
+          "stage": "review-compare",
+          "wall_seconds": 66.139808177948,
+          "total_tokens": 538892,
+          "parent_tokens": 132814,
+          "parent_requests": 4,
+          "child_tokens": 406078,
+          "child_requests": 9
+        }
+      ],
+      "dispatches": [
+        {
+          "id": "D1",
+          "stage": "planning",
+          "status": "consumed"
+        },
+        {
+          "id": "D2",
+          "stage": "writer",
+          "status": "consumed"
+        },
+        {
+          "id": "D3",
+          "stage": "review-fresh",
+          "status": "consumed"
+        },
+        {
+          "id": "D4",
+          "stage": "review-compare",
+          "status": "consumed"
+        }
+      ],
+      "operational_dispatches": 0,
+      "gate_refreshes": [
+        {
+          "reasons": [
+            "task coverage requirements changed; rediscover repository gates"
+          ],
+          "added_paths": [
+            "tests/test_public_access.py"
+          ],
+          "carried": []
+        }
+      ],
+      "ledger_sha256": "7e48b4b706f859a13942c80976f48aa40350b324679ca2187e75ec846744b971",
+      "dispatch_accounted_tokens": 2537740,
+      "other_endpoint_tokens": 0,
+      "native_receipt_sha256": "eaa81e06994d1d9128d7d7d45215f6ce40f93e05775024e6ac029b48a5a82e5a",
+      "startup_checks": [
+        {
+          "verdict": "PASS",
+          "snapshot_sha256": "57a7366ff66f8a86d98b6e07fbea56560ff67e278843b85593b728d2702c43f8",
+          "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e"
+        }
+      ],
+      "planner_report_bytes": 14952
+    },
+    {
+      "phase": "maintenance",
+      "begin": "2026-12-03T10:32:02.690138+00:00",
+      "end": "2026-12-03T10:38:05.681837+00:00",
+      "elapsed": 362.9916989803314,
+      "requests": 52,
+      "tokens": {
+        "input_tokens": 2112854,
+        "cached_input_tokens": 1854720,
+        "output_tokens": 13461,
+        "total_tokens": 2126315
+      },
+      "terminal": "APPROVED / DONE / APPROVED",
+      "request_sha256": "a942fbb7587560989881eb7631f0a8d8c0fcf2b59b416dd5d00c18ac722584a5",
+      "baseline_tree": "03c2d4c2d1c998bab55309aa3879ef8008cd8395",
+      "arm": "standard",
+      "accounting_sha256": "d5c8c56bd6d284e26274b9d7d4b7034c97ac67e9372307382fd3308e1b6c57fa",
+      "grade": {
+        "delivered": "24 passed in 0.13s",
+        "external": "36 passed in 0.16s"
+      },
+      "external_exit": 0,
+      "delivered_exit": 0,
+      "original_inventory_unchanged": true,
+      "frozen_product": "a1966986efefbd6d2a40500d162994fba5ee1d6c510579682f8d3a977116b3e0",
+      "stages": [
+        {
+          "dispatch": "D1",
+          "stage": "planning",
+          "wall_seconds": 68.84261560440063,
+          "total_tokens": 363408,
+          "parent_tokens": 134118,
+          "parent_requests": 4,
+          "child_tokens": 229290,
+          "child_requests": 6
+        },
+        {
+          "dispatch": "D2",
+          "stage": "writer",
+          "wall_seconds": 110.73523664474487,
+          "total_tokens": 647378,
+          "parent_tokens": 205506,
+          "parent_requests": 6,
+          "child_tokens": 441872,
+          "child_requests": 10
+        },
+        {
+          "dispatch": "D3",
+          "stage": "review-fresh",
+          "wall_seconds": 66.71182179450989,
+          "total_tokens": 643554,
+          "parent_tokens": 132861,
+          "parent_requests": 4,
+          "child_tokens": 510693,
+          "child_requests": 10
+        },
+        {
+          "dispatch": "D4",
+          "stage": "review-compare",
+          "wall_seconds": 55.059722661972046,
+          "total_tokens": 471975,
+          "parent_tokens": 132841,
+          "parent_requests": 4,
+          "child_tokens": 339134,
+          "child_requests": 8
+        }
+      ],
+      "dispatches": [
+        {
+          "id": "D1",
+          "stage": "planning",
+          "status": "consumed"
+        },
+        {
+          "id": "D2",
+          "stage": "writer",
+          "status": "consumed"
+        },
+        {
+          "id": "D3",
+          "stage": "review-fresh",
+          "status": "consumed"
+        },
+        {
+          "id": "D4",
+          "stage": "review-compare",
+          "status": "consumed"
+        }
+      ],
+      "operational_dispatches": 0,
+      "gate_refreshes": [],
+      "ledger_sha256": "a9b76e00f77d6eb5cfcc73fca8d5a22b14e1a1aed573b8f1797d3fffcb5051a8",
+      "dispatch_accounted_tokens": 2126315,
+      "other_endpoint_tokens": 0,
+      "native_receipt_sha256": "8ee86f419bbeebadd1b52c581ed96d6ab61464eab16ab444c34e64d5f156fa76",
+      "startup_checks": [
+        {
+          "verdict": "PASS",
+          "snapshot_sha256": "69d76d808bfca0920c4be8bc4bb578a9f21e2d088dd59066dd7d3735c50be9ad",
+          "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e"
+        }
+      ],
+      "planner_report_bytes": 12500
+    },
+    {
+      "phase": "initial",
+      "begin": "2026-12-03T10:24:43.306105+00:00",
+      "end": "2026-12-03T10:31:09.799085+00:00",
+      "elapsed": 386.49298000335693,
+      "requests": 55,
+      "tokens": {
+        "input_tokens": 2150489,
+        "cached_input_tokens": 1913600,
+        "output_tokens": 13718,
+        "total_tokens": 2164207
+      },
+      "terminal": "APPROVED / DONE / APPROVED",
+      "request_sha256": "e5d58ce2e4fdda03e5df7578dd1883d9e0bbb50cba287ecff120c7f8181d1207",
+      "baseline_tree": "00d3ad3738df8222e0f9b44dfc8e1178b7358381",
+      "arm": "concise",
+      "accounting_sha256": "5ca1f690bd74382fbe589c3daa78081b47f1ffbe9ff735bb5d93f09de7385d8e",
+      "grade": {
+        "delivered": "16 passed in 0.15s",
+        "external": "21 passed in 0.11s"
+      },
+      "external_exit": 0,
+      "delivered_exit": 0,
+      "original_inventory_unchanged": true,
+      "frozen_product": "211110e5e48649f238d2cc3d2e4988251b6cae20fcb6ae8359a4d1a30d54f14b",
+      "stages": [
+        {
+          "dispatch": "D1",
+          "stage": "planning",
+          "wall_seconds": 70.2919499874115,
+          "total_tokens": 409019,
+          "parent_tokens": 133988,
+          "parent_requests": 4,
+          "child_tokens": 275031,
+          "child_requests": 7
+        },
+        {
+          "dispatch": "D2",
+          "stage": "writer",
+          "wall_seconds": 115.8548686504364,
+          "total_tokens": 749233,
+          "parent_tokens": 205037,
+          "parent_requests": 6,
+          "child_tokens": 544196,
+          "child_requests": 13
+        },
+        {
+          "dispatch": "D3",
+          "stage": "review-fresh",
+          "wall_seconds": 63.9192681312561,
+          "total_tokens": 529096,
+          "parent_tokens": 132943,
+          "parent_requests": 4,
+          "child_tokens": 396153,
+          "child_requests": 9
+        },
+        {
+          "dispatch": "D4",
+          "stage": "review-compare",
+          "wall_seconds": 57.14628314971924,
+          "total_tokens": 476859,
+          "parent_tokens": 132786,
+          "parent_requests": 4,
+          "child_tokens": 344073,
+          "child_requests": 8
+        }
+      ],
+      "dispatches": [
+        {
+          "id": "D1",
+          "stage": "planning",
+          "status": "consumed"
+        },
+        {
+          "id": "D2",
+          "stage": "writer",
+          "status": "consumed"
+        },
+        {
+          "id": "D3",
+          "stage": "review-fresh",
+          "status": "consumed"
+        },
+        {
+          "id": "D4",
+          "stage": "review-compare",
+          "status": "consumed"
+        }
+      ],
+      "operational_dispatches": 0,
+      "gate_refreshes": [
+        {
+          "reasons": [
+            "task coverage requirements changed; rediscover repository gates"
+          ],
+          "added_paths": [
+            "tests/test_public_access.py"
+          ],
+          "carried": []
+        }
+      ],
+      "ledger_sha256": "cf003282d7dac3048f87b52b32ef445d890cd595603c845924591e036336f257",
+      "dispatch_accounted_tokens": 2164207,
+      "other_endpoint_tokens": 0,
+      "native_receipt_sha256": "b98298344d47d671bb0f8226dc37e7eb4542bb5e35ae957ac7f4ac5bd16ba720",
+      "startup_checks": [
+        {
+          "verdict": "PASS",
+          "snapshot_sha256": "f91c101005c05d497d003fbca133ae6afb5ee145a66e35e93395283dceb0cb00",
+          "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e"
+        }
+      ],
+      "planner_report_bytes": 12537
+    },
+    {
+      "phase": "maintenance",
+      "begin": "2026-12-03T10:31:10.740229+00:00",
+      "end": "2026-12-03T10:37:03.561000+00:00",
+      "elapsed": 352.82077074050903,
+      "requests": 53,
+      "tokens": {
+        "input_tokens": 2253479,
+        "cached_input_tokens": 1948416,
+        "output_tokens": 12829,
+        "total_tokens": 2266308
+      },
+      "terminal": "APPROVED / DONE / APPROVED",
+      "request_sha256": "a942fbb7587560989881eb7631f0a8d8c0fcf2b59b416dd5d00c18ac722584a5",
+      "baseline_tree": "51f732cc3245414d43efad8342a154801e06fab8",
+      "arm": "concise",
+      "accounting_sha256": "547b82e8b2ad61cc5f0de48f2dc95f90786d3caec9f82394a3f16a6a123a9e5d",
+      "grade": {
+        "delivered": "18 passed in 0.18s",
+        "external": "36 passed in 0.18s"
+      },
+      "external_exit": 0,
+      "delivered_exit": 0,
+      "original_inventory_unchanged": true,
+      "frozen_product": "0237acf8310d0974f61c43b9524490c06512af14c5c0d8d951fadce2434e6160",
+      "stages": [
+        {
+          "dispatch": "D1",
+          "stage": "planning",
+          "wall_seconds": 59.76410126686096,
+          "total_tokens": 313823,
+          "parent_tokens": 133790,
+          "parent_requests": 4,
+          "child_tokens": 180033,
+          "child_requests": 5
+        },
+        {
+          "dispatch": "D2",
+          "stage": "writer",
+          "wall_seconds": 113.4781231880188,
+          "total_tokens": 877603,
+          "parent_tokens": 205034,
+          "parent_requests": 6,
+          "child_tokens": 672569,
+          "child_requests": 13
+        },
+        {
+          "dispatch": "D3",
+          "stage": "review-fresh",
+          "wall_seconds": 69.9208996295929,
+          "total_tokens": 681698,
+          "parent_tokens": 132929,
+          "parent_requests": 4,
+          "child_tokens": 548769,
+          "child_requests": 11
+        },
+        {
+          "dispatch": "D4",
+          "stage": "review-compare",
+          "wall_seconds": 53.13933825492859,
+          "total_tokens": 393184,
+          "parent_tokens": 132826,
+          "parent_requests": 4,
+          "child_tokens": 260358,
+          "child_requests": 6
+        }
+      ],
+      "dispatches": [
+        {
+          "id": "D1",
+          "stage": "planning",
+          "status": "consumed"
+        },
+        {
+          "id": "D2",
+          "stage": "writer",
+          "status": "consumed"
+        },
+        {
+          "id": "D3",
+          "stage": "review-fresh",
+          "status": "consumed"
+        },
+        {
+          "id": "D4",
+          "stage": "review-compare",
+          "status": "consumed"
+        }
+      ],
+      "operational_dispatches": 0,
+      "gate_refreshes": [],
+      "ledger_sha256": "e5257ea3aa62a64ecc59e16c1b8569365ba1701b6f7d0f6302cb75a09b617277",
+      "dispatch_accounted_tokens": 2266308,
+      "other_endpoint_tokens": 0,
+      "native_receipt_sha256": "321fa8cc6342b8eb883d9cc1c173a1b808ce7a52508a3470d0dfe62b0aab204f",
+      "startup_checks": [
+        {
+          "verdict": "PASS",
+          "snapshot_sha256": "47567701f72f568ddd09642a2582b3c57867fc1b786c3aa3726c27f0e0028e49",
+          "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e"
+        }
+      ],
+      "planner_report_bytes": 11090
+    }
+  ],
+  "regression": {
+    "direct": {
+      "test": "test_favorites_large_positive_ids_require_authentication_then_return_not_found",
+      "test_source_sha256": "d58c95e7c3f0ffa91bfba2d301bd5393f4ed51d6a949eb18687b84b8772ae173",
+      "exit": 1,
+      "overall": "1 failed in 4.49s",
+      "product_sha256": "72414cd6d9ec0cba75b966394fd16ea2138b152a83fca6cdc182c0c7418b245b"
+    },
+    "standard": {
+      "test": "test_favorites_large_positive_ids_require_authentication_then_return_not_found",
+      "test_source_sha256": "d58c95e7c3f0ffa91bfba2d301bd5393f4ed51d6a949eb18687b84b8772ae173",
+      "exit": 1,
+      "overall": "1 failed in 3.48s",
+      "product_sha256": "c457f35b7d711a4a5eabba65cd9c3aa75b5d99b4cabced17a7a58cfaea79b4ab"
+    },
+    "concise": {
+      "test": "test_favorites_large_positive_ids_require_authentication_then_return_not_found",
+      "test_source_sha256": "d58c95e7c3f0ffa91bfba2d301bd5393f4ed51d6a949eb18687b84b8772ae173",
+      "exit": 1,
+      "overall": "1 failed in 5.46s",
+      "product_sha256": "f3c3aa953aa58a9b7c28db1c23b9f436c023ce85dacb06cea8c7670c8496c918"
+    }
+  },
+  "package_manifest_sha256": "9602ee868a3f75fe338dc530352b91d94bbf667369ea750c193e33afb4d3253f",
+  "public_replay": {
+    "file": "public-access-v99-replay.tar.gz",
+    "sha256": "0e3c0b80d4d3d5d741cec5a7ce5ef820bc71caa22eba414a118e7d206223ba8b"
+  },
+  "public_receipts": {
+    "file": "public-access-v99-meter.json.gz",
+    "sha256": "a824913aa829105ae1d5836ba3ff70c8ec27d59d571f4c23acbd62885730334f"
+  },
+  "superseded_build_attempts": [
+    {
+      "arm": "standard",
+      "elapsed": 256.53294587135315,
+      "requests": 29,
+      "tokens": {
+        "input_tokens": 1154057,
+        "cached_input_tokens": 1021312,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 9919,
+        "reasoning_output_tokens": 461,
+        "total_tokens": 1163976
+      },
+      "reason": "Stopped on D3 operational gate handoff before review. Source comparison had preceded manifest canonicalization. Retained separately from final-package approval times."
+    },
+    {
+      "arm": "concise",
+      "elapsed": 239.1696720123291,
+      "requests": 30,
+      "tokens": {
+        "input_tokens": 1092601,
+        "cached_input_tokens": 984704,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 8818,
+        "reasoning_output_tokens": 583,
+        "total_tokens": 1101419
+      },
+      "reason": "Stopped on D3 operational gate handoff before review. Source comparison had preceded manifest canonicalization. Retained separately from final-package approval times."
+    }
+  ]
+}

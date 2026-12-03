@@ -238,3 +238,19 @@ Planning inputs fell from 27,205 to 16,283 bytes on the build and from 34,263 to
 The primary evidence file contains all 231 metered requests with hashed identifiers, the original grader output for each phase, and the protected dispatch and receipt hashes. An owner with the private benchmark archive can rerun `python3 benchmarks/native_rollout/audit_v98_private.py ~/.local/state/myharness-benchmarks/2026-12-03/delivery-240-hjb2a9tr` to verify these records against the raw ledgers and exact authored results. [Primary evidence](../benchmarks/native_rollout/public-access-v98-primary-2026-12-03.json.gz)
 
 Local release verification passed 728 affected fast-tier checks, 33 package tests, and all eight external and delivered test-suite replays from the public archive. The native macOS qualification passed 92 tests and skipped 15 Linux-only cases. Hosted CI was disabled. The repository-wide Ruff check reported 116 violations compared with 120 on the starting revision. Its format check flagged the same 16 files. The source distribution and wheel built successfully.
+
+### Verification rediscovery and reviewer retries (#240)
+
+Exercise the same public build and unseen maintenance change with signed-in Codex. When only coverage currency changes inside an admitted scope, rediscover the actual files and require identical executable gates and coverage obligations before sweeping both stages. Preserve operational handoff for changed rules, outside paths, unresolved decisions or active gate recovery. Supply the canonical IDs and current planned evidence to both independent reviewers. Preserve refusals for invalid IDs and malformed inspected-artifact references.
+
+Give direct, full STANDARD and the separately declared concise planning experiment the same public task and external graders. Both governed arms use the same startup contract and independent review. Freeze direct at writer completion and each governed product at terminal approval. Replay the independent checks and the held-out favorites boundary regression on those frozen sources. Record the full elapsed time and all native model requests, including unsuccessful attempts. Keep the rollout hold when the evidence falls short.
+
+The v0.1.99 candidate completed both full-review arms with four dispatches per phase: planner, writer, fresh reviewer and comparison reviewer. Each build automatically rediscovered the new test file and ran both gate stages. The maintenance manifests were already current. All four startup receipts passed. The governed runs had zero operational dispatches and zero rejected review submissions.
+
+| Codex route | Build time / tokens | Maintenance time / tokens | Combined time / tokens |
+| --- | ---: | ---: | ---: |
+| Direct | 57.8 s / 175,992 | 77.2 s / 223,502 | 135.1 s / 399,494 |
+| Full STANDARD | 438.8 s / 2,537,740 | 363.0 s / 2,126,315 | 801.8 s / 4,664,055 |
+| Full STANDARD with concise planning instruction | 386.5 s / 2,164,207 | 352.8 s / 2,266,308 | 739.3 s / 4,430,515 |
+
+All routes passed the 21 initial and 36 maintenance external checks. All three returned HTTP 404 where the held-out favorites test requires HTTP 401 before authentication. The rollout stays on hold. The two full STANDARD review stages used 2,380,546 tokens across the two phases. The concise instruction reduced total elapsed time in this single comparison, but planning itself used 722,842 tokens versus 675,353. Both governed arms ran concurrently, and the concise instruction was visible in the task constraints. The frozen replay exposes the missed case in a few seconds. [Measurements and qualification limits](../benchmarks/native_rollout/public-access-v99-2026-12-03.json) · [Replay](../benchmarks/native_rollout/replay_v99.py)
