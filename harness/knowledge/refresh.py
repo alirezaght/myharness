@@ -10,6 +10,7 @@ from harness.knowledge.models import (
     CODE_FACTS_EXTRACTOR,
     EXTRACTOR_VERSION,
     EXTRACTORS,
+    LEGACY_CODE_FACTS_EXTRACTOR,
     MAX_REFRESH_BYTES,
     Extraction,
     PreparedSnapshot,
@@ -68,7 +69,9 @@ def _code_facts(facts, sources, cached, commit, coverage):
             {"status": "unresolved", "reason": "al-facts-unavailable", "detail": str(error)}
         )
         return {}
-    found = {locator: (oid, []) for locator, oid in answer.get("files", {}).items()}
+    coverage.extend(answer.get("gaps", []))
+    rich = "engineering-sse-v1" in answer.get("capabilities", [])
+    found = {locator: (oid, [], rich) for locator, oid in answer.get("files", {}).items()}
     for edge in answer["edges"]:
         if edge["locator"] in found:
             found[edge["locator"]][1].append(edge)
@@ -80,8 +83,17 @@ def _with_code_facts(source, found):
     bytes, else (AL unavailable, or the file changed in between) its text-and-symbols version."""
     if source.extractor != CODE_FACTS_EXTRACTOR or not source.raw_retained:
         return source, None
-    oid, edges = found.get(source.locator, (None, None))
+    oid, edges, rich = found.get(source.locator, (None, None, False))
     if oid is not None and _blob_id(source.raw, len(oid)) == oid:
+        if not rich:
+            version = version_identity(
+                source.source_id,
+                source.content_sha256,
+                LEGACY_CODE_FACTS_EXTRACTOR,
+                source.kind,
+                source.visibility,
+            )
+            source = replace(source, version_id=version, extractor=LEGACY_CODE_FACTS_EXTRACTOR)
         return source, edges
     version = version_identity(
         source.source_id, source.content_sha256, EXTRACTOR_VERSION, source.kind, source.visibility
@@ -138,7 +150,7 @@ def refresh(
             row[0]
             for row in conn.execute(
                 "SELECT version_id FROM knowledge_extraction_cache "
-                "WHERE extractor_version IN (?,?)",
+                "WHERE extractor_version IN (" + ",".join("?" for _ in EXTRACTORS) + ")",
                 EXTRACTORS,
             )
         )
