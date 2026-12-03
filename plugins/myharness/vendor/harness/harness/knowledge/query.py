@@ -9,7 +9,9 @@ from harness.knowledge.context_ranking import (
     RANKING_VERSION,
     declared_test_relevance,
     fit_context,
+    name_relevance,
     ranked_candidates,
+    reasons,
 )
 from harness.knowledge.context_ranking import (
     tokens as context_tokens,
@@ -1030,6 +1032,21 @@ def query(
 
     direct, impact = deque(seeds), deque(reverse)
     attempted = set()
+    if semantic and binding_enabled:
+        located = candidate_context(conn, {aid: rows[aid] for aid in seeds}, CANDIDATE_CAP)
+        named_end = 0
+        for index, aid in enumerate(seeds):
+            why = reasons(rows[aid], request, located.get(aid, ()))
+            if name_relevance(rows[aid], request) and (
+                "test-focused-objective" in why or "exact-affected-source" in why
+            ):
+                named_end = index + 1
+        # Keep the ranked prefix through relevant named checks/definitions ahead
+        # of optional semantic reverse paths, preserving earlier grounded priorities.
+        for _ in range(named_end):
+            aid = direct.popleft()
+            attempted.add(aid)
+            pack(aid)
     while direct or impact:
         for stream in (direct, impact):
             while stream:

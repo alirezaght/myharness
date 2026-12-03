@@ -248,3 +248,61 @@ def test_source_diversity_keeps_named_checks_ahead_of_other_sources_boilerplate(
     assert ordered.index("helper") > ordered.index("implementation")
     # Insertion order cannot change ties or source selection under a bounded pack.
     assert ranked_candidates(dict(reversed(list(facts.items()))), request, located) == ordered
+
+
+def test_fusion_competes_with_lexical_relevance_and_preserves_lexical_fallback():
+    from harness.knowledge.context_ranking import ranked_candidates
+
+    request = ContextRequest("cache expiry", stage="planning")
+    facts = {
+        "lexical": row("lexical", text="cache expiry"),
+        "semantic": row("semantic", text="cache expiry with durable recovery and archives"),
+    }
+    assert ranked_candidates(facts, request, {}) == ["lexical", "semantic"]
+    facts["semantic"]["_fusion"] = 0.03
+    facts["lexical"]["_fusion"] = 0.02
+    assert ranked_candidates(facts, request, {}) == ["semantic", "lexical"]
+    facts["lexical"]["_fusion"] = 0.03
+    assert ranked_candidates(facts, request, {}) == ["lexical", "semantic"]
+    tied = {aid: row(aid, _fusion=0.03) for aid in ("z", "a")}
+    assert ranked_candidates(tied, request, {}) == ["a", "z"]
+
+
+def test_grounded_priorities_survive_stronger_semantic_competitors():
+    from harness.knowledge.context_ranking import ranked_candidates
+
+    competitor = row("semantic", text="cache expiry", _fusion=1)
+    scenarios = [
+        ({"_reference_definition": True, "_resolved_reference": True}, "other.md", "planning", ""),
+        ({}, "AGENTS.md", "planning", ""),
+        ({}, "service.py", "planning", ""),
+        ({}, "tests/test_cache.py", "verification", "find regression tests"),
+        ({"_approved_decision": True}, "decision.md", "implementation", "approved decision"),
+        ({}, "cache.py", "implementation", ""),
+        (
+            {
+                "predicate": "relevant-test",
+                "origin": "attributed-inference",
+                "applicability_json": '{"evidence_kind":"declaration"}',
+            },
+            "links.md",
+            "verification",
+            "",
+        ),
+    ]
+    for changes, locator, stage, objective in scenarios:
+        preferred = row("grounded", text="cache expiry", **changes)
+        request = ContextRequest(
+            "cache expiry",
+            stage=stage,
+            objective=objective,
+            affected_entities=("file:service.py",),
+        )
+        assert (
+            ranked_candidates(
+                {"semantic": competitor, "grounded": preferred},
+                request,
+                {"semantic": ["other.md"], "grounded": [locator]},
+            )[0]
+            == "grounded"
+        ), (changes, locator, stage, objective)

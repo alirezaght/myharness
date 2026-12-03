@@ -186,6 +186,86 @@ def test_shared_status_refreshes_explorer_context_and_summaries_without_stale_ov
         assert viewport == width
 
 
+@pytest.mark.parametrize("width,height", [(1280, 800), (390, 844)])
+def test_shared_status_refreshes_saved_explanations_with_section_gap_and_keyboard_order(
+    tmp_path, width, height
+):
+    from harness.dashboard.server import STATIC_DIR
+    from tests.test_dashboard_live_view_state_browser import chrome, evaluate, wait
+
+    script = """
+      window.setInterval=()=>1;
+      window.fetch=async()=>({ok:true,json:async()=>({active_snapshot_id:'snapshot-one',
+        source_count:1,entity_count:0,relationship_count:0,summaries:[
+          {summary_id:'saved',subject:'saved',freshness:'current'},
+          {summary_id:'generated',subject:'generated',freshness:'historical'}]})});
+      const panel=renderKnowledgePanel('section-gap');
+      document.getElementById('out').append(panel);
+    """
+    html = tmp_path / "knowledge-section-gap.html"
+    html.write_text(_page(STATIC_DIR, script), encoding="utf-8")
+    with chrome(tmp_path / f"section-gap-{width}", html.as_uri(), width, height) as call:
+        wait(call, "document.querySelectorAll('.knowledge-summaries button').length===2")
+        metrics = evaluate(
+            call,
+            """(()=>{
+          const saved=[...document.querySelectorAll('.knowledge-summaries button')].at(-1);
+          const refresh=document.querySelector('.knowledge-refresh');
+          const before=saved.getBoundingClientRect(), after=refresh.getBoundingClientRect();
+          saved.focus();
+          return {gap:after.top-before.bottom, savedLeft:before.left, savedRight:before.right,
+            refreshLeft:after.left, refreshRight:after.right,
+            scrollWidth:document.documentElement.scrollWidth, viewport:innerWidth};
+        })()""",
+        )
+        assert 7 <= metrics["gap"] <= 12, metrics
+        assert metrics["savedLeft"] == metrics["refreshLeft"], metrics
+        assert (
+            max(metrics["savedRight"], metrics["refreshRight"], metrics["scrollWidth"]) <= width
+        ), metrics
+        evaluate(call, "loadKnowledgeStatus(panel, 'section-gap')")
+        assert evaluate(
+            call,
+            "document.activeElement===document.querySelectorAll('.knowledge-summaries button')[1]",
+        )
+        for event in ("keyDown", "keyUp"):
+            call(
+                "Input.dispatchKeyEvent",
+                {"type": event, "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9},
+            )
+        assert evaluate(
+            call, "document.activeElement===document.querySelector('.knowledge-refresh')"
+        )
+        for event in ("keyDown", "keyUp"):
+            call(
+                "Input.dispatchKeyEvent",
+                {
+                    "type": event,
+                    "key": "Tab",
+                    "code": "Tab",
+                    "windowsVirtualKeyCode": 9,
+                    "modifiers": 8,
+                },
+            )
+        assert evaluate(
+            call,
+            "document.activeElement===document.querySelectorAll('.knowledge-summaries button')[1]",
+        )
+        evaluate(
+            call, "document.querySelector('.knowledge-refresh').scrollIntoView({block:'center'})"
+        )
+        artifacts = Path(os.environ.get("HARNESS_EXPLORER_ARTIFACTS", str(tmp_path)))
+        artifacts.mkdir(parents=True, exist_ok=True)
+        artifact = artifacts / f"saved-refresh-gap-{width}.png"
+        artifact.write_bytes(
+            base64.b64decode(call("Page.captureScreenshot", {"format": "png"})["data"])
+        )
+        print(
+            f"Saved/refresh gap {width}: {json.dumps(metrics, sort_keys=True)}; "
+            f"screenshot {artifact}"
+        )
+
+
 def test_summary_scope_select_fits_desktop_and_mobile(tmp_path):
     from harness.dashboard.server import STATIC_DIR
 
