@@ -19,14 +19,7 @@ from harness.knowledge.summary_store import read
 
 
 @pytest.fixture
-def summary_graph(tmp_path, monkeypatch):
-    # Temporary isolated 0025 -> explicit 0027 seam until #61's shared lineage upgrade lands.
-    # This never claims public migration coverage; combined public upgrades are a separate gate.
-    import harness.db as db
-    from harness.migration_compatibility import execute_migration
-
-    packaged = db._migrations()
-    monkeypatch.setattr(db, "_migrations", lambda: [m for m in packaged if m[0] <= 25])
+def summary_graph(tmp_path):
     repository = tmp_path / "repo"
     repository.mkdir()
     subprocess.run(["git", "init", "-q", str(repository)], check=True)
@@ -46,8 +39,6 @@ def summary_graph(tmp_path, monkeypatch):
     subprocess.run(["git", "-C", str(repository), "add", "."], check=True)
     path = tmp_path / "state.db"
     conn = connect(path)
-    sql = next(m[2] for m in packaged if m[0] == 27)
-    execute_migration(conn, sql)
     scope = operator_scope(repository)
     refresh(conn, scope)
     yield conn, scope, path

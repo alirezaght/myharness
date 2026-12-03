@@ -146,14 +146,12 @@ def test_pinned_or_foreign_task_cannot_receive_cached_summary(summary_graph):
 def test_actual_lesson_grant_revocation_erases_cached_derived_text(summary_graph, tmp_path):
     import sqlite3
     import subprocess
-    from pathlib import Path
 
     from harness.db import connect
     from harness.knowledge.lessons import export_lesson, grant, lesson_body, revoke
     from harness.knowledge.policy import operator_scope
     from harness.knowledge.store import ensure_project
     from harness.knowledge.summary_contract import SummaryRequest
-    from harness.migration_compatibility import execute_migration
     from tests.test_knowledge_lessons import approve, install
 
     conn, scope, _ = summary_graph
@@ -168,12 +166,6 @@ def test_actual_lesson_grant_revocation_erases_cached_derived_text(summary_graph
     destination = tmp_path / "destination.db"
     other = connect(destination)
     try:
-        execute_migration(
-            other,
-            (
-                Path(__file__).parents[1] / "harness/migrations/0027_knowledge_summaries.sql"
-            ).read_text(),
-        )
         target = operator_scope(repository)
         ensure_project(other, target)
         grant(conn, scope, other, target, "portable", 1, grant_id="summary-sharing")
