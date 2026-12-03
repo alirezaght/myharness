@@ -357,9 +357,9 @@ class CodexHost:
             raise CodexDeliveryError("Codex resumed a different launcher")
         launch_record = prompt.parent / (dispatch["id"] + "-codex-launch.json")
         try:
-            recorded_prompt_hash = json.loads(
-                launch_record.read_text(encoding="utf-8")
-            ).get("prompt_sha256")
+            recorded_prompt_hash = json.loads(launch_record.read_text(encoding="utf-8")).get(
+                "prompt_sha256"
+            )
             current_prompt_hash = hashlib.sha256(prompt.read_bytes()).hexdigest()
         except (OSError, ValueError, TypeError) as exc:
             raise CodexDeliveryError("issued prompt binding is unreadable") from exc
