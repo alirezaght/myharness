@@ -33,3 +33,9 @@ Total elapsed time was 282.16 s versus 123.27 s direct (2.29×). LIGHT used 1,55
 The approved LIGHT product passed 88 delivered tests and the direct product passed 98. Each passed all 45 external inventory checks and all 30 transfer checks. In an isolated copy of each commit, replacing the transfer debit storage key with the constant 1 left **both delivered suites green**. The first maintenance reviewer had identified this risk. The reviewer on the repeat approved a suite that missed it. The benchmark therefore shows inconsistent detection across runs.
 
 [Initial and interrupted maintenance role measurements](inventory-light-v109-meter.json) · [Approved maintenance role measurements](inventory-light-v110-maintenance-meter.json)
+
+## Multi-record maintenance repeat on v0.1.111
+
+The same approved seed and frozen task were used. All 88 delivered tests and all 75 external checks passed. In separate copies of the approved products, we replaced the source write key with 1 or the destination write key with 2. v0.1.111's delivered suite caught both changes (2 and 3 failing tests respectively). v0.1.110 caught only the destination change. The direct suite missed both. The new tests exercised four successful source/destination pairings and checked persisted state.
+
+LIGHT required 357.79 seconds and 2,127,513 raw tokens, versus 123.27 seconds and 375,060 tokens direct (2.90× time, 5.67× tokens). The first attempt's recorded check could not import Flask. The warm writer corrected the check environment before independent approval. Compared with v0.1.110, the suite gained wrong-source coverage and the run cost increased. [Role, launcher, retry and cache measurements](inventory-light-v111-maintenance-meter.json)

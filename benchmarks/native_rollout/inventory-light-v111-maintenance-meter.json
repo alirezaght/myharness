@@ -1,0 +1,72 @@
+{
+  "status": "APPROVED",
+  "elapsed": 357.79351019859314,
+  "dispatches": [
+    {
+      "dispatch": "D1",
+      "role": "al-engineer",
+      "stage": "writer",
+      "retry_of": null,
+      "status": "superseded",
+      "seconds": 187.61911804194096,
+      "role_usage": {
+        "input_tokens": 799234,
+        "cached_input_tokens": 753024,
+        "output_tokens": 7471,
+        "uncached_input_tokens": 46210,
+        "responses": 17
+      },
+      "launcher_usage": {
+        "input_tokens": 240964,
+        "cached_input_tokens": 212096,
+        "output_tokens": 392,
+        "uncached_input_tokens": 28868,
+        "responses": 7
+      }
+    },
+    {
+      "dispatch": "D2",
+      "role": "al-engineer",
+      "stage": "writer",
+      "retry_of": "D1",
+      "status": "consumed",
+      "seconds": 47.022387083037756,
+      "role_usage": {
+        "input_tokens": 415230,
+        "cached_input_tokens": 409728,
+        "output_tokens": 1031,
+        "uncached_input_tokens": 5502,
+        "responses": 7
+      },
+      "launcher_usage": {
+        "input_tokens": 222186,
+        "cached_input_tokens": 211840,
+        "output_tokens": 309,
+        "uncached_input_tokens": 10346,
+        "responses": 5
+      }
+    },
+    {
+      "dispatch": "D3",
+      "role": "al-architect",
+      "stage": "review-light",
+      "retry_of": null,
+      "status": "consumed",
+      "seconds": 97.54024333402049,
+      "role_usage": {
+        "input_tokens": 267063,
+        "cached_input_tokens": 210432,
+        "output_tokens": 3295,
+        "uncached_input_tokens": 56631,
+        "responses": 6
+      },
+      "launcher_usage": {
+        "input_tokens": 170040,
+        "cached_input_tokens": 139904,
+        "output_tokens": 298,
+        "uncached_input_tokens": 30136,
+        "responses": 5
+      }
+    }
+  ]
+}
