@@ -13,6 +13,8 @@ from harness.cli_knowledge import (
     query_knowledge,
     refresh_knowledge,
     repository_for_task,
+    summarize_knowledge,
+    summary_knowledge,
 )
 from harness.dashboard.bodies import busy_failure, parse_body
 from harness.dashboard.view import open_state
@@ -52,9 +54,21 @@ def knowledge_action(db_path, body, action):
             fields.add("query")
             if not isinstance(data, dict) or not isinstance(data.get("query"), str):
                 raise ValueError("query text is required")
+        elif action == "summarize":
+            fields |= {"subject", "kind"}
+        elif action == "summary":
+            fields.add("summary_id")
         elif action == "explain":
             fields |= {"bundle_hash", "assertion_id"}
-        if action not in {"refresh", "query", "explain", "explore", "context"}:
+        if action not in {
+            "refresh",
+            "query",
+            "explain",
+            "explore",
+            "context",
+            "summarize",
+            "summary",
+        }:
             raise ValueError("unsupported knowledge action")
         if action not in {"explore", "context"}:
             allowed = fields
@@ -62,6 +76,10 @@ def knowledge_action(db_path, body, action):
             raise ValueError("unexpected knowledge action fields")
         if not isinstance(data["task"], str) or not data["task"]:
             raise ValueError("explicit task ID required")
+        if action == "summary" and (
+            not isinstance(data["summary_id"], str) or not data["summary_id"]
+        ):
+            raise ValueError("explicit summary ID required")
         with open_state(db_path) as controller:
             repository = repository_for_task(controller, data["task"])
             if action in {"explore", "context"}:
@@ -77,6 +95,14 @@ def knowledge_action(db_path, body, action):
                 )
             elif action == "refresh":
                 result = refresh_knowledge(controller, repository, task_id=data["task"])
+            elif action == "summarize":
+                result = summarize_knowledge(
+                    controller, repository, data["subject"], task_id=data["task"], kind=data["kind"]
+                )
+            elif action == "summary":
+                result = summary_knowledge(
+                    controller, repository, data["summary_id"], task_id=data["task"]
+                )
             elif action == "query":
                 result = query_knowledge(
                     controller, repository, data["query"], task_id=data["task"]

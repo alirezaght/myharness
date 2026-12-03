@@ -1172,6 +1172,10 @@ figure.diagram figcaption {
   overflow-wrap: anywhere;
 }
 
+.knowledge-status + .knowledge-refresh {
+  margin-top: 0.5rem;
+}
+
 .knowledge-query-form {
   display: flex;
   flex-wrap: wrap;
@@ -1184,6 +1188,11 @@ figure.diagram figcaption {
   min-width: 0;
   font: inherit;
   padding: 0.5rem;
+}
+
+.knowledge-query-form select {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .knowledge-panel button {

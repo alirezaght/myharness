@@ -42,6 +42,7 @@ MIGRATIONS = (
     "0024_dependency_launch_fencing.sql",
     "0025_incident_catalog.sql",
     "0026_knowledge_semantic.sql",
+    "0027_knowledge_summaries.sql",
 )
 MIGRATION_MANIFEST = "migration_schema_manifest.json"
 
@@ -276,7 +277,8 @@ expected = [
     "0019_investigation_sources.sql", "0020_planning_sessions.sql",
     "0021_reliability_observations.sql", "0022_reliability_timeline.sql",
     "0023_runtime_policy.sql", "0024_dependency_launch_fencing.sql",
-    "0025_incident_catalog.sql", "0026_knowledge_semantic.sql",
+    "0025_incident_catalog.sql",
+    "0026_knowledge_semantic.sql", "0027_knowledge_summaries.sql",
 ]
 migration_hashes = manifest["migration_hashes"]
 assert sorted(migration_hashes) == expected
@@ -310,30 +312,36 @@ with sqlite3.connect(database) as observer:
         "SELECT version,name,applied_at FROM schema_migrations ORDER BY version"
     ).fetchall() == persisted
 
-# A genuine pre-semantic schema, assembled from the installed historical SQL.
-older = database.with_name("pre-semantic.sqlite")
+# Build both supported historical schemas from the SQL shipped inside this wheel.
 from harness.migration_compatibility import execute_migration
 from harness.planning_session_store import register_session_protocol
-with sqlite3.connect(older) as previous:
-    register_session_protocol(previous)
-    previous.execute("CREATE TABLE schema_migrations "
-                     "(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at TEXT NOT NULL)")
-    for version, name in enumerate(expected[:-1], 1):
-        execute_migration(previous, resources.joinpath("migrations", name).read_text())
-        previous.execute("INSERT INTO schema_migrations VALUES (?,?,?)",
-                         (version, name, "historical-time"))
-    previous.execute("INSERT INTO tasks VALUES "
-                     "('preserved','Historical task','simple','proposed','design','then','then')")
-connect(older).close()
-with sqlite3.connect(older) as observer:
-    upgraded = observer.execute(
-        "SELECT version,name,applied_at FROM schema_migrations ORDER BY version"
-    ).fetchall()
-    assert upgraded[:-1] == [(v,n,"historical-time") for v,n in enumerate(expected[:-1],1)]
-    assert [(v,n) for v,n,_ in upgraded] == list(enumerate(expected,1))
-    assert observer.execute("SELECT request FROM tasks WHERE id='preserved'").fetchone() == (
-        "Historical task",
-    )
+preserved_versions = []
+for initial_version in (25, 26):
+    older = database.with_name(f"schema-{initial_version}.sqlite")
+    with sqlite3.connect(older) as previous:
+        register_session_protocol(previous)
+        previous.execute("CREATE TABLE schema_migrations "
+                         "(version INTEGER PRIMARY KEY,name TEXT NOT NULL,"
+                         "applied_at TEXT NOT NULL)")
+        for version, name in enumerate(expected[:initial_version], 1):
+            execute_migration(previous, resources.joinpath("migrations", name).read_text())
+            previous.execute("INSERT INTO schema_migrations VALUES (?,?,?)",
+                             (version, name, "historical-time"))
+        previous.execute("INSERT INTO tasks VALUES "
+                         "('preserved','Historical task','simple','proposed',"
+                         "'design','then','then')")
+    connect(older).close()
+    with sqlite3.connect(older) as observer:
+        upgraded = observer.execute(
+            "SELECT version,name,applied_at FROM schema_migrations ORDER BY version"
+        ).fetchall()
+        historical = [(v,n,"historical-time") for v,n in enumerate(expected[:initial_version],1)]
+        assert upgraded[:initial_version] == historical
+        assert [(v,n) for v,n,_ in upgraded] == list(enumerate(expected,1))
+        assert observer.execute("SELECT request FROM tasks WHERE id='preserved'").fetchone() == (
+            "Historical task",
+        )
+    preserved_versions.append(initial_version)
 assert database.is_file() and database.resolve().is_relative_to(Path(sys.argv[4]).resolve())
 print(json.dumps({
     "harness": str(Path(harness.__file__).resolve()),
@@ -341,7 +349,7 @@ print(json.dumps({
     "database": str(database),
     "migration_count": len(rows),
     "manifest": str(manifest_resource),
-    "historical_entries_preserved": len(upgraded) - 1,
+    "preserved_versions": preserved_versions,
 }))
 """
     isolated_cwd = tmp_path / "isolated-cwd"
@@ -373,7 +381,7 @@ print(json.dumps({
     }
     observed = json.loads(probe_result.stdout.strip().splitlines()[-1])
     assert observed["migration_count"] == len(MIGRATIONS)
-    assert observed["historical_entries_preserved"] == len(MIGRATIONS) - 1
+    assert observed["preserved_versions"] == [25, 26]
     assert Path(observed["harness"]).is_relative_to(installed.resolve())
     assert Path(observed["installer"]).is_relative_to(installed.resolve())
     assert Path(observed["manifest"]).is_relative_to(installed.resolve())

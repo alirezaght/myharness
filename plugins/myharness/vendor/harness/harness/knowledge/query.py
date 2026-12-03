@@ -692,7 +692,9 @@ def _fit(payload, limit, exclusions, units=None, refresh=None):
         raise ValueError("request metadata exceeds bundle budget")
 
 
-def query(conn, scope, request: ContextRequest = _DEFAULT_CONTEXT_REQUEST) -> ContextBundle:
+def query(
+    conn, scope, request: ContextRequest = _DEFAULT_CONTEXT_REQUEST, *, include_summaries=True
+) -> ContextBundle:
     started, reads = (
         monotonic(),
         {"count": 0, "bytes": 0, "max_count": 40, "max_bytes": MAX_REFRESH_BYTES // 2},
@@ -1081,6 +1083,10 @@ def query(conn, scope, request: ContextRequest = _DEFAULT_CONTEXT_REQUEST) -> Co
                 for ref in _evidence(conn, aid)
             ):
                 raise ValueError("selected source changed before bundle publication")
+    if include_summaries:
+        from harness.knowledge.summary_store import attach
+
+        attach(conn, scope, payload, reads, max_bytes=request.limits.bytes)
     encoded = canonical(payload)
     bundle_hash = digest(encoded.encode())
     expired = conn.execute(
@@ -1116,6 +1122,11 @@ def query(conn, scope, request: ContextRequest = _DEFAULT_CONTEXT_REQUEST) -> Co
             for a in payload["assertions"]
         ):
             raise PermissionError("selected knowledge no longer permitted")
+        for summary in payload.get("summaries", []):
+            from harness.knowledge.summary_store import presentation, read
+
+            if presentation(read(conn, scope, summary["summary_id"], reads=reads)) != summary:
+                raise ValueError("summary changed before bundle publication")
         existing = conn.execute(
             "SELECT invalidated_at FROM knowledge_bundles WHERE bundle_hash=?", (bundle_hash,)
         ).fetchone()

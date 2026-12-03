@@ -74,7 +74,10 @@ def inspect_knowledge(controller, repository, *, task_id=None):
         latest_refresh["coverage"] = visible_coverage(
             controller.conn, scope, latest_refresh["coverage"], snapshot
         )
+    from harness.knowledge.summary_store import inspect_summaries
+
     return {
+        "summaries": inspect_summaries(controller.conn, scope),
         "status": "indexed" if snapshot else "not-indexed",
         **dict(row),
         **counts,
@@ -157,6 +160,26 @@ def query_knowledge(
         current_operator_scope(controller.conn, repository, task_id=task_id),
         ContextRequest(text, tuple(entity_refs), snapshot_id, retrieval_mode=retrieval_mode),
     ).to_dict()
+
+
+def summarize_knowledge(
+    controller, repository, subject, *, task_id=None, kind="component", provider=None
+):
+    from harness.knowledge.summaries import generate
+    from harness.knowledge.summary_contract import SummaryRequest
+
+    scope = current_operator_scope(controller.conn, repository, task_id=task_id)
+    return generate(controller.conn, scope, SummaryRequest(subject, kind), provider=provider)
+
+
+def summary_knowledge(controller, repository, summary_id, *, task_id=None):
+    from harness.knowledge.summary_store import read
+
+    return read(
+        controller.conn,
+        current_operator_scope(controller.conn, repository, task_id=task_id),
+        summary_id,
+    )
 
 
 def explore_knowledge(controller, repository, *, task_id=None, **selection):
@@ -281,6 +304,8 @@ def add_knowledge_parser(subparsers):
     actions = root.add_subparsers(dest="knowledge_action", required=True)
     for name in (
         "inspect",
+        "summarize",
+        "summary",
         "refresh",
         "query",
         "native-packet",
@@ -300,7 +325,14 @@ def add_knowledge_parser(subparsers):
         action.add_argument(
             "task_id", help="Harness task whose investigated repository is selected"
         )
-        if name in {"explore", "context"}:
+        if name == "summarize":
+            action.add_argument("subject")
+            action.add_argument(
+                "--kind", choices=("component", "project", "task"), default="component"
+            )
+        elif name == "summary":
+            action.add_argument("summary_id")
+        elif name in {"explore", "context"}:
             action.add_argument("--as-of", dest="snapshot_id")
             if name == "explore":
                 action.add_argument(
@@ -428,6 +460,14 @@ def cmd_knowledge(args: argparse.Namespace) -> int:
         repository = repository_for_task(controller, args.task_id)
         if args.knowledge_action == "inspect":
             result = inspect_knowledge(controller, repository, task_id=args.task_id)
+        elif args.knowledge_action == "summarize":
+            result = summarize_knowledge(
+                controller, repository, args.subject, task_id=args.task_id, kind=args.kind
+            )
+        elif args.knowledge_action == "summary":
+            result = summary_knowledge(
+                controller, repository, args.summary_id, task_id=args.task_id
+            )
         elif args.knowledge_action == "explore":
             result = explore_knowledge(
                 controller,
