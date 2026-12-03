@@ -38,6 +38,8 @@ MIGRATIONS = (
     "0023_runtime_policy.sql",
     "0024_dependency_launch_fencing.sql",
     "0025_incident_catalog.sql",
+    "0026_knowledge_semantic.sql",
+    "0027_knowledge_summaries.sql",
 )
 MIGRATION_MANIFEST = "migration_schema_manifest.json"
 
@@ -264,6 +266,7 @@ expected = [
     "0021_reliability_observations.sql", "0022_reliability_timeline.sql",
     "0023_runtime_policy.sql", "0024_dependency_launch_fencing.sql",
     "0025_incident_catalog.sql",
+    "0026_knowledge_semantic.sql", "0027_knowledge_summaries.sql",
 ]
 migration_hashes = manifest["migration_hashes"]
 assert sorted(migration_hashes) == expected
