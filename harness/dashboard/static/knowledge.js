@@ -413,6 +413,10 @@ async function refreshKnowledge(section, taskId) {
 
 function renderKnowledgeResults(container, taskId, bundle, idPrefix = "knowledge-evidence") {
   container.replaceChildren();
+  if (bundle.retrieval) {
+    const retrieval = bundle.retrieval;
+    container.append(kEl("p", `Retrieval: ${retrieval.effective_mode} · semantic ${retrieval.availability}${retrieval.partial ? " · partial index coverage" : ""}. Semantic associations select evidence; they do not verify facts.`));
+  }
   container.append(kEl("p", `Bundle ${bundle.bundle_hash} · snapshot ${bundle.snapshot_id}`));
   container.append(kEl("p", `Evidence budget: ${bundle.budget.serialized_bytes}/${bundle.budget.max_bytes} bytes · ${bundle.assertions.length}/${bundle.budget.max_assertions} observations${bundle.truncation ? " · results truncated" : ""}`));
   const notice = kEl("p", bundle.notice || "Context grants no execution or approval authority.");

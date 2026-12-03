@@ -1,0 +1,730 @@
+{
+  "method": "Exact full-source and slice SHA-256, with independently inspected frozen answer components in expected source files. A missed phrase may have equivalent evidence elsewhere. File hits alone do not prove an answer. One fixed six-question slice, no population or general timing claim.",
+  "arm_results": {
+    "lexical": {
+      "expected_file_hits": 3,
+      "expected_files_total": 8,
+      "full_span_support_cases": [
+        2
+      ],
+      "partial_span_support_cases": [
+        3,
+        6
+      ],
+      "verified_citations": 96,
+      "median_seconds": 0.11823572899447754,
+      "sum_seconds": 0.7212900399463251,
+      "total_native_bundle_bytes": 193987,
+      "model_calls_in_six_queries": 0
+    },
+    "graph": {
+      "expected_file_hits": 3,
+      "expected_files_total": 8,
+      "full_span_support_cases": [
+        2
+      ],
+      "partial_span_support_cases": [
+        3,
+        6
+      ],
+      "verified_citations": 96,
+      "median_seconds": 0.28654989606002346,
+      "sum_seconds": 1.7320427511585876,
+      "total_native_bundle_bytes": 194197,
+      "model_calls_in_six_queries": 0
+    },
+    "semantic": {
+      "expected_file_hits": 7,
+      "expected_files_total": 8,
+      "full_span_support_cases": [
+        1,
+        2,
+        3,
+        5,
+        6
+      ],
+      "partial_span_support_cases": [
+        4
+      ],
+      "verified_citations": 82,
+      "median_seconds": 0.27788508345838636,
+      "sum_seconds": 1.655360625940375,
+      "total_native_bundle_bytes": 186854,
+      "model_calls_in_six_queries": 6
+    },
+    "hybrid": {
+      "expected_file_hits": 6,
+      "expected_files_total": 8,
+      "full_span_support_cases": [
+        1,
+        2,
+        3,
+        6
+      ],
+      "partial_span_support_cases": [
+        4
+      ],
+      "verified_citations": 85,
+      "median_seconds": 0.40831708343466744,
+      "sum_seconds": 2.5080830819206312,
+      "total_native_bundle_bytes": 193295,
+      "model_calls_in_six_queries": 6
+    }
+  },
+  "cases": [
+    {
+      "case": 1,
+      "arm": "lexical",
+      "source_support": "absent",
+      "component_checks": [
+        {
+          "source": "storage-lifecycle.md",
+          "source_text": "owner and all\nrelevant descendants",
+          "matched_by": []
+        },
+        {
+          "source": "storage-lifecycle.md",
+          "source_text": "group completion only",
+          "matched_by": []
+        },
+        {
+          "source": "storage-lifecycle.md",
+          "source_text": "immutable evidence has been published",
+          "matched_by": []
+        }
+      ]
+    },
+    {
+      "case": 1,
+      "arm": "graph",
+      "source_support": "absent",
+      "component_checks": [
+        {
+          "source": "storage-lifecycle.md",
+          "source_text": "owner and all\nrelevant descendants",
+          "matched_by": []
+        },
+        {
+          "source": "storage-lifecycle.md",
+          "source_text": "group completion only",
+          "matched_by": []
+        },
+        {
+          "source": "storage-lifecycle.md",
+          "source_text": "immutable evidence has been published",
+          "matched_by": []
+        }
+      ]
+    },
+    {
+      "case": 1,
+      "arm": "semantic",
+      "source_support": "full",
+      "component_checks": [
+        {
+          "source": "storage-lifecycle.md",
+          "source_text": "owner and all\nrelevant descendants",
+          "matched_by": [
+            "494ca78cfd22a7a464d743027773be1a648890bfe9d0e230715eccadbfeb3dfe"
+          ]
+        },
+        {
+          "source": "storage-lifecycle.md",
+          "source_text": "group completion only",
+          "matched_by": [
+            "494ca78cfd22a7a464d743027773be1a648890bfe9d0e230715eccadbfeb3dfe"
+          ]
+        },
+        {
+          "source": "storage-lifecycle.md",
+          "source_text": "immutable evidence has been published",
+          "matched_by": [
+            "494ca78cfd22a7a464d743027773be1a648890bfe9d0e230715eccadbfeb3dfe"
+          ]
+        }
+      ]
+    },
+    {
+      "case": 1,
+      "arm": "hybrid",
+      "source_support": "full",
+      "component_checks": [
+        {
+          "source": "storage-lifecycle.md",
+          "source_text": "owner and all\nrelevant descendants",
+          "matched_by": [
+            "494ca78cfd22a7a464d743027773be1a648890bfe9d0e230715eccadbfeb3dfe"
+          ]
+        },
+        {
+          "source": "storage-lifecycle.md",
+          "source_text": "group completion only",
+          "matched_by": [
+            "494ca78cfd22a7a464d743027773be1a648890bfe9d0e230715eccadbfeb3dfe"
+          ]
+        },
+        {
+          "source": "storage-lifecycle.md",
+          "source_text": "immutable evidence has been published",
+          "matched_by": [
+            "494ca78cfd22a7a464d743027773be1a648890bfe9d0e230715eccadbfeb3dfe"
+          ]
+        }
+      ]
+    },
+    {
+      "case": 2,
+      "arm": "lexical",
+      "source_support": "full",
+      "component_checks": [
+        {
+          "source": "test_remote_github.py",
+          "source_text": "def test_missing_dependency_refuses",
+          "matched_by": [
+            "498f5b3e89721b57fd54544d7219eb09abb477249c2519efeecdabe7975b58a4"
+          ]
+        },
+        {
+          "source": "test_remote_github.py",
+          "source_text": "assert inventory(repo)['obligations'][0]['applicability']=='UNRESOLVED'",
+          "matched_by": [
+            "498f5b3e89721b57fd54544d7219eb09abb477249c2519efeecdabe7975b58a4",
+            "025025f35450de9d18d20af4905502ae55013ec7444d9459548454d5b5e8c3de",
+            "2777f801c9c79c9ebda433f4a9472fec32efa3166703a3340ed305c03b6c2cfd"
+          ]
+        }
+      ]
+    },
+    {
+      "case": 2,
+      "arm": "graph",
+      "source_support": "full",
+      "component_checks": [
+        {
+          "source": "test_remote_github.py",
+          "source_text": "def test_missing_dependency_refuses",
+          "matched_by": [
+            "498f5b3e89721b57fd54544d7219eb09abb477249c2519efeecdabe7975b58a4"
+          ]
+        },
+        {
+          "source": "test_remote_github.py",
+          "source_text": "assert inventory(repo)['obligations'][0]['applicability']=='UNRESOLVED'",
+          "matched_by": [
+            "498f5b3e89721b57fd54544d7219eb09abb477249c2519efeecdabe7975b58a4",
+            "025025f35450de9d18d20af4905502ae55013ec7444d9459548454d5b5e8c3de",
+            "2777f801c9c79c9ebda433f4a9472fec32efa3166703a3340ed305c03b6c2cfd"
+          ]
+        }
+      ]
+    },
+    {
+      "case": 2,
+      "arm": "semantic",
+      "source_support": "full",
+      "component_checks": [
+        {
+          "source": "test_remote_github.py",
+          "source_text": "def test_missing_dependency_refuses",
+          "matched_by": [
+            "498f5b3e89721b57fd54544d7219eb09abb477249c2519efeecdabe7975b58a4"
+          ]
+        },
+        {
+          "source": "test_remote_github.py",
+          "source_text": "assert inventory(repo)['obligations'][0]['applicability']=='UNRESOLVED'",
+          "matched_by": [
+            "498f5b3e89721b57fd54544d7219eb09abb477249c2519efeecdabe7975b58a4",
+            "67e9b1b0441748b5a945eb4bf39863887473576870e2828157809c3b0c6aabbb",
+            "2777f801c9c79c9ebda433f4a9472fec32efa3166703a3340ed305c03b6c2cfd"
+          ]
+        }
+      ]
+    },
+    {
+      "case": 2,
+      "arm": "hybrid",
+      "source_support": "full",
+      "component_checks": [
+        {
+          "source": "test_remote_github.py",
+          "source_text": "def test_missing_dependency_refuses",
+          "matched_by": [
+            "498f5b3e89721b57fd54544d7219eb09abb477249c2519efeecdabe7975b58a4"
+          ]
+        },
+        {
+          "source": "test_remote_github.py",
+          "source_text": "assert inventory(repo)['obligations'][0]['applicability']=='UNRESOLVED'",
+          "matched_by": [
+            "498f5b3e89721b57fd54544d7219eb09abb477249c2519efeecdabe7975b58a4",
+            "67e9b1b0441748b5a945eb4bf39863887473576870e2828157809c3b0c6aabbb"
+          ]
+        }
+      ]
+    },
+    {
+      "case": 3,
+      "arm": "lexical",
+      "source_support": "partial",
+      "component_checks": [
+        {
+          "source": "consumers.py",
+          "source_text": "Static importers and runtime (HTTP endpoint) callers",
+          "matched_by": [
+            "c5a789f6f3b4fac7bce24623541a88425a00c99c07e5acaf6498dc93e09b5cee"
+          ]
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "scope may see in its active snapshot",
+          "matched_by": []
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "rather than guessing edges",
+          "matched_by": []
+        }
+      ]
+    },
+    {
+      "case": 3,
+      "arm": "graph",
+      "source_support": "partial",
+      "component_checks": [
+        {
+          "source": "consumers.py",
+          "source_text": "Static importers and runtime (HTTP endpoint) callers",
+          "matched_by": [
+            "c5a789f6f3b4fac7bce24623541a88425a00c99c07e5acaf6498dc93e09b5cee"
+          ]
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "scope may see in its active snapshot",
+          "matched_by": []
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "rather than guessing edges",
+          "matched_by": []
+        }
+      ]
+    },
+    {
+      "case": 3,
+      "arm": "semantic",
+      "source_support": "full",
+      "component_checks": [
+        {
+          "source": "consumers.py",
+          "source_text": "Static importers and runtime (HTTP endpoint) callers",
+          "matched_by": [
+            "f9d4d921afef146168a93d1a414bfbc75b73d9b939552ca63e02e24df106580e"
+          ]
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "scope may see in its active snapshot",
+          "matched_by": [
+            "f9d4d921afef146168a93d1a414bfbc75b73d9b939552ca63e02e24df106580e"
+          ]
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "rather than guessing edges",
+          "matched_by": [
+            "f9d4d921afef146168a93d1a414bfbc75b73d9b939552ca63e02e24df106580e"
+          ]
+        }
+      ]
+    },
+    {
+      "case": 3,
+      "arm": "hybrid",
+      "source_support": "full",
+      "component_checks": [
+        {
+          "source": "consumers.py",
+          "source_text": "Static importers and runtime (HTTP endpoint) callers",
+          "matched_by": [
+            "f9d4d921afef146168a93d1a414bfbc75b73d9b939552ca63e02e24df106580e",
+            "c5a789f6f3b4fac7bce24623541a88425a00c99c07e5acaf6498dc93e09b5cee"
+          ]
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "scope may see in its active snapshot",
+          "matched_by": [
+            "f9d4d921afef146168a93d1a414bfbc75b73d9b939552ca63e02e24df106580e"
+          ]
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "rather than guessing edges",
+          "matched_by": [
+            "f9d4d921afef146168a93d1a414bfbc75b73d9b939552ca63e02e24df106580e"
+          ]
+        }
+      ]
+    },
+    {
+      "case": 4,
+      "arm": "lexical",
+      "source_support": "absent",
+      "component_checks": [
+        {
+          "source": "run_templates.py",
+          "source_text": "run_state(\"implemented\")",
+          "matched_by": []
+        },
+        {
+          "source": "run_templates.py",
+          "source_text": "restores a fresh, private copy",
+          "matched_by": []
+        },
+        {
+          "source": "run_templates.py",
+          "source_text": "byte-identical",
+          "matched_by": []
+        }
+      ]
+    },
+    {
+      "case": 4,
+      "arm": "graph",
+      "source_support": "absent",
+      "component_checks": [
+        {
+          "source": "run_templates.py",
+          "source_text": "run_state(\"implemented\")",
+          "matched_by": []
+        },
+        {
+          "source": "run_templates.py",
+          "source_text": "restores a fresh, private copy",
+          "matched_by": []
+        },
+        {
+          "source": "run_templates.py",
+          "source_text": "byte-identical",
+          "matched_by": []
+        }
+      ]
+    },
+    {
+      "case": 4,
+      "arm": "semantic",
+      "source_support": "partial",
+      "component_checks": [
+        {
+          "source": "run_templates.py",
+          "source_text": "run_state(\"implemented\")",
+          "matched_by": []
+        },
+        {
+          "source": "run_templates.py",
+          "source_text": "restores a fresh, private copy",
+          "matched_by": []
+        },
+        {
+          "source": "run_templates.py",
+          "source_text": "byte-identical",
+          "matched_by": [
+            "81a0adaf498c883274f2a5dd42f363662dfc68fe8a45281567e4c0e5a9821329",
+            "e9963d5e2720ed99d64826c6ecfdd9410700b2bd24bed5033aea9c9674a64728"
+          ]
+        }
+      ]
+    },
+    {
+      "case": 4,
+      "arm": "hybrid",
+      "source_support": "partial",
+      "component_checks": [
+        {
+          "source": "run_templates.py",
+          "source_text": "run_state(\"implemented\")",
+          "matched_by": []
+        },
+        {
+          "source": "run_templates.py",
+          "source_text": "restores a fresh, private copy",
+          "matched_by": []
+        },
+        {
+          "source": "run_templates.py",
+          "source_text": "byte-identical",
+          "matched_by": [
+            "81a0adaf498c883274f2a5dd42f363662dfc68fe8a45281567e4c0e5a9821329",
+            "e9963d5e2720ed99d64826c6ecfdd9410700b2bd24bed5033aea9c9674a64728"
+          ]
+        }
+      ]
+    },
+    {
+      "case": 5,
+      "arm": "lexical",
+      "source_support": "absent",
+      "component_checks": [
+        {
+          "source": "al/README.md",
+          "source_text": "uv run python al/verify_changed.py ",
+          "matched_by": []
+        },
+        {
+          "source": "al/README.md",
+          "source_text": "--list",
+          "matched_by": []
+        },
+        {
+          "source": "al/README.md",
+          "source_text": "--tier all",
+          "matched_by": []
+        }
+      ]
+    },
+    {
+      "case": 5,
+      "arm": "graph",
+      "source_support": "absent",
+      "component_checks": [
+        {
+          "source": "al/README.md",
+          "source_text": "uv run python al/verify_changed.py ",
+          "matched_by": []
+        },
+        {
+          "source": "al/README.md",
+          "source_text": "--list",
+          "matched_by": []
+        },
+        {
+          "source": "al/README.md",
+          "source_text": "--tier all",
+          "matched_by": []
+        }
+      ]
+    },
+    {
+      "case": 5,
+      "arm": "semantic",
+      "source_support": "full",
+      "component_checks": [
+        {
+          "source": "al/README.md",
+          "source_text": "uv run python al/verify_changed.py ",
+          "matched_by": [
+            "e1f0f25eeffbe275e1a3c4cb8fcd0e7f0801c711944100652af01a368a5cbb40"
+          ]
+        },
+        {
+          "source": "al/README.md",
+          "source_text": "--list",
+          "matched_by": [
+            "e1f0f25eeffbe275e1a3c4cb8fcd0e7f0801c711944100652af01a368a5cbb40"
+          ]
+        },
+        {
+          "source": "al/README.md",
+          "source_text": "--tier all",
+          "matched_by": [
+            "e1f0f25eeffbe275e1a3c4cb8fcd0e7f0801c711944100652af01a368a5cbb40"
+          ]
+        }
+      ]
+    },
+    {
+      "case": 5,
+      "arm": "hybrid",
+      "source_support": "absent",
+      "component_checks": [
+        {
+          "source": "al/README.md",
+          "source_text": "uv run python al/verify_changed.py ",
+          "matched_by": []
+        },
+        {
+          "source": "al/README.md",
+          "source_text": "--list",
+          "matched_by": []
+        },
+        {
+          "source": "al/README.md",
+          "source_text": "--tier all",
+          "matched_by": []
+        }
+      ]
+    },
+    {
+      "case": 6,
+      "arm": "lexical",
+      "source_support": "partial",
+      "component_checks": [
+        {
+          "source": "consumers.py",
+          "source_text": "must be opted in",
+          "matched_by": []
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "through `alctl run`",
+          "matched_by": []
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "scope may see in its active snapshot",
+          "matched_by": []
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "al-facts-unavailable",
+          "matched_by": []
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "not-indexed",
+          "matched_by": [
+            "c5a789f6f3b4fac7bce24623541a88425a00c99c07e5acaf6498dc93e09b5cee"
+          ]
+        }
+      ]
+    },
+    {
+      "case": 6,
+      "arm": "graph",
+      "source_support": "partial",
+      "component_checks": [
+        {
+          "source": "consumers.py",
+          "source_text": "must be opted in",
+          "matched_by": []
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "through `alctl run`",
+          "matched_by": []
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "scope may see in its active snapshot",
+          "matched_by": []
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "al-facts-unavailable",
+          "matched_by": []
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "not-indexed",
+          "matched_by": [
+            "c5a789f6f3b4fac7bce24623541a88425a00c99c07e5acaf6498dc93e09b5cee"
+          ]
+        }
+      ]
+    },
+    {
+      "case": 6,
+      "arm": "semantic",
+      "source_support": "full",
+      "component_checks": [
+        {
+          "source": "consumers.py",
+          "source_text": "must be opted in",
+          "matched_by": [
+            "f9d4d921afef146168a93d1a414bfbc75b73d9b939552ca63e02e24df106580e"
+          ]
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "through `alctl run`",
+          "matched_by": [
+            "f9d4d921afef146168a93d1a414bfbc75b73d9b939552ca63e02e24df106580e"
+          ]
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "scope may see in its active snapshot",
+          "matched_by": [
+            "f9d4d921afef146168a93d1a414bfbc75b73d9b939552ca63e02e24df106580e"
+          ]
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "al-facts-unavailable",
+          "matched_by": [
+            "f9d4d921afef146168a93d1a414bfbc75b73d9b939552ca63e02e24df106580e"
+          ]
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "not-indexed",
+          "matched_by": [
+            "f9d4d921afef146168a93d1a414bfbc75b73d9b939552ca63e02e24df106580e",
+            "1deb4f18fb7f36208d19039c6cffac7b6479ad6fb61106b91ec4b9609294a874",
+            "c5a789f6f3b4fac7bce24623541a88425a00c99c07e5acaf6498dc93e09b5cee",
+            "3b7882ea1600edeb2f2cc3c83695b003f0073c4c05862c2745a7ffd66c64a670"
+          ]
+        }
+      ]
+    },
+    {
+      "case": 6,
+      "arm": "hybrid",
+      "source_support": "full",
+      "component_checks": [
+        {
+          "source": "consumers.py",
+          "source_text": "must be opted in",
+          "matched_by": [
+            "f9d4d921afef146168a93d1a414bfbc75b73d9b939552ca63e02e24df106580e"
+          ]
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "through `alctl run`",
+          "matched_by": [
+            "f9d4d921afef146168a93d1a414bfbc75b73d9b939552ca63e02e24df106580e"
+          ]
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "scope may see in its active snapshot",
+          "matched_by": [
+            "f9d4d921afef146168a93d1a414bfbc75b73d9b939552ca63e02e24df106580e"
+          ]
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "al-facts-unavailable",
+          "matched_by": [
+            "f9d4d921afef146168a93d1a414bfbc75b73d9b939552ca63e02e24df106580e"
+          ]
+        },
+        {
+          "source": "consumers.py",
+          "source_text": "not-indexed",
+          "matched_by": [
+            "f9d4d921afef146168a93d1a414bfbc75b73d9b939552ca63e02e24df106580e",
+            "1deb4f18fb7f36208d19039c6cffac7b6479ad6fb61106b91ec4b9609294a874",
+            "c5a789f6f3b4fac7bce24623541a88425a00c99c07e5acaf6498dc93e09b5cee",
+            "3b7882ea1600edeb2f2cc3c83695b003f0073c4c05862c2745a7ffd66c64a670"
+          ]
+        }
+      ]
+    }
+  ],
+  "warmup": {
+    "queries": 28,
+    "seconds": 26.873595878249034,
+    "vectors": 1227,
+    "logical_vector_bytes": 1884672,
+    "sources_marked": 83,
+    "db_bytes": 12673024
+  },
+  "dataset": "semantic-evaluation-slice-manifest.json",
+  "raw": "four-arm-semantic-frozen2",
+  "remote_model_cost_usd": 0,
+  "local_compute_cost_usd": null
+}

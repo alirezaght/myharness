@@ -8,7 +8,10 @@ import subprocess
 import sys
 import tarfile
 import zipfile
+from email.parser import BytesParser
 from pathlib import Path
+
+import pytest
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 SKILL_FILES = ("SKILL.md", "protocol.md", "codex.md", "claude.md")
@@ -90,6 +93,15 @@ def test_built_wheel_and_sdist_expose_skills_and_session_project_without_db(tmp_
     sdist = next(path for path in artifacts if path.name.endswith(".tar.gz"))
     with zipfile.ZipFile(wheel) as archive:
         wheel_members = set(archive.namelist())
+        metadata = BytesParser().parsebytes(
+            archive.read(next(n for n in wheel_members if n.endswith(".dist-info/METADATA")))
+        )
+        assert metadata.get_all("Provides-Extra") == ["semantic"]
+        assert set(metadata.get_all("Requires-Dist")) == {
+            "onnxruntime>=1.23,<2 ; extra == 'semantic'",
+            "tokenizers>=0.22,<1 ; extra == 'semantic'",
+            "numpy>=2,<3 ; extra == 'semantic'",
+        }
     assert f"harness/{MIGRATION_MANIFEST}" in wheel_members
     assert all(
         any(member.endswith(f"harness/skills/harness/{name}") for member in wheel_members)
@@ -235,7 +247,7 @@ def test_installed_wheel_connects_from_packaged_migration_resources(tmp_path):
     assert result.returncode == 0, {"stdout": result.stdout, "stderr": result.stderr}
 
     probe = r"""
-import hashlib, importlib.resources, json, sys
+import hashlib, importlib.resources, json, sqlite3, sys
 from pathlib import Path
 
 installed = Path(sys.argv[1]).resolve()
@@ -270,6 +282,8 @@ expected = [
 ]
 migration_hashes = manifest["migration_hashes"]
 assert sorted(migration_hashes) == expected
+assert sorted(entry.name for entry in resources.joinpath("migrations").iterdir()
+              if entry.name.endswith(".sql")) == expected
 for name in expected:
     sql_resource = resources.joinpath("migrations", name)
     assert sql_resource.is_file(), name
@@ -287,6 +301,41 @@ try:
     ]
 finally:
     connection.close()
+with sqlite3.connect(database) as observer:
+    persisted = observer.execute(
+        "SELECT version,name,applied_at FROM schema_migrations ORDER BY version"
+    ).fetchall()
+assert [(v,n) for v,n,_ in persisted] == list(enumerate(expected, 1))
+connect(database).close()
+with sqlite3.connect(database) as observer:
+    assert observer.execute(
+        "SELECT version,name,applied_at FROM schema_migrations ORDER BY version"
+    ).fetchall() == persisted
+
+# A genuine pre-semantic schema, assembled from the installed historical SQL.
+older = database.with_name("pre-semantic.sqlite")
+from harness.migration_compatibility import execute_migration
+from harness.planning_session_store import register_session_protocol
+with sqlite3.connect(older) as previous:
+    register_session_protocol(previous)
+    previous.execute("CREATE TABLE schema_migrations "
+                     "(version INTEGER PRIMARY KEY,name TEXT NOT NULL,applied_at TEXT NOT NULL)")
+    for version, name in enumerate(expected[:-1], 1):
+        execute_migration(previous, resources.joinpath("migrations", name).read_text())
+        previous.execute("INSERT INTO schema_migrations VALUES (?,?,?)",
+                         (version, name, "historical-time"))
+    previous.execute("INSERT INTO tasks VALUES "
+                     "('preserved','Historical task','simple','proposed','design','then','then')")
+connect(older).close()
+with sqlite3.connect(older) as observer:
+    upgraded = observer.execute(
+        "SELECT version,name,applied_at FROM schema_migrations ORDER BY version"
+    ).fetchall()
+    assert upgraded[:-1] == [(v,n,"historical-time") for v,n in enumerate(expected[:-1],1)]
+    assert [(v,n) for v,n,_ in upgraded] == list(enumerate(expected,1))
+    assert observer.execute("SELECT request FROM tasks WHERE id='preserved'").fetchone() == (
+        "Historical task",
+    )
 assert database.is_file() and database.resolve().is_relative_to(Path(sys.argv[4]).resolve())
 print(json.dumps({
     "harness": str(Path(harness.__file__).resolve()),
@@ -294,6 +343,7 @@ print(json.dumps({
     "database": str(database),
     "migration_count": len(rows),
     "manifest": str(manifest_resource),
+    "historical_entries_preserved": len(upgraded) - 1,
 }))
 """
     isolated_cwd = tmp_path / "isolated-cwd"
@@ -325,7 +375,72 @@ print(json.dumps({
     }
     observed = json.loads(probe_result.stdout.strip().splitlines()[-1])
     assert observed["migration_count"] == len(MIGRATIONS)
+    assert observed["historical_entries_preserved"] == len(MIGRATIONS) - 1
     assert Path(observed["harness"]).is_relative_to(installed.resolve())
     assert Path(observed["installer"]).is_relative_to(installed.resolve())
     assert Path(observed["manifest"]).is_relative_to(installed.resolve())
     assert Path(observed["database"]).is_relative_to(database_root.resolve())
+
+
+@pytest.mark.skipif(
+    not os.environ.get("HARNESS_TEST_KNOWLEDGE_MODEL"), reason="model not provisioned"
+)
+def test_ordinary_release_semantic_extra_installs_and_embeds_outside_checkout(tmp_path):
+    uv = shutil.which("uv")
+    assert uv
+    original = (REPOSITORY / "pyproject.toml").read_bytes()
+    output = tmp_path / "release"
+    build = subprocess.run(
+        [uv, "build", "--wheel", "--out-dir", str(output)],
+        cwd=REPOSITORY,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert build.returncode == 0, build.stdout + build.stderr
+    wheel = next(output.glob("*.whl"))
+    installed = tmp_path / "opt-in"
+    install = subprocess.run(
+        [uv, "pip", "install", "--target", str(installed), str(wheel) + "[semantic]"],
+        cwd=tmp_path,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert install.returncode == 0, install.stdout + install.stderr
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            "-c",
+            r"""
+import math, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import harness, numpy, onnxruntime, tokenizers
+for module in (harness, numpy, onnxruntime, tokenizers):
+    assert Path(module.__file__).resolve().is_relative_to(Path(sys.argv[1]).resolve())
+from harness.knowledge.semantic import LocalOnnxEmbedder
+model = LocalOnnxEmbedder(sys.argv[2])
+vectors = model.embed(('A worker retries a failed request.',
+                       'An unsuccessful call is attempted again.',
+                       'Bananas grow on tropical plants.'))
+assert len(vectors) == 3 and all(len(v) == 384 for v in vectors)
+assert all(abs(sum(x*x for x in v) - 1) < 1e-5 for v in vectors)
+similarity = lambda a,b: sum(x*y for x,y in zip(a,b,strict=True))
+assert similarity(vectors[0],vectors[1]) > similarity(vectors[0],vectors[2])
+print(model.identity.key)
+""",
+            str(installed),
+            os.environ["HARNESS_TEST_KNOWLEDGE_MODEL"],
+        ],
+        cwd=tmp_path,
+        env={"PATH": os.defpath},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert probe.returncode == 0, probe.stdout + probe.stderr
+    assert len(probe.stdout.strip()) == 64
+    assert (REPOSITORY / "pyproject.toml").read_bytes() == original
