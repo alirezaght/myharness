@@ -1,8 +1,11 @@
 """Mock public API shapes prove refusal semantics, not live GitHub qualification."""
 import copy
 import json
+import os
+import select
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 import pytest
 import al_ci_github as CI
 import al_remote_github as Remote
@@ -58,9 +61,7 @@ def execute(repo,tmp_path,monkeypatch,gate,data,*,mode='normal',stage='candidate
             calls[argv[6]]=calls.get(argv[6],0)+1
             if mutation:mutation(argv[6],calls[argv[6]],data,payload)
 
-            proc=super().spawn([sys.executable,str(stub),str(payload),mode,argv[6]],**kwargs)
-            if mode=='interrupt':raise KeyboardInterrupt
-            return proc
+            return super().spawn([sys.executable,str(stub),str(payload),mode,argv[6]],**kwargs)
     sha=Remote.S.git_bytes('rev-parse','HEAD').decode().strip()
     log=tmp_path/'remote.log'
     with StubOwner(log) as owner:
@@ -298,17 +299,49 @@ def test_absent_selection_is_remote_required_and_cannot_pass(repo,tmp_path,monke
     assert_no_attestation(execute(repo,tmp_path,monkeypatch,gate,fixtures(gate,sha)))
 
 
-def test_interrupted_spawn_settles_without_raw_pipe_fallback(repo,tmp_path,monkeypatch):
-    import al_gate_owned_process as Owned
-    gate=gate_for(repo);sha=Remote.S.git_bytes('rev-parse','HEAD').decode().strip()
-    children=[];spawn=Owned.OwnedGateProcess.spawn
-    def tracked(process,*args,**kwargs):
-        spawn(process,*args,**kwargs);children.append(process)
-        raise KeyboardInterrupt
-    monkeypatch.setattr(Owned.OwnedGateProcess,'spawn',tracked)
-    with pytest.raises(KeyboardInterrupt):execute(repo,tmp_path,monkeypatch,gate,fixtures(gate,sha),mode='interrupt')
-    assert children and all(proc.poll() is not None and proc.stdout is None for proc in children)
-    assert 'SECRET' not in (tmp_path/'remote.log').read_text()
+def test_interrupted_spawn_settles_without_raw_pipe_fallback(repo, tmp_path, monkeypatch):
+    from al_gate_owned_process import OwnedGateProcess
+
+    monkeypatch.delenv('HARNESS_CHECK_CONTEXT', raising=False)
+    gate = gate_for(repo)
+    log = tmp_path / 'remote.log'
+    # This scenario starts at provider launch. Slow Git inventory must not
+    # consume the lookup deadline before the interrupt can be delivered.
+    monkeypatch.setattr(Remote, 'time', SimpleNamespace(monotonic=lambda: 0.0))
+    spawn = OwnedGateProcess.spawn
+    hold_read, hold_write = os.pipe()
+    secret = b'PRIVATE_PROVIDER_RESPONSE'
+    program = f'import os; os.write(1, {secret!r}); os.read({hold_read}, 1)'
+    interrupt = KeyboardInterrupt('interrupted during provider launch')
+    children = []
+
+    def interrupted_spawn(child, argv, **kwargs):
+        assert argv == ['gh', 'api', '--hostname', 'github.com', '--method', 'GET',
+                        'repos/example/project']
+        children.append(child)
+        spawn(child, [sys.executable, '-I', '-c', program], pass_fds=(hold_read,), **kwargs)
+        # Leave the bytes in the pipe so accidental draining would reach the log.
+        assert select.select([child.stdout], [], [], 30)[0], 'provider did not write its response'
+        assert child.poll() is None
+        raise interrupt
+
+    monkeypatch.setattr(OwnedGateProcess, 'spawn', interrupted_spawn)
+    try:
+        with Owner(log) as owner, pytest.raises(KeyboardInterrupt) as caught:
+            al_remote_gates.execute_remote({}, gate, 'candidate', log, 5, 'test', {}, owner)
+        assert caught.value is interrupt
+        assert len(children) == 1
+        child = children[0]
+        assert child.poll() is not None and child.stdout is None
+        output = log.read_bytes()
+        assert b'Gate cancelled: KeyboardInterrupt' in output
+        assert secret not in output
+    finally:
+        os.close(hold_write)
+        os.close(hold_read)
+        for child in children:
+            if child.pid is not None:
+                child.wait(timeout=5)
 
 
 def test_base_must_match_independent_pinned_commit(repo,tmp_path,monkeypatch):
