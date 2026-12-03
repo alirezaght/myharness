@@ -426,7 +426,7 @@ def edge_rows(view, paths=()):
     gaps = [g for g in _gaps(view) if not paths or g['locator'] in selected]
     # The Git blob id each file's edges were computed from, so a caller holding the bytes can
     # tell that the edges describe exactly them.
-    return {'schema': SCHEMA, 'capabilities': ['engineering-sse-v1', 'engineering-sse-v2'], 'tree': view.tree, 'status': 'partial' if gaps else 'complete',
+    return {'schema': SCHEMA, 'capabilities': ['engineering-sse-v1', 'engineering-sse-v2', 'engineering-sse-v3'], 'tree': view.tree, 'status': 'partial' if gaps else 'complete',
             'files': {path: view.files[path] for path in selected}, 'edges': rows, 'gaps': gaps}
 
 
