@@ -149,8 +149,10 @@ def cmd_handoff(a, sid):
     brief = al_brief.render(al_brief.brief(st, writer.get('files') or None))
     import al_comms
     records = al_comms.render_records(al_comms.records_since(st, exclude_writer=a.id))
-    import al_light
-    knowledge = al_light.knowledge_block(st)  # the light route's reserved knowledge slot (#184, #57)
+    import al_knowledge_context as K
+    context = K.assemble(st, role=writer['role'], stage='implementation',
+                         paths=writer['files'], objective=writer.get('task') or st.get('task', ''))
+    knowledge = K.render(context)
     from al_task_risk import REPAIR_GUIDANCE
     body += '\n\n' + REPAIR_GUIDANCE
     prompt = body + '\n\n' + brief + ('\n\n' + records if records else '') + ('\n\n' + knowledge if knowledge else '') + '\n\n' + evidence_block(st, sid, a.id, areas) + '\n'
@@ -160,7 +162,8 @@ def cmd_handoff(a, sid):
     plan_digest = digest(json.dumps({area: plan[area] for area in areas}, sort_keys=True,
                                   separators=(',', ':')).encode('utf-8'))
     artifact = snapshot_bytes(sid, raw, 'writer-handoff', a.body_file)
-    receipt = {'artifact': artifact, 'areas': areas, 'plan_digest': plan_digest}
+    receipt = {'artifact': artifact, 'areas': areas, 'plan_digest': plan_digest,
+               'knowledge_context': context}
     from al_agent_exchange import produce
     import al_agent_contracts as C
     dependency_inputs = []
