@@ -1201,6 +1201,7 @@ def test_codex_exact_role_access_refusal_is_retained_as_pending_handback(
         assert argv[argv.index("-m") + 1] == launcher_profile["model"] == "gpt-6.2-sol"
         assert 'model_reasoning_effort="low"' in argv
         assert f"agents.al-architect.config_file={json.dumps(str(role_config))}" in argv
+        assert 'agents.al-architect.description="Named al-architect for this protected AL dispatch."' in argv
         request = kwargs["input"]
         assert request.startswith("$al\n")
         assert "existing protected run petshop-240-build" in request

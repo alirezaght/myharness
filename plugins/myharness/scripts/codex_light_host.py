@@ -154,6 +154,8 @@ class CodexHost:
             'model_reasoning_effort="low"',
             "-c",
             f"agents.{role}.config_file=" + json.dumps(str(profile_path)),
+            "-c",
+            f"agents.{role}.description=" + json.dumps(f"Named {role} for this protected AL dispatch."),
         ]
         if role != "al-engineer":
             args.extend(["-c", 'approval_policy="never"'])
