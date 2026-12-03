@@ -1,5 +1,6 @@
 """Pure bounded relevance and presentation helpers; inferred relevance is not authority."""
 
+import json
 import re
 from collections import defaultdict, deque
 from math import sqrt
@@ -10,9 +11,26 @@ from harness.knowledge.models import canonical
 RANKING_VERSION = "task-context-6"
 STAGE_PREDICATES = {
     "investigation": ("defines", "references", "imports"),
-    "planning": ("governed-by", "designed-by", "imports", "references"),
+    "planning": (
+        "governed-by",
+        "produces",
+        "consumes",
+        "routes-to",
+        "relevant-test",
+        "designed-by",
+        "imports",
+        "references",
+    ),
     "implementation": ("decision", "status", "defines", "binding", "imports"),
-    "verification": ("governed-by", "defines", "references", "imports"),
+    "verification": (
+        "relevant-test",
+        "produces",
+        "consumes",
+        "governed-by",
+        "defines",
+        "references",
+        "imports",
+    ),
     "recovery": ("event-kind", "observed-status", "observed-at", "phase"),
 }
 
@@ -209,12 +227,22 @@ def diverse_sources(ordered, located):
     return result
 
 
+def declared_test_relevance(row):
+    """Explicit relevance outranks incidental imports, without claiming coverage."""
+    return (
+        row["predicate"] == "relevant-test"
+        and row["origin"] == "attributed-inference"
+        and json.loads(row["applicability_json"]).get("evidence_kind") == "declaration"
+    )
+
+
 def rank_key(row, request, locators=()):
     why = reasons(row, request, locators)
     priorities = STAGE_PREDICATES.get(request.stage, ())
     return (
         -int(row.get("_reference_definition", False)),
         -int(row.get("_resolved_reference", False) or "exact-affected-entity" in why),
+        -int(declared_test_relevance(row)),
         -int("directory-guidance-candidate" in why),
         -int("test-focused-objective" in why),
         -int("exact-affected-source" in why),

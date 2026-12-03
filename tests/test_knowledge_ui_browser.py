@@ -680,6 +680,27 @@ def test_mounted_history_knowledge_survives_real_sse_and_stays_task_scoped(
     other = _task(db_path, sample_repo)
     status, result = knowledge_action(db_path, json.dumps({"task": task_id}).encode(), "refresh")
     assert status == 200 and result["status"] in {"published", "published-partial"}
+    status, overview = knowledge_action(db_path, json.dumps({"task": task_id}).encode(), "explore")
+    assert status == 200 and overview["paths"]
+    candidate_nodes = []
+    for path in overview["paths"]:
+        for edge in path["edges"]:
+            candidate_nodes.extend((edge["from"], edge["to"]))
+    selected_node = None
+    focused_overview = None
+    for node_id in dict.fromkeys(candidate_nodes):
+        status, focused = knowledge_action(
+            db_path,
+            json.dumps(
+                {"task": task_id, "view": "architecture", "direction": "both", "focus": node_id}
+            ).encode(),
+            "explore",
+        )
+        if status == 200 and focused["paths"] and focused["edges"]:
+            selected_node = node_id
+            focused_overview = focused
+            break
+    assert selected_node and focused_overview
     with (
         serve(db_path, task_id) as server,
         chrome(
@@ -696,9 +717,9 @@ def test_mounted_history_knowledge_survives_real_sse_and_stays_task_scoped(
             "keptKnowledge.open=true;"
             "window.keptKnowledgeInput=keptKnowledge.querySelector('.knowledge-query-form input');"
             f"keptKnowledgeInput.value={json.dumps(marker)};"
-            "keptKnowledge.querySelector('form').requestSubmit();",
+            "keptKnowledge.querySelector('.knowledge-query-form').requestSubmit();",
         )
-        wait(call, "Boolean(document.querySelector('.knowledge-assertion'))")
+        wait(call, "Boolean(document.querySelector('.knowledge-results .knowledge-assertion'))")
         before = evaluate(
             call,
             "(() => {window.keptResults=keptKnowledge"
@@ -739,6 +760,99 @@ def test_mounted_history_knowledge_survives_real_sse_and_stays_task_scoped(
             "timer": True,
             "count": 1,
         }
+        wait(
+            call,
+            "Boolean(document.querySelector("
+            + json.dumps(".knowledge-explorer-content [data-context-node]")
+            + "))",
+        )
+        evaluate(
+            call,
+            """(() => {
+              window.keptExplorer=document.querySelector('.knowledge-explorer');
+              keptExplorer.querySelector('.knowledge-component-groups > details').open=true;
+            })()""",
+        )
+        evaluate(
+            call,
+            f"""(() => {{
+              const node=[...keptExplorer.querySelectorAll('[data-context-node]')]
+                .find(item=>item.dataset.contextNode==={json.dumps(selected_node)});
+              if(!node)throw new Error('selected relationship endpoint is absent');
+              node.closest('details').open=true;node.focus();node.click();
+            }})()""",
+        )
+        wait(
+            call,
+            "Boolean(document.querySelector('[data-context-node][aria-pressed=true]'))",
+        )
+        evaluate(
+            call,
+            """(() => {
+              const e=keptExplorer;
+              const source=[...e.querySelectorAll('summary')].find(
+                x=>x.textContent.includes('Source observations'));
+              const paths=[...e.querySelectorAll('summary')].find(
+                x=>x.textContent.includes('Typed paths'));
+              if(source)source.click();if(paths)paths.click();
+              const relationship=e.querySelector('[data-relationship]');
+              if(relationship)relationship.open=true;
+              const zoom=e.querySelector('[aria-label="Graph zoom"]');
+              zoom.value='125';zoom.dispatchEvent(new Event('input',{bubbles:true}));
+              const focus=e.querySelector('.knowledge-directed-relationships summary');
+              if(focus)focus.focus();
+            })()""",
+        )
+        explorer_before = evaluate(
+            call,
+            """(() => {
+              const e=keptExplorer;
+              return {
+                selected:e.querySelector('[aria-pressed=true]')?.dataset.contextNode,
+                focus:document.activeElement?.textContent,
+                zoom:e.querySelector('[aria-label="Graph zoom"]').value,
+                groupOpen:[...e.querySelectorAll('.knowledge-component-groups > details')]
+                  .some(x=>x.open),
+                sourceOpen:[...e.querySelectorAll('summary')]
+                  .some(x=>x.textContent.includes('Source observations')&&x.parentElement.open),
+                pathsOpen:[...e.querySelectorAll('summary')]
+                  .some(x=>x.textContent.includes('Typed paths')&&x.parentElement.open),
+                relationshipOpen:!!e.querySelector('[data-relationship][open]')
+              };
+            })()""",
+        )
+        assert explorer_before["selected"]
+        assert explorer_before["zoom"] == "125"
+        assert explorer_before["groupOpen"] and explorer_before["sourceOpen"]
+        assert explorer_before["pathsOpen"] and explorer_before["relationshipOpen"]
+        conn = connect(db_path)
+        try:
+            HarnessController(conn).workspace(task_id).record_event(
+                "test.knowledge.explorer.sse", {}
+            )
+        finally:
+            conn.close()
+        wait(call, "workspaceData.task.latest_activity?.kind==='test.knowledge.explorer.sse'")
+        explorer_after = evaluate(
+            call,
+            """(() => {
+              const e=document.querySelector('.knowledge-explorer');
+              return {
+                same:e===keptExplorer,
+                selected:e.querySelector('[aria-pressed=true]')?.dataset.contextNode,
+                focus:document.activeElement?.textContent,
+                zoom:e.querySelector('[aria-label="Graph zoom"]').value,
+                groupOpen:[...e.querySelectorAll('.knowledge-component-groups > details')]
+                  .some(x=>x.open),
+                sourceOpen:[...e.querySelectorAll('summary')]
+                  .some(x=>x.textContent.includes('Source observations')&&x.parentElement.open),
+                pathsOpen:[...e.querySelectorAll('summary')]
+                  .some(x=>x.textContent.includes('Typed paths')&&x.parentElement.open),
+                relationshipOpen:!!e.querySelector('[data-relationship][open]')
+              };
+            })()""",
+        )
+        assert explorer_after == {"same": True, **explorer_before}
         evaluate(
             call,
             "source.close();window.clearedKnowledgeTimers=[];"
