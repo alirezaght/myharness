@@ -257,7 +257,8 @@ def test_knowledge_edge_labels_keep_readable_halo_in_both_color_schemes(
                             themeCapability:sheets.some(sheet=>[...sheet.cssRules].some(rule=>
                               rule.selectorText===':root'&&rule.style.colorScheme==='light dark')),
                             fill,halo,contrast:(values[0]+.05)/(values[1]+.05),
-                            text:label.textContent,subject:edge.subject,object:edge.object,
+                            text:label.textContent,predicate:edge.predicate,
+                            subject:edge.subject,object:edge.object,
                             origin:edge.origin,verification:edge.verification,
                             sourceAccessible:sourceNode?.getAttribute('aria-label')
                               ?.includes(edge.subject)&&relationship?.textContent.includes(edge.subject),
@@ -286,7 +287,10 @@ def test_knowledge_edge_labels_keep_readable_halo_in_both_color_schemes(
                     assert metrics["origin"] == "static-analysis"
                     assert metrics["verification"] == "source-backed"
                     assert metrics["directed"]
-                    assert metrics["title"].startswith("imports ")
+                    assert metrics["title"] == (
+                        f"{metrics['subject']} {metrics['predicate']} {metrics['object']}"
+                        f" · {metrics['verification']} · {metrics['origin']}"
+                    )
                     assert metrics["labelVisible"]
                     assert metrics["sourceAccessible"]
                     assert metrics["contrast"] >= 4.5
