@@ -1,6 +1,6 @@
 {
   "name": "myharness",
-  "version": "0.1.106",
+  "version": "0.1.107",
   "description": "Harness planning and the AL orchestrator, self-contained: the AL skill, role agents, alctl and harness ship inside the plugin.",
   "author": {
     "name": "alirezaght"
