@@ -130,6 +130,35 @@ def listing_baseline(repo, out, base):
     return f"Frozen baseline: {expected} failed. Pytest reported {detail[:300]}."
 
 
+def record_approval(out, stage, count, approval, start, attempt, head, base, grader, suite):
+    end = time.time()
+    save(
+        out / "approval.json",
+        {
+            "approval": approval,
+            "start": start,
+            "end": end,
+            "seconds": end - start,
+            "attempts": attempt,
+            "candidate": head,
+            "base": base,
+            "external": json.loads(grader.stdout)["log"].strip().splitlines()[-1],
+            "suite": suite.stdout.strip().splitlines()[-1],
+        },
+    )
+    print(stage, count, approval["status"], round(end - start, 2), flush=True)
+
+
+def checkpoint_input(repo, paths, stage, attempt, d, policy):
+    sources = set(paths) | {"service.py", "inventory/__init__.py"}
+    if stage == "listing-repair":
+        sources.update(git(repo, "ls-files", "tests").splitlines())
+    c = d / "contract.json"
+    save(c, contract(stage, sources, policy))
+    task = f"{stage}-{attempt}"
+    return c, task
+
+
 def phase(repo, out, stage, count, image, previous=None, continuous=False):
     out.mkdir()
     start = time.time()
@@ -222,15 +251,30 @@ def phase(repo, out, stage, count, image, previous=None, continuous=False):
         )
         if git(repo, "rev-parse", "HEAD") != head or git(repo, "status", "--porcelain"):
             raise ValueError("candidate changed during verification")
-        if count == 0:
+        if count == "active" and not (grader.returncode or suite.returncode):
+            # Capture when this exact writer output earned ordinary direct approval.
+            save(d / "direct-approval.json", {"candidate": head, "end": time.time()})
+            c, task = checkpoint_input(repo, paths, stage, attempt, d, "adaptive")
+            completed = events.finish(repo, task, base, head, c, image, "codex-cli", 150)
+            live = events.live_status(repo, events.directory(repo, task))
+            save(d / "verification.json", live)
+            if completed["status"] == "APPROVED":
+                record_approval(
+                    out, stage, count, completed, start, attempt, head, base, grader, suite
+                )
+                return previous
+            save(d / "refused.json", {"status": "REFUSED", "checkpoint": live["status"]})
+            if live["status"] not in {"FAIL", "BLOCK"}:
+                raise ValueError(f"checkpoint incomplete: {live['status']}")
+            feedback = (
+                "\nCorrect this checkpoint failure: "
+                + json.dumps(live.get("review") or live["receipt"])[:5000]
+            )
+            continue
+        if count in (0, "active"):
             live = {"status": "FAIL" if grader.returncode or suite.returncode else "PASS"}
         else:
-            sources = set(paths) | {"service.py", "inventory/__init__.py"}
-            if stage == "listing-repair":
-                sources.update(git(repo, "ls-files", "tests").splitlines())
-            c = d / "contract.json"
-            save(c, contract(stage, sources, count))
-            task = f"{stage}-{attempt}"
+            c, task = checkpoint_input(repo, paths, stage, attempt, d, count)
             state = events.enqueue(repo, task, base, head, c, image, [])
             generation = state["generation"]
             folder = events.directory(repo, task)
@@ -238,7 +282,7 @@ def phase(repo, out, stage, count, image, previous=None, continuous=False):
             live = events.live_status(repo, folder)
             save(d / "verification.json", live)
         if grader.returncode or suite.returncode or live["status"] in {"FAIL", "BLOCK"}:
-            if count and (grader.returncode or live["status"] == "FAIL"):
+            if count not in (0, "active") and (grader.returncode or live["status"] == "FAIL"):
                 try:
                     events.accept(repo, folder, generation)
                 except ValueError:
@@ -302,22 +346,7 @@ def phase(repo, out, stage, count, image, previous=None, continuous=False):
                 "candidate": head,
             }
         )
-        end = time.time()
-        save(
-            out / "approval.json",
-            {
-                "approval": approval,
-                "start": start,
-                "end": end,
-                "seconds": end - start,
-                "attempts": attempt,
-                "candidate": head,
-                "base": base,
-                "external": json.loads(grader.stdout)["log"].strip().splitlines()[-1],
-                "suite": suite.stdout.strip().splitlines()[-1],
-            },
-        )
-        print(stage, count, approval["status"], round(end - start, 2), flush=True)
+        record_approval(out, stage, count, approval, start, attempt, head, base, grader, suite)
         return previous
     raise ValueError("four measured attempts without approval")
 
@@ -327,7 +356,7 @@ def main():
     parser.add_argument("out", type=Path)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--reviews", type=int, choices=[0, 1, 2])
-    mode.add_argument("--route", choices=["direct", "adaptive"])
+    mode.add_argument("--route", choices=["direct", "adaptive", "active"])
     parser.add_argument("--image", required=True)
     parser.add_argument("--listing-repair", action="store_true")
     a = parser.parse_args()
@@ -356,7 +385,7 @@ def main():
     git(repo, "commit", "-qm", "Frozen public seed")
     if git(repo, "rev-parse", "HEAD^{tree}") != expected_tree:
         raise ValueError("incorrect starting product")
-    count = ("adaptive" if a.route == "adaptive" else 0) if a.route else a.reviews
+    count = (0 if a.route == "direct" else a.route) if a.route else a.reviews
     save(out / "setup.json", {"start": launch, "end": time.time()})
     previous = None
     stages = ("listing-repair",) if a.listing_repair else ("build", "maintenance")

@@ -79,6 +79,16 @@ Use full commit IDs. The runner reads committed blobs, so uncommitted edits requ
 
 ## Events and independent review
 
+For a coverage-triggered assignment, keep the active conversation as the writer. Once its changes are frozen, the operator runs the mandatory checks on that commit with the following command. Supply the preselected review provider to allow a single independent assessment of uncovered requirements. Omitting the provider leaves any review obligation open.
+
+```sh
+python3 "$PLUGIN_ROOT/scripts/native_events.py" finish --repo "$REPO" --task "$TASK" \
+  --base "$BASE_COMMIT" --candidate "$CANDIDATE_COMMIT" --contract "$CONTRACT" \
+  --image "$IMAGE_ID" --provider codex-cli
+```
+
+Exit zero carries the approval receipt. On a check failure or blocking review, give the failure to the active writer, freeze the corrected output and repeat. Keep operator-owned repository checks in force.
+
 The external runner can schedule a frozen checkpoint on either host. For a terminal-only operator, run
 
 ```sh
@@ -90,7 +100,7 @@ The operator owns the state directory outside the writer checkout and the truste
 
 One worker per task executes at most 32 scenarios per checkpoint. A replacement cancels remaining scenarios at the next scenario boundary. An in-flight scenario can finish within its verifier timeout. `cancel --expect GENERATION` stops a generation; `work` recovers the latest queued or interrupted verification. Superseded receipts cannot replace newer work.
 
-For the coverage-triggered route, keep one writer in the current conversation through fixes and maintenance. Run the operator's mandatory checks against the frozen candidate. Set `pytest_gate.important_requirements` to an operator-owned object mapping each important requirement to the exact pytest node IDs that exercise it (relative to the pinned suite directory). Include parameter IDs when applicable. An empty list declares a known test gap. Keep this policy separate from fixed review counts and path-based obligations.
+For coverage-triggered review, set `pytest_gate.important_requirements` to an operator-owned object mapping each important requirement to the exact pytest node IDs that exercise it (relative to the pinned suite directory). Include parameter IDs when applicable. An empty list declares a known test gap. Keep this policy separate from fixed review counts and path-based obligations.
 
 A failed mandatory check sends the candidate back to the same writer. After all checks pass, the checkpoint compares the mapping with the tests that actually passed. Complete coverage permits immediate workload approval. One independent review covers all remaining requirements together. Supply the complete important requirement list, including any untested requirements, before the writer starts. The mapping is a semantic judgment by the operator. Test names alone cannot determine what a test proves.
 
@@ -98,7 +108,7 @@ For a fixed review policy, the external contract can set `required_reviews` to 0
 
 For a service with an operator-owned pytest suite, the contract can also declare `pytest_gate.files`, a mapping of repository paths in one test directory to their SHA-256 digests, and `pytest_gate.expected_passes`, the exact positive pass count. Include fixture data alongside the test files and supply an image with pytest and the service dependencies. The checkpoint checks the pinned files at both commits, then runs the suite against the frozen candidate. A failure, skip or count mismatch blocks acceptance. Use the Git checkpoint for these contracts.
 
-After the worker completes and all required reviews pass, run `accept --repo "$REPO" --task "$TASK" --expect GENERATION`. This returns an approval receipt for the native workload against the exact operator contract, image and clean commit. Deployment and governed acceptance still use their existing sign-off procedures.
+For an asynchronously enqueued checkpoint, after the worker completes and all required reviews pass, run `accept --repo "$REPO" --task "$TASK" --expect GENERATION`. This returns an approval receipt for the native workload against the exact operator contract, image and clean commit. Deployment and governed acceptance still use their existing sign-off procedures.
 
 ## Optional Knowledge pilot
 

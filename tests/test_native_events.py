@@ -409,7 +409,8 @@ def test_review_only_for_important_requirements_without_executed_checks(job, mon
         },
     }
     monkeypatch.setattr(shadow, "audit", lambda *args, **kwargs: receipt)
-    events.work(repo, "task")
+    first = events.finish(repo, "task", base, head, contract, IMAGE, None, 5)
+    assert first["status"] == ("APPROVED" if covered else "REVIEW_REQUIRED")
     state = events.live_status(repo, folder)
     assert state["receipt"]["uncovered_requirements"] == expected_gaps
     assert state["status"] == ("PASS" if covered else "REVIEW_REQUIRED")
@@ -428,8 +429,18 @@ def test_review_only_for_important_requirements_without_executed_checks(job, mon
 
         monkeypatch.setattr(shadow, "read_tree", read)
         monkeypatch.setattr(native_codex_review, "packet", specialist)
-        assert events.review(repo, "task", generation, "codex-cli", 5)["status"] == "REVIEWED"
+        assert (
+            events.finish(repo, "task", base, head, contract, IMAGE, "codex-cli", 5)[
+                "passed_reviews"
+            ]
+            == 1
+        )
     assert events.accept(repo, folder, generation)["passed_reviews"] == int(not covered)
+    # Reuse an approved exact product without another independent review.
+    previous_attempts = events.live_status(repo, folder).get("review_attempts", [])
+    result = events.finish(repo, "task", base, head, contract, IMAGE, "codex-cli", 5)
+    assert result["status"] == "APPROVED" and result["passed_reviews"] == int(not covered)
+    assert previous_attempts == events.live_status(repo, folder).get("review_attempts", [])
     stored = folder / f"{generation}.receipt.json"
     evidence = json.loads(stored.read_bytes())
     evidence["uncovered_requirements"] = ["changed"] if covered else []
@@ -460,3 +471,85 @@ def test_adaptive_mapping_rejects_missing_receipts_and_conflicting_policy(job):
         p.write_text(json.dumps(dict(spec, **extra)))
         with pytest.raises(ValueError, match="choose either"):
             events.enqueue(repo, "task", base, head, p, IMAGE, [])
+
+
+def test_finish_preserves_live_checkpoint_and_refuses_failed_mandatory_gate(job, monkeypatch):
+    events, shadow, repo, enqueue, head = job
+    old = enqueue()
+    base = old["binding"]["base"]
+    folder = events.directory(repo, "task")
+    spec = json.loads((folder / "1.contract").read_bytes())
+    spec.pop("review_paths")
+    policy = folder.parent / "coverage.json"
+    policy.write_text(json.dumps(spec))
+    with pytest.raises(ValueError, match="mapping"):
+        events.finish(repo, "task", base, head, policy, IMAGE, None, 5)
+    spec["pytest_gate"] = {
+        "files": {"owner/test_x.py": "a" * 64},
+        "expected_passes": 1,
+        "important_requirements": {"JSON 404": []},
+    }
+    policy.write_text(json.dumps(spec))
+    for provider, candidate, error in [
+        ("typo", head, "provider"),
+        ("codex-cli", base, "current clean"),
+    ]:
+        with pytest.raises(ValueError, match=error):
+            events.finish(repo, "task", base, candidate, policy, IMAGE, provider, 5)
+        assert events.live_status(repo, folder)["generation"] == old["generation"]
+    monkeypatch.setattr(
+        shadow,
+        "audit",
+        lambda *a, **k: {
+            "verdict": "FAIL",
+            "changed_paths": [],
+            "operator_contract_sha256": events.hashlib.sha256(policy.read_bytes()).hexdigest(),
+        },
+    )
+    state = events.finish(repo, "task", base, head, policy, IMAGE, "codex-cli", 5)
+    assert state["status"] == "FAIL" and not state.get("review_attempts")
+    with pytest.raises(ValueError, match="passing full contract"):
+        events.accept(repo, folder, state["generation"])
+
+
+def test_superseded_finish_drains_successor_without_reviewing_it(job, monkeypatch):
+    events, shadow, repo, enqueue, head = job
+    base = enqueue()["binding"]["base"]
+    folder = events.directory(repo, "task")
+    spec = json.loads((folder / "1.contract").read_bytes())
+    spec.pop("review_paths")
+    spec["pytest_gate"] = {
+        "files": {"owner/test_x.py": "a" * 64},
+        "expected_passes": 1,
+        "important_requirements": {"JSON 404": []},
+    }
+    trusted = folder.parent / "coverage.json"
+    trusted.write_text(json.dumps(spec))
+    seen = []
+
+    def supersede(repo, base, candidate, contract, image, before_case):
+        seen.append(base)
+        if base != candidate:
+            events.enqueue(repo, "task", candidate, candidate, trusted, IMAGE, [])
+            assert events.work(repo, "task")["status"] == "BUSY"
+        before_case()
+        return {
+            "verdict": "PASS",
+            "reference_verdict": "PASS",
+            "changed_paths": [],
+            "operator_contract_sha256": events.hashlib.sha256(contract.read_bytes()).hexdigest(),
+            "pytest_gate": {
+                "exit": 0,
+                "passed": 1,
+                "skipped": 0,
+                "expected_passes": 1,
+                "verdict": "PASS",
+            },
+        }
+
+    monkeypatch.setattr(shadow, "audit", supersede)
+    with pytest.raises(ValueError, match="superseded"):
+        events.finish(repo, "task", base, head, trusted, IMAGE, "codex-cli", 5)
+    assert seen == [base, head]
+    latest = events.live_status(repo, folder)
+    assert latest["status"] == "REVIEW_REQUIRED" and "review_attempts" not in latest

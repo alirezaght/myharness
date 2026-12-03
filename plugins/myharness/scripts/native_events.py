@@ -47,7 +47,18 @@ def locked(folder):
         yield json.loads(path.read_bytes()) if path.exists() else {}, path
 
 
-def enqueue(repo, task, base, candidate, contract, image, review_paths, *, launch=False):
+def enqueue(
+    repo,
+    task,
+    base,
+    candidate,
+    contract,
+    image,
+    review_paths,
+    *,
+    launch=False,
+    require_coverage=False,
+):
     import native_shadow as shadow
     import native_verify as verifier
 
@@ -78,6 +89,8 @@ def enqueue(repo, task, base, candidate, contract, image, review_paths, *, launc
         review_paths=sorted(set(policy) | set(review_paths)),
     )
     adaptive = "important_requirements" in spec.get("pytest_gate", {})
+    if require_coverage and not adaptive:
+        raise ValueError("finish requires an operator mapping of important requirements")
     if adaptive:
         if "required_reviews" in spec or binding["review_paths"]:
             raise ValueError("choose either coverage-triggered or fixed/path-based review")
@@ -89,6 +102,15 @@ def enqueue(repo, task, base, candidate, contract, image, review_paths, *, launc
         binding["required_reviews"] = count
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with locked(folder) as (state, path):
+        if require_coverage:
+            if shadow.git(repo, "rev-parse", "HEAD").decode().strip() != candidate or shadow.git(
+                repo,
+                "status",
+                "--porcelain",
+                "--untracked-files=normal",
+                "--ignore-submodules=none",
+            ):
+                raise ValueError("finish requires the active writer's current clean commit")
         if state.get("binding") != binding or state.get("status") in {
             "CANCELLED",
             "ERROR",
@@ -475,6 +497,26 @@ def accept(repo, folder, expected):
         }
 
 
+def finish(repo, task, base, candidate, contract, image, provider, timeout):
+    """Check the active writer's frozen output and review only remaining coverage gaps."""
+    if provider not in {None, "codex-cli", "codex", "claude"} or not 1 <= timeout <= 300:
+        raise ValueError("invalid review provider or timeout")
+    state = enqueue(repo, task, base, candidate, contract, image, [], require_coverage=True)
+    generation = state["generation"]
+    folder = directory(repo, task)
+    if state["status"] in {"QUEUED", "RUNNING"}:
+        if work(repo, task).get("status") == "BUSY":
+            return {"status": "BUSY", "generation": generation}
+    state = live_status(repo, folder)
+    if state.get("generation") != generation:
+        raise ValueError("checkpoint superseded")
+    if state["status"] == "REVIEW_REQUIRED" and provider:
+        state = review(repo, task, generation, provider, timeout)
+    if state["status"] in {"PASS", "REVIEWED"}:
+        return accept(repo, folder, generation)
+    return state
+
+
 def repository_root(path):
     result = subprocess.run(
         ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
@@ -525,7 +567,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "action",
-        choices=["accept", "enqueue", "work", "cancel", "status", "edit-hook", "review", "route"],
+        choices=[
+            "finish",
+            "accept",
+            "enqueue",
+            "work",
+            "cancel",
+            "status",
+            "edit-hook",
+            "review",
+            "route",
+        ],
     )
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     parser.add_argument("--task", default=os.environ.get("MYHARNESS_NATIVE_TASK"))
@@ -553,6 +605,23 @@ def main():
         parser.error("--task is required")
     repo = repository_root(repo)
     folder = directory(repo, args.task)
+    if args.action == "finish":
+        if not all([args.base, args.candidate, args.contract, args.image]) or args.review_path:
+            parser.error("finish needs a base, candidate, operator coverage contract and image")
+        if not 1 <= args.timeout <= 300:
+            parser.error("review timeout must be 1–300 seconds")
+        result = finish(
+            repo,
+            args.task,
+            args.base,
+            args.candidate,
+            args.contract,
+            args.image,
+            args.provider,
+            args.timeout,
+        )
+        print(json.dumps(result))
+        return 0 if result["status"] == "APPROVED" else 1
     if args.action == "enqueue":
         if not all([args.base, args.candidate, args.contract, args.image]):
             parser.error("enqueue needs --base --candidate --contract --image")
