@@ -3,6 +3,7 @@
 import json
 import os
 from dataclasses import replace
+from time import perf_counter
 
 from harness.analyzer import analyze
 from harness.db import transaction
@@ -125,8 +126,12 @@ def refresh_until_settled(
     """
     from harness.knowledge.policy import current_operator_scope as current
 
+    started = perf_counter()
     rounds = MAX_SETTLE_ROUNDS if rounds is None else rounds
+    if not isinstance(rounds, int) or rounds < 1:
+        raise ValueError("refresh rounds must be positive")
     result = refresh_with_records(controller, scope, request, facts=facts)
+    results = [result]
     for _ in range(rounds - 1):
         if request.commit or result.status not in {"published", "published-partial"}:
             break
@@ -136,7 +141,12 @@ def refresh_until_settled(
             controller.conn, scope.repository, task_id=scope.task_id, purpose=scope.purpose
         )
         result = refresh_with_records(controller, scope, request, facts=facts)
-    return result
+        results.append(result)
+    from harness.knowledge.refresh_metrics import aggregate
+
+    diagnostics = aggregate(results)
+    diagnostics["elapsed_seconds"] = perf_counter() - started
+    return replace(result, diagnostics=diagnostics)
 
 
 def investigate_with_context(controller, task_id, repo_root, request=None, decisions=None):

@@ -1,4 +1,5 @@
 """Local synthetic HTTP adapter for the inventory domain."""
+
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 

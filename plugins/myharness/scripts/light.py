@@ -3,18 +3,18 @@
 
 import argparse
 import json
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import uuid
+from pathlib import Path
 
 # The installed plugin is an immutable payload.
 sys.dont_write_bytecode = True
 PLUGIN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN / "skills/al/scripts"))
-from al_step_host import drive_light
+from al_step_host import drive_light  # noqa: E402 (loaded from the installed plugin above)
 
 
 class HostStop(Exception):
@@ -26,10 +26,21 @@ def emit_pending_host_dispatch(exc, *, session=None, repository=None):
     if not isinstance(handback, dict) or handback.get("kind") != "al-role-host-handback-v1":
         return False
     allowed = {
-        "kind", "status", "run_id", "dispatch", "role", "parent_session", "prompt",
-        "repository", "launch_journal", "refusal", "child_spawned", "result_recorded",
+        "kind",
+        "status",
+        "run_id",
+        "dispatch",
+        "role",
+        "parent_session",
+        "prompt",
+        "repository",
+        "launch_journal",
+        "refusal",
+        "child_spawned",
+        "result_recorded",
         "next_action",
-        "baseline_status", "baseline_notice",
+        "baseline_status",
+        "baseline_notice",
     }
     report = {key: value for key, value in handback.items() if key in allowed}
     if session:
@@ -69,30 +80,56 @@ class ClaudeHost:
         if warm and self.completed.get(warm) != dispatch["role"]:
             raise HostStop("the warm session has no authenticated receipt in this invocation")
         if journal.exists() or receipt.exists():
-            raise HostStop(f"{dispatch['id']} was interrupted or is active. Inspect {journal} before resuming.")
+            raise HostStop(
+                f"{dispatch['id']} was interrupted or is active. Inspect {journal} before resuming."
+            )
         if result.exists():
             raise HostStop("a dispatch result already exists outside this host invocation")
         identity = warm or str(uuid.uuid4())
         with journal.open("x", encoding="utf-8") as stream:
-            json.dump({"session_id": identity, "role": dispatch["role"], "dispatch": dispatch["id"]}, stream)
+            json.dump(
+                {"session_id": identity, "role": dispatch["role"], "dispatch": dispatch["id"]},
+                stream,
+            )
         role = dispatch["agent"].split(":")[-1]
-        if role not in ({"al-architect", "al-architect-fallback"} if architect else {"al-engineer"}):
+        if role not in (
+            {"al-architect", "al-architect-fallback"} if architect else {"al-engineer"}
+        ):
             raise HostStop("the issued host role is unsupported")
-        args = [self.executable, "-p", "--output-format", "json", "--plugin-dir", str(PLUGIN),
-                "--agent", "myharness:" + role,
-                "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']
+        args = [
+            self.executable,
+            "-p",
+            "--output-format",
+            "json",
+            "--plugin-dir",
+            str(PLUGIN),
+            "--agent",
+            "myharness:" + role,
+            "--strict-mcp-config",
+            "--mcp-config",
+            '{"mcpServers":{}}',
+        ]
         args.extend(["--resume", identity] if warm else ["--session-id", identity])
-        args.extend(["--tools", "Read,Glob,Grep" if architect else "Read,Glob,Grep,Edit,Write,Bash"])
+        args.extend(
+            ["--tools", "Read,Glob,Grep" if architect else "Read,Glob,Grep,Edit,Write,Bash"]
+        )
         instruction = "Your instructions are in " + str(prompt)
-        writer_final = (dispatch.get("route") == "full" and dispatch.get("classification") == "STANDARD"
-                        and dispatch["role"] == role == "al-engineer"
-                        and dispatch.get("stage") in {"writer", "observations"})
+        writer_final = (
+            dispatch.get("route") == "full"
+            and dispatch.get("classification") == "STANDARD"
+            and dispatch["role"] == role == "al-engineer"
+            and dispatch.get("stage") in {"writer", "observations"}
+        )
         if architect:
             instruction += "\nReturn the complete report as your final JSON block."
         elif writer_final:
-            instruction += ("\nFor result delivery, return the complete al-writer-result-v1 from the "
-                            "issued instructions as your final JSON block. The host submits it for you.")
-        run = subprocess.run([*args, "--", instruction], cwd=self.root, capture_output=True, text=True)
+            instruction += (
+                "\nFor result delivery, return the complete al-writer-result-v1 from the "
+                "issued instructions as your final JSON block. The host submits it for you."
+            )
+        run = subprocess.run(
+            [*args, "--", instruction], cwd=self.root, capture_output=True, text=True
+        )
         data = json.loads(run.stdout)
         if not isinstance(data, dict):
             raise HostStop("Claude returned an unsupported native result")
@@ -102,11 +139,19 @@ class ClaudeHost:
         with temporary.open("x", encoding="utf-8") as stream:
             json.dump(data, stream)
         temporary.replace(receipt)
-        if (data.get("session_id") != identity or run.returncode != 0
-                or data.get("is_error") or data.get("permission_denials")):
+        if (
+            data.get("session_id") != identity
+            or run.returncode != 0
+            or data.get("is_error")
+            or data.get("permission_denials")
+        ):
             raise HostStop(f"Claude did not complete {dispatch['id']}. Inspect {receipt}.")
-        if writer_final and (data.get("type", "result") != "result" or data.get("subtype", "success") != "success"):
-            raise HostStop(f"Claude did not confirm completion of {dispatch['id']}. Inspect {receipt}.")
+        if writer_final and (
+            data.get("type", "result") != "result" or data.get("subtype", "success") != "success"
+        ):
+            raise HostStop(
+                f"Claude did not confirm completion of {dispatch['id']}. Inspect {receipt}."
+            )
         if architect:
             authored = parse_report(data["result"])
             with result.open("x", encoding="utf-8") as stream:
@@ -118,9 +163,16 @@ class ClaudeHost:
                 pass  # Existing inbox/file deliveries may end with a prose acknowledgement.
             else:
                 if json.loads(authored).get("kind") == "al-writer-result-v1":
-                    if (data.get("type") != "result" or data.get("subtype") != "success"
-                            or data.get("is_error") is not False or data.get("permission_denials") != []):
-                        raise HostStop(f"Claude did not confirm completion of {dispatch['id']}. Inspect {receipt}.")
+                    if (
+                        data.get("type") != "result"
+                        or data.get("subtype") != "success"
+                        or data.get("is_error") is not False
+                        or data.get("permission_denials") != []
+                    ):
+                        raise HostStop(
+                            f"Claude did not confirm completion of {dispatch['id']}. "
+                            f"Inspect {receipt}."
+                        )
                     if result.is_file():
                         if result.read_bytes().strip() != authored.encode("utf-8").strip():
                             raise HostStop(f"Claude's final writer result conflicts with {result}.")
@@ -137,14 +189,27 @@ def native_host(platform, root, session_id=None):
         raise HostStop(f"{platform} CLI is required")
     if platform == "codex":
         from codex_light_host import CodexHost
+
         return CodexHost(executable, root, PLUGIN, parse_report, session_id=session_id)
     return ClaudeHost(executable, root)
 
 
 def step_launcher(platform, root, session):
-    return [sys.executable, str(PLUGIN / "scripts/alctl"), "run", "--repository", str(root),
-            "--platform", platform, "--session", session, "--existing-run", "--",
-            "step", "--host-dispatch"]
+    return [
+        sys.executable,
+        str(PLUGIN / "scripts/alctl"),
+        "run",
+        "--repository",
+        str(root),
+        "--platform",
+        platform,
+        "--session",
+        session,
+        "--existing-run",
+        "--",
+        "step",
+        "--host-dispatch",
+    ]
 
 
 def main():
@@ -152,9 +217,13 @@ def main():
     parser.add_argument("--session", required=True, help="existing protected run")
     parser.add_argument("--platform", choices=("claude", "codex"), default="claude")
     parser.add_argument("--repository", type=Path, default=Path.cwd())
-    parser.add_argument("--recover-dispatch", metavar="ID", help="recover a completed Codex handoff")
+    parser.add_argument(
+        "--recover-dispatch", metavar="ID", help="recover a completed Codex handoff"
+    )
     args = parser.parse_args()
-    if args.recover_dispatch and (args.platform != "codex" or not re.fullmatch(r"D[1-9]\d*", args.recover_dispatch)):
+    if args.recover_dispatch and (
+        args.platform != "codex" or not re.fullmatch(r"D[1-9]\d*", args.recover_dispatch)
+    ):
         parser.error("--recover-dispatch requires Codex and an issued dispatch ID")
     root = args.repository.resolve()
     try:
@@ -167,8 +236,11 @@ def main():
     def step(argv):
         proc = subprocess.run([*launcher, *argv], cwd=root, capture_output=True, text=True)
         step_output.append((proc.stdout, proc.stderr))
-        stops = [line.removeprefix("AL-STEP ") for line in proc.stdout.splitlines()
-                 if line.startswith("AL-STEP ")]
+        stops = [
+            line.removeprefix("AL-STEP ")
+            for line in proc.stdout.splitlines()
+            if line.startswith("AL-STEP ")
+        ]
         if proc.returncode or len(stops) != 1:
             raise HostStop("the protected launcher did not issue a single step stop")
         return json.loads(stops[0])
@@ -176,8 +248,11 @@ def main():
     try:
         initial = step([])
         recover = args.recover_dispatch
-        if recover and (initial["stop"] != "DISPATCH" or len(initial["dispatches"]) != 1
-                        or initial["dispatches"][0]["id"] != recover):
+        if recover and (
+            initial["stop"] != "DISPATCH"
+            or len(initial["dispatches"]) != 1
+            or initial["dispatches"][0]["id"] != recover
+        ):
             raise HostStop("the requested recovery dispatch is not pending")
 
         def complete(dispatch):
