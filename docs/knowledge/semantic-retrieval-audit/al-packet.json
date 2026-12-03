@@ -1,0 +1,32 @@
+{
+  "attempt_id": "cde91bc47b7f3dbdf9d16d9c",
+  "binding": {
+    "document_hash": "cf2c78ee18219ef3698ba516016695f8cbe4a03e649b09945dc754b6c2e4ca10",
+    "planning_occurrence": 0,
+    "requirement_lineage_hash": "cf2c78ee18219ef3698ba516016695f8cbe4a03e649b09945dc754b6c2e4ca10",
+    "routing": {
+      "classification": "STANDARD",
+      "designer_required": false
+    },
+    "run_id": "9175b55d",
+    "runtime_pin": {
+      "pin_identity": "43d071d0ef1c948dc481248204411ee0ccd9a500eb98ccc09de5caa0b61d09e3",
+      "pin_manifest_digest": "1d77e0978901f1f746510729eabb6036929a16868f7bbba6076f94c6681bca29"
+    },
+    "session_id": "p45-61-use-semantic",
+    "source_observation_sha256": "86137f1381e5a7a2be67b28718b8d4bc18a1e73b37683f8cf62a629178d83943",
+    "verifier_policy": {
+      "digest": "e2a7391c1ae63868ff62e152cd330bf918eb932d0df67d651643f20213a1d186",
+      "id": "al-proof-policy",
+      "version": 1
+    },
+    "repository_identity": {
+      "merge_base": "4c3cb4845a857012dd575992d7edcc9ffbf3ba2a",
+      "target": "HEAD",
+      "target_oid": "4c3cb4845a857012dd575992d7edcc9ffbf3ba2a"
+    }
+  },
+  "packet_sha256": "69e5897a3703a1e9496c05ec9af00a4558d10fcdae6700528479195b82e52bcc",
+  "source_observation_sha256": "86137f1381e5a7a2be67b28718b8d4bc18a1e73b37683f8cf62a629178d83943",
+  "task_sha256": "c50181c013edc7e74b40a3ab0270177ff55e77ea455c99358396b55494e893cc"
+}

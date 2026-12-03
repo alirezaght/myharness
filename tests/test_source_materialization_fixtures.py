@@ -79,6 +79,11 @@ def test_paired_wheel_installs_source_materializer_without_workspace_imports(tmp
     assert declared_migrations
     assert declared_migrations <= contents.keys()
     source, metadata = W.build_copy(contents, tmp_path / "source")
+    assert contents["pyproject.toml"] == (ROOT / "pyproject.toml").read_bytes()
+    assert (
+        "optional-dependencies"
+        not in tomllib.loads((source / "pyproject.toml").read_text())["project"]
+    )
     tool = T.tool_identity("uv")
     build_env = T.environment(tmp_path / "build-environment")
     build = T.run_tool(
@@ -99,6 +104,12 @@ def test_paired_wheel_installs_source_materializer_without_workspace_imports(tmp
     assert build["returncode"] == 0 and build["cleanup"]["complete"]
     wheel = W.wheel_output(tmp_path / "wheels")
     observed = W.inspect_wheel(wheel, metadata["version"], contents=contents)
+    import zipfile
+    from email.parser import BytesParser
+
+    with zipfile.ZipFile(wheel) as archive:
+        name = next(n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))
+        assert not BytesParser().parsebytes(archive.read(name)).get_all("Requires-Dist")
     for module in (
         "al/installer/source_materialization.py",
         "al/installer/source_materialization_metadata.py",
@@ -144,3 +155,28 @@ def test_paired_wheel_installs_source_materializer_without_workspace_imports(tmp
     )
     assert probe.returncode == 0, probe.stdout + probe.stderr
     assert str(installed) in probe.stdout
+    base_probe = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            "-c",
+            """
+import importlib.util, sys
+sys.path.insert(0, sys.argv[1])
+from harness.cli import main
+assert all(importlib.util.find_spec(name) is None for name in ('onnxruntime','tokenizers','numpy'))
+assert main(['--version']) == 0
+""",
+            str(installed),
+        ],
+        cwd=tmp_path,
+        env={"PATH": os.defpath},
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=20,
+    )
+    assert base_probe.returncode == 0, base_probe.stdout + base_probe.stderr
+    assert base_probe.stdout.strip() == "harness " + metadata["version"]
+    assert contents["pyproject.toml"] == (ROOT / "pyproject.toml").read_bytes()
