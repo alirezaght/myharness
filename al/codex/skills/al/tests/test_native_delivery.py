@@ -74,7 +74,7 @@ def native_records(tmp_path, monkeypatch, st, d, raw):
     return child, child_path
 
 
-def issued(tmp_path, monkeypatch, run_state):
+def issued(tmp_path, monkeypatch, run_state, *, light=False):
     import al_store
     home = tmp_path / 'native-home'
     monkeypatch.setattr(Path, 'home', classmethod(lambda cls: tmp_path))
@@ -88,6 +88,10 @@ def issued(tmp_path, monkeypatch, run_state):
     run_state('implemented')
     st = al_store.load(al_store.session_id(None))
     st['step'] = {'route': 'full', 'dispatches': []}
+    if light:
+        st['classification'] = 'SMALL'
+        st['light'] = {'status': 'active'}
+        st['step']['route'] = 'light'
     st['writers']['owner'] = {'files': ['svc/app.py']}
     monkeypatch.setattr(al_step, '_platform', lambda: 'codex')
     d = al_step.new_dispatch(st, st['session_id'], role='al-engineer', stage='writer', body='Implement exact task.',
@@ -96,8 +100,9 @@ def issued(tmp_path, monkeypatch, run_state):
 
 
 @pytest.mark.parametrize('fault', [None, 'agent', 'result', 'prompt', 'writer', 'attempt', 'mode', 'failed', 'role', 'home', 'policy', 'target', 'forged-result', 'parent-missing', 'parent-failed'])
-def test_native_writer_accepts_only_observed_bound_completion(tmp_path, monkeypatch, run_state, fault):
-    st, d = issued(tmp_path, monkeypatch, run_state)
+@pytest.mark.parametrize("light", [False, True], ids=["standard", "light"])
+def test_native_writer_accepts_only_observed_bound_completion(tmp_path, monkeypatch, run_state, fault, light):
+    st, d = issued(tmp_path, monkeypatch, run_state, light=light)
     raw = b'{"kind":"al-writer-result-v1","writer":"owner"}'
     child, transcript = native_records(tmp_path, monkeypatch, st, d, raw)
     delivery.verify(st, d, child, raw)

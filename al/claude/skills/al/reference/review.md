@@ -87,6 +87,14 @@ counterexample result `found` or `blocked`, include an unresolved ordinary
 and report `CHANGES_REQUIRED`. An invariant-only finding cannot satisfy this
 link, and such a counterexample cannot approve.
 
+For an execution-dependent judgment, inspect the candidate-bound ledger entry and its
+log in the fresh packet. Cite the entry ID and explain what the recorded observation
+establishes. If no approved check covers the scenario, record the missing observation
+as blocked. Carry that finding through comparison into correction. There the supervisor
+can run an applicable predeclared check through the ledger. After verification, issue a
+new fresh packet and obtain a new independent assessment.
+Keep the original report and its blocked finding in the run history.
+
 Comparison `assessments` requires both `rollout` and `ui`, each with boolean
 `applicable` and a reason. Applicable rollout requires all five dimensions:
 `expand_contract`, `deployment_order`, `aggregator_environment`,

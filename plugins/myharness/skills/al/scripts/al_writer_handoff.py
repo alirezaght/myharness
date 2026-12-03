@@ -29,7 +29,7 @@ def restart_checkpoint(st, sid, files):
     from al_parallel import overlaps
     from al_step import _launcher
     from al_ledger import find
-    from al_check_setup import plan
+    from al_check_setup import current_gaps, plan
 
     lines = ["Writer checkpoint · accepted package " + st["task_package"]["sha256"]
              + " · base " + st["identity"]["merge_base"]]
@@ -49,6 +49,7 @@ def restart_checkpoint(st, sid, files):
     root = Path(st["identity"]["root"])
     seen = set()
     smoke = None
+    unavailable = []
     for run in reversed(st.get("gate_runs", [])):
         gate = gates.get(run["gate"])
         if (run["manifest"] != ref or not gate or run["stage"] != "base"
@@ -57,9 +58,16 @@ def restart_checkpoint(st, sid, files):
             continue
         seen.add(run["gate"])
         entry = find(st, run["evidence"])
-        if not entry or entry["status"] != "PASS" or gate.get("execution_kind") == "remote":
+        if gate.get("execution_kind") == "remote":
             continue
-        if gate_result(st, current, gate, "base", current["base_oid"]) != "valid":
+        if not entry or entry["status"] != "PASS":
+            status = entry["status"] if entry else "missing evidence"
+            unavailable.append(f"{gate['id']}: {status}")
+            continue
+        verdict = gate_result(st, current, gate, "base", current["base_oid"])
+        if verdict != "valid":
+            details = current_gaps(entry.get("setup") or [])
+            unavailable.append(f"{gate['id']}: " + (", ".join(details) or verdict))
             continue
         if not entry.get("setup"):
             if smoke is None:
@@ -73,8 +81,10 @@ def restart_checkpoint(st, sid, files):
                 else:
                     recipe = plan(root, gate["cwd"], package_root=row["cwd"])
             except (OSError, ValueError):
+                unavailable.append(f"{gate['id']}: setup inputs unavailable")
                 continue
             if not recipe or any(recipe[key] != row.get(key) for key in ("inputs", "argv", "cwd")):
+                unavailable.append(f"{gate['id']}: setup inputs changed")
                 continue
             check = _launcher(st, sid) + ["gates", "run", "--stage", "base", "--id", gate["id"], "--no-cache"]
             lines += ["Last verified on base: " + entry["id"] + " · " + gate["id"],
@@ -82,6 +92,7 @@ def restart_checkpoint(st, sid, files):
                       "To recheck setup and smoke in a managed checkout: " + shlex.join(check),
                       "Candidate approval requires current candidate evidence."]
             return "\n".join(lines), gate["id"]
+    lines.extend(dict.fromkeys(unavailable))
     if smoke:
         gate_id, evidence = smoke
         lines.append("Last verified base smoke: " + gate_id + " · " + evidence

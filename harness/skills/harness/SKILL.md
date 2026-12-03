@@ -163,11 +163,14 @@ its “Save a reconnect request” action does not impersonate the invoking agen
 ## Investigate and publish
 
 For a defect, including a failed CI follow-up, trace the user-visible outcome before
-editing production code or tests. When a patch would add or change a flag, retry,
-receipt or acknowledgement across components, inspect where the necessary facts first
-coexist. If work there depends on another component sending a reminder, compare completing it at
-that owner with the smallest local mitigation. Check what happens if the prompt never
-arrives, arrives twice, or arrives out of order, as relevant. Before editing, show
+editing production code or tests. Before proposing a patch, trace which component records each prerequisite,
+when the last fact becomes durable, and what actually triggers the outcome. If the owner
+already has enough information but waits for a client or another component to remind it,
+compare acting on the owner's existing state transition with the smallest local mitigation.
+For that dependency, evaluate both arrival orders, duplicate delivery, and loss of
+the client before another request. If eligibility can be revoked or expire, verify it
+when the owner acts. Separate the smallest durable repair from any broader
+change to who records or orders decisions. Before editing, show
 the owner-side design first, its trigger and tradeoff, the patch and its remaining
 failure, and a test that distinguishes them. Recommend the option the evidence supports.
 Carry the comparison into the proposed design and AL handoff when applicable.

@@ -519,6 +519,7 @@ def _observations(scan):
             'listing':json.loads(json.dumps(scan.listing_observation)),
             'listing_token':F.token_of(scan.listing_observation),
             'path_observations':json.loads(json.dumps(scan.path_observations)),
+            'match_directories':dict(scan.match_directories),
             'files':{p:{'sha256':r['sha256'],'identity':list(r['identity']),'size':r['size']} for p,r in scan.files.records.items()},
             'absent':sorted(scan.absent),'rules':sorted(scan.rules),
             'matches':[[pattern,purpose,list(values)] for (pattern,purpose),values in sorted(scan.match_observations.items())]}
@@ -607,6 +608,8 @@ def verified_answer(key,inputs=None,reuse=None):
         served=recorded if F.served_listing(al_store.REPO_ROOT,set(obs['opaque']),recorded,obs.get('listing_token')) else None
         scan=Snapshot(al_store.REPO_ROOT,obs['base_oid'],obs['paths'],set(obs['opaque']),obs['required_adapter'],listing_only=True,listing=served)
         fresh=scan.listing_observation
+        if fresh != recorded:return None
+        scan.match_directories={name:tuple(times) for name,times in obs['match_directories'].items()}
         scan.listing_observation=recorded
         scan.path_observations=obs['path_observations']
         scan.files.records={p:{**r,'identity':tuple(r['identity'])} for p,r in obs['files'].items()}

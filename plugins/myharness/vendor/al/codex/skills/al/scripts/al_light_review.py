@@ -495,12 +495,31 @@ def _assemble(st, authored):
                     items = row.get(key)
                     if not items or not _field_type(items, "array of strings"):
                         errors.append(f"requirements[{index}].{key}: expected one or more strings")
+                    elif key == "locations":
+                        for item in items:
+                            try:
+                                _locations([item], "implementation location")
+                            except SystemExit as exc:
+                                errors.append(f"requirements[{index}].locations: {exc}")
+    packet_ref = st["review"]["packets"].get(STAGE)
+    if not packet_ref or authored.get("packet_hash") != packet_ref["sha256"]:
+        errors.append("packet_hash: does not match the issued packet")
+    if errors and not packet_ref:
+        refuse("light authored report fields: " + "; ".join(errors))
+    packet = A.read_json(packet_ref)
+    if _field_type(authored.get("inspected_artifacts"), "array of strings"):
+        if packet_ref["sha256"] not in authored["inspected_artifacts"]:
+            errors.append("inspected_artifacts: report requires inspected packet provenance; include its digest")
+    criteria = packet["criteria"]
+    rows = authored.get("requirements")
+    if _field_type(rows, AUTHORED_FIELDS["requirements"]):
+        linked = {resolve(row["criterion"], criteria) for row in rows
+                  if isinstance(row.get("criterion"), str) and row.get("status") != "NOT_APPLICABLE"}
+        for criterion in criteria:
+            if criterion not in linked:
+                errors.append(f"requirements: missing criterion {criterion}")
     if errors:
         refuse("light authored report fields: " + "; ".join(errors))
-    packet_ref = st["review"]["packets"].get(STAGE)
-    if not packet_ref or authored["packet_hash"] != packet_ref["sha256"]:
-        refuse("light authored report packet_hash: does not match the issued packet")
-    packet = A.read_json(packet_ref)
     attempt = packet["attempt"]
     return authored | {
         "schema_version": 1, "kind": "light-review-v1", "stage": STAGE,

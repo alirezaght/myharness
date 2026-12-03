@@ -74,6 +74,7 @@ class CaptureMixin:
         self.match_observations = {}
         self.source_purposes = {}
         self.listing_observation = None
+        self.match_directories = {}
         self.match_work = 0
         # Files unchanged for RACY_NS before capture started can be revalidated by
         # their full stat identity alone (Git's racy-clean rule); newer ones are re-read.
@@ -164,7 +165,10 @@ class CaptureMixin:
             else "regular"
             if stat.S_ISREG(value.st_mode)
             else "opaque",
-            "identity": list(file_identity(value)),
+            # The Git listing covers visible children. Ignored build output can
+            # change a directory's timestamps without changing any input.
+            "identity": [value.st_dev, value.st_ino, value.st_mode]
+            if stat.S_ISDIR(value.st_mode) else list(file_identity(value)),
         }
 
     def observe_path(self, path):
@@ -240,7 +244,16 @@ class CaptureMixin:
             frontier = frontier.parent
         current = frontier
         while True:
-            self.observe_path(current.as_posix())
+            name = current.as_posix()
+            observation = self.observe_path(name)
+            if observation["state"] == "directory":
+                try:
+                    identity = os.lstat(self.root / name)
+                except (FileNotFoundError, NotADirectoryError) as exc:
+                    raise CaptureDrift("match-membership", [name]) from exc
+                if [identity.st_dev, identity.st_ino, identity.st_mode] != observation["identity"]:
+                    raise CaptureDrift("match-membership", [name])
+                self.match_directories.setdefault(name, (identity.st_mtime_ns, identity.st_ctime_ns))
             if current == Path("."):
                 break
             current = current.parent
@@ -276,7 +289,20 @@ class CaptureMixin:
         self.begin_observation_epoch()
         fresh = listing if listing is not None else self.observe_listing()
         if fresh != self.listing_observation:
-            raise CaptureDrift("repository-membership")
+            def relevant(listing):
+                return dict(listing, exclusions=tuple(
+                    row for row in listing["exclusions"]
+                    if row["reason"] != "repository ignore/generated output exclusion"))
+            if relevant(fresh) != relevant(self.listing_observation):
+                paths = set(fresh["members"]) ^ set(self.listing_observation["members"])
+                raise CaptureDrift("repository-membership", paths)
+        for name, old_times in self.match_directories.items():
+            try:
+                current = os.lstat(self.root / name)
+            except (FileNotFoundError, NotADirectoryError) as exc:
+                raise CaptureDrift("match-membership", [name]) from exc
+            if (current.st_mtime_ns, current.st_ctime_ns) != old_times:
+                raise CaptureDrift("match-membership", [name])
         for path, old in self.path_observations.items():
             if self.path_observation(path) != old:
                 raise CaptureDrift("path-identity", [path])

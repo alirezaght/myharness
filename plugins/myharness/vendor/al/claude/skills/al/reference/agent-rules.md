@@ -56,7 +56,7 @@ harness:skill/reference/... with bounded cursors; do not assume access to global
 
 ## Coverage obligations
 
-Incomplete relevant repository, service, consumer and required-check discovery creates verification obligations; it does not block scoped implementation. Relevant uncertainty requires conservative check selection and repair. Final proof and approval require complete relevant coverage and real mandatory bindings. Unknown, unavailable and unexecuted checks are never passes. Report operational issues through issue-update, and reserve developer blockers for actual specification or consequential engineering choices.
+Incomplete relevant repository, service, consumer and required-check discovery creates verification obligations; it does not block scoped implementation. Relevant uncertainty requires conservative check selection and repair. For final proof, resolve material coverage blockers and bind every mandatory check to real evidence. Advisory coverage notes alone do not block approval. Unknown, unavailable and unexecuted checks are never passes. Report operational issues through issue-update, and reserve developer blockers for actual specification or consequential engineering choices.
 
 ## Agent communication
 

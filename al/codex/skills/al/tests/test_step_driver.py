@@ -1292,12 +1292,21 @@ def test_restart_checkpoint_selects_only_current_gate_and_locked_inputs(monkeypa
         return al_writer_handoff.restart_checkpoint(state, "session", ["api/main.js"])[0]
     assert "npm ci" in checkpoint() and "bound-launcher session gates run" in checkpoint()
     lock.write_text('{"lockfileVersion":3}')
-    assert "npm ci" not in checkpoint()
+    assert "setup inputs changed" in checkpoint() and "npm ci" not in checkpoint()
     lock.write_text("{}")
     state["gate_runs"].append(dict(state["gate_runs"][0], evidence="E2"))
     state["evidence"]["entries"].append({"id": "E2", "status": "FAIL"})
     assert "npm ci" not in checkpoint()
+    assert "test-api: FAIL" in checkpoint()
     state["gate_runs"].pop()
+    smoke = dict(gate, id="smoke")
+    state["gate_runs"].append(dict(state["gate_runs"][0], gate="smoke", evidence="E3"))
+    state["evidence"]["entries"].append({"id": "E3", "status": "PASS"})
+    recipe.update(status="PASS", cleanup={"complete": True}, manager="missing-tool", executable="missing")
+    monkeypatch.setattr(al_gates, "manifest", lambda st: {"gates": [gate, smoke], "base_oid": "base"})
+    monkeypatch.setattr(al_gates, "gate_result", lambda st, m, g, *args: "valid" if g == smoke else "stale")
+    message = checkpoint()
+    assert "dependency setup executable unavailable" in message and "Last verified base smoke: smoke" in message
     monkeypatch.setattr(al_gates, "gate_result", lambda *args: "stale")
     assert "npm ci" not in checkpoint()
 
