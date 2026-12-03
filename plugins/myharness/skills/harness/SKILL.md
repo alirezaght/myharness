@@ -7,11 +7,14 @@ argument-hint: <request>
 Run `${CLAUDE_PLUGIN_ROOT}/scripts/harness start "$ARGUMENTS"` from the repository root and relay its output verbatim, including the task id and the proposed complexity. Tell the developer that the proposal is only a recommendation and can be overridden with the `override:` command printed in the output. Then run `${CLAUDE_PLUGIN_ROOT}/scripts/harness investigate <task id>` with the task id from that output and relay the report verbatim (it is read-only: verified facts, assumptions and unresolved questions stay separate; the default report is compact, and `--full` prints the whole repository inventory). When it notes the request is only ticket IDs, fetch the ticket text and import it with `${CLAUDE_PLUGIN_ROOT}/scripts/harness context import <task id> --file <context.json>` as `kind: "ticket"` sources.
 
 For a defect, including a failed CI follow-up, trace the user-visible outcome before
-editing production code or tests. When a patch would add or change a flag, retry,
-receipt or acknowledgement across components, inspect where the necessary facts first
-coexist. If work there depends on another component sending a reminder, compare completing it at
-that owner with the smallest local mitigation. Check what happens if the prompt never
-arrives, arrives twice, or arrives out of order, as relevant. Before editing, show
+editing production code or tests. Before proposing a patch, trace which component records each prerequisite,
+when the last fact becomes durable, and what actually triggers the outcome. If the owner
+already has enough information but waits for a client or another component to remind it,
+compare acting on the owner's existing state transition with the smallest local mitigation.
+For that dependency, evaluate both arrival orders, duplicate delivery, and loss of
+the client before another request. If eligibility can be revoked or expire, verify it
+when the owner acts. Separate the smallest durable repair from any broader
+change to who records or orders decisions. Before editing, show
 the owner-side design first, its trigger and tradeoff, the patch and its remaining
 failure, and a test that distinguishes them. Recommend the option the evidence supports.
 Surface the comparison to the supervisor before choosing a repair.

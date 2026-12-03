@@ -248,3 +248,54 @@ def test_opaque_git_exclusions_are_literal_and_preserve_neighbor_units(repo):
     assert not any(p.startswith(opaque+'/') for p in scan.members)
     assert any(g['path']==opaque for g in scan.gaps)
     assert not any(g['path'].startswith(opaque+'/') for g in scan.gaps)
+
+
+def test_directory_capture_ignores_build_output_but_detects_visible_additions(repo):
+    from al_repository_capture import CaptureDrift
+    put(repo, '.gitignore', 'build-output/\n')
+    put(repo, 'docs/guide.md', '# Guide\n')
+    _git(repo, 'add', '.')
+    _git(repo, 'commit', '-qm', 'document inputs')
+    scan = Facts.Snapshot(repo, None, ['docs'], [])
+    scan.observe_path('docs')
+    put(repo, 'docs/build-output/generated.txt', 'ignored')
+    scan.revalidate()
+    put(repo, 'docs/new.md', 'visible')
+    with pytest.raises(CaptureDrift):
+        scan.revalidate()
+
+
+def test_cached_capture_rechecks_glob_directory_after_membership_is_restored(repo, tmp_path, monkeypatch):
+    import json
+    import al_gate_inventory as Inventory
+    put(repo, 'ci/seed.yml', 'seed: {}\n')
+    scan = Facts.Snapshot(repo, None, ['docs/readme.md'], [])
+    scan.observe_matches('ci/*.yml', purpose='include')
+    record = tmp_path / 'answer.json'
+    record.write_text(json.dumps({'key': 'example', 'answer': {'checked': True},
+                                 'observations': Inventory._observations(scan)}))
+    monkeypatch.setattr(Inventory, '_verification_path', lambda key: record)
+    monkeypatch.setattr(al_store, 'REPO_ROOT', repo)
+    assert Inventory.verified_answer('example') == {'checked': True}
+    put(repo, 'ci/transient.yml', 'temporary: {}\n')
+    (repo / 'ci/transient.yml').unlink()
+    assert Inventory.verified_answer('example') is None
+
+
+def test_match_frontier_removal_between_observations_is_retryable(repo, monkeypatch):
+    from al_repository_capture import CaptureDrift
+    frontier = repo / 'ci'
+    frontier.mkdir()
+    scan = Facts.Snapshot(repo, None, ['docs/readme.md'], [])
+    observe = scan.observe_path
+
+    def remove_after_observation(name):
+        observation = observe(name)
+        if name == 'ci':
+            frontier.rmdir()
+        return observation
+
+    monkeypatch.setattr(scan, 'observe_path', remove_after_observation)
+    with pytest.raises(CaptureDrift) as caught:
+        scan.observe_matches('ci/*.yml', purpose='include')
+    assert caught.value.paths == ('ci',)

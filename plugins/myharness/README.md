@@ -185,7 +185,9 @@ authenticate an independent review. This command supports the Claude host.
 
 ### Routine LIGHT handoffs on Codex
 
-To drive an existing protected Codex LIGHT run, use
+Start a Codex LIGHT run with `step --start --host-dispatch` to bind the Engineer’s
+final JSON to its native completion. The host can then deliver the result even
+when the Engineer cannot write to the protected run directory. To drive the run, use
 `python3 "${PLUGIN_ROOT}/scripts/light.py" --platform codex --session <protected-session>`.
 Codex exposes named native roles through its collaboration tool. A small isolated
 launcher session calls that tool and waits. The driver validates the single

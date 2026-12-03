@@ -437,7 +437,8 @@ def new_dispatch(st, sid, *, role, stage, body, writer=None, packet_attempt=None
         # run not bound to the conversation the supervisor saves the agent's final JSON block verbatim.
         capture = "final-message"
     native_writer = (role == "al-engineer" and stage in {"writer", "observations"}
-                     and st.get("classification") == "STANDARD" and _platform() == "codex"
+                     and (st.get("classification") == "STANDARD" or _route(st) == "light")
+                     and _platform() == "codex"
                      and (capture == "native-final" or parent and _find(st, parent).get("delivery")))
     if native_writer:
         capture = "final-message"
@@ -600,6 +601,8 @@ def _contract(st, writer, scenarios):
                   "run ids of the named `evidence_area` and the run binding itself, then records it with "
                   "`behavior observe`. Templates (replace every FILL):", "",
                   "```json", json.dumps([_draft_template(g, s) for g, _, s in scenarios], indent=1), "```"]
+    else:
+        lines.append('- No behaviour scenarios are assigned. Return "observations": []. Put prose in "summary".')
     lines += ["", "Example:", "", "```json", json.dumps(example, indent=1), "```"]
     return "\n".join(lines)
 
@@ -1941,7 +1944,16 @@ def cmd_step(a, sid):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             refuse("another step operation is running; join it and retry this step")
-        _step_locked(a, sid)
+        from al_repository_capture import CaptureDrift
+        try:
+            _step_locked(a, sid)
+        except CaptureDrift as exc:
+            retry = "resume this run with step"
+            if getattr(a, "resume_writer", None) or getattr(a, "baseline_for", None):
+                retry = "retry this operation with the same arguments"
+            elif a.start and not _load(sid).get("step"):
+                retry = "retry step --start with the original arguments"
+            _emit(_done("stopped", str(exc), "Wait for concurrent source writes to finish, then " + retry + "."))
 
 
 def _step_locked(a, sid):
