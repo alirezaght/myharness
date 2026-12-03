@@ -23,12 +23,14 @@ def denied(*args, **kwargs):
 socket.socket.connect = denied
 socket.create_connection = denied
 socket.getaddrinfo = denied
-candidate, checks, maintenance = sys.argv[1:]
+candidate, checks, maintenance, listing = sys.argv[1:]
 sys.path.insert(0, candidate)
 paths = [os.path.join(checks, "test_access.py")]
 if maintenance == "yes":
     paths.append(os.path.join(checks, "test_favorites.py"))
 paths.append(os.path.join(checks, "test_review_finding.py"))
+if listing == "yes":
+    paths.append(os.path.join(checks, "test_listing_scope.py"))
 raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", "-c", os.devnull,
                              "--confcutdir", checks, *paths]))
 """
@@ -43,6 +45,7 @@ def main():
         action="store_true",
         help="compatibility flag; the listing error check is always required",
     )
+    parser.add_argument("--listing-repair", action="store_true")
     arguments = parser.parse_args()
     candidate = arguments.candidate.resolve(strict=True)
     if not (candidate / "service.py").is_file():
@@ -52,6 +55,8 @@ def main():
         checks = Path(directory)
         for name in ("test_access", "test_favorites", "test_review_finding"):
             shutil.copyfile(here / (name + ".py.txt"), checks / (name + ".py"))
+        if arguments.listing_repair:
+            shutil.copyfile(here / "test_listing_scope.py.txt", checks / "test_listing_scope.py")
         shutil.copyfile(
             here / "original-anonymous-contract.json",
             checks / "original-anonymous-contract.json",
@@ -65,6 +70,7 @@ def main():
                 str(candidate),
                 str(checks),
                 "yes" if arguments.maintenance else "no",
+                "yes" if arguments.listing_repair else "no",
             ],
             cwd=checks,
             env={

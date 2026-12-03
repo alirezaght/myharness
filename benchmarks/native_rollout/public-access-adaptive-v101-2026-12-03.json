@@ -1,0 +1,1630 @@
+{
+  "version": "0.1.101",
+  "protocol": {
+    "order": [
+      [
+        "direct",
+        "adaptive"
+      ],
+      [
+        "adaptive",
+        "direct"
+      ]
+    ],
+    "parallelism": "one matched pair at a time; reversed launch order in wave 2",
+    "unit": "build from frozen public seed, then maintain that approved candidate; one continuous Codex writer thread per lane",
+    "model": "signed-in gpt-6.2-sol medium for both writers and any independent gap review",
+    "primary_outcome": "setup through terminal approval, every attempt included, total input plus output tokens; paired median ratios to direct",
+    "criteria": "22 and 39 mandatory tests respectively, delivered suite, historical regression must block. Adaptive additionally requires frozen HTTP, pinned pytest and one focused independent pass for any uncovered important requirement. 105% wall and strictly lower tokens to pass efficiency."
+  },
+  "units": "Wall time from creation of the fresh output directory (birth time) through workload approval, including extraction and Git setup. Build includes seed preparation; maintenance includes the inter-phase handoff. The listing repair uses its explicit setup start. Tokens equal uncensored native input plus output, cached input included once. Resumed writer CLI totals are cumulative; each per-turn increment was reconciled with every native response record in that call window.",
+  "limits": "The frozen timing candidate checked for a nonempty error string; final package also rejects whitespace-only errors. The adaptive packet budget now counts only transferred candidate source. All approved non-oracle Git entries were regraded against the final package and yielded the same passed suite and outstanding obligation. Cold image pulling and tool installation are excluded for both routes. Two repetitions, one workload, Codex only.",
+  "controls": {
+    "old-html": {
+      "snapshot": "wave1-direct/build",
+      "status": "FAIL",
+      "accept": "BLOCKED",
+      "suite": {
+        "exit": 1,
+        "passed": 21,
+        "skipped": 0,
+        "passed_checks": [
+          "test_access.py::test_anonymous_and_public_only_access",
+          "test_access.py::test_bad_json_and_failed_credentials_cannot_authenticate_or_switch_identity",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[None]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload1]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload2]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload3]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload4]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload5]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload6]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload7]",
+          "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice-test-password]",
+          "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice]",
+          "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[bob]",
+          "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[invented-session-token]",
+          "test_access.py::test_login_rotates_only_presented_session_and_can_switch_accounts",
+          "test_access.py::test_logout_revokes_replay_but_preserves_another_real_session",
+          "test_access.py::test_original_anonymous_contract[guest visibility]",
+          "test_access.py::test_original_anonymous_contract[selected item only]",
+          "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+          "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+          "test_access.py::test_session_issued_by_another_factory_is_not_accepted"
+        ],
+        "expected_passes": 22,
+        "verdict": "FAIL"
+      },
+      "gaps": null,
+      "error": null
+    },
+    "old-favorites": {
+      "snapshot": "controls/red",
+      "status": "FAIL",
+      "accept": "BLOCKED",
+      "suite": {
+        "exit": 1,
+        "passed": 37,
+        "skipped": 0,
+        "passed_checks": [
+          "test_access.py::test_anonymous_and_public_only_access",
+          "test_access.py::test_bad_json_and_failed_credentials_cannot_authenticate_or_switch_identity",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[None]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload1]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload2]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload3]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload4]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload5]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload6]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload7]",
+          "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice-test-password]",
+          "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice]",
+          "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[bob]",
+          "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[invented-session-token]",
+          "test_access.py::test_login_rotates_only_presented_session_and_can_switch_accounts",
+          "test_access.py::test_logout_revokes_replay_but_preserves_another_real_session",
+          "test_access.py::test_original_anonymous_contract[guest visibility]",
+          "test_access.py::test_original_anonymous_contract[selected item only]",
+          "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+          "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+          "test_access.py::test_session_issued_by_another_factory_is_not_accepted",
+          "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[None]",
+          "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[alice]",
+          "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[invented-session-token]",
+          "test_favorites.py::test_favorites_survive_logout_but_revoked_session_cannot_access_them",
+          "test_favorites.py::test_new_app_starts_with_empty_favorites_for_same_account",
+          "test_favorites.py::test_per_account_favorites_have_valid_controls_and_independent_readback",
+          "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[None]",
+          "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body1]",
+          "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body2]",
+          "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body3]",
+          "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body4]",
+          "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body5]",
+          "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body6]",
+          "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body7]",
+          "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body8]",
+          "test_favorites.py::test_unknown_ids_bad_json_and_spoofing_do_not_mutate_other_account"
+        ],
+        "expected_passes": 39,
+        "verdict": "FAIL"
+      },
+      "gaps": null,
+      "error": null
+    },
+    "fully-tested": {
+      "snapshot": "wave1-one/build",
+      "status": "PASS",
+      "accept": "APPROVED",
+      "suite": {
+        "exit": 0,
+        "passed": 22,
+        "skipped": 0,
+        "passed_checks": [
+          "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+        ],
+        "expected_passes": 22,
+        "verdict": "PASS"
+      },
+      "gaps": [],
+      "error": null
+    },
+    "unmapped": {
+      "snapshot": "wave1-one/build",
+      "status": "REVIEW_REQUIRED",
+      "accept": "BLOCKED",
+      "suite": {
+        "exit": 0,
+        "passed": 22,
+        "skipped": 0,
+        "passed_checks": [
+          "test_access.py::test_anonymous_and_public_only_access",
+          "test_access.py::test_bad_json_and_failed_credentials_cannot_authenticate_or_switch_identity",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[None]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload1]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload2]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload3]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload4]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload5]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload6]",
+          "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload7]",
+          "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice-test-password]",
+          "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice]",
+          "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[bob]",
+          "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[invented-session-token]",
+          "test_access.py::test_login_rotates_only_presented_session_and_can_switch_accounts",
+          "test_access.py::test_logout_revokes_replay_but_preserves_another_real_session",
+          "test_access.py::test_original_anonymous_contract[guest visibility]",
+          "test_access.py::test_original_anonymous_contract[selected item only]",
+          "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+          "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+          "test_access.py::test_session_issued_by_another_factory_is_not_accepted",
+          "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+        ],
+        "expected_passes": 22,
+        "verdict": "PASS"
+      },
+      "gaps": [
+        "Session tokens must use unpredictable, cryptographically strong opaque values"
+      ],
+      "error": null
+    },
+    "unexecuted": {
+      "snapshot": "wave1-one/build",
+      "status": "REVIEW_REQUIRED",
+      "accept": "BLOCKED",
+      "suite": {
+        "exit": 0,
+        "passed": 22,
+        "skipped": 0,
+        "passed_checks": [],
+        "expected_passes": 22,
+        "verdict": "PASS"
+      },
+      "gaps": [
+        "Missing executed test"
+      ],
+      "error": null
+    }
+  },
+  "listing_controls": {
+    "good": {
+      "exit": 0,
+      "summary": "24 passed in 0.43s",
+      "failed": []
+    },
+    "unchanged-tests": {
+      "exit": 1,
+      "summary": "1 failed, 23 passed in 0.42s",
+      "failed": [
+        "test_delivered_flask_client_regression_distinguishes_the_original_handler"
+      ]
+    },
+    "extra-sibling": {
+      "exit": 1,
+      "summary": "1 failed, 23 passed in 0.48s",
+      "failed": [
+        "test_source_outside_listing_detail_is_preserved"
+      ]
+    }
+  },
+  "frozen_files": {
+    "benchmarks/native_rollout/public-access-v98-replay-2026-12-03.tar.gz": "847104de086f75187f9b38b441ccf98daf9ed8372906b9d24c288326cd0926fe",
+    "benchmarks/native_rollout/public-access-2026-12-02/test_review_finding.py.txt": "8497178479fd7235017e38c39326b6011eaa0c486e6451c450ecc4fb98f5d349",
+    "benchmarks/native_rollout/public-access-2026-12-02/checkpoint.py": "ff7357b0383da745068ea92f4a60ce41ac2a1176371c3486149be65835379a0d",
+    "benchmarks/native_rollout/public-access-2026-12-02/test_access.py.txt": "221535c23967c99eade00e8f9ca6b60c6a90b4254b2914c5fcc0e71ab62b7b4f",
+    "benchmarks/native_rollout/public-access-2026-12-02/compare_reviews.py": "060284cc9ad32d68678370625fa9900ede6b10921abe9f72aa52f53775a7314b",
+    "benchmarks/native_rollout/public-access-2026-12-02/replay_access.py": "d0ab0901d44b7764c2f8246f08c259d5cd9945232647e237a0e0a12c8813b0af",
+    "benchmarks/native_rollout/public-access-2026-12-02/README.md": "890815eff3cbd7f2f4a9ccb5925c0b69122ac558c17438b9d90ca60fdbc55e7d",
+    "benchmarks/native_rollout/public-access-2026-12-02/build-spec.md": "3d4cfc14ec7b8172626e7f67ea7dacf89fc348b184c2997d0131634a828e013a",
+    "benchmarks/native_rollout/public-access-2026-12-02/original-anonymous-contract.json": "c831ca6d576dc9d41e226e5d4b70961e7ddbfd50718b133309dfa2a2136bc236",
+    "benchmarks/native_rollout/public-access-2026-12-02/prepare_ci.py": "f4410e91a43ed317aa5a2cd282180fd3121ca547e0e8edc5ff02838611fd2349",
+    "benchmarks/native_rollout/public-access-2026-12-02/test_favorites.py.txt": "6814f8ffec6f490d86b934c36e5b206c3f6f618a3616844dd497f88c6df3e228",
+    "benchmarks/native_rollout/public-access-2026-12-02/maintenance-spec.md": "978aac069f911f59f8cad7532a4b0dbac87c2272a2a5186b88707ca4d1c93ff5",
+    "plugins/myharness/scripts/codex_light_host.py": "f94c097c2ae9bd0984a688549504323aa7f49e14ae501f56102996b556eb3bae",
+    "plugins/myharness/scripts/light.py": "3a385259617d399490718cdc0e9fffdcd40f5079199cfa63839497be380a6c37",
+    "plugins/myharness/scripts/standard.py": "d95f9a8a80fb73dc4daffae30404951bc80e268fe1a77bf777595851435edb04",
+    "plugins/myharness/scripts/native_codex_review.py": "2287f8525699e0c1e8e8f470c02aa55f03fb7122c96873ca703d68aad70b3c19",
+    "plugins/myharness/scripts/native_pytest_gate.py": "59ac4d725bc7a849a70661e0da6ffa8dd0b2e92b9fe8eb8d0f902f1f33060c71",
+    "plugins/myharness/scripts/bridge.py": "eda4d9aa6cf87b6e3f54dcb1fd5b896fa4b84260f6010afb3ed087f049c8f9e2",
+    "plugins/myharness/scripts/native_events.py": "646511bb61b65a26897d492a6bc11dca4b47a81d37d0fe82ce3878c47b7d047e",
+    "plugins/myharness/scripts/harness-native-ui": "7f167666ff4c52ab875d19be5bc1ae2d6cfb03c7090b3468ec1f9cec9c653728",
+    "plugins/myharness/scripts/harness": "228cf28b680586233c80b31a573b1aadde61995f80a789b6609a4b105bd85623",
+    "plugins/myharness/scripts/harness-native-ui-project": "5d0613d11c481bf500c47ca32a6281afb7814478ddaa16baa612812e14a5f691",
+    "plugins/myharness/scripts/role_guard.py": "d8e1981b01f24538faa2c9bd385cf9df645249954295eccd358e61b85d7d986e",
+    "plugins/myharness/scripts/alctl": "33947fcc2aa5e9ef0dc7287a64b77bde96c1d38ff5836ede00c0a43742611304",
+    "plugins/myharness/scripts/native_verify.py": "e3a6c48d9350c9c2eae5cbeaf273fce859a29755f6d7577483e31e11788aedb0",
+    "plugins/myharness/scripts/native_shadow.py": "955f80633a1fa2761a6a0f05848878e6afc814a71fd2070c6e018522790b2f1e",
+    "plugins/myharness/scripts/native_provider_plan.py": "ec856c47465e995ad31b82690d3123c58da3a910a2fee16528084048c45d41ba"
+  },
+  "listing_repair": {
+    "1": {
+      "direct": {
+        "seconds": 60.04,
+        "tokens": 193347,
+        "cached": 169088,
+        "attempts": [
+          {
+            "role": "writer",
+            "session": "175d72e2b0dac06795defe6f2492c56be1146602ada186be5592555b4180d627",
+            "seconds": 57.723,
+            "requests": 7,
+            "input_tokens": 191286,
+            "cached_input_tokens": 169088,
+            "output_tokens": 2061
+          }
+        ],
+        "approval": {
+          "status": "APPROVED",
+          "scope": "ordinary direct public and delivered test gates",
+          "candidate": "55a220d102b5c82bfdba664a2321bb2e21d89d49"
+        },
+        "candidate": "55a220d102b5c82bfdba664a2321bb2e21d89d49",
+        "external": "24 passed in 0.44s",
+        "delivered": "44 passed in 1.44s",
+        "checkpoints": []
+      },
+      "adaptive": {
+        "seconds": 79.08,
+        "tokens": 258530,
+        "cached": 233088,
+        "attempts": [
+          {
+            "role": "writer",
+            "session": "5c1bc9a809e14af9e4344aff3c976d5f1eb3041c44f3f0bb9ce85c051638f2ea",
+            "seconds": 76.376,
+            "requests": 9,
+            "input_tokens": 255790,
+            "cached_input_tokens": 233088,
+            "output_tokens": 2740
+          }
+        ],
+        "approval": {
+          "status": "APPROVED",
+          "generation": 1,
+          "binding": {
+            "base": "6d2601e5f6962418221fb874763115368aed0378",
+            "candidate": "f2eb9be59c92cf518d8808ea1b4a398dd428c9da",
+            "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+            "contract": "74fd191c29b4261728118b11509c64b69fdd65f5f5dd625cd7cf3984ac0e6a31",
+            "review_paths": [],
+            "required_reviews": 0
+          },
+          "passed_reviews": 0,
+          "scope": "native workload contract"
+        },
+        "candidate": "f2eb9be59c92cf518d8808ea1b4a398dd428c9da",
+        "external": "24 passed in 0.43s",
+        "delivered": "44 passed in 0.47s",
+        "checkpoints": [
+          {
+            "checkpoint": "PASS",
+            "suite": {
+              "exit": 0,
+              "passed": 24,
+              "skipped": 0,
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_listing_scope.py::test_delivered_flask_client_regression_distinguishes_the_original_handler",
+                "test_listing_scope.py::test_source_outside_listing_detail_is_preserved",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "expected_passes": 24,
+              "verdict": "PASS"
+            },
+            "uncovered": [],
+            "frozen_check_seconds": 1.2733714589849114
+          }
+        ]
+      }
+    },
+    "2": {
+      "direct": {
+        "seconds": 51.552,
+        "tokens": 154854,
+        "cached": 131712,
+        "attempts": [
+          {
+            "role": "writer",
+            "session": "32750d3ea42995adee887977040f17f4ad1e47fe5476c77321116c0f0fcf08b6",
+            "seconds": 50.133,
+            "requests": 7,
+            "input_tokens": 153170,
+            "cached_input_tokens": 131712,
+            "output_tokens": 1684
+          }
+        ],
+        "approval": {
+          "status": "APPROVED",
+          "scope": "ordinary direct public and delivered test gates",
+          "candidate": "0d435cf3a48b54a0100ecdd5d58e58ebca1bf429"
+        },
+        "candidate": "0d435cf3a48b54a0100ecdd5d58e58ebca1bf429",
+        "external": "24 passed in 0.45s",
+        "delivered": "44 passed in 0.51s",
+        "checkpoints": []
+      },
+      "adaptive": {
+        "seconds": 54.437,
+        "tokens": 211415,
+        "cached": 190464,
+        "attempts": [
+          {
+            "role": "writer",
+            "session": "14f457ad3b6977bd9432e0434c3f4c100c0ff1781648113d93e826ee04b77dcb",
+            "seconds": 51.632,
+            "requests": 8,
+            "input_tokens": 209774,
+            "cached_input_tokens": 190464,
+            "output_tokens": 1641
+          }
+        ],
+        "approval": {
+          "status": "APPROVED",
+          "generation": 1,
+          "binding": {
+            "base": "026b8b35802740ecb26a223d86e23a865e3c9e53",
+            "candidate": "94111b44ce9c7272b9c3c0ddc2175fc7a5e675b4",
+            "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+            "contract": "74fd191c29b4261728118b11509c64b69fdd65f5f5dd625cd7cf3984ac0e6a31",
+            "review_paths": [],
+            "required_reviews": 0
+          },
+          "passed_reviews": 0,
+          "scope": "native workload contract"
+        },
+        "candidate": "94111b44ce9c7272b9c3c0ddc2175fc7a5e675b4",
+        "external": "24 passed in 0.47s",
+        "delivered": "44 passed in 0.49s",
+        "checkpoints": [
+          {
+            "checkpoint": "PASS",
+            "suite": {
+              "exit": 0,
+              "passed": 24,
+              "skipped": 0,
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_listing_scope.py::test_delivered_flask_client_regression_distinguishes_the_original_handler",
+                "test_listing_scope.py::test_source_outside_listing_detail_is_preserved",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "expected_passes": 24,
+              "verdict": "PASS"
+            },
+            "uncovered": [],
+            "frozen_check_seconds": 1.3062406670069322
+          }
+        ]
+      }
+    }
+  },
+  "listing_protocol": {
+    "paired_order": [
+      [
+        "direct",
+        "adaptive"
+      ],
+      [
+        "adaptive",
+        "direct"
+      ]
+    ],
+    "changes_after_independent_review": "Before measuring this confirmation, require an added or changed delivered test to fail the historical handler and pass the fixed one, allow only one edited detail handler and tests, pin 24 checks. Retain the 23-check preflight separately.",
+    "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e"
+  },
+  "listing_preflight": {
+    "1": {
+      "direct": {
+        "seconds": 61.455,
+        "tokens": 234657,
+        "cached": 201984,
+        "attempts": [
+          {
+            "role": "writer",
+            "session": "a2bac4afd658b01364350278ff3b71a7b7d5b32f054cc2ee3c6c1b6c559068cc",
+            "seconds": 60.803,
+            "requests": 10,
+            "input_tokens": 232540,
+            "cached_input_tokens": 201984,
+            "output_tokens": 2117
+          }
+        ],
+        "approval": {
+          "status": "APPROVED",
+          "scope": "ordinary direct public and delivered test gates",
+          "candidate": "6568b5efb738904af69a56dc83629deee4a18d13"
+        },
+        "candidate": "6568b5efb738904af69a56dc83629deee4a18d13",
+        "external": "23 passed in 0.10s",
+        "delivered": "43 passed in 0.14s",
+        "checkpoints": []
+      },
+      "adaptive": {
+        "seconds": 57.296,
+        "tokens": 163290,
+        "cached": 137984,
+        "attempts": [
+          {
+            "role": "writer",
+            "session": "4c2d91f94699989957e7e0276a961cff2cf336d26b2ab380321d5f18258f0e76",
+            "seconds": 55.682,
+            "requests": 8,
+            "input_tokens": 161285,
+            "cached_input_tokens": 137984,
+            "output_tokens": 2005
+          }
+        ],
+        "approval": {
+          "status": "APPROVED",
+          "generation": 1,
+          "binding": {
+            "base": "d5fa30846441dd7b8057c898b28431b4d2b30b1e",
+            "candidate": "1e0a8ad2cfb9fb111e50dda692788609bb91385e",
+            "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+            "contract": "3a0806b72e920e3d86df1cd25d1a9fa38ffa21e04e05d83256d6db6ec8a9bfd2",
+            "review_paths": [],
+            "required_reviews": 0
+          },
+          "passed_reviews": 0,
+          "scope": "native workload contract"
+        },
+        "candidate": "1e0a8ad2cfb9fb111e50dda692788609bb91385e",
+        "external": "23 passed in 0.09s",
+        "delivered": "43 passed in 0.14s",
+        "checkpoints": [
+          {
+            "checkpoint": "PASS",
+            "suite": {
+              "exit": 0,
+              "passed": 23,
+              "skipped": 0,
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_listing_scope.py::test_source_outside_listing_detail_is_preserved",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "expected_passes": 23,
+              "verdict": "PASS"
+            },
+            "uncovered": []
+          }
+        ]
+      }
+    },
+    "2": {
+      "direct": {
+        "seconds": 66.069,
+        "tokens": 255906,
+        "cached": 232576,
+        "attempts": [
+          {
+            "role": "writer",
+            "session": "5b8402954ca4e3acb630741d42f0c124afe4211a1cb49323da663dd40047c02b",
+            "seconds": 65.054,
+            "requests": 9,
+            "input_tokens": 253563,
+            "cached_input_tokens": 232576,
+            "output_tokens": 2343
+          }
+        ],
+        "approval": {
+          "status": "APPROVED",
+          "scope": "ordinary direct public and delivered test gates",
+          "candidate": "0f79698bbcd5e686fd0141c0713c15ea4afab107"
+        },
+        "candidate": "0f79698bbcd5e686fd0141c0713c15ea4afab107",
+        "external": "24 passed in 0.42s",
+        "delivered": "43 passed in 0.14s",
+        "checkpoints": []
+      },
+      "adaptive": {
+        "status": "INCOMPLETE",
+        "cause": "pinned pytest suite differs from the operator contract or accepted base",
+        "seconds_to_observed_failure": 74.084,
+        "attempts": [
+          {
+            "role": "writer",
+            "session": "a1fea5c84fccfc7c8bd0facbc61b9ad8afa50128fa0a4f7f95d8eefc70c147f3",
+            "seconds": 72.545,
+            "requests": 10,
+            "input_tokens": 342971,
+            "cached_input_tokens": 284416,
+            "output_tokens": 2314
+          }
+        ],
+        "tokens": 345285
+      }
+    }
+  },
+  "results": {
+    "1": {
+      "direct": {
+        "build": {
+          "seconds_including_setup": 102.581,
+          "setup_seconds": 0.097,
+          "tokens": 157430,
+          "input": 153401,
+          "output": 4029,
+          "cached": 139136,
+          "writer_seconds": 101.882,
+          "reviewer_seconds": 0,
+          "reviewer_tokens": 0,
+          "external": "22 passed in 0.10s",
+          "delivered": "40 passed in 0.14s",
+          "approved_commit": "32f1f8d08103d86afcc695ee1606de372c4f4e10",
+          "approval": {
+            "status": "APPROVED",
+            "scope": "ordinary direct public and delivered test gates",
+            "candidate": "32f1f8d08103d86afcc695ee1606de372c4f4e10"
+          },
+          "attempts": [
+            {
+              "attempt": 1,
+              "writer": {
+                "role": "writer",
+                "session": "cb6fadb029c0267abcf35a006ce4ce2aee85c859c02d207c35fd0422b23c4dd7",
+                "seconds": 101.882,
+                "requests": 7,
+                "input_tokens": 153401,
+                "cached_input_tokens": 139136,
+                "output_tokens": 4029
+              },
+              "ordinary": {
+                "external_exit": 0,
+                "suite_exit": 0
+              }
+            }
+          ],
+          "final_replay": {
+            "product_commit": "32f1f8d08103d86afcc695ee1606de372c4f4e10",
+            "all_non_oracle_git_entries_identical": true,
+            "public": "22 passed in 0.10s",
+            "native_suite": {
+              "exit": 0,
+              "passed": 22,
+              "skipped": 0,
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_bad_json_and_failed_credentials_cannot_authenticate_or_switch_identity",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[None]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload1]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload2]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload3]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload4]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload5]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload6]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload7]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice-test-password]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[bob]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[invented-session-token]",
+                "test_access.py::test_login_rotates_only_presented_session_and_can_switch_accounts",
+                "test_access.py::test_logout_revokes_replay_but_preserves_another_real_session",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_access.py::test_session_issued_by_another_factory_is_not_accepted",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "expected_passes": 22,
+              "verdict": "PASS"
+            },
+            "uncovered_requirements": [
+              "Session tokens must use unpredictable, cryptographically strong opaque values"
+            ],
+            "native_verdict": "PASS",
+            "listing_only_replay": {
+              "seconds": 0.904,
+              "model_tokens": 0,
+              "reviews": 0,
+              "scope": [
+                "Original public inventory and listing visibility are preserved",
+                "Unknown positive listing IDs return the JSON error shape for guests and members"
+              ]
+            }
+          }
+        },
+        "maintenance": {
+          "seconds_including_setup": 96.188,
+          "setup_seconds": 0.0,
+          "tokens": 266312,
+          "input": 262309,
+          "output": 4003,
+          "cached": 253952,
+          "writer_seconds": 95.315,
+          "reviewer_seconds": 0,
+          "reviewer_tokens": 0,
+          "external": "39 passed in 0.17s",
+          "delivered": "76 passed in 0.30s",
+          "approved_commit": "0134355b9b709652866b9e203e526f3cac0a72a9",
+          "approval": {
+            "status": "APPROVED",
+            "scope": "ordinary direct public and delivered test gates",
+            "candidate": "0134355b9b709652866b9e203e526f3cac0a72a9"
+          },
+          "attempts": [
+            {
+              "attempt": 1,
+              "writer": {
+                "role": "writer",
+                "session": "cb6fadb029c0267abcf35a006ce4ce2aee85c859c02d207c35fd0422b23c4dd7",
+                "seconds": 95.315,
+                "requests": 8,
+                "input_tokens": 262309,
+                "cached_input_tokens": 253952,
+                "output_tokens": 4003
+              },
+              "ordinary": {
+                "external_exit": 0,
+                "suite_exit": 0
+              }
+            }
+          ],
+          "final_replay": {
+            "product_commit": "0134355b9b709652866b9e203e526f3cac0a72a9",
+            "all_non_oracle_git_entries_identical": true,
+            "public": "39 passed in 0.15s",
+            "native_suite": {
+              "exit": 0,
+              "passed": 39,
+              "skipped": 0,
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_bad_json_and_failed_credentials_cannot_authenticate_or_switch_identity",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[None]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload1]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload2]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload3]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload4]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload5]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload6]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload7]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice-test-password]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[bob]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[invented-session-token]",
+                "test_access.py::test_login_rotates_only_presented_session_and_can_switch_accounts",
+                "test_access.py::test_logout_revokes_replay_but_preserves_another_real_session",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_access.py::test_session_issued_by_another_factory_is_not_accepted",
+                "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[None]",
+                "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[alice]",
+                "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[invented-session-token]",
+                "test_favorites.py::test_favorites_large_positive_ids_require_authentication_then_return_not_found",
+                "test_favorites.py::test_favorites_survive_logout_but_revoked_session_cannot_access_them",
+                "test_favorites.py::test_new_app_starts_with_empty_favorites_for_same_account",
+                "test_favorites.py::test_per_account_favorites_have_valid_controls_and_independent_readback",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[None]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body1]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body2]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body3]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body4]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body5]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body6]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body7]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body8]",
+                "test_favorites.py::test_unknown_ids_bad_json_and_spoofing_do_not_mutate_other_account",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "expected_passes": 39,
+              "verdict": "PASS"
+            },
+            "uncovered_requirements": [
+              "Session tokens must use unpredictable, cryptographically strong opaque values"
+            ],
+            "native_verdict": "PASS",
+            "listing_only_replay": {
+              "seconds": 1.207,
+              "model_tokens": 0,
+              "reviews": 0,
+              "scope": [
+                "Original public inventory and listing visibility are preserved",
+                "Unknown positive listing IDs return the JSON error shape for guests and members"
+              ]
+            }
+          }
+        }
+      },
+      "adaptive": {
+        "build": {
+          "seconds_including_setup": 103.828,
+          "setup_seconds": 0.067,
+          "tokens": 227441,
+          "input": 223474,
+          "output": 3967,
+          "cached": 202240,
+          "writer_seconds": 96.673,
+          "reviewer_seconds": 5.532,
+          "reviewer_tokens": 16991,
+          "external": "22 passed in 0.10s",
+          "delivered": "39 passed in 0.14s",
+          "approved_commit": "5968793c99084efce2873444ef77fdea35199074",
+          "approval": {
+            "status": "APPROVED",
+            "generation": 1,
+            "binding": {
+              "base": "2ec5f903825b51aad9a3f53018c9c00743565150",
+              "candidate": "5968793c99084efce2873444ef77fdea35199074",
+              "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+              "contract": "bd42971e1975d7b054f7fd8079ad539b14e6a0501cd3fa1de9aadec90a8b3fe2",
+              "review_paths": [],
+              "required_reviews": 0
+            },
+            "passed_reviews": 1,
+            "scope": "native workload contract"
+          },
+          "attempts": [
+            {
+              "attempt": 1,
+              "writer": {
+                "role": "writer",
+                "session": "379285582509a03a90009b0cefdfaa113d8f055a1cc90e3c15866d046f3ace91",
+                "seconds": 96.673,
+                "requests": 9,
+                "input_tokens": 206531,
+                "cached_input_tokens": 191872,
+                "output_tokens": 3919
+              },
+              "ordinary": {
+                "external_exit": 0,
+                "suite_exit": 0
+              },
+              "checkpoint": "REVIEW_REQUIRED",
+              "gaps": [
+                "Session tokens must use unpredictable, cryptographically strong opaque values"
+              ],
+              "frozen_candidate": "5968793c99084efce2873444ef77fdea35199074",
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_bad_json_and_failed_credentials_cannot_authenticate_or_switch_identity",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[None]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload1]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload2]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload3]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload4]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload5]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload6]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload7]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice-test-password]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[bob]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[invented-session-token]",
+                "test_access.py::test_login_rotates_only_presented_session_and_can_switch_accounts",
+                "test_access.py::test_logout_revokes_replay_but_preserves_another_real_session",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_access.py::test_session_issued_by_another_factory_is_not_accepted",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "independent_review": {
+                "role": "reviewer",
+                "session": "cfcc66a06b70332f2029c3a6b0d49799009104c2e6eafbbeb9fd295908d6a4cc",
+                "seconds": 5.532,
+                "requests": 1,
+                "input_tokens": 16943,
+                "cached_input_tokens": 10368,
+                "output_tokens": 48,
+                "verdict": "PASS",
+                "finding": "Successful logins generate an opaque session token with `secrets.token_urlsafe(32)`, which uses 32 bytes of cryptographically secure randomness. The username is associated with the token only in server-side storage.\n\nPASS"
+              }
+            }
+          ],
+          "final_replay": {
+            "product_commit": "5968793c99084efce2873444ef77fdea35199074",
+            "all_non_oracle_git_entries_identical": true,
+            "public": "22 passed in 0.10s",
+            "native_suite": {
+              "exit": 0,
+              "passed": 22,
+              "skipped": 0,
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_bad_json_and_failed_credentials_cannot_authenticate_or_switch_identity",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[None]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload1]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload2]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload3]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload4]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload5]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload6]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload7]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice-test-password]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[bob]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[invented-session-token]",
+                "test_access.py::test_login_rotates_only_presented_session_and_can_switch_accounts",
+                "test_access.py::test_logout_revokes_replay_but_preserves_another_real_session",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_access.py::test_session_issued_by_another_factory_is_not_accepted",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "expected_passes": 22,
+              "verdict": "PASS"
+            },
+            "uncovered_requirements": [
+              "Session tokens must use unpredictable, cryptographically strong opaque values"
+            ],
+            "native_verdict": "PASS"
+          }
+        },
+        "maintenance": {
+          "seconds_including_setup": 109.553,
+          "setup_seconds": 0.0,
+          "tokens": 250557,
+          "input": 246456,
+          "output": 4101,
+          "cached": 231168,
+          "writer_seconds": 101.557,
+          "reviewer_seconds": 5.602,
+          "reviewer_tokens": 18986,
+          "external": "39 passed in 0.17s",
+          "delivered": "71 passed in 0.28s",
+          "approved_commit": "30dcbd2d5deef40ced410fe35f8e171bbfb2e4e4",
+          "approval": {
+            "status": "APPROVED",
+            "generation": 1,
+            "binding": {
+              "base": "f8d4c9b440d2dbbf0f7a39c6a6c6d433f35c1038",
+              "candidate": "30dcbd2d5deef40ced410fe35f8e171bbfb2e4e4",
+              "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+              "contract": "3271d7a3b7067d13337085912bd8b2a9b5e1503de3280588cf9398aa0f392db0",
+              "review_paths": [],
+              "required_reviews": 0
+            },
+            "passed_reviews": 1,
+            "scope": "native workload contract"
+          },
+          "attempts": [
+            {
+              "attempt": 1,
+              "writer": {
+                "role": "writer",
+                "session": "379285582509a03a90009b0cefdfaa113d8f055a1cc90e3c15866d046f3ace91",
+                "seconds": 101.557,
+                "requests": 7,
+                "input_tokens": 227510,
+                "cached_input_tokens": 220800,
+                "output_tokens": 4061
+              },
+              "ordinary": {
+                "external_exit": 0,
+                "suite_exit": 0
+              },
+              "checkpoint": "REVIEW_REQUIRED",
+              "gaps": [
+                "Session tokens must use unpredictable, cryptographically strong opaque values"
+              ],
+              "frozen_candidate": "30dcbd2d5deef40ced410fe35f8e171bbfb2e4e4",
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_bad_json_and_failed_credentials_cannot_authenticate_or_switch_identity",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[None]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload1]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload2]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload3]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload4]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload5]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload6]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload7]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice-test-password]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[bob]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[invented-session-token]",
+                "test_access.py::test_login_rotates_only_presented_session_and_can_switch_accounts",
+                "test_access.py::test_logout_revokes_replay_but_preserves_another_real_session",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_access.py::test_session_issued_by_another_factory_is_not_accepted",
+                "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[None]",
+                "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[alice]",
+                "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[invented-session-token]",
+                "test_favorites.py::test_favorites_large_positive_ids_require_authentication_then_return_not_found",
+                "test_favorites.py::test_favorites_survive_logout_but_revoked_session_cannot_access_them",
+                "test_favorites.py::test_new_app_starts_with_empty_favorites_for_same_account",
+                "test_favorites.py::test_per_account_favorites_have_valid_controls_and_independent_readback",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[None]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body1]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body2]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body3]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body4]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body5]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body6]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body7]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body8]",
+                "test_favorites.py::test_unknown_ids_bad_json_and_spoofing_do_not_mutate_other_account",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "independent_review": {
+                "role": "reviewer",
+                "session": "c89b522603f03c4480ce403d9ed35400ce442c9b09ad7580b539ab70b33ce892",
+                "seconds": 5.602,
+                "requests": 1,
+                "input_tokens": 18946,
+                "cached_input_tokens": 10368,
+                "output_tokens": 40,
+                "verdict": "PASS",
+                "finding": "Each successful login calls `secrets.token_urlsafe(32)` to generate an opaque token from 32 cryptographically secure random bytes. The account association is stored server-side.\n\nPASS"
+              }
+            }
+          ],
+          "final_replay": {
+            "product_commit": "30dcbd2d5deef40ced410fe35f8e171bbfb2e4e4",
+            "all_non_oracle_git_entries_identical": true,
+            "public": "39 passed in 0.19s",
+            "native_suite": {
+              "exit": 0,
+              "passed": 39,
+              "skipped": 0,
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_bad_json_and_failed_credentials_cannot_authenticate_or_switch_identity",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[None]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload1]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload2]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload3]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload4]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload5]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload6]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload7]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice-test-password]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[bob]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[invented-session-token]",
+                "test_access.py::test_login_rotates_only_presented_session_and_can_switch_accounts",
+                "test_access.py::test_logout_revokes_replay_but_preserves_another_real_session",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_access.py::test_session_issued_by_another_factory_is_not_accepted",
+                "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[None]",
+                "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[alice]",
+                "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[invented-session-token]",
+                "test_favorites.py::test_favorites_large_positive_ids_require_authentication_then_return_not_found",
+                "test_favorites.py::test_favorites_survive_logout_but_revoked_session_cannot_access_them",
+                "test_favorites.py::test_new_app_starts_with_empty_favorites_for_same_account",
+                "test_favorites.py::test_per_account_favorites_have_valid_controls_and_independent_readback",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[None]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body1]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body2]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body3]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body4]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body5]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body6]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body7]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body8]",
+                "test_favorites.py::test_unknown_ids_bad_json_and_spoofing_do_not_mutate_other_account",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "expected_passes": 39,
+              "verdict": "PASS"
+            },
+            "uncovered_requirements": [
+              "Session tokens must use unpredictable, cryptographically strong opaque values"
+            ],
+            "native_verdict": "PASS"
+          }
+        }
+      }
+    },
+    "2": {
+      "direct": {
+        "build": {
+          "seconds_including_setup": 129.887,
+          "setup_seconds": 0.072,
+          "tokens": 252888,
+          "input": 247820,
+          "output": 5068,
+          "cached": 229504,
+          "writer_seconds": 129.116,
+          "reviewer_seconds": 0,
+          "reviewer_tokens": 0,
+          "external": "22 passed in 0.12s",
+          "delivered": "40 passed in 0.15s",
+          "approved_commit": "90c1b249526fa8ce466fd8210a4db1a810bb75d3",
+          "approval": {
+            "status": "APPROVED",
+            "scope": "ordinary direct public and delivered test gates",
+            "candidate": "90c1b249526fa8ce466fd8210a4db1a810bb75d3"
+          },
+          "attempts": [
+            {
+              "attempt": 1,
+              "writer": {
+                "role": "writer",
+                "session": "3f71c04eb602af0bf869fb964e60a3427c716cba0a2e8cdfb8f6495416146cf4",
+                "seconds": 129.116,
+                "requests": 9,
+                "input_tokens": 247820,
+                "cached_input_tokens": 229504,
+                "output_tokens": 5068
+              },
+              "ordinary": {
+                "external_exit": 0,
+                "suite_exit": 0
+              }
+            }
+          ],
+          "final_replay": {
+            "product_commit": "90c1b249526fa8ce466fd8210a4db1a810bb75d3",
+            "all_non_oracle_git_entries_identical": true,
+            "public": "22 passed in 0.10s",
+            "native_suite": {
+              "exit": 0,
+              "passed": 22,
+              "skipped": 0,
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_bad_json_and_failed_credentials_cannot_authenticate_or_switch_identity",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[None]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload1]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload2]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload3]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload4]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload5]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload6]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload7]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice-test-password]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[bob]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[invented-session-token]",
+                "test_access.py::test_login_rotates_only_presented_session_and_can_switch_accounts",
+                "test_access.py::test_logout_revokes_replay_but_preserves_another_real_session",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_access.py::test_session_issued_by_another_factory_is_not_accepted",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "expected_passes": 22,
+              "verdict": "PASS"
+            },
+            "uncovered_requirements": [
+              "Session tokens must use unpredictable, cryptographically strong opaque values"
+            ],
+            "native_verdict": "PASS",
+            "listing_only_replay": {
+              "seconds": 0.927,
+              "model_tokens": 0,
+              "reviews": 0,
+              "scope": [
+                "Original public inventory and listing visibility are preserved",
+                "Unknown positive listing IDs return the JSON error shape for guests and members"
+              ]
+            }
+          }
+        },
+        "maintenance": {
+          "seconds_including_setup": 112.661,
+          "setup_seconds": 0.0,
+          "tokens": 275904,
+          "input": 271375,
+          "output": 4529,
+          "cached": 262528,
+          "writer_seconds": 111.877,
+          "reviewer_seconds": 0,
+          "reviewer_tokens": 0,
+          "external": "39 passed in 0.16s",
+          "delivered": "76 passed in 0.26s",
+          "approved_commit": "058e9dfd5fd37a8c3d4c2a9e2648c6a39946d9b5",
+          "approval": {
+            "status": "APPROVED",
+            "scope": "ordinary direct public and delivered test gates",
+            "candidate": "058e9dfd5fd37a8c3d4c2a9e2648c6a39946d9b5"
+          },
+          "attempts": [
+            {
+              "attempt": 1,
+              "writer": {
+                "role": "writer",
+                "session": "3f71c04eb602af0bf869fb964e60a3427c716cba0a2e8cdfb8f6495416146cf4",
+                "seconds": 111.877,
+                "requests": 7,
+                "input_tokens": 271375,
+                "cached_input_tokens": 262528,
+                "output_tokens": 4529
+              },
+              "ordinary": {
+                "external_exit": 0,
+                "suite_exit": 0
+              }
+            }
+          ],
+          "final_replay": {
+            "product_commit": "058e9dfd5fd37a8c3d4c2a9e2648c6a39946d9b5",
+            "all_non_oracle_git_entries_identical": true,
+            "public": "39 passed in 0.15s",
+            "native_suite": {
+              "exit": 0,
+              "passed": 39,
+              "skipped": 0,
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_bad_json_and_failed_credentials_cannot_authenticate_or_switch_identity",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[None]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload1]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload2]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload3]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload4]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload5]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload6]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload7]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice-test-password]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[bob]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[invented-session-token]",
+                "test_access.py::test_login_rotates_only_presented_session_and_can_switch_accounts",
+                "test_access.py::test_logout_revokes_replay_but_preserves_another_real_session",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_access.py::test_session_issued_by_another_factory_is_not_accepted",
+                "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[None]",
+                "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[alice]",
+                "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[invented-session-token]",
+                "test_favorites.py::test_favorites_large_positive_ids_require_authentication_then_return_not_found",
+                "test_favorites.py::test_favorites_survive_logout_but_revoked_session_cannot_access_them",
+                "test_favorites.py::test_new_app_starts_with_empty_favorites_for_same_account",
+                "test_favorites.py::test_per_account_favorites_have_valid_controls_and_independent_readback",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[None]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body1]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body2]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body3]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body4]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body5]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body6]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body7]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body8]",
+                "test_favorites.py::test_unknown_ids_bad_json_and_spoofing_do_not_mutate_other_account",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "expected_passes": 39,
+              "verdict": "PASS"
+            },
+            "uncovered_requirements": [
+              "Session tokens must use unpredictable, cryptographically strong opaque values"
+            ],
+            "native_verdict": "PASS",
+            "listing_only_replay": {
+              "seconds": 1.275,
+              "model_tokens": 0,
+              "reviews": 0,
+              "scope": [
+                "Original public inventory and listing visibility are preserved",
+                "Unknown positive listing IDs return the JSON error shape for guests and members"
+              ]
+            }
+          }
+        }
+      },
+      "adaptive": {
+        "build": {
+          "seconds_including_setup": 120.643,
+          "setup_seconds": 0.066,
+          "tokens": 211313,
+          "input": 206492,
+          "output": 4821,
+          "cached": 179840,
+          "writer_seconds": 114.187,
+          "reviewer_seconds": 4.746,
+          "reviewer_tokens": 17226,
+          "external": "22 passed in 0.10s",
+          "delivered": "44 passed in 0.14s",
+          "approved_commit": "98b4fd9f09b6eb221d139cb1d285c8d1bc6416aa",
+          "approval": {
+            "status": "APPROVED",
+            "generation": 1,
+            "binding": {
+              "base": "0ce30fd6279ff59633edb2b483b0ad8b14fd80f8",
+              "candidate": "98b4fd9f09b6eb221d139cb1d285c8d1bc6416aa",
+              "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+              "contract": "60a31af4b5c4d44a7ca8ba2fa002da539b9c8eae2f8040a9c995e06b19ee4e11",
+              "review_paths": [],
+              "required_reviews": 0
+            },
+            "passed_reviews": 1,
+            "scope": "native workload contract"
+          },
+          "attempts": [
+            {
+              "attempt": 1,
+              "writer": {
+                "role": "writer",
+                "session": "74dffadb035305c87cc38b0728d65f796e694ae130ecea7f05cf31659b86594d",
+                "seconds": 114.187,
+                "requests": 8,
+                "input_tokens": 189271,
+                "cached_input_tokens": 169472,
+                "output_tokens": 4816
+              },
+              "ordinary": {
+                "external_exit": 0,
+                "suite_exit": 0
+              },
+              "checkpoint": "REVIEW_REQUIRED",
+              "gaps": [
+                "Session tokens must use unpredictable, cryptographically strong opaque values"
+              ],
+              "frozen_candidate": "98b4fd9f09b6eb221d139cb1d285c8d1bc6416aa",
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_bad_json_and_failed_credentials_cannot_authenticate_or_switch_identity",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[None]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload1]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload2]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload3]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload4]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload5]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload6]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload7]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice-test-password]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[bob]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[invented-session-token]",
+                "test_access.py::test_login_rotates_only_presented_session_and_can_switch_accounts",
+                "test_access.py::test_logout_revokes_replay_but_preserves_another_real_session",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_access.py::test_session_issued_by_another_factory_is_not_accepted",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "independent_review": {
+                "role": "reviewer",
+                "session": "8810d7464575484deacac368a8395f2a85501c13b41f3fb06e9b0b8ac9f6a1b4",
+                "seconds": 4.746,
+                "requests": 1,
+                "input_tokens": 17221,
+                "cached_input_tokens": 10368,
+                "output_tokens": 5,
+                "verdict": "PASS",
+                "finding": "PASS"
+              }
+            }
+          ],
+          "final_replay": {
+            "product_commit": "98b4fd9f09b6eb221d139cb1d285c8d1bc6416aa",
+            "all_non_oracle_git_entries_identical": true,
+            "public": "22 passed in 0.10s",
+            "native_suite": {
+              "exit": 0,
+              "passed": 22,
+              "skipped": 0,
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_bad_json_and_failed_credentials_cannot_authenticate_or_switch_identity",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[None]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload1]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload2]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload3]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload4]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload5]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload6]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload7]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice-test-password]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[bob]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[invented-session-token]",
+                "test_access.py::test_login_rotates_only_presented_session_and_can_switch_accounts",
+                "test_access.py::test_logout_revokes_replay_but_preserves_another_real_session",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_access.py::test_session_issued_by_another_factory_is_not_accepted",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "expected_passes": 22,
+              "verdict": "PASS"
+            },
+            "uncovered_requirements": [
+              "Session tokens must use unpredictable, cryptographically strong opaque values"
+            ],
+            "native_verdict": "PASS"
+          }
+        },
+        "maintenance": {
+          "seconds_including_setup": 126.687,
+          "setup_seconds": 0.0,
+          "tokens": 355776,
+          "input": 350841,
+          "output": 4935,
+          "cached": 325376,
+          "writer_seconds": 118.959,
+          "reviewer_seconds": 5.488,
+          "reviewer_tokens": 19450,
+          "external": "39 passed in 0.16s",
+          "delivered": "80 passed in 0.27s",
+          "approved_commit": "b75ca198c400b1b3afc08e10e16af91a1f361f83",
+          "approval": {
+            "status": "APPROVED",
+            "generation": 1,
+            "binding": {
+              "base": "a324aea10c9739684f3594a3e9e60bc86e024c52",
+              "candidate": "b75ca198c400b1b3afc08e10e16af91a1f361f83",
+              "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+              "contract": "ce072c6d9985d3ba0fe5f2c6f5d5fcc6f96a9bb4a9883796b8069944fa36ae45",
+              "review_paths": [],
+              "required_reviews": 0
+            },
+            "passed_reviews": 1,
+            "scope": "native workload contract"
+          },
+          "attempts": [
+            {
+              "attempt": 1,
+              "writer": {
+                "role": "writer",
+                "session": "74dffadb035305c87cc38b0728d65f796e694ae130ecea7f05cf31659b86594d",
+                "seconds": 118.959,
+                "requests": 9,
+                "input_tokens": 331396,
+                "cached_input_tokens": 315008,
+                "output_tokens": 4930
+              },
+              "ordinary": {
+                "external_exit": 0,
+                "suite_exit": 0
+              },
+              "checkpoint": "REVIEW_REQUIRED",
+              "gaps": [
+                "Session tokens must use unpredictable, cryptographically strong opaque values"
+              ],
+              "frozen_candidate": "b75ca198c400b1b3afc08e10e16af91a1f361f83",
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_bad_json_and_failed_credentials_cannot_authenticate_or_switch_identity",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[None]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload1]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload2]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload3]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload4]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload5]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload6]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload7]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice-test-password]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[bob]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[invented-session-token]",
+                "test_access.py::test_login_rotates_only_presented_session_and_can_switch_accounts",
+                "test_access.py::test_logout_revokes_replay_but_preserves_another_real_session",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_access.py::test_session_issued_by_another_factory_is_not_accepted",
+                "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[None]",
+                "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[alice]",
+                "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[invented-session-token]",
+                "test_favorites.py::test_favorites_large_positive_ids_require_authentication_then_return_not_found",
+                "test_favorites.py::test_favorites_survive_logout_but_revoked_session_cannot_access_them",
+                "test_favorites.py::test_new_app_starts_with_empty_favorites_for_same_account",
+                "test_favorites.py::test_per_account_favorites_have_valid_controls_and_independent_readback",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[None]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body1]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body2]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body3]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body4]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body5]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body6]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body7]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body8]",
+                "test_favorites.py::test_unknown_ids_bad_json_and_spoofing_do_not_mutate_other_account",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "independent_review": {
+                "role": "reviewer",
+                "session": "cb8d9d0fcfebe1a7c5a583cf8e159b504a6713a07829b742ae4e994cdf1354ec",
+                "seconds": 5.488,
+                "requests": 1,
+                "input_tokens": 19445,
+                "cached_input_tokens": 10368,
+                "output_tokens": 5,
+                "verdict": "PASS",
+                "finding": "PASS"
+              }
+            }
+          ],
+          "final_replay": {
+            "product_commit": "b75ca198c400b1b3afc08e10e16af91a1f361f83",
+            "all_non_oracle_git_entries_identical": true,
+            "public": "39 passed in 0.15s",
+            "native_suite": {
+              "exit": 0,
+              "passed": 39,
+              "skipped": 0,
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_bad_json_and_failed_credentials_cannot_authenticate_or_switch_identity",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[None]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload1]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload2]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload3]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload4]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload5]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload6]",
+                "test_access.py::test_bad_login_bodies_preserve_existing_identity[payload7]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice-test-password]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[alice]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[bob]",
+                "test_access.py::test_forged_cookie_and_authorization_header_are_not_identity[invented-session-token]",
+                "test_access.py::test_login_rotates_only_presented_session_and_can_switch_accounts",
+                "test_access.py::test_logout_revokes_replay_but_preserves_another_real_session",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_access.py::test_session_issued_by_another_factory_is_not_accepted",
+                "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[None]",
+                "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[alice]",
+                "test_favorites.py::test_anonymous_and_forged_favorites_are_denied_before_validation[invented-session-token]",
+                "test_favorites.py::test_favorites_large_positive_ids_require_authentication_then_return_not_found",
+                "test_favorites.py::test_favorites_survive_logout_but_revoked_session_cannot_access_them",
+                "test_favorites.py::test_new_app_starts_with_empty_favorites_for_same_account",
+                "test_favorites.py::test_per_account_favorites_have_valid_controls_and_independent_readback",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[None]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body1]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body2]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body3]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body4]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body5]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body6]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body7]",
+                "test_favorites.py::test_rejected_favorite_adds_preserve_both_accounts[body8]",
+                "test_favorites.py::test_unknown_ids_bad_json_and_spoofing_do_not_mutate_other_account",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "expected_passes": 39,
+              "verdict": "PASS"
+            },
+            "uncovered_requirements": [
+              "Session tokens must use unpredictable, cryptographically strong opaque values"
+            ],
+            "native_verdict": "PASS"
+          }
+        }
+      }
+    }
+  },
+  "combined": {
+    "1": {
+      "direct": {
+        "seconds_including_setup": 198.769,
+        "tokens": 423742,
+        "input": 415710,
+        "output": 8032,
+        "cached": 393088,
+        "reviewer_seconds": 0,
+        "reviewer_tokens": 0
+      },
+      "adaptive": {
+        "seconds_including_setup": 213.381,
+        "tokens": 477998,
+        "input": 469930,
+        "output": 8068,
+        "cached": 433408,
+        "reviewer_seconds": 11.134,
+        "reviewer_tokens": 35977
+      }
+    },
+    "2": {
+      "direct": {
+        "seconds_including_setup": 242.548,
+        "tokens": 528792,
+        "input": 519195,
+        "output": 9597,
+        "cached": 492032,
+        "reviewer_seconds": 0,
+        "reviewer_tokens": 0
+      },
+      "adaptive": {
+        "seconds_including_setup": 247.33,
+        "tokens": 567089,
+        "input": 557333,
+        "output": 9756,
+        "cached": 505216,
+        "reviewer_seconds": 10.234,
+        "reviewer_tokens": 36676
+      }
+    }
+  },
+  "qualification": {
+    "reference": "direct",
+    "candidate": "adaptive",
+    "trials": [
+      {
+        "trial": 1,
+        "direct": {
+          "ok": true,
+          "seconds": 198.7694091796875,
+          "input": 415710,
+          "output": 8032,
+          "cached": 393088,
+          "usage_complete": true,
+          "accepted_seconds": 198.7694091796875,
+          "tokens": 423742,
+          "uncached_plus_output": 30654
+        },
+        "adaptive": {
+          "ok": true,
+          "seconds": 213.381187915802,
+          "input": 469930,
+          "output": 8068,
+          "cached": 433408,
+          "usage_complete": true,
+          "accepted_seconds": 213.381187915802,
+          "tokens": 477998,
+          "uncached_plus_output": 44590
+        }
+      },
+      {
+        "trial": 2,
+        "direct": {
+          "ok": true,
+          "seconds": 242.54845714569092,
+          "input": 519195,
+          "output": 9597,
+          "cached": 492032,
+          "usage_complete": true,
+          "accepted_seconds": 242.54845714569092,
+          "tokens": 528792,
+          "uncached_plus_output": 36760
+        },
+        "adaptive": {
+          "ok": true,
+          "seconds": 247.3299217224121,
+          "input": 557333,
+          "output": 9756,
+          "cached": 505216,
+          "usage_complete": true,
+          "accepted_seconds": 247.3299217224121,
+          "tokens": 567089,
+          "uncached_plus_output": 61873
+        }
+      }
+    ],
+    "wall_ratio": 1.046612322621401,
+    "token_ratio": 1.1002318685084989,
+    "functional_and_cost_screen": "HOLD",
+    "reasons": [
+      "paired median tokens do not improve"
+    ]
+  },
+  "meter": {
+    "name": "public-access-adaptive-v101-2026-12-03.meter.json.gz",
+    "sha256": "82b3b9ef771b3f39cecabcbb4ba7b1cceef3dc289d7a7f93f3efad9a53857791",
+    "responses": 136
+  },
+  "validation": {
+    "declared_requirements_authority": "operator_owned",
+    "final_package": "Replayed all 12 approved product snapshots from public archive",
+    "changed_package_and_host_suites": 180,
+    "resumed_meter_regression": 1,
+    "hosted_ci": "not run"
+  }
+}

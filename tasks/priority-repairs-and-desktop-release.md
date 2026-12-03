@@ -281,3 +281,16 @@ On the same direct products, adding only the packaged deterministic checkpoint t
 Keep one signed-in Codex writer through the build, maintenance change and any corrections. Make the large unknown listing ID return a nonblank JSON 404 error for guests and members as a mandatory condition of acceptance. Pin the owner suite and compare declared important requirements with test IDs that actually passed. A failed gate returns work to the writer. A missing test requires one independent specialist to review the uncovered requirements before approval. An all-covered contract may approve with zero reviewers. Preserve fixed-policy behavior for existing callers.
 
 Compare fresh direct and adaptive lanes in two matched waves with reversed launch order. Include checkout setup, retries, mandatory checks and all model usage through approval. Report combined wall time and input plus output tokens using direct as the denominator.
+
+The signed-in Codex comparison uses one persistent writer per lane through approval. A failing mandatory check blocks the product. A missing test for an operator-declared important requirement triggers one independent review of the uncovered requirements. Time includes checkout setup, verification and reviews. Native token totals include cached input once and reconcile to individual provider responses.
+
+| Workload | Route | First wave, time / tokens | Reversed wave, time / tokens |
+| --- | --- | ---: | ---: |
+| Build + maintenance | Direct | 198.8 s / 423,742 | 242.5 s / 528,792 |
+| Build + maintenance | Adaptive | 213.4 s / 477,998 | 247.3 s / 567,089 |
+| Listing repair | Direct | 60.0 s / 193,347 | 51.6 s / 154,854 |
+| Listing repair | Adaptive | 79.1 s / 258,530 | 54.4 s / 211,415 |
+
+For build plus maintenance, the paired median ratios were 1.047× direct time and 1.100× direct tokens. All final builds passed 22 mandatory checks and all maintenance products passed 39. Token unpredictability remained an open test gap for the full access workload and required one focused review per phase. On the covered listing repair, the ratios were 1.187× time and 1.351× tokens. Both adaptive runs approved with zero reviews and passed 24 checks, including evidence that the delivered regression failed on the original implementation. Independent writers can use different amounts of time and context on the same task.
+
+The historical HTML 404 and the favorites 401/404 products were refused. Controls with an explicitly untested requirement and with a named test that never executed required review. A fully tested control approved immediately. The full-workload candidate measured before independent review accepted nonempty JSON error strings; the final package also rejects whitespace-only strings. All frozen products passed the final oracle. The listing results used the final nonblank check. Preliminary listing runs are recorded separately, including one refusal caused by changing the oracle during preflight. The confirmatory fixture was frozen before dispatch. The rollout stays on hold because the full-workload comparison did not meet both cost and wall-time thresholds. No Claude model was used. [Measurements](../benchmarks/native_rollout/public-access-adaptive-v101-2026-12-03.json) · [Public replay](../benchmarks/native_rollout/public-access-adaptive-v101-replay-2026-12-03.tar.gz)

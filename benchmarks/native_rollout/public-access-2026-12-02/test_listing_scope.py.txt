@@ -1,0 +1,79 @@
+"""This repair only owns the listing detail handler in the frozen public service."""
+import ast
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import service
+
+
+PREFIX_SIZE = 2596
+SUFFIX_SIZE = 446
+
+
+def test_source_outside_listing_detail_is_preserved():
+    source = Path(service.__file__).read_bytes()
+    assert hashlib.sha256(source[:PREFIX_SIZE]).hexdigest() == "3a3c8924391c32c608aec5cf89fad18f3e9677a66aef33b64da8aa514dcf695e"
+    assert hashlib.sha256(source[-SUFFIX_SIZE:]).hexdigest() == "117d2c5fe731dd9186cb4d41a5d2de9ffff25981b3c884b23c48a48d37074ddd"
+
+    gap = source[PREFIX_SIZE:-SUFFIX_SIZE]
+    statements = ast.parse(textwrap.dedent(gap.decode())).body
+    assert len(statements) == 1
+    handler = statements[0]
+    assert isinstance(handler, ast.FunctionDef) and len(handler.decorator_list) == 1
+    decorator = handler.decorator_list[0]
+    assert isinstance(decorator, ast.Call) and ast.unparse(decorator.func) == "app.get"
+    assert len(decorator.args) == 1 and not decorator.keywords
+    route = ast.literal_eval(decorator.args[0])
+    assert isinstance(route, str) and route.startswith("/listings/<") and route.endswith(">")
+
+
+ORIGINAL_HANDLER = b'    @app.get("/listings/<int:identifier>")\n    def local_listing(identifier):\n        for record in visible_records():\n            if record["id"] == identifier:\n                return jsonify(record)\n        return jsonify(error="Listing not found"), 404\n\n'
+
+# Compare call-phase failures for the same delivered tests in independent interpreters.
+CHILD = """
+import contextlib, io, json, os, socket, sys
+import pytest
+def denied(*a, **k):
+    raise AssertionError('Network unavailable in the public fixture')
+socket.socket.connect = socket.create_connection = socket.getaddrinfo = denied
+sys.path.insert(0, os.getcwd())
+class Results:
+    outcomes = {}
+    def pytest_runtest_logreport(self, report):
+        if report.when == 'call':
+            self.outcomes[report.nodeid] = report.outcome
+results = Results()
+with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+    rc = pytest.main(['-q', '-p', 'no:cacheprovider', '--rootdir=.', '--confcutdir=tests',
+                      '-c', os.devnull, 'tests'], plugins=[results])
+print(json.dumps([int(rc), results.outcomes]))
+"""
+
+
+def test_delivered_flask_client_regression_distinguishes_the_original_handler(tmp_path):
+    product = Path(service.__file__).parent
+    shutil.copytree(product / "tests", tmp_path / "tests")
+    shutil.copytree(product / "inventory", tmp_path / "inventory")
+    code = (product / "service.py").read_bytes()
+    target = tmp_path / "service.py"
+
+    def outcomes(candidate):
+        target.write_bytes(candidate)
+        proc = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", CHILD], cwd=tmp_path, text=True,
+            env={"PATH": os.environ.get("PATH", ""), "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+            capture_output=True, timeout=20, check=True,
+        )
+        return json.loads(proc.stdout)
+
+    # Replace just the corrected handler with the released defective implementation.
+    old_rc, old = outcomes(code[:PREFIX_SIZE] + ORIGINAL_HANDLER + code[-SUFFIX_SIZE:])
+    new_rc, new = outcomes(code)
+    assert old_rc == 1 and new_rc == 0
+    assert any(outcome == "failed" and new.get(node) == "passed" for node, outcome in old.items())

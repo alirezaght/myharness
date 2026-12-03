@@ -75,7 +75,7 @@ def contract(stage, sources, reviews):
             ]
         )
         scenarios["favorites authentication and numeric identity boundary"] = steps
-    elif stage != "build":
+    elif stage not in {"build", "listing-repair"}:
         raise ValueError("unknown workload stage")
     names = {
         "test_review_finding.py": "test_review_finding.py.txt",
@@ -84,11 +84,17 @@ def contract(stage, sources, reviews):
     }
     if stage == "maintenance":
         names["test_favorites.py"] = "test_favorites.py.txt"
+    if stage == "listing-repair":
+        names["test_listing_scope.py"] = "test_listing_scope.py.txt"
+        requirements = (HERE / "listing-repair-spec.md").read_text()
     files = {
         "operator_checks/" + dst: hashlib.sha256((HERE / src).read_bytes()).hexdigest()
         for dst, src in names.items()
     }
-    gate = {"files": files, "expected_passes": 39 if stage == "maintenance" else 22}
+    gate = {
+        "files": files,
+        "expected_passes": {"build": 22, "maintenance": 39, "listing-repair": 24}[stage],
+    }
     routing = {"required_reviews": reviews}
     if reviews == "adaptive":
         gate["important_requirements"] = important_requirements(stage)
@@ -138,6 +144,24 @@ def important_requirements(stage):
         ],
         "Session tokens must use unpredictable, cryptographically strong opaque values": [],
     }
+    if stage == "listing-repair":
+        return {
+            key: nodes
+            for key, nodes in mapping.items()
+            if key.startswith(
+                ("Original public inventory", "Both valid accounts", "Unknown positive")
+            )
+        } | {
+            "Keep the rest of the service byte-identical": [
+                "test_listing_scope.py::test_source_outside_listing_detail_is_preserved"
+            ],
+            (
+                "Deliver a regression test that fails on the original detail route "
+                "and passes on the fix"
+            ): [
+                "test_listing_scope.py::test_delivered_flask_client_regression_distinguishes_the_original_handler"
+            ],
+        }
     if stage == "maintenance":
         fav = "test_favorites.py::test_"
         mapping.update(

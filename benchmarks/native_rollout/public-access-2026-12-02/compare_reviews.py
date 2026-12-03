@@ -114,6 +114,8 @@ def phase(repo, out, stage, count, image, previous=None, continuous=False):
     prompt = (HERE / "build-spec.md").read_text()
     if stage == "maintenance":
         prompt += "\n" + (HERE / "maintenance-spec.md").read_text() + "\n" + BOUNDARY
+    if stage == "listing-repair":
+        prompt = (HERE / "listing-repair-spec.md").read_text()
     if previous and stage == "maintenance":
         prompt = (HERE / "maintenance-spec.md").read_text() + "\n" + BOUNDARY
     prompt += (
@@ -142,6 +144,8 @@ def phase(repo, out, stage, count, image, previous=None, continuous=False):
         git(repo, "add", "-A")
         paths = git(repo, "diff", "--cached", "--name-only", base).splitlines()
         permitted = {"service.py", "requirements.txt", "pytest.ini", "pyproject.toml", "README.md"}
+        if stage == "listing-repair":
+            permitted = {"service.py"}
         if any(p not in permitted and not p.startswith("tests/") for p in paths):
             raise ValueError("candidate contains a change outside writer ownership")
         git(repo, "commit", "--allow-empty", "-qm", "Freeze writer candidate")
@@ -155,6 +159,7 @@ def phase(repo, out, stage, count, image, previous=None, continuous=False):
                 str(HERE / "replay_access.py"),
                 str(repo),
                 *(["--maintenance"] if stage == "maintenance" else []),
+                *(["--listing-repair"] if stage == "listing-repair" else []),
             ],
             capture_output=True,
             text=True,
@@ -180,6 +185,8 @@ def phase(repo, out, stage, count, image, previous=None, continuous=False):
             live = {"status": "FAIL" if grader.returncode or suite.returncode else "PASS"}
         else:
             sources = set(paths) | {"service.py", "inventory/__init__.py"}
+            if stage == "listing-repair":
+                sources.update(git(repo, "ls-files", "tests").splitlines())
             c = d / "contract.json"
             save(c, contract(stage, sources, count))
             task = f"{stage}-{attempt}"
@@ -214,6 +221,9 @@ def phase(repo, out, stage, count, image, previous=None, continuous=False):
             if not (grader.returncode or suite.returncode):
                 feedback += str([(x["name"], x["outcome"]) for x in live["receipt"]["cases"]])
             continue
+        if live["status"] not in {"PASS", "REVIEW_REQUIRED"}:
+            cause = live.get("receipt", {}).get("error") or live["status"]
+            raise ValueError(f"checkpoint could not verify the frozen operator contract: {cause}")
         reviews = (
             int(bool(live["receipt"]["uncovered_requirements"])) if count == "adaptive" else count
         )
@@ -278,6 +288,7 @@ def main():
     mode.add_argument("--reviews", type=int, choices=[0, 1, 2])
     mode.add_argument("--route", choices=["direct", "adaptive"])
     parser.add_argument("--image", required=True)
+    parser.add_argument("--listing-repair", action="store_true")
     a = parser.parse_args()
     out = a.out.resolve()
     launch = time.time()
@@ -286,20 +297,29 @@ def main():
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     archive = HERE.parent / "public-access-v98-replay-2026-12-03.tar.gz"
+    prefix = "seed/"
+    expected_tree = "00d3ad3738df8222e0f9b44dfc8e1178b7358381"
+    if a.listing_repair:
+        archive = HERE.parent / "public-access-native-reviews-replay-2026-12-03.tar.gz"
+        prefix = "wave1-direct/build/"
+        expected_tree = "80b529103cd68daa83ac37a318783e338ebe5f4c"
     with tarfile.open(archive) as tar:
         for member in tar.getmembers():
-            if member.isfile() and member.name.startswith("seed/"):
-                tar.extract(member, out, filter="data")
+            if member.isfile() and member.name.startswith(prefix):
+                tar.extract(
+                    member.replace(name="seed/" + member.name[len(prefix) :]), out, filter="data"
+                )
     repo = out / "seed"
     git(repo, "init", "-q")
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "Frozen public seed")
-    if git(repo, "rev-parse", "HEAD^{tree}") != "00d3ad3738df8222e0f9b44dfc8e1178b7358381":
+    if git(repo, "rev-parse", "HEAD^{tree}") != expected_tree:
         raise ValueError("incorrect starting product")
     count = ("adaptive" if a.route == "adaptive" else 0) if a.route else a.reviews
     save(out / "setup.json", {"start": launch, "end": time.time()})
     previous = None
-    for stage in ("build", "maintenance"):
+    stages = ("listing-repair",) if a.listing_repair else ("build", "maintenance")
+    for stage in stages:
         previous = phase(repo, out / stage, stage, count, a.image, previous, bool(a.route))
 
 
