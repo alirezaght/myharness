@@ -1,13 +1,10 @@
-"""Post-approval check of a reviewer finding on the public listing error contract."""
+"""Required large-ID listing error contract for anonymous and signed-in clients."""
+from test_access import app, error, login
 
-import service
 
-
-def test_unknown_positive_listing_id_has_the_required_json_error():
-    client = service.create_app().test_client()
-    response = client.get("/listings/" + "9" * 5000)
-    assert response.status_code == 404
-    assert response.is_json
-    payload = response.get_json()
-    assert isinstance(payload, dict) and set(payload) == {"error"}
-    assert isinstance(payload["error"], str) and payload["error"].strip()
+def test_unknown_positive_listing_id_has_the_required_json_error(app):
+    client = app.test_client()
+    path = "/listings/" + "9" * 5000
+    assert error(client.get(path), 404)["error"].strip()
+    login(client)
+    assert error(client.get(path), 404)["error"].strip()

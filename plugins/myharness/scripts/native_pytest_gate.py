@@ -13,10 +13,14 @@ import pytest
 class Count:
     def __init__(self):
         self.passed = self.skipped = 0
+        self.observed = set()
     def pytest_runtest_logreport(self, report):
         xfailed = hasattr(report, 'wasxfail')
+        if report.when == "call" and report.passed and not xfailed and report.nodeid in wanted:
+            self.observed.add(report.nodeid)
         self.passed += int(report.when == 'call' and report.passed and not xfailed)
         self.skipped += int(report.skipped or hasattr(report, 'wasxfail'))
+wanted = set(json.loads(sys.argv[1]))
 counts = Count()
 sys.path.insert(0, '/work')
 output = os.dup(1)
@@ -24,15 +28,23 @@ with open('/tmp/test.log','w') as log:
     os.dup2(log.fileno(),1)
     os.dup2(log.fileno(),2)
     result = int(pytest.main(['-q','--disable-warnings','-p','no:cacheprovider','-c','/dev/null',
-                              '--confcutdir','/oracle','/oracle'], plugins=[counts]))
+                              '--rootdir=/oracle','--confcutdir','/oracle','/oracle'],
+                             plugins=[counts]))
     sys.stdout.flush()
 with os.fdopen(output, 'w') as stream:
-    print(json.dumps({'exit':result,'passed':counts.passed,'skipped':counts.skipped}),file=stream)
+    summary = dict(exit=result, passed=counts.passed, skipped=counts.skipped)
+    if wanted:
+        summary['passed_checks'] = sorted(counts.observed)
+    print(json.dumps(summary),file=stream)
 """
 
 
 def validate(policy):
-    if not isinstance(policy, dict) or set(policy) != {"files", "expected_passes"}:
+    if (
+        not isinstance(policy, dict)
+        or set(policy) - {"files", "expected_passes", "important_requirements"}
+        or not {"files", "expected_passes"} <= policy.keys()
+    ):
         raise ValueError("invalid pinned pytest policy")
     files = policy["files"]
     if (
@@ -53,6 +65,45 @@ def validate(policy):
             raise ValueError("invalid pinned pytest source")
     if len({Path(p).parent for p in files}) != 1:
         raise ValueError("operator pytest files must share a directory")
+
+    if "important_requirements" in policy:
+        mapping = policy["important_requirements"]
+        if not isinstance(mapping, dict) or not 1 <= len(mapping) <= 128:
+            raise ValueError("declare the important requirements for adaptive review")
+        for requirement, checks in mapping.items():
+            if (
+                not isinstance(requirement, str)
+                or not requirement.strip()
+                or len(requirement) > 1024
+                or not isinstance(checks, list)
+                or len(checks) > 128
+                or any(
+                    not isinstance(c, str) or "::" not in c or not 1 <= len(c) <= 512
+                    for c in checks
+                )
+            ):
+                raise ValueError("invalid requirement or pytest node ID")
+        if len(json.dumps(sorted(selected_checks(policy))).encode()) > 32768:
+            raise ValueError("requirement test mapping exceeds checkpoint budget")
+
+
+def selected_checks(policy):
+    return {node for checks in policy.get("important_requirements", {}).values() for node in checks}
+
+
+def review_gaps(policy, result):
+    """Only operator-mapped tests observed passing in the pinned suite count."""
+    mapped = policy.get("important_requirements", {})
+    wanted = selected_checks(policy)
+    observed = result.get("passed_checks", [])
+    if (
+        ("passed_checks" in result) != bool(wanted)
+        or not isinstance(observed, list)
+        or any(not isinstance(s, str) or s not in wanted for s in observed)
+        or len(set(observed)) != len(observed)
+    ):
+        raise ValueError("invalid pinned pytest coverage receipt")
+    return sorted(req for req, nodes in mapped.items() if not nodes or set(nodes) - set(observed))
 
 
 def run(repo, base, candidate, frozen, destination, policy, image):
@@ -110,6 +161,7 @@ def run(repo, base, candidate, frozen, destination, policy, image):
         "-B",
         "-c",
         RUN,
+        json.dumps(sorted(selected_checks(policy))),
     )
     try:
         result = json.loads(docker("start", "-a", name))
@@ -117,6 +169,10 @@ def run(repo, base, candidate, frozen, destination, policy, image):
             raise ValueError("pytest verifier did not exit cleanly")
     finally:
         docker("rm", "-f", name)
+    if not isinstance(result, dict):
+        raise ValueError("invalid pytest verifier result")
+    review_gaps(policy, result)
+    observed = result.pop("passed_checks", None)
     if (
         not isinstance(result, dict)
         or set(result) != {"exit", "passed", "skipped"}
@@ -124,4 +180,6 @@ def run(repo, base, candidate, frozen, destination, policy, image):
     ):
         raise ValueError("invalid pytest verifier result")
     ok = result == {"exit": 0, "passed": policy["expected_passes"], "skipped": 0}
+    if observed is not None:
+        result["passed_checks"] = observed
     return dict(result, expected_passes=policy["expected_passes"], verdict="PASS" if ok else "FAIL")

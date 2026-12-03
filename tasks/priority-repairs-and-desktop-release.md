@@ -274,3 +274,10 @@ Each cell covers build from scratch plus the subsequent maintenance change throu
 Every final commit passed the required 21 build or 37 maintenance checks. A separate post-approval check demanded the specified JSON error for a large unknown listing ID. Direct passed 0/4 frozen products, one review passed 4/4 and two reviews passed 4/4. The build and maintenance commits within a wave are related. Reviewers identified the route boundary, although the rejected drafts we replayed returned HTML 404 where some reviewers predicted HTTP 500.
 
 On the same direct products, adding only the packaged deterministic checkpoint took 6.0 s and 5.8 s per build-plus-maintenance pair, with zero additional model tokens. This is a separate incremental replay. Cached input is included once in all model totals. The workload and host rollout remains on hold. [Measurements](../benchmarks/native_rollout/public-access-native-reviews-2026-12-03.json) · [Public replay](../benchmarks/native_rollout/public-access-native-reviews-replay-2026-12-03.tar.gz)
+
+
+### One writer and coverage-triggered review (#240)
+
+Keep one signed-in Codex writer through the build, maintenance change and any corrections. Make the large unknown listing ID return a nonblank JSON 404 error for guests and members as a mandatory condition of acceptance. Pin the owner suite and compare declared important requirements with test IDs that actually passed. A failed gate returns work to the writer. A missing test requires one independent specialist to review the uncovered requirements before approval. An all-covered contract may approve with zero reviewers. Preserve fixed-policy behavior for existing callers.
+
+Compare fresh direct and adaptive lanes in two matched waves with reversed launch order. Include checkout setup, retries, mandatory checks and all model usage through approval. Report combined wall time and input plus output tokens using direct as the denominator.

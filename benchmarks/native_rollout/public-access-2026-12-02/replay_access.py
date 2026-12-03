@@ -23,13 +23,12 @@ def denied(*args, **kwargs):
 socket.socket.connect = denied
 socket.create_connection = denied
 socket.getaddrinfo = denied
-candidate, checks, maintenance, review_finding = sys.argv[1:]
+candidate, checks, maintenance = sys.argv[1:]
 sys.path.insert(0, candidate)
 paths = [os.path.join(checks, "test_access.py")]
 if maintenance == "yes":
     paths.append(os.path.join(checks, "test_favorites.py"))
-if review_finding == "yes":
-    paths.append(os.path.join(checks, "test_review_finding.py"))
+paths.append(os.path.join(checks, "test_review_finding.py"))
 raise SystemExit(pytest.main(["-q", "-p", "no:cacheprovider", "-c", os.devnull,
                              "--confcutdir", checks, *paths]))
 """
@@ -42,7 +41,7 @@ def main():
     parser.add_argument(
         "--review-finding",
         action="store_true",
-        help="also check the listing error response observed after timed approval",
+        help="compatibility flag; the listing error check is always required",
     )
     arguments = parser.parse_args()
     candidate = arguments.candidate.resolve(strict=True)
@@ -51,10 +50,8 @@ def main():
     here = Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory(prefix="public-access-checks-") as directory:
         checks = Path(directory)
-        for name in ("test_access", "test_favorites"):
+        for name in ("test_access", "test_favorites", "test_review_finding"):
             shutil.copyfile(here / (name + ".py.txt"), checks / (name + ".py"))
-        if arguments.review_finding:
-            shutil.copyfile(here / "test_review_finding.py.txt", checks / "test_review_finding.py")
         shutil.copyfile(
             here / "original-anonymous-contract.json",
             checks / "original-anonymous-contract.json",
@@ -68,7 +65,6 @@ def main():
                 str(candidate),
                 str(checks),
                 "yes" if arguments.maintenance else "no",
-                "yes" if arguments.review_finding else "no",
             ],
             cwd=checks,
             env={

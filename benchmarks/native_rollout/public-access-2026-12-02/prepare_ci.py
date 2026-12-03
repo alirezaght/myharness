@@ -11,7 +11,9 @@ def install(repo, stage):
         raise ValueError("unknown workload stage")
     checks = repo / "operator_checks"
     checks.mkdir(exist_ok=True)
-    names = ["test_access"] + (["test_favorites"] if stage == "maintenance" else [])
+    names = ["test_access", "test_review_finding"] + (
+        ["test_favorites"] if stage == "maintenance" else []
+    )
     for name in names:
         shutil.copyfile(HERE / (name + ".py.txt"), checks / (name + ".py"))
     shutil.copyfile(

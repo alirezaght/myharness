@@ -16,8 +16,15 @@ The public replay archive contains source and tests only: five seed files, six f
 
 ## Direct and independent-review comparison for #240
 
-The December 3 comparison promotes the observed favorites 401/404 failure into the required maintenance suite. The current fixture has 21 build cases and 37 maintenance cases. Use the grader inside an archived release to reproduce its historical count.
+The December 3 comparison promotes the observed favorites 401/404 failure into the required maintenance suite. The v0.1.100 fixture had 21 build cases and 37 maintenance cases. Use the grader inside an archived release to reproduce its historical count.
 
 Run `compare_reviews.py OUTPUT --reviews N --image IMAGE_ID` in an environment with the fixture dependencies and signed-in Codex. Use a fresh output directory for each arm. Zero reviews runs direct Codex and requires the ordinary delivered tests and public fixture checks to pass. One and two add the native Git checkpoint and the requested independent reviews. The runner records each writer and review attempt and measures from stage setup through approval. A second stage extends the first approved product. The frozen Docker image used by reviewed arms must include the same application dependencies and pytest. Raw provider transcripts stay in the operator's private output directory.
 
 For the December 3 independent-review results, extract `public-access-native-reviews-replay-2026-12-03.tar.gz`. Run `python grader/replay_access.py wave1-direct/maintenance --maintenance` for the timed public oracle. Append `--review-finding` to also require a JSON error for an unknown positive listing ID with 5,000 digits. This supplemental case was measured after approval. The archive includes both waves, all three routes, and the historical red, green and HTTP-green/pytest-red controls.
+
+
+## Adaptive comparison for #240
+
+Use `compare_reviews.py OUTPUT --route direct|adaptive --image IMAGE_ID`. Each lane retains the same signed-in Codex writer from build through maintenance and any repairs. Both routes require delivered tests and the independent public suite. The current counts are 22 build checks and 39 maintenance checks. The JSON 404 case runs for guests and members, and maintenance checks that separate application instances have separate favorites. Historical archives include the original grader for their published counts.
+
+The adaptive route additionally runs frozen HTTP and pinned pytest checks. The policy in `checkpoint.py` maps operator requirements to executed test IDs. It leaves the unpredictability of session tokens as a review obligation because testing accepted and rejected tokens cannot establish the strength of the issuance source. The reviewer sees the uncovered requirement and candidate source. Use the archive's bundled grader when replaying earlier comparisons.

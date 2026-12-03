@@ -158,3 +158,34 @@ def test_trace_preserves_shell_order_and_excludes_patch_payload(tmp_path, monkey
 
     assert trace("python3 -B -m unittest discover; git apply -") == [["test passed", "edit"]]
     assert trace("git apply - <<'PATCH'\npython3 -B -m unittest discover\nPATCH") == [["edit"]]
+
+
+def test_resumed_writer_counts_only_new_tokens(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    monkeypatch.syspath_prepend(str(path.parent / "public-access-2026-12-02"))
+    from compare_reviews import writer
+
+    first = {"input_tokens": 40, "cached_input_tokens": 30, "output_tokens": 5}
+    combined = {"input_tokens": 100, "cached_input_tokens": 75, "output_tokens": 12}
+    counts = iter([first, combined])
+
+    def execute(args, *, stdout, **kwargs):
+        usage = next(counts)
+        if usage == combined:
+            assert args[-3:] == ["resume", "same-writer", "-"]
+        for event in [
+            {"type": "thread.started", "thread_id": "same-writer"},
+            {"type": "turn.completed", "usage": usage},
+        ]:
+            stdout.write(json.dumps(event) + "\n")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr("subprocess.run", execute)
+    for name in ("build", "maintenance"):
+        (tmp_path / name).mkdir()
+    one = writer(tmp_path, tmp_path / "build", "build it")
+    two = writer(tmp_path, tmp_path / "maintenance", "extend it", one)
+    assert two["turn_usage"] == {"input_tokens": 60, "cached_input_tokens": 45, "output_tokens": 7}
+    assert one["turn_usage"] == first and two["usage"] == [combined]

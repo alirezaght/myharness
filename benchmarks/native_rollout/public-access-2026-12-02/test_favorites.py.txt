@@ -119,3 +119,14 @@ def test_favorites_large_positive_ids_require_authentication_then_return_not_fou
     assert response.status_code == 204 and response.data == b""
     ok(alice.get("/favorites"), [])
     ok(bob.get("/favorites"), [PUBLIC])
+
+
+def test_new_app_starts_with_empty_favorites_for_same_account(clients):
+    import service
+
+    alice, _ = clients
+    ok(alice.post("/favorites", json={"id": 2}), [MEMBER])
+    separate = service.create_app().test_client()
+    login(separate)
+    favorites(separate, [])
+    favorites(alice, [MEMBER])

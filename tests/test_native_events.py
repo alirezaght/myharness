@@ -369,3 +369,94 @@ def test_cli_review_requires_tool_free_completion_and_valid_meter(tmp_path, monk
         usage, [{"type": "item.started", "item": {"type": "command_execution"}}]
     )
     assert answer == "" and receipt["thread_id"] == tid and receipt["turns"] == [usage]
+
+
+@pytest.mark.parametrize("covered", [True, False])
+def test_review_only_for_important_requirements_without_executed_checks(job, monkeypatch, covered):
+    import native_codex_review
+
+    events, shadow, repo, enqueue, head = job
+    base = enqueue()["binding"]["base"]
+    folder = events.directory(repo, "task")
+    spec = json.loads((folder / "1.contract").read_bytes())
+    spec.pop("review_paths")
+    node = "test_owner.py::test_error_shape"
+    expected_gaps = [] if covered else ["Private listing has a JSON error"]
+    spec["pytest_gate"] = {
+        "files": {"owner/test_owner.py": "a" * 64},
+        "expected_passes": 1,
+        "important_requirements": {"Private listing has a JSON error": [node]},
+    }
+    contract = folder.parent / "adaptive.json"
+    contract.write_text(json.dumps(spec))
+    checkpoint = events.enqueue(repo, "task", base, head, contract, IMAGE, [])
+    generation = checkpoint["generation"]
+    receipt = {
+        "operator_contract_sha256": checkpoint["binding"]["contract"],
+        "base_commit": base,
+        "candidate_commit": head,
+        "image": IMAGE,
+        "changed_paths": ["demo/export.py"],
+        "verdict": "PASS",
+        "reference_verdict": "PASS",
+        "pytest_gate": {
+            "exit": 0,
+            "passed": 1,
+            "skipped": 0,
+            "expected_passes": 1,
+            "verdict": "PASS",
+            "passed_checks": [node] if covered else [],
+        },
+    }
+    monkeypatch.setattr(shadow, "audit", lambda *args, **kwargs: receipt)
+    events.work(repo, "task")
+    state = events.live_status(repo, folder)
+    assert state["receipt"]["uncovered_requirements"] == expected_gaps
+    assert state["status"] == ("PASS" if covered else "REVIEW_REQUIRED")
+    if not covered:
+        with pytest.raises(ValueError):
+            events.accept(repo, folder, generation)
+
+        def read(repo, revision, paths):
+            assert revision == head
+            return {"demo/export.py": b"#" * 40000}, set()
+
+        def specialist(prompt, *args):
+            assert expected_gaps[0] in prompt
+            assert '"base":' not in prompt
+            return "PASS", {"thread_id": "independent"}
+
+        monkeypatch.setattr(shadow, "read_tree", read)
+        monkeypatch.setattr(native_codex_review, "packet", specialist)
+        assert events.review(repo, "task", generation, "codex-cli", 5)["status"] == "REVIEWED"
+    assert events.accept(repo, folder, generation)["passed_reviews"] == int(not covered)
+    stored = folder / f"{generation}.receipt.json"
+    evidence = json.loads(stored.read_bytes())
+    evidence["uncovered_requirements"] = ["changed"] if covered else []
+    events.save(stored, evidence)
+    with pytest.raises(ValueError, match="coverage"):
+        events.accept(repo, folder, generation)
+
+
+def test_adaptive_mapping_rejects_missing_receipts_and_conflicting_policy(job):
+    import native_pytest_gate as gate
+
+    events, _, repo, enqueue, head = job
+    base = enqueue()["binding"]["base"]
+    folder = events.directory(repo, "task")
+    spec = json.loads((folder / "1.contract").read_bytes())
+    policy = {
+        "files": {"owner/test_x.py": "a" * 64},
+        "expected_passes": 1,
+        "important_requirements": {"uncovered": [], "covered": ["test_x.py::test_valid"]},
+    }
+    spec["pytest_gate"] = policy
+    assert gate.review_gaps(policy, {"passed_checks": ["test_x.py::test_valid"]}) == ["uncovered"]
+    for result in [{}, {"passed_checks": ["other"]}, {"passed_checks": "test_x.py::test_valid"}]:
+        with pytest.raises(ValueError, match="coverage receipt"):
+            gate.review_gaps(policy, result)
+    p = folder.parent / "conflicting.json"
+    for extra in [{"review_paths": ["demo/*"]}, {"required_reviews": 0, "review_paths": []}]:
+        p.write_text(json.dumps(dict(spec, **extra)))
+        with pytest.raises(ValueError, match="choose either"):
+            events.enqueue(repo, "task", base, head, p, IMAGE, [])

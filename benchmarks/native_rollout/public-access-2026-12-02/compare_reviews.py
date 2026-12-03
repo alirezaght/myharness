@@ -39,7 +39,8 @@ def save(path, value):
         json.dump(value, stream, indent=2)
 
 
-def writer(repo, directory, prompt):
+def writer(repo, directory, prompt, previous=None):
+    thread = previous["threads"][0] if previous else None
     # Every arm gets the same model, tools, task and fresh writer session, including repairs.
     args = [
         "codex",
@@ -68,6 +69,8 @@ def writer(repo, directory, prompt):
         "multi_agent_v2",
         "-",
     ]
+    if thread:
+        args[-1:] = ["resume", thread, "-"]
     env = {
         k: v
         for k, v in os.environ.items()
@@ -89,13 +92,18 @@ def writer(repo, directory, prompt):
         "usage": usage,
         "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
     }
+    if len(usage) == 1 and (not thread or threads == [thread]):
+        prior = previous["usage"][0] if previous else {}
+        meta["turn_usage"] = {key: value - prior.get(key, 0) for key, value in usage[0].items()}
     save(directory / "writer.json", meta)
-    if proc.returncode or len(threads) != 1 or len(usage) != 1:
+    if proc.returncode or len(threads) != 1 or len(usage) != 1 or (thread and threads != [thread]):
         raise ValueError("writer interrupted; retain this measured attempt")
+    if any(n < 0 for n in meta["turn_usage"].values()):
+        raise ValueError("resumed writer usage moved backwards")
     return meta
 
 
-def phase(repo, out, stage, count, image):
+def phase(repo, out, stage, count, image, previous=None, continuous=False):
     out.mkdir()
     start = time.time()
     install(repo, stage)
@@ -106,6 +114,8 @@ def phase(repo, out, stage, count, image):
     prompt = (HERE / "build-spec.md").read_text()
     if stage == "maintenance":
         prompt += "\n" + (HERE / "maintenance-spec.md").read_text() + "\n" + BOUNDARY
+    if previous and stage == "maintenance":
+        prompt = (HERE / "maintenance-spec.md").read_text() + "\n" + BOUNDARY
     prompt += (
         "\nWork directly as the single writer in this public synthetic checkout. "
         "The operator owns operator_checks, CI, grading and publication. "
@@ -119,7 +129,10 @@ def phase(repo, out, stage, count, image):
     for attempt in range(1, 5):
         d = out / str(attempt)
         d.mkdir()
-        writer(repo, d, prompt + feedback)
+        message = feedback if previous and feedback else prompt + feedback
+        meta = writer(repo, d, message, previous)
+        if continuous:
+            previous = meta
         if git(repo, "rev-parse", "HEAD") != operator_head:
             raise ValueError("writer changed the operator commit")
         if git(repo, "diff", "--name-only", base, "--", *protected) or git(
@@ -201,9 +214,12 @@ def phase(repo, out, stage, count, image):
             if not (grader.returncode or suite.returncode):
                 feedback += str([(x["name"], x["outcome"]) for x in live["receipt"]["cases"]])
             continue
-        if live["status"] != ("REVIEW_REQUIRED" if count else "PASS"):
+        reviews = (
+            int(bool(live["receipt"]["uncovered_requirements"])) if count == "adaptive" else count
+        )
+        if live["status"] != ("REVIEW_REQUIRED" if reviews else "PASS"):
             raise ValueError("checkpoint failed: " + str(live)[:500])
-        for number in range(1, count + 1):
+        for number in range(1, reviews + 1):
             review_start = time.time()
             live = events.review(repo, task, generation, "codex-cli", 150)
             save(
@@ -251,17 +267,20 @@ def phase(repo, out, stage, count, image):
             },
         )
         print(stage, count, approval["status"], round(end - start, 2), flush=True)
-        return
+        return previous
     raise ValueError("four measured attempts without approval")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--reviews", type=int, choices=[0, 1, 2], required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--reviews", type=int, choices=[0, 1, 2])
+    mode.add_argument("--route", choices=["direct", "adaptive"])
     parser.add_argument("--image", required=True)
     a = parser.parse_args()
     out = a.out.resolve()
+    launch = time.time()
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     os.environ["MYHARNESS_NATIVE_STATE"] = str(out / "state")
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -277,8 +296,11 @@ def main():
     git(repo, "commit", "-qm", "Frozen public seed")
     if git(repo, "rev-parse", "HEAD^{tree}") != "00d3ad3738df8222e0f9b44dfc8e1178b7358381":
         raise ValueError("incorrect starting product")
+    count = ("adaptive" if a.route == "adaptive" else 0) if a.route else a.reviews
+    save(out / "setup.json", {"start": launch, "end": time.time()})
+    previous = None
     for stage in ("build", "maintenance"):
-        phase(repo, out / stage, stage, a.reviews, a.image)
+        previous = phase(repo, out / stage, stage, count, a.image, previous, bool(a.route))
 
 
 if __name__ == "__main__":

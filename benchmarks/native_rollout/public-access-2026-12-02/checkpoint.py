@@ -78,6 +78,7 @@ def contract(stage, sources, reviews):
     elif stage != "build":
         raise ValueError("unknown workload stage")
     names = {
+        "test_review_finding.py": "test_review_finding.py.txt",
         "test_access.py": "test_access.py.txt",
         "original-anonymous-contract.json": "original-anonymous-contract.json",
     }
@@ -87,12 +88,80 @@ def contract(stage, sources, reviews):
         "operator_checks/" + dst: hashlib.sha256((HERE / src).read_bytes()).hexdigest()
         for dst, src in names.items()
     }
+    gate = {"files": files, "expected_passes": 39 if stage == "maintenance" else 22}
+    routing = {"required_reviews": reviews}
+    if reviews == "adaptive":
+        gate["important_requirements"] = important_requirements(stage)
+        routing = {}
     return {
-        "pytest_gate": {"files": files, "expected_passes": 37 if stage == "maintenance" else 21},
+        "pytest_gate": gate,
         "sources": sorted(sources),
         "command": ["python", "-B", "service.py"],
         "port": 8080,
         "scenarios": scenarios,
-        "required_reviews": reviews,
+        **routing,
         "review_requirements": requirements,
     }
+
+
+def important_requirements(stage):
+    """Owner mappings. A passing cookie sample cannot establish unpredictable token issuance."""
+    access = "test_access.py::test_"
+    mapping = {
+        "Original public inventory and listing visibility are preserved": [
+            access + "original_anonymous_contract[selected item only]",
+            access + "original_anonymous_contract[guest visibility]",
+            access + "anonymous_and_public_only_access",
+        ],
+        "Both valid accounts can log in, with correct session cookie attributes and visibility": [
+            access + f"real_local_login_grants_member_access_but_not_public_routes[{u}]"
+            for u in ("alice", "bob")
+        ],
+        "Malformed and incorrect login attempts preserve identity": [
+            access + "bad_json_and_failed_credentials_cannot_authenticate_or_switch_identity",
+            *[
+                access + f"bad_login_bodies_preserve_existing_identity[{p}]"
+                for p in ["None", *[f"payload{i}" for i in range(1, 8)]]
+            ],
+        ],
+        "Forged identity, replay, login rotation and app or client session isolation": [
+            access + "logout_revokes_replay_but_preserves_another_real_session",
+            access + "login_rotates_only_presented_session_and_can_switch_accounts",
+            access + "session_issued_by_another_factory_is_not_accepted",
+            *[
+                access + f"forged_cookie_and_authorization_header_are_not_identity[{u}]"
+                for u in ("alice", "bob", "alice-test-password", "invented-session-token")
+            ],
+        ],
+        "Unknown positive listing IDs return the JSON error shape for guests and members": [
+            "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+        ],
+        "Session tokens must use unpredictable, cryptographically strong opaque values": [],
+    }
+    if stage == "maintenance":
+        fav = "test_favorites.py::test_"
+        mapping.update(
+            {
+                "Favorites preserve account isolation, ordering, idempotency and app isolation": [
+                    fav + "per_account_favorites_have_valid_controls_and_independent_readback",
+                    fav + "favorites_survive_logout_but_revoked_session_cannot_access_them",
+                    fav + "new_app_starts_with_empty_favorites_for_same_account",
+                ],
+                "Invalid favorite writes preserve both accounts and reject spoofed identity": [
+                    fav + "unknown_ids_bad_json_and_spoofing_do_not_mutate_other_account",
+                    *[
+                        fav + f"rejected_favorite_adds_preserve_both_accounts[{p}]"
+                        for p in ["None", *[f"body{i}" for i in range(1, 9)]]
+                    ],
+                ],
+                "Favorites authenticate before validation, including long and padded IDs": [
+                    fav
+                    + "favorites_large_positive_ids_require_authentication_then_return_not_found",
+                    *[
+                        fav + f"anonymous_and_forged_favorites_are_denied_before_validation[{p}]"
+                        for p in ("None", "alice", "invented-session-token")
+                    ],
+                ],
+            }
+        )
+    return mapping
