@@ -69,6 +69,7 @@
   "test_intent_commands.py",
   "test_issue_batch1.py",
   "test_issue_batch2.py",
+  "test_knowledge_context.py",
   "test_light_route.py",
   "test_listing_observation.py",
   "test_merge_conflicts.py",

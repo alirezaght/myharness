@@ -47,6 +47,11 @@ def test_public_handoff_injects_evidence_without_manual_block(cli, tmp_path, rep
     receipt = after['writers']['worker']['handoffs'][-1]
     assert A.read(receipt['artifact']).decode() == prompt
     assert receipt['areas'] == ['other', 'unit'] and len(receipt['plan_digest']) == 64
+    context = receipt['knowledge_context']
+    assert context['role'] == 'al-builder' and context['affected_paths'] == ['svc/app.py']
+    assert any(item['reference'] == before['task_package']['stored_path'] for item in context['items'])
+    assert context['observation'] == 'prepared; host delivery and model use unobserved'
+    assert context['snapshot_id'] in prompt
     assert after['evidence'] == before['evidence']
     assert after['writers']['worker']['state'] == 'ACTIVE'
 

@@ -104,3 +104,114 @@ def test_requested_definition_and_test_support_survive_stage_ranking():
         "explicit", text="resolve", _resolved_reference=True, _reference_definition=True
     )
     assert ranked_candidates(facts, request, located)[0] == "explicit"
+
+
+def test_implementation_relevance_precedes_unrelated_approved_decisions():
+    from harness.knowledge.context_ranking import ranked_candidates
+
+    request = ContextRequest(
+        "How does cache invalidation handle expired entries?", stage="implementation"
+    )
+    facts = {
+        "decision": row(
+            "decision",
+            subject="decision:DEC-0001:v1",
+            predicate="decision",
+            text="Use a local database",
+            _approved_decision=True,
+        ),
+        "implementation": row(
+            "implementation",
+            object="symbol:cache:invalidate",
+            text="def invalidate(): # cache invalidation handles expired entries",
+        ),
+        "regression": row(
+            "regression",
+            object="symbol:tests:test_cache_invalidation",
+            text="test cache invalidation handles expired entries",
+        ),
+    }
+    located = {
+        "decision": ["docs/decision.md"],
+        "implementation": ["cache.py"],
+        "regression": ["tests/test_cache.py"],
+    }
+    ordered = ranked_candidates(facts, request, located)
+    assert ordered[0] == "implementation"
+    assert "regression" in ordered
+    assert ordered.index("decision") > ordered.index("implementation")
+    verification = ContextRequest("Find cache invalidation regression tests", stage="verification")
+    assert ranked_candidates(facts, verification, located)[0] == "regression"
+
+
+def test_decision_objective_requires_recorded_approval_and_relevant_text():
+    from harness.knowledge.context_ranking import ranked_candidates, reasons
+
+    request = ContextRequest(
+        "Which architecture decision governs cache invalidation?", stage="planning"
+    )
+    facts = {
+        "decision": row(
+            "decision",
+            subject="decision:DEC-0002:v1",
+            predicate="decision",
+            text="Cache invalidation uses explicit revision keys",
+            _approved_decision=True,
+        ),
+        "unrelated": row(
+            "unrelated",
+            subject="decision:DEC-0001:v1",
+            predicate="decision",
+            text="Use a local database",
+            _approved_decision=True,
+        ),
+        "test": row(
+            "test",
+            object="symbol:tests:test_architecture_decision_cache_invalidation",
+            text="Test architecture decision cache invalidation",
+        ),
+    }
+    located = {
+        "decision": ["docs/decision.md"],
+        "unrelated": ["docs/other.md"],
+        "test": ["tests/test_cache.py"],
+    }
+    assert ranked_candidates(facts, request, located)[0] == "decision"
+    assert "recorded-approved-decision-objective" in reasons(
+        facts["decision"], request, located["decision"]
+    )
+    assert "recorded-approved-decision-objective" not in reasons(
+        facts["unrelated"], request, located["unrelated"]
+    )
+
+
+def test_focused_word_overlap_beats_long_scattered_text_without_matching_await():
+    from harness.knowledge.context_ranking import lexical_relevance, ranked_candidates
+
+    request = ContextRequest(
+        "How does cache expiry return a wait response?", stage="implementation"
+    )
+    concise = row(
+        "concise", text="cache expiry returns wait response", object="symbol:cache:expire"
+    )
+    scattered = row(
+        "scattered",
+        predicate="described-by",
+        text=(
+            "cache expiry wait response " + " ".join(f"unrelated{index}" for index in range(100))
+        ),
+    )
+    false_match = row(
+        "false", subject="module:worker", text="await task", object="symbol:worker:run"
+    )
+    wait_only = ContextRequest("wait", stage="implementation")
+    assert lexical_relevance(false_match, wait_only) == 0
+    facts = {fact["assertion_id"]: fact for fact in (concise, scattered, false_match)}
+    located = {aid: ["worker.py"] for aid in facts}
+    assert ranked_candidates(facts, request, located)[0] == "concise"
+    for identifier in ("cacheExpiry", "cache_expiry"):
+        exact = row(
+            "exact", text=f"def {identifier}(): return None", object=f"symbol:cache:{identifier}"
+        )
+        assert lexical_relevance(exact, ContextRequest(identifier, stage="implementation")) > 0
+        assert lexical_relevance(exact, ContextRequest("cache expiry", stage="implementation")) > 0

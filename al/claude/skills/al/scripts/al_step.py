@@ -437,6 +437,13 @@ def new_dispatch(st, sid, *, role, stage, body, writer=None, packet_attempt=None
     proposal = repair_proposal(st.get("classification_assessment") or {}) if stage in {"planning", "writer"} and not parent else ""
     if proposal:
         body += "\nSource-backed repair proposal:\n" + proposal
+    context = None
+    if stage in {"planning", "design", "operational", "repair-design", "observations"}:
+        import al_knowledge_context as K
+        owned = (st.get("writers", {}).get(writer) or {}).get("files", [])
+        context = K.assemble(st, role=role, stage="recovery" if stage in {"operational", "repair-design"} else stage,
+                             paths=owned, objective=st.get("task", ""))
+        body += "\n\n" + K.render(context)
     lines = ["# AL dispatch " + did + " · " + role + " · " + stage + (" · writer " + writer if writer else ""), "",
              body.rstrip(), "", "## Delivering your result", ""]
     if capture == "final-message":
@@ -456,6 +463,13 @@ def new_dispatch(st, sid, *, role, stage, body, writer=None, packet_attempt=None
               "inbox": None if capture == "final-message" else command,
               "status": "issued", "fresh": bool(fresh), "at": time.time(), "cycle": step.get("cycle", 0)
               if cycle is None else cycle}
+    if context is not None:
+        record["knowledge_context"] = context
+    if context is not None or "KNOWLEDGE — bounded advisory context" in body:
+        record["context_preparation"] = {
+            "prompt": A.snapshot_bytes(sid, prompt.read_bytes(), "dispatch-context-prompt", str(prompt)),
+            "observation": "prepared; host delivery and model use unobserved",
+        }
     for key, value in (("writer", writer), ("resume", resume), ("parent", parent), ("capture", capture),
                        ("packet_attempt", packet_attempt)):
         if value:
@@ -592,10 +606,11 @@ def _writer_body(parent, st, sid, writer, *, extra=""):
         handoff = out if ok else ""
     if not handoff:
         import al_brief
-        import al_light
+        import al_knowledge_context as K
         from al_task_risk import REPAIR_GUIDANCE
         handoff = body + "\n\n" + REPAIR_GUIDANCE + "\n\n" + al_brief.render(al_brief.brief(st, writer["files"]))
-        knowledge = al_light.knowledge_block(st)
+        knowledge = K.render(K.assemble(st, role=writer["role"], stage="implementation",
+                                        paths=writer["files"], objective=writer["task"]))
         handoff += ("\n\n" + knowledge) if knowledge else ""
         if st.get("classification") == "STANDARD":
             from al_writer_handoff import restart_checkpoint

@@ -339,16 +339,31 @@ def _candidates(conn, scope, request, exclusions):
         expression = " OR ".join('"' + token.replace('"', '""') + '"' for token in tokens)
         # Evaluate the full-text match once, then intersect: a join let SQLite re-run MATCH per
         # eligible row, which is quadratic in common tokens on a large snapshot (#12).
-        ids.update(
-            r[0]
-            for r in conn.execute(
+        if task_aware(request):
+            # Score only eligible rows before capping. Hash order otherwise discards useful
+            # evidence before typed ranking; global FTS statistics must not rank other projects.
+            score = " + ".join("(instr(haystack, ?) > 0)" for _ in tokens)
+            lexical = (
+                "WITH m AS MATERIALIZED (SELECT rowid AS r FROM knowledge_assertion_fts "
+                "WHERE knowledge_assertion_fts MATCH ?), permitted AS MATERIALIZED ("
+                "SELECT a.assertion_id,lower(s.scoped_key || ' ' || coalesce(o.scoped_key,'') "
+                "|| ' ' || a.text) AS haystack FROM knowledge_assertions a "
+                "JOIN temp.k_eligible k USING(assertion_id) "
+                "JOIN knowledge_entities s ON s.entity_id=a.subject_id "
+                "LEFT JOIN knowledge_entities o ON o.entity_id=a.object_id "
+                "WHERE k.rowid IN (SELECT r FROM m)) SELECT assertion_id FROM permitted "
+                "ORDER BY (" + score + ") DESC,assertion_id LIMIT ?"
+            )
+            matched = conn.execute(lexical, (expression, *tokens, CANDIDATE_CAP))
+        else:
+            matched = conn.execute(
                 "WITH m AS MATERIALIZED (SELECT rowid AS r FROM knowledge_assertion_fts "
                 "WHERE knowledge_assertion_fts MATCH ?) SELECT k.assertion_id FROM "
                 "temp.k_eligible k WHERE k.rowid IN (SELECT r FROM m) "
                 "ORDER BY k.assertion_id LIMIT ?",
                 (expression, CANDIDATE_CAP),
             )
-        )
+        ids.update(r[0] for r in matched)
         # Legacy snapshots use a bounded permitted-only slice, without backfill.
         legacy = conn.execute(
             _ROW
