@@ -134,6 +134,12 @@ async function loadKnowledgeStatus(section, taskId) {
     if (!section.isConnected || sequence !== section._knowledgeStatusSequence) return;
     if (!response.ok) throw new Error(data.error || response.statusText);
     renderKnowledgeStatus(status, data, taskId);
+    if (section._snapshot !== data.active_snapshot_id) {
+      section._snapshot = data.active_snapshot_id;
+      section.querySelector(".knowledge-explorer")?._reloadExplorer?.();
+    } else {
+      section.querySelector(".knowledge-explorer")?._reloadContext?.();
+    }
     for (const panel of section.querySelectorAll(".knowledge-summary-results .knowledge-summary[data-summary-id]")) {
       let item = data.summaries?.find(item => item.summary_id === panel.dataset.summaryId);
       if (!item) {
