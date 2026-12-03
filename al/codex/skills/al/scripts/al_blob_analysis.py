@@ -592,7 +592,7 @@ def python_engineering_edges(locator, raw, tree):
 
 
 # Lex strings/comments as indivisible tokens so example code is never executable syntax.
-_JS_TOKEN = re.compile(r'''/\*.*?\*/|//[^\n]*|/(?:\\.|[^/\\\n])+/[a-z]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|[A-Za-z_$][\w$]*|=>|===|==|[^\s]''', re.S)
+_JS_TOKEN = re.compile(r'''/\*.*?\*/|//[^\n]*|/(?:\\.|[^/\\\n])+/[a-z]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|[A-Za-z_$][\w$]*|>>>=|\*\*=|&&=|\|\|=|\?\?=|<<=|>>=|[+*/%&|^-]=|\+\+|--|=>|===|!==|==|!=|[^\s]''', re.S)
 
 
 def script_engineering_edges(locator, text):
@@ -607,6 +607,12 @@ def script_engineering_edges(locator, text):
     # File-unique declarations only. Duplicate or reassigned identifiers are unsupported.
     parameters = set()
     for i, word in enumerate(words):
+        if word == 'import' and words[i+1:i+2] != ['(']:
+            end = i + 1
+            while end < len(words) and words[end] != ';':
+                if re.fullmatch(r'[A-Za-z_$][\w$]*', words[end]):
+                    parameters.add(words[end])
+                end += 1
         if word == 'function':
             j = i + 1
             while j < len(words) and words[j] not in ('(', '{', ';'):
@@ -634,39 +640,58 @@ def script_engineering_edges(locator, text):
             depth += (words[j] == '(') - (words[j] == ')');j += 1
         if words[j:j+1] == ['{']:
             parameters.update(words[i+1:j-1])
-    def unique(name):
-        stores = sum(words[i] == name and i + 1 < len(words) and words[i+1] == '='
-                     for i in range(len(words)))
-        declarations = sum(words[i] == name and i and words[i-1] in ('const', 'let', 'var', 'class', 'function')
-                           for i in range(len(words)))
-        mutations = any(words[i] == name and words[i+1:i+3] in (['+', '+'], ['-', '-'], ['+', '='])
-                        for i in range(len(words)))
+    assignments = {'=', '+=', '-=', '*=', '/=', '%=', '**=', '<<=', '>>=', '>>>=',
+                   '&=', '|=', '^=', '&&=', '||=', '??='}
+    def stores(name):
+        return sum(word == name and i + 1 < len(words) and words[i+1] in assignments
+                   for i, word in enumerate(words))
+    def declarations(name):
+        return sum(words[i] == name and i and words[i-1] in ('const', 'let', 'var', 'class', 'function')
+                   for i in range(len(words)))
+    def mutated(name):
+        increment = any(word == name and (words[i+1:i+2] in (['++'], ['--'])
+                        or i and words[i-1] in ('++', '--')) for i, word in enumerate(words))
         destructured = any(words[i] == name and words[i+1:i+2] in ([']'], ['}'])
                            and '=' in words[i+2:i+5] for i in range(len(words)))
-        listener_rebound = any(words[i:i+4] == [name, '.', 'addEventListener', '=']
+        iteration = any(words[i] == name and words[i+1:i+2] in (['of'], ['in'])
+                        for i in range(len(words)))
+        listener_rebound = any(words[i:i+3] == [name, '.', 'addEventListener']
+                               and words[i+3:i+4] and words[i+3] in assignments
                                for i in range(len(words)))
-        return stores == 1 and declarations == 1 and name not in parameters and not mutations and not destructured and not listener_rebound
+        return increment or destructured or iteration or listener_rebound
+    def unique(name):
+        return stores(name) == 1 and declarations(name) == 1 and name not in parameters and not mutated(name)
     constructor_safe = 'EventSource' not in parameters and all(
         word != 'EventSource' or (i and words[i-1] == 'new') or words[i+1:i+2] == ['.']
         for i, word in enumerate(words))
-    scopes, stack = {}, []
+    scopes, stack, scope_error = {}, [], False
     for i, word in enumerate(words):
         if word == '{':
             stack.append(i)
-        elif word == '}' and stack:
-            scopes[stack.pop()] = i
+        elif word == '}':
+            if stack:
+                scopes[stack.pop()] = i
+            else:
+                scope_error = True
     def scope_end(i):
         enclosing = [end for start, end in scopes.items() if start < i < end]
         return min(enclosing, default=len(words))
+    def statement(i):
+        # For-loop headers and named function expressions are outside this subset.
+        return i == 0 or words[i-1] in (';', '{', '}', 'export')
+    def visible(declaration, use):
+        return declaration < use < scope_end(declaration)
+    if stack or scope_error:
+        return [], [{'status': 'unresolved', 'reason': 'sse-lexical-scope-unresolved', 'start': 0}]
     for i in range(len(words) - 4):
-        if words[i] == 'const' and words[i+2] == '=' and words[i+4] == ';' and unique(words[i+1]):
+        if statement(i) and words[i] == 'const' and words[i+2] == '=' and words[i+4] == ';' and unique(words[i+1]):
             value = string(words[i+3])
             if value is not None:
-                constants[words[i+1]] = value
+                constants[words[i+1]] = (value, i)
     # A query helper's single conditional return may append only ?query or empty text.
-    query_helpers = set()
+    query_helpers = {}
     for i in range(len(words) - 5):
-        if words[i] != 'function' or words[i+2:i+5] != ['(', ')', '{']:
+        if not statement(i) or words[i] != 'function' or words[i+2:i+5] != ['(', ')', '{']:
             continue
         depth, end = 1, i + 5
         while end < len(words) and depth:
@@ -677,18 +702,20 @@ def script_engineering_edges(locator, text):
             # Exact bounded ternary: return identifier ? `?key=${...}` : "";
             if (len(tail) == 6 and tail[1] == '?' and tail[3] == ':' and tail[5] == ';'
                     and tail[2].startswith(('"?', "'?", '`?')) and string(tail[4]) == ''):
-                if words[i+1] not in parameters and sum(words[k] == 'function' and words[k+1:k+2] == [words[i+1]] for k in range(len(words))) == 1 and not any(words[k] == words[i+1] and words[k+1:k+2] == ['='] for k in range(len(words))):
-                    query_helpers.add(words[i+1])
+                helper = words[i+1]
+                if helper not in parameters and declarations(helper) == 1 and stores(helper) == 0 and not mutated(helper):
+                    query_helpers[helper] = i
     bindings = {}
     for i in range(len(words) - 7):
         if words[i] not in ('const', 'let') or words[i+2:i+6] != ['=', 'new', 'EventSource', '(']:
             continue
         receiver = words[i+1]
         j = i + 6
-        path = string(words[j]) or constants.get(words[j])
+        constant = constants.get(words[j])
+        path = string(words[j]) or (constant[0] if constant and visible(constant[1], i) else None)
         tail = words[j+1:j+6]
-        safe_tail = tail[:2] == [')', ';'] or (len(tail) == 5 and tail[0] == '+' and tail[1] in query_helpers and tail[2:] == ['(', ')', ')'] and words[j+6:j+7] == [';'])
-        safe = constructor_safe and unique(receiver) and path and path.startswith('/') and '{}' not in path and safe_tail
+        safe_tail = tail[:2] == [')', ';'] or (len(tail) == 5 and tail[0] == '+' and tail[1] in query_helpers and visible(query_helpers[tail[1]], i) and tail[2:] == ['(', ')', ')'] and words[j+6:j+7] == [';'])
+        safe = statement(i) and constructor_safe and unique(receiver) and path and path.startswith('/') and '{}' not in path and safe_tail
         if safe:
             bindings[receiver] = (path, i, scope_end(i))
         else:

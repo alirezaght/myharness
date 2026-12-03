@@ -8,6 +8,7 @@ from harness.db import transaction
 from harness.knowledge.extract import extract_source, with_code_edges
 from harness.knowledge.models import (
     CODE_FACTS_EXTRACTOR,
+    ENGINEERING_FACTS_CAPABILITY,
     EXTRACTOR_VERSION,
     EXTRACTORS,
     LEGACY_CODE_FACTS_EXTRACTOR,
@@ -69,11 +70,19 @@ def _code_facts(facts, sources, cached, commit, coverage):
             {"status": "unresolved", "reason": "al-facts-unavailable", "detail": str(error)}
         )
         return {}
-    coverage.extend(answer.get("gaps", []))
-    rich = "engineering-sse-v1" in answer.get("capabilities", [])
-    found = {locator: (oid, [], rich) for locator, oid in answer.get("files", {}).items()}
+    rich = ENGINEERING_FACTS_CAPABILITY in answer.get("capabilities", [])
+    if not rich and "engineering-sse-v1" in answer.get("capabilities", []):
+        coverage.append({"status": "unresolved", "reason": "engineering-facts-upgrade-required"})
+    found = {locator: (oid, [], rich, []) for locator, oid in answer.get("files", {}).items()}
+    for gap in answer.get("gaps", []):
+        if gap.get("locator") in found:
+            found[gap["locator"]][3].append(gap)
+        else:
+            coverage.append(gap)
     for edge in answer["edges"]:
-        if edge["locator"] in found:
+        if edge["locator"] in found and (
+            rich or edge["relation"] in {"imports", "serves-endpoint", "calls-endpoint"}
+        ):
             found[edge["locator"]][1].append(edge)
     return found
 
@@ -83,7 +92,7 @@ def _with_code_facts(source, found):
     bytes, else (AL unavailable, or the file changed in between) its text-and-symbols version."""
     if source.extractor != CODE_FACTS_EXTRACTOR or not source.raw_retained:
         return source, None
-    oid, edges, rich = found.get(source.locator, (None, None, False))
+    oid, edges, rich, _ = found.get(source.locator, (None, None, False, ()))
     if oid is not None and _blob_id(source.raw, len(oid)) == oid:
         if not rich:
             version = version_identity(
@@ -164,11 +173,12 @@ def refresh(
         raise
     coverage = list(inventory.coverage)
     found = _code_facts(facts, inventory.sources, cached, request.commit, coverage)
-    code_edges, adjusted = {}, []
+    code_edges, code_gaps, adjusted = {}, {}, []
     for source in inventory.sources:
         source, edges = _with_code_facts(source, found)
         if edges is not None:
             code_edges[source.version_id] = edges
+            code_gaps[source.version_id] = found[source.locator][3]
         adjusted.append(source)
     inventory = replace(inventory, sources=tuple(adjusted))
     unknown = [dict(c, reason=c.get("reason", c["status"])) for c in coverage if c.get("locator")]
@@ -277,6 +287,11 @@ def refresh(
             coverage.append(gap)
             unknown.append(gap)
             continue
+        if not cache:
+            extraction = replace(
+                extraction,
+                coverage=extraction.coverage + tuple(code_gaps.get(source.version_id, ())),
+            )
         extraction = replace(
             extraction,
             coverage=tuple(
