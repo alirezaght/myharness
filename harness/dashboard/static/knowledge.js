@@ -104,6 +104,7 @@ function renderKnowledgePanel(taskId) {
         }
       } else if (result.data.summary) {
         renderKnowledgeSummary(summaries, taskId, result.data.summary);
+        await loadKnowledgeStatus(section, taskId);
       } else {
         summaries.replaceChildren(kEl("p", "No explanation was returned."));
       }
@@ -124,21 +125,30 @@ function renderKnowledgePanel(taskId) {
 
 async function loadKnowledgeStatus(section, taskId) {
   const status = section.querySelector(".knowledge-status");
-  const refresh = section.querySelector(".knowledge-refresh");
+  const sequence = section._knowledgeStatusSequence = (section._knowledgeStatusSequence || 0) + 1;
   try {
     const params = new URLSearchParams({ task: taskId });
     const response = await fetch(`/api/knowledge?${params}`, { cache: "no-store" });
     const data = await response.json();
-    if (!section.isConnected) return;
+    if (!section.isConnected || sequence !== section._knowledgeStatusSequence) return;
     if (!response.ok) throw new Error(data.error || response.statusText);
-    renderKnowledgeStatus(status, data);
+    renderKnowledgeStatus(status, data, taskId);
+    for (const panel of section.querySelectorAll(".knowledge-summary-results .knowledge-summary[data-summary-id]")) {
+      let item = data.summaries?.find(item => item.summary_id === panel.dataset.summaryId);
+      if (!item) {
+        const result = await postJson("/api/knowledge/summary", { task: taskId, summary_id: panel.dataset.summaryId });
+        item = result.res?.ok ? result.data : { freshness: "unavailable" };
+      }
+      if (sequence === section._knowledgeStatusSequence && panel.isConnected) updateKnowledgeSummaryState(panel, item);
+    }
     return data;
   } catch (error) {
-    if (!section.isConnected) return;
+    if (!section.isConnected || sequence !== section._knowledgeStatusSequence) return;
     const view = captureKnowledgeStatusView(status);
     const retry = kEl("button", "Retry index status");
     retry.type = "button";
     retry.addEventListener("click", () => loadKnowledgeStatus(section, taskId));
+    for (const panel of section.querySelectorAll(".knowledge-summary")) updateKnowledgeSummaryState(panel, { freshness: "unavailable" });
     status.replaceChildren(kEl("p", `Index status unavailable: ${error.message}`), retry);
     restoreKnowledgeStatusView(status, view);
     return null;
@@ -149,7 +159,7 @@ function captureKnowledgeStatusView(container) {
   const active = document.activeElement;
   return {
     focus: container.contains(active)
-      ? { tag: active.tagName, text: active.textContent.trim() }
+      ? { node: active, tag: active.tagName, text: active.textContent.trim() }
       : null,
     x: window.scrollX,
     y: window.scrollY,
@@ -162,7 +172,7 @@ function restoreKnowledgeStatusView(container, view) {
     const replacement = [...container.querySelectorAll("summary, button")].find(
       node => node.tagName === view.focus.tag && node.textContent.trim() === view.focus.text,
     );
-    (replacement || container).focus({ preventScroll: true });
+    (view.focus.node.isConnected ? view.focus.node : replacement || container).focus({ preventScroll: true });
   }
   container.scrollTop = view.scrollTop;
   window.scrollTo(view.x, view.y);
@@ -189,8 +199,10 @@ function renderCoverage(container, label, coverage) {
   container.append(details);
 }
 
-function renderKnowledgeStatus(container, data) {
+function renderKnowledgeStatus(container, data, taskId) {
   const view = captureKnowledgeStatusView(container);
+  const previousSaved = container.querySelector(":scope > .knowledge-summaries");
+  const previousRows = new Map([...previousSaved?.querySelectorAll(":scope > [data-summary-id]") || []].map(row => [row.dataset.summaryId, row]));
   const openSections = new Set([...container.querySelectorAll("details")]
     .filter(details => details.open)
     .map(details => details.querySelector("summary")?.textContent));
@@ -213,31 +225,42 @@ function renderKnowledgeStatus(container, data) {
     renderCoverage(container, "Coverage of active snapshot", data.snapshot_coverage);
   }
   if (data.summaries?.length) {
-    const saved = kEl("section");
+    const saved = previousSaved || kEl("section");
     saved.className = "knowledge-summaries";
-    saved.append(kEl("h4", "Saved explanations"));
+    const rows = [];
     for (const item of data.summaries) {
-      const row = kEl("div");
+      const row = previousRows.get(item.summary_id) || kEl("div");
+      row.dataset.summaryId = item.summary_id;
+      row.dataset.freshness = item.freshness;
+      let label = row.querySelector(":scope > .knowledge-saved-label");
+      if (!label) { label = kEl("p"); label.className = "knowledge-saved-label"; row.prepend(label); }
       const freshness = item.freshness === "current" ? "current" : item.freshness === "historical" ? "historical snapshot" : "stale or unavailable";
-      row.append(kEl("p", `${item.kind || "summary"} · ${item.subject || "saved explanation"} · ${freshness}${item.source_review ? ` · source review ${item.source_review}` : ""}`));
-      if (item.reason) row.append(kEl("p", `Coverage: ${item.reason}.`));
-      if (item.summary_id && item.freshness !== "unavailable") {
-        const open = kEl("button", "Open saved explanation");
+      label.textContent = `${item.kind || "summary"} · ${item.subject || "saved explanation"} · ${freshness}${item.source_review ? ` · source review ${item.source_review}` : ""}`;
+      const opened = row.querySelector(".knowledge-summary");
+      if (opened) updateKnowledgeSummaryState(opened, item);
+      let open = row.querySelector(":scope > button");
+      if (!open && item.summary_id && item.freshness !== "unavailable") {
+        open = kEl("button", "Open saved explanation");
         open.type = "button";
+        const body = kEl("div");
+        body.className = "knowledge-saved-body";
         open.addEventListener("click", async () => {
           open.disabled = true;
-          row.append(kEl("p", "Revalidating saved explanation and source access…"));
+          body.replaceChildren(kEl("p", "Revalidating saved explanation and source access…"));
           try {
             const result = await postJson("/api/knowledge/summary", { task: taskId, summary_id: item.summary_id });
-            if (!result.res?.ok) row.append(kEl("p", `Saved explanation unavailable: ${result.data.error || result.netErr || result.res?.statusText || "No response"}`));
-            else renderKnowledgeSummary(row, taskId, result.data);
-          } catch (error) { row.append(kEl("p", `Saved explanation unavailable: ${error.message}`)); }
-          finally { open.disabled = false; }
+            if (!body.isConnected || row.dataset.freshness === "unavailable") return;
+            if (!result.res?.ok) body.replaceChildren(kEl("p", `Saved explanation unavailable: ${result.data.error || result.netErr || result.res?.statusText || "No response"}`));
+            else renderKnowledgeSummary(body, taskId, result.data);
+          } catch (error) { if (body.isConnected) body.replaceChildren(kEl("p", `Saved explanation unavailable: ${error.message}`)); }
+          finally { open.disabled = row.dataset.freshness === "unavailable"; }
         });
-        row.append(open);
+        row.append(open, body);
       }
-      saved.append(row);
+      if (open) open.disabled = item.freshness === "unavailable";
+      rows.push(row);
     }
+    saved.replaceChildren(kEl("h4", "Saved explanations"), ...rows);
     container.append(saved);
   }
   if (data.latest_refresh) {
@@ -255,9 +278,13 @@ function renderKnowledgeSummary(container, taskId, summary) {
   const panel = kEl("section");
   panel.className = "knowledge-assertion knowledge-summary";
   panel.tabIndex = -1;
+  panel.dataset.summaryId = summary.summary_id;
+  panel.dataset.freshness = summary.freshness;
   const freshness = summary.freshness === "current" ? "current" : summary.freshness === "historical" ? "historical snapshot" : "stale or unavailable";
   panel.append(kEl("h4", `${summary.kind || "Engineering"} explanation: ${summary.subject || "summary"}`));
-  panel.append(kEl("p", `${freshness} · ${summary.source_review || "source review status unknown"} · ${summary.notice || "Generated explanation; source review required. Grants no execution or approval authority."}`));
+  const stateLabel = kEl("p", `${freshness} · ${summary.source_review || "source review status unknown"} · ${summary.notice || "Generated explanation; source review required. Grants no execution or approval authority."}`);
+  stateLabel.className = "knowledge-summary-freshness";
+  panel.append(stateLabel);
   const derivation = summary.derivation || {};
   if (summary.snapshot_id || derivation.snapshot_id) panel.append(kEl("p", `Supporting snapshot ${summary.snapshot_id || derivation.snapshot_id}${derivation.bundle_hash ? ` · evidence bundle ${derivation.bundle_hash}` : ""}.`));
   const scope = summary.scope || derivation.request?.scope;
@@ -288,6 +315,7 @@ function renderKnowledgeSummary(container, taskId, summary) {
         try {
           const response = await fetch(`/api/knowledge/evidence?${params}`, { cache: "no-store" });
           const data = await response.json();
+          if (!details.isConnected || panel.dataset.freshness === "unavailable") return;
           source.textContent = response.ok
             ? (data.citations || []).map(item => {
               const reference = summary.subgraph?.citations?.find(citation =>
@@ -319,27 +347,47 @@ function renderKnowledgeSummary(container, taskId, summary) {
   panel.focus({ preventScroll: true });
 }
 
+function updateKnowledgeSummaryState(panel, item) {
+  const freshness = item.freshness || "unavailable";
+  if (freshness === panel.dataset.freshness) return;
+  if (panel.dataset.freshness === "unavailable") return;
+  panel.dataset.freshness = freshness;
+  const label = panel.querySelector(".knowledge-summary-freshness");
+  if (freshness === "unavailable") {
+    const focused = panel.contains(document.activeElement);
+    const title = panel.querySelector("h4");
+    const notice = kEl("p", "Explanation stale or unavailable: supporting evidence changed or is no longer accessible. Claims and cached source text have been withheld. Use the raw Knowledge search for currently authorized evidence.");
+    notice.className = "knowledge-summary-freshness";
+    panel.replaceChildren(...(title ? [title] : []), notice);
+    if (focused) panel.focus({ preventScroll: true });
+  } else if (label) {
+    label.textContent = `${freshness === "historical" ? "historical snapshot" : "current"} · Generated explanation; source review required. Grants no execution or approval authority.`;
+  }
+}
+
 async function refreshKnowledge(section, taskId) {
   const status = section.querySelector(".knowledge-status");
   const refresh = section.querySelector(".knowledge-refresh");
   if (!refresh || refresh.disabled) return;
   refresh.disabled = true;
-  status.replaceChildren(kEl("p", "Refreshing eligible sources…"));
+  section._knowledgeStatusSequence = (section._knowledgeStatusSequence || 0) + 1;
+  const refreshing = kEl("div", "Refreshing eligible sources…");
+  status.prepend(refreshing);
   try {
     const result = await postJson("/api/knowledge/refresh", { task: taskId });
     if (!result.res?.ok) {
-      status.replaceChildren(kEl("p", `Refresh failed: ${result.data.error || result.netErr || result.res?.statusText || "No response"}`));
+      refreshing.textContent = `Refresh failed: ${result.data.error || result.netErr || result.res?.statusText || "No response"}`;
       return;
     }
     if (result.data.status === "incomplete") {
       const message = kEl("p", "Refresh incomplete. The previous complete snapshot, if any, remains active.");
       message.className = "knowledge-refresh-incomplete";
-      status.replaceChildren(message);
-      renderCoverage(status, "This refresh capture diagnostics", result.data.coverage);
+      refreshing.replaceChildren(message);
+      renderCoverage(refreshing, "This refresh capture diagnostics", result.data.coverage);
     } else if (result.data.status === "published") {
-      status.replaceChildren(kEl("p", "Refresh published a complete snapshot."));
+      refreshing.textContent = "Refresh published a complete snapshot.";
     } else {
-      status.replaceChildren(kEl("p", `Refresh returned status ${String(result.data.status || "unknown")}.`));
+      refreshing.textContent = `Refresh returned status ${String(result.data.status || "unknown")}.`;
     }
     const refreshed = await loadKnowledgeStatus(section, taskId);
     if (!refreshed && result.data.status === "incomplete") {
@@ -349,7 +397,7 @@ async function refreshKnowledge(section, taskId) {
       renderCoverage(status, "This refresh capture diagnostics", result.data.coverage);
     }
   } catch (error) {
-    status.replaceChildren(kEl("p", `Refresh failed: ${error.message}`));
+    refreshing.textContent = `Refresh failed: ${error.message}`;
     try { await loadKnowledgeStatus(section, taskId); } catch (_reloadError) { /* Status already carries the refresh error. */ }
   } finally {
     refresh.disabled = false;

@@ -49,6 +49,13 @@ def invalidate(conn, bundles, reason, cause):
 def invalidate_versions(conn, project, versions, reason, cause):
     bundles = set()
     for version in versions:
+        conn.execute(
+            "UPDATE knowledge_summaries SET payload=NULL,evidence_json='{}',"
+            "invalidated_at=coalesce(invalidated_at,?) "
+            "WHERE summary_id IN (SELECT summary_id FROM knowledge_summary_dependencies "
+            "WHERE version_id=?)",
+            (utcnow(), version),
+        )
         bundles.update(
             r[0]
             for r in conn.execute(
@@ -208,4 +215,12 @@ def retain(conn, scope, *, now=None, limit=500):
             )
         ]
         invalidate(conn, bundles, "expired", "30-day-retention")
+        conn.execute(
+            "UPDATE knowledge_summaries SET payload=NULL,evidence_json='{}',invalidated_at=? "
+            "WHERE summary_id IN "
+            "(SELECT summary_id FROM knowledge_summaries WHERE project_id=? "
+            "AND payload IS NOT NULL "
+            "AND julianday(created_at)<julianday(?) ORDER BY created_at,summary_id LIMIT ?)",
+            (utcnow(), scope.project_id, cutoff, limit),
+        )
     return {"status": "expired", "bundles": len(bundles), "cutoff": cutoff}

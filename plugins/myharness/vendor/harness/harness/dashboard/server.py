@@ -58,6 +58,8 @@ WRITES = {
     "/api/execution/question-answer": "question-answer",
     "/api/knowledge/refresh": "knowledge-refresh",
     "/api/knowledge/query": "knowledge-query",
+    "/api/knowledge/summarize": "knowledge-summarize",
+    "/api/knowledge/summary": "knowledge-summary",
     "/api/knowledge/explain": "knowledge-explain",
     "/api/planning-recovery/start": "planning-start",
     "/api/planning-recovery/inspect": "planning-inspect",

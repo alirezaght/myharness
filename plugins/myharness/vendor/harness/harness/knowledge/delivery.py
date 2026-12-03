@@ -232,6 +232,11 @@ def validate_return(conn, scope, returned, receipt):
     }
     if reads["count"] > 76 or reads["bytes"] > MAX_REFRESH_BYTES - 4 * 1024 * 1024:
         raise ValueError("knowledge:delivery-budget-unavailable")
+    for summary in payload.get("summaries", []):
+        from harness.knowledge.summary_store import presentation, read
+
+        if presentation(read(conn, scope, summary["summary_id"], reads=reads)) != summary:
+            raise ValueError("summary changed before assignment return")
     _explanation_binding(conn, scope, payload, reads)
     _partition(conn, scope, payload["snapshot_id"])
     cache = {}

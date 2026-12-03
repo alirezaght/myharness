@@ -11,6 +11,8 @@ from harness.cli_knowledge import (
     query_knowledge,
     refresh_knowledge,
     repository_for_task,
+    summarize_knowledge,
+    summary_knowledge,
 )
 from harness.dashboard.bodies import busy_failure, parse_body
 from harness.dashboard.view import open_state
@@ -45,6 +47,10 @@ def knowledge_action(db_path, body, action):
             fields.add("query")
             if not isinstance(data, dict) or not isinstance(data.get("query"), str):
                 raise ValueError("query text is required")
+        elif action == "summarize":
+            fields |= {"subject", "kind"}
+        elif action == "summary":
+            fields.add("summary_id")
         elif action == "explain":
             fields |= {"bundle_hash", "assertion_id"}
         if not isinstance(data, dict) or set(data) != fields:
@@ -55,6 +61,14 @@ def knowledge_action(db_path, body, action):
             repository = repository_for_task(controller, data["task"])
             if action == "refresh":
                 result = refresh_knowledge(controller, repository, task_id=data["task"])
+            elif action == "summarize":
+                result = summarize_knowledge(
+                    controller, repository, data["subject"], task_id=data["task"], kind=data["kind"]
+                )
+            elif action == "summary":
+                result = summary_knowledge(
+                    controller, repository, data["summary_id"], task_id=data["task"]
+                )
             elif action == "query":
                 result = query_knowledge(
                     controller, repository, data["query"], task_id=data["task"]
