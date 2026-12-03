@@ -1172,6 +1172,10 @@ figure.diagram figcaption {
   overflow-wrap: anywhere;
 }
 
+.knowledge-status + .knowledge-refresh {
+  margin-top: 0.5rem;
+}
+
 .knowledge-query-form {
   display: flex;
   flex-wrap: wrap;

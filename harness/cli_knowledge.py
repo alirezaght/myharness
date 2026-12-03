@@ -175,6 +175,26 @@ def summary_knowledge(controller, repository, summary_id, *, task_id=None):
     )
 
 
+def explore_knowledge(controller, repository, *, task_id=None, **selection):
+    from harness.knowledge.explorer import explore
+
+    return explore(
+        controller.conn,
+        current_operator_scope(controller.conn, repository, task_id=task_id),
+        **selection,
+    )
+
+
+def context_knowledge(controller, repository, *, task_id=None, **selection):
+    from harness.knowledge.context_view import context_view
+
+    return context_view(
+        controller.conn,
+        current_operator_scope(controller.conn, repository, task_id=task_id),
+        **selection,
+    )
+
+
 def native_packet(controller, repository, task_id, text):
     """Offer a small, cited packet from an opted-in commit index to the active writer."""
     from harness.knowledge.commit_sources import resolve_commit
@@ -291,6 +311,8 @@ def add_knowledge_parser(subparsers):
         "retain",
         "consumers",
         "edges",
+        "explore",
+        "context",
     ):
         action = actions.add_parser(name, allow_abbrev=False)
         action.add_argument(
@@ -303,6 +325,22 @@ def add_knowledge_parser(subparsers):
             )
         elif name == "summary":
             action.add_argument("summary_id")
+        elif name in {"explore", "context"}:
+            action.add_argument("--as-of", dest="snapshot_id")
+            if name == "explore":
+                action.add_argument(
+                    "--view",
+                    choices=("architecture", "code", "impact", "history"),
+                    default="architecture",
+                )
+                action.add_argument("--focus", default="")
+                action.add_argument("--search", default="")
+                action.add_argument("--relation", default="")
+                action.add_argument(
+                    "--direction", choices=("both", "incoming", "outgoing"), default="both"
+                )
+            else:
+                action.add_argument("--receipt", dest="receipt_id")
         elif name == "native-packet":
             action.add_argument("text", nargs="+")
         elif name == "query":
@@ -422,6 +460,26 @@ def cmd_knowledge(args: argparse.Namespace) -> int:
         elif args.knowledge_action == "summary":
             result = summary_knowledge(
                 controller, repository, args.summary_id, task_id=args.task_id
+            )
+        elif args.knowledge_action == "explore":
+            result = explore_knowledge(
+                controller,
+                repository,
+                task_id=args.task_id,
+                view=args.view,
+                focus=args.focus,
+                search=args.search,
+                relation=args.relation,
+                direction=args.direction,
+                snapshot_id=args.snapshot_id,
+            )
+        elif args.knowledge_action == "context":
+            result = context_knowledge(
+                controller,
+                repository,
+                task_id=args.task_id,
+                receipt_id=args.receipt_id,
+                snapshot_id=args.snapshot_id,
             )
         elif args.knowledge_action == "refresh":
             result = refresh_knowledge(

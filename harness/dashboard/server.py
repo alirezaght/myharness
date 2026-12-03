@@ -61,6 +61,8 @@ WRITES = {
     "/api/knowledge/summarize": "knowledge-summarize",
     "/api/knowledge/summary": "knowledge-summary",
     "/api/knowledge/explain": "knowledge-explain",
+    "/api/knowledge/explore": "knowledge-explore",
+    "/api/knowledge/context": "knowledge-context",
     "/api/planning-recovery/start": "planning-start",
     "/api/planning-recovery/inspect": "planning-inspect",
     "/api/planning-recovery/finish": "planning-finish",
@@ -112,6 +114,9 @@ STATIC = {
     "/static/policy.css": ("policy.css", "text/css; charset=utf-8"),
     "/static/timeline.js": ("timeline.js", "text/javascript; charset=utf-8"),
     "/static/timeline.css": ("timeline.css", "text/css; charset=utf-8"),
+    "/static/knowledge_explorer.js": ("knowledge_explorer.js", "text/javascript; charset=utf-8"),
+    "/static/knowledge_context.js": ("knowledge_context.js", "text/javascript; charset=utf-8"),
+    "/static/knowledge.css": ("knowledge.css", "text/css; charset=utf-8"),
     "/static/knowledge.js": ("knowledge.js", "text/javascript; charset=utf-8"),
     "/static/execution_diagram.js": ("execution_diagram.js", "text/javascript; charset=utf-8"),
     "/static/execution_stage_details.js": (

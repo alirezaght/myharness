@@ -2,7 +2,9 @@
 
 import base64
 import json
+import os
 import re
+from pathlib import Path
 
 import pytest
 
@@ -34,6 +36,234 @@ def _page(static_dir, script):
         + script
         + "</script></body></html>"
     )
+
+
+@pytest.mark.parametrize("width,height", [(1280, 800), (390, 844)])
+def test_shared_status_refreshes_explorer_context_and_summaries_without_stale_overwrite(
+    tmp_path, width, height
+):
+    from harness.dashboard.server import STATIC_DIR
+    from tests.test_dashboard_live_view_state_browser import chrome, evaluate, wait
+
+    # Real renderers with deterministic transport barriers; no live service claims.
+    script = r"""
+    (async () => { try {
+      const check = (condition, message) => { if (!condition) throw Error(message); };
+      const deferred = () => { let resolve; const promise = new Promise(r => resolve = r);
+        return {promise, resolve}; };
+      const drain = async () => { for (let i=0; i<12; i++) await Promise.resolve(); };
+      window.setInterval = () => 1;
+      let snapshot = 'snapshot-one', receipt = 'receipt-one';
+      const pendingStatuses = [], pendingSummaries = [], requests = [];
+      const summary = (id, freshness='current') => ({summary_id:id, freshness,
+        subject:id, scope:{task_id:'task-union'}, claims:[{text:`Claim for ${id}`,
+        category:'fact', topic:'purpose', citations:[]}]});
+      const status = (id=snapshot, freshness='current', includeGenerated=true) => ({
+        active_snapshot_id:id, source_count:1, entity_count:0, relationship_count:0,
+        summaries:[summary('saved', freshness),
+          ...(includeGenerated ? [summary('generated', freshness)] : [])]});
+      const response = data => ({ok:true, json:async () => data});
+      window.fetch = async url => {
+        check(new URL(url, location.href).searchParams.get('task')==='task-union',
+          'status must remain task scoped');
+        return pendingStatuses.length ? pendingStatuses.shift().promise : response(status());
+      };
+      window.postJson = async (url, body) => {
+        requests.push({url, body});
+        check(body.task==='task-union', 'POST must remain task scoped');
+        if (url.endsWith('/explore')) return {res:{ok:true}, data:{status:'available',
+          snapshot_id:snapshot, repository:'fixture', project_id:'project',
+          dependency_analysis:'unavailable', nodes:[], edges:[], groups:[]}};
+        if (url.endsWith('/context')) return {res:{ok:true}, data:{status:'unavailable',
+          reason:`Recorded ${receipt}`}};
+        if (url.endsWith('/summary')) return pendingSummaries.length
+          ? pendingSummaries.shift().promise
+          : {res:{ok:true}, data:summary(body.summary_id)};
+        throw Error(`Unexpected request ${url}`);
+      };
+      const panel = renderKnowledgePanel('task-union');
+      document.getElementById('out').append(panel);
+      await drain();
+      const explorer = panel.querySelector('.knowledge-explorer');
+      check(explorer.querySelector('.knowledge-explorer-status').textContent.includes(snapshot),
+        'initial Explorer must load');
+      const savedButton = panel.querySelector('.knowledge-summaries button');
+      savedButton.click(); await drain();
+      check(panel.querySelector('.knowledge-saved-body').textContent.includes('Claim for saved'),
+        'saved explanation must open in the same page');
+      const generatedContainer = panel.querySelector('.knowledge-summary-results');
+      renderKnowledgeSummary(generatedContainer, 'task-union', summary('generated'));
+      const generated = generatedContainer.querySelector('.knowledge-summary');
+      const saved = panel.querySelector('.knowledge-saved-body .knowledge-summary');
+      const search = explorer.querySelector('[name=search]');
+      search.value = 'retained search'; search.focus();
+      document.body.style.minHeight = '2200px'; window.scrollTo(0, 120);
+      const scroll = window.scrollY;
+      const exploreCount = () => requests.filter(r => r.url.endsWith('/explore')).length;
+      const before = exploreCount(); receipt = 'receipt-two';
+      await loadKnowledgeStatus(panel, 'task-union'); await drain();
+      check(exploreCount()===before, 'unchanged snapshot must retain the graph');
+      check(explorer.querySelector('.knowledge-context').textContent.includes('receipt-two'),
+        'unchanged snapshot must refresh recorded context');
+      check(saved.isConnected && generated.dataset.freshness==='current',
+        'unchanged poll must retain both explanations');
+      check(document.activeElement===search && search.value==='retained search'
+        && window.scrollY===scroll, 'poll must preserve Explorer input, focus and scroll');
+
+      snapshot = 'snapshot-two'; receipt = 'receipt-three';
+      pendingStatuses.push({promise:Promise.resolve(response(status(snapshot, 'historical')))});
+      await loadKnowledgeStatus(panel, 'task-union'); await drain();
+      check(exploreCount()===before+1
+        && explorer.querySelector('.knowledge-explorer-status').textContent.includes(snapshot),
+        'changed snapshot must refresh the visible Explorer');
+      check(explorer.querySelector('.knowledge-context').textContent.includes('receipt-three'),
+        'changed graph must load current context');
+      check(saved===panel.querySelector('.knowledge-saved-body .knowledge-summary')
+        && saved.dataset.freshness==='historical' && generated.dataset.freshness==='historical',
+        'saved and generated explanations must both become historical');
+
+      const oldStatus = deferred(); pendingStatuses.push(oldStatus);
+      const oldPoll = loadKnowledgeStatus(panel, 'task-union');
+      await loadKnowledgeStatus(panel, 'task-union'); await drain();
+      oldStatus.resolve(response(status('obsolete-snapshot', 'unavailable')));
+      await oldPoll; await drain();
+      check(panel.querySelector('.knowledge-status').textContent.includes('snapshot-two')
+        && explorer.querySelector('.knowledge-explorer-status').textContent.includes('snapshot-two')
+        && generated.dataset.freshness==='current' && saved.dataset.freshness==='current',
+        'stale status must not overwrite graph or either explanation');
+
+      const oldSummary = deferred(); pendingSummaries.push(oldSummary);
+      pendingStatuses.push({promise:Promise.resolve(response(status(snapshot, 'current', false)))});
+      const summaryPoll = loadKnowledgeStatus(panel, 'task-union'); await drain();
+      check(requests.some(r => r.url.endsWith('/summary') && r.body.summary_id==='generated'),
+        'missing generated summary must be revalidated');
+      await loadKnowledgeStatus(panel, 'task-union'); await drain();
+      oldSummary.resolve({res:{ok:true}, data:summary('generated', 'unavailable')});
+      await summaryPoll; await drain();
+      check(generated.dataset.freshness==='current'
+        && generated.textContent.includes('Claim for generated'),
+        'stale asynchronous revalidation must not withhold current claims');
+      pendingStatuses.push({promise:Promise.resolve(response(status(snapshot, 'unavailable')))});
+      await loadKnowledgeStatus(panel, 'task-union'); await drain();
+      check(!generated.textContent.includes('Claim for generated')
+        && !saved.textContent.includes('Claim for saved') && savedButton.disabled,
+        'current unavailability must withhold claims in both panels');
+      check(document.documentElement.scrollWidth<=innerWidth,
+        'combined page must fit viewport without horizontal overflow');
+      for (const control of explorer.querySelectorAll('select,input,button')) {
+        const box = control.getBoundingClientRect();
+        check(box.width>0 && box.left>=0 && box.right<=innerWidth,
+          'Explorer controls must remain aligned and reachable');
+      }
+      document.body.append(kEl('p', 'SHARED_REFRESH_PASS'));
+    } catch (error) { document.body.append(kEl('p', `SHARED_REFRESH_ERROR: ${error.message}`)); }
+    })();
+    """
+    html = tmp_path / "knowledge-shared-refresh.html"
+    page = _page(STATIC_DIR, script).replace(
+        "</head>",
+        f"<link rel='stylesheet' href='file://{STATIC_DIR / 'knowledge.css'}'>"
+        f"<script src='file://{STATIC_DIR / 'knowledge_context.js'}'></script>"
+        f"<script src='file://{STATIC_DIR / 'knowledge_explorer.js'}'></script></head>",
+    )
+    html.write_text(page, encoding="utf-8")
+    with chrome(
+        tmp_path / f"shared-refresh-profile-{width}",
+        html.as_uri(),
+        width,
+        height,
+    ) as call:
+        wait(call, "Boolean(document.body?.innerText.includes('SHARED_REFRESH_'))")
+        visible = evaluate(call, "document.body.innerText")
+        screenshot = call("Page.captureScreenshot", {"format": "png"})
+        artifacts = Path(os.environ.get("HARNESS_EXPLORER_ARTIFACTS", str(tmp_path)))
+        artifacts.mkdir(parents=True, exist_ok=True)
+        artifact = artifacts / f"shared-refresh-{width}.png"
+        artifact.write_bytes(base64.b64decode(screenshot["data"]))
+        print(f"Shared refresh screenshot: {artifact}")
+        viewport = evaluate(call, "window.innerWidth")
+        assert "SHARED_REFRESH_PASS" in visible, visible
+        assert viewport == width
+
+
+@pytest.mark.parametrize("width,height", [(1280, 800), (390, 844)])
+def test_shared_status_refreshes_saved_explanations_with_section_gap_and_keyboard_order(
+    tmp_path, width, height
+):
+    from harness.dashboard.server import STATIC_DIR
+    from tests.test_dashboard_live_view_state_browser import chrome, evaluate, wait
+
+    script = """
+      window.setInterval=()=>1;
+      window.fetch=async()=>({ok:true,json:async()=>({active_snapshot_id:'snapshot-one',
+        source_count:1,entity_count:0,relationship_count:0,summaries:[
+          {summary_id:'saved',subject:'saved',freshness:'current'},
+          {summary_id:'generated',subject:'generated',freshness:'historical'}]})});
+      const panel=renderKnowledgePanel('section-gap');
+      document.getElementById('out').append(panel);
+    """
+    html = tmp_path / "knowledge-section-gap.html"
+    html.write_text(_page(STATIC_DIR, script), encoding="utf-8")
+    with chrome(tmp_path / f"section-gap-{width}", html.as_uri(), width, height) as call:
+        wait(call, "document.querySelectorAll('.knowledge-summaries button').length===2")
+        metrics = evaluate(
+            call,
+            """(()=>{
+          const saved=[...document.querySelectorAll('.knowledge-summaries button')].at(-1);
+          const refresh=document.querySelector('.knowledge-refresh');
+          const before=saved.getBoundingClientRect(), after=refresh.getBoundingClientRect();
+          saved.focus();
+          return {gap:after.top-before.bottom, savedLeft:before.left, savedRight:before.right,
+            refreshLeft:after.left, refreshRight:after.right,
+            scrollWidth:document.documentElement.scrollWidth, viewport:innerWidth};
+        })()""",
+        )
+        assert 7 <= metrics["gap"] <= 12, metrics
+        assert metrics["savedLeft"] == metrics["refreshLeft"], metrics
+        assert (
+            max(metrics["savedRight"], metrics["refreshRight"], metrics["scrollWidth"]) <= width
+        ), metrics
+        evaluate(call, "loadKnowledgeStatus(panel, 'section-gap')")
+        assert evaluate(
+            call,
+            "document.activeElement===document.querySelectorAll('.knowledge-summaries button')[1]",
+        )
+        for event in ("keyDown", "keyUp"):
+            call(
+                "Input.dispatchKeyEvent",
+                {"type": event, "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9},
+            )
+        assert evaluate(
+            call, "document.activeElement===document.querySelector('.knowledge-refresh')"
+        )
+        for event in ("keyDown", "keyUp"):
+            call(
+                "Input.dispatchKeyEvent",
+                {
+                    "type": event,
+                    "key": "Tab",
+                    "code": "Tab",
+                    "windowsVirtualKeyCode": 9,
+                    "modifiers": 8,
+                },
+            )
+        assert evaluate(
+            call,
+            "document.activeElement===document.querySelectorAll('.knowledge-summaries button')[1]",
+        )
+        evaluate(
+            call, "document.querySelector('.knowledge-refresh').scrollIntoView({block:'center'})"
+        )
+        artifacts = Path(os.environ.get("HARNESS_EXPLORER_ARTIFACTS", str(tmp_path)))
+        artifacts.mkdir(parents=True, exist_ok=True)
+        artifact = artifacts / f"saved-refresh-gap-{width}.png"
+        artifact.write_bytes(
+            base64.b64decode(call("Page.captureScreenshot", {"format": "png"})["data"])
+        )
+        print(
+            f"Saved/refresh gap {width}: {json.dumps(metrics, sort_keys=True)}; "
+            f"screenshot {artifact}"
+        )
 
 
 def test_summary_scope_select_fits_desktop_and_mobile(tmp_path):
@@ -788,6 +1018,27 @@ def test_mounted_history_knowledge_survives_real_sse_and_stays_task_scoped(
     other = _task(db_path, sample_repo)
     status, result = knowledge_action(db_path, json.dumps({"task": task_id}).encode(), "refresh")
     assert status == 200 and result["status"] in {"published", "published-partial"}
+    status, overview = knowledge_action(db_path, json.dumps({"task": task_id}).encode(), "explore")
+    assert status == 200 and overview["paths"]
+    candidate_nodes = []
+    for path in overview["paths"]:
+        for edge in path["edges"]:
+            candidate_nodes.extend((edge["from"], edge["to"]))
+    selected_node = None
+    focused_overview = None
+    for node_id in dict.fromkeys(candidate_nodes):
+        status, focused = knowledge_action(
+            db_path,
+            json.dumps(
+                {"task": task_id, "view": "architecture", "direction": "both", "focus": node_id}
+            ).encode(),
+            "explore",
+        )
+        if status == 200 and focused["paths"] and focused["edges"]:
+            selected_node = node_id
+            focused_overview = focused
+            break
+    assert selected_node and focused_overview
     with (
         serve(db_path, task_id) as server,
         chrome(
@@ -804,9 +1055,9 @@ def test_mounted_history_knowledge_survives_real_sse_and_stays_task_scoped(
             "keptKnowledge.open=true;"
             "window.keptKnowledgeInput=keptKnowledge.querySelector('.knowledge-query-form input');"
             f"keptKnowledgeInput.value={json.dumps(marker)};"
-            "keptKnowledge.querySelector('form').requestSubmit();",
+            "keptKnowledge.querySelector('.knowledge-query-form').requestSubmit();",
         )
-        wait(call, "Boolean(document.querySelector('.knowledge-assertion'))")
+        wait(call, "Boolean(document.querySelector('.knowledge-results .knowledge-assertion'))")
         before = evaluate(
             call,
             "(() => {window.keptResults=keptKnowledge"
@@ -847,6 +1098,99 @@ def test_mounted_history_knowledge_survives_real_sse_and_stays_task_scoped(
             "timer": True,
             "count": 1,
         }
+        wait(
+            call,
+            "Boolean(document.querySelector("
+            + json.dumps(".knowledge-explorer-content [data-context-node]")
+            + "))",
+        )
+        evaluate(
+            call,
+            """(() => {
+              window.keptExplorer=document.querySelector('.knowledge-explorer');
+              keptExplorer.querySelector('.knowledge-component-groups > details').open=true;
+            })()""",
+        )
+        evaluate(
+            call,
+            f"""(() => {{
+              const node=[...keptExplorer.querySelectorAll('[data-context-node]')]
+                .find(item=>item.dataset.contextNode==={json.dumps(selected_node)});
+              if(!node)throw new Error('selected relationship endpoint is absent');
+              node.closest('details').open=true;node.focus();node.click();
+            }})()""",
+        )
+        wait(
+            call,
+            "Boolean(document.querySelector('[data-context-node][aria-pressed=true]'))",
+        )
+        evaluate(
+            call,
+            """(() => {
+              const e=keptExplorer;
+              const source=[...e.querySelectorAll('summary')].find(
+                x=>x.textContent.includes('Source observations'));
+              const paths=[...e.querySelectorAll('summary')].find(
+                x=>x.textContent.includes('Typed paths'));
+              if(source)source.click();if(paths)paths.click();
+              const relationship=e.querySelector('[data-relationship]');
+              if(relationship)relationship.open=true;
+              const zoom=e.querySelector('[aria-label="Graph zoom"]');
+              zoom.value='125';zoom.dispatchEvent(new Event('input',{bubbles:true}));
+              const focus=e.querySelector('.knowledge-directed-relationships summary');
+              if(focus)focus.focus();
+            })()""",
+        )
+        explorer_before = evaluate(
+            call,
+            """(() => {
+              const e=keptExplorer;
+              return {
+                selected:e.querySelector('[aria-pressed=true]')?.dataset.contextNode,
+                focus:document.activeElement?.textContent,
+                zoom:e.querySelector('[aria-label="Graph zoom"]').value,
+                groupOpen:[...e.querySelectorAll('.knowledge-component-groups > details')]
+                  .some(x=>x.open),
+                sourceOpen:[...e.querySelectorAll('summary')]
+                  .some(x=>x.textContent.includes('Source observations')&&x.parentElement.open),
+                pathsOpen:[...e.querySelectorAll('summary')]
+                  .some(x=>x.textContent.includes('Typed paths')&&x.parentElement.open),
+                relationshipOpen:!!e.querySelector('[data-relationship][open]')
+              };
+            })()""",
+        )
+        assert explorer_before["selected"]
+        assert explorer_before["zoom"] == "125"
+        assert explorer_before["groupOpen"] and explorer_before["sourceOpen"]
+        assert explorer_before["pathsOpen"] and explorer_before["relationshipOpen"]
+        conn = connect(db_path)
+        try:
+            HarnessController(conn).workspace(task_id).record_event(
+                "test.knowledge.explorer.sse", {}
+            )
+        finally:
+            conn.close()
+        wait(call, "workspaceData.task.latest_activity?.kind==='test.knowledge.explorer.sse'")
+        explorer_after = evaluate(
+            call,
+            """(() => {
+              const e=document.querySelector('.knowledge-explorer');
+              return {
+                same:e===keptExplorer,
+                selected:e.querySelector('[aria-pressed=true]')?.dataset.contextNode,
+                focus:document.activeElement?.textContent,
+                zoom:e.querySelector('[aria-label="Graph zoom"]').value,
+                groupOpen:[...e.querySelectorAll('.knowledge-component-groups > details')]
+                  .some(x=>x.open),
+                sourceOpen:[...e.querySelectorAll('summary')]
+                  .some(x=>x.textContent.includes('Source observations')&&x.parentElement.open),
+                pathsOpen:[...e.querySelectorAll('summary')]
+                  .some(x=>x.textContent.includes('Typed paths')&&x.parentElement.open),
+                relationshipOpen:!!e.querySelector('[data-relationship][open]')
+              };
+            })()""",
+        )
+        assert explorer_after == {"same": True, **explorer_before}
         evaluate(
             call,
             "source.close();window.clearedKnowledgeTimers=[];"

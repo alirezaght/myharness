@@ -7,6 +7,7 @@ from time import monotonic
 from harness.db import transaction, utcnow
 from harness.knowledge.context_ranking import (
     RANKING_VERSION,
+    declared_test_relevance,
     fit_context,
     ranked_candidates,
 )
@@ -37,6 +38,12 @@ _DEFAULT_CONTEXT_REQUEST = ContextRequest()
 CANDIDATE_CAP = 2000
 _RELATIONS = {
     "imports",
+    "calls",
+    "produces",
+    "consumes",
+    "routes-to",
+    "implements",
+    "relevant-test",
     "serves-endpoint",
     "calls-endpoint",
     "defines",
@@ -398,6 +405,7 @@ def _candidates(conn, scope, request, exclusions):
         rows,
         key=lambda aid: (
             -int(aid in explicit),
+            -int(declared_test_relevance(rows[aid])),
             -sum(
                 t
                 in f"{rows[aid]['subject']} {rows[aid]['object'] or ''} {rows[aid]['text']}".lower()
