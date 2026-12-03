@@ -26,9 +26,12 @@ class History:
     main: int
     reliability: int
     checkpoint: bool
+    appended: int = 0
 
     @property
     def key(self):
+        if self.appended:
+            return f"p{self.appended}"
         return f"c{self.common}" if self.common < 18 else f"m{self.main}r{self.reliability}"
 
 
@@ -133,11 +136,25 @@ def validate_history(conn, migrations):
             reliability += 1
         allowed = {i + 19: n for i, n in enumerate(MAIN_NAMES[:main])}
         allowed.update({i + 21: n for i, n in enumerate(CANONICAL_NAMES[:reliability])})
+        appended = {v: n for v, n in extra.items() if v >= 26}
+        if appended:
+            if main != 2 or reliability != 5:
+                _refuse("appended migration requires complete canonical prefix")
+            packaged_tail = sorted(v for v in expected if v >= 26)
+            if (
+                any(v not in expected for v in appended)
+                or sorted(appended) != packaged_tail[: len(appended)]
+                or any(appended[v] != expected[v] for v in appended)
+            ):
+                _refuse("appended prefix has a hole or unknown filename")
+            allowed.update(appended)
         if extra != allowed:
             _refuse("unknown filename, hole, or mixed migration identity")
-        history = History(18, main, reliability, False)
+        history = History(18, main, reliability, False, max(appended, default=0))
     manifest = schema_manifest()
-    wanted = manifest["histories"][history.key]
+    wanted = manifest["histories"].get(history.key)
+    if wanted is None:
+        _refuse("packaged schema identity missing for " + history.key)
     actual = identities(conn)
     # New conflicting objects in application-owned namespaces must not hide behind a ledger.
     definitions = schema(conn)

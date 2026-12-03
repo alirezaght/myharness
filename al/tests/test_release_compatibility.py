@@ -12,17 +12,43 @@ from al.tests.test_manifest import git_test
 
 ROOT = Path(__file__).resolve().parents[2]
 NEW_HELPERS = ("al_planning_rebind.py", "al_readonly_lines.py")
-PUBLISHED_VERSIONS = tuple(
+PUBLISHED_VERSIONS = {
     tag[1:] for tag in git_test(ROOT, "tag", "--list", "v[0-9]*.[0-9]*.[0-9]*").splitlines()
     if TAG.fullmatch(tag)
-)
+}
 assert PUBLISHED_VERSIONS, "Compatibility tests require the genuine published release tags"
+ARCHIVED_REFS = json.loads((Path(__file__).parent / "fixtures/archived-release-refs.json").read_bytes())
+
+
+@pytest.fixture(scope="module")
+def release_history(tmp_path_factory):
+    # Four early refs survive in the release checkout but are absent from the public remote.
+    # Recreate their exact Git objects in a private ref namespace, using real historic commits.
+    work = tmp_path_factory.mktemp("release-history")
+    repo = work / "history.git"
+    git_test(work, "clone", "--bare", "--shared", str(ROOT), str(repo))
+    for version, archived in ARCHIVED_REFS.items():
+        ref = f"refs/tags/v{version}"
+        if "annotation" in archived:
+            annotation = work / f"{version}.tag"
+            annotation.write_bytes(archived["annotation"].encode("utf-8"))
+            oid = git_test(repo, "hash-object", "-t", "tag", "-w", str(annotation))
+        else:
+            oid = archived["commit"]
+        assert oid == archived["tag_object"]
+        observed = git_test(repo, "for-each-ref", "--format=%(objectname)", ref)
+        if observed:
+            assert observed == oid, f"{ref} differs from the archived release"
+        else:
+            git_test(repo, "update-ref", ref, oid, "0" * len(oid))
+        assert git_test(repo, "rev-parse", ref + "^{commit}") == archived["commit"]
+    return repo
 
 
 @pytest.mark.parametrize("version", ["0.1.0", "0.1.1", "0.1.3", "0.1.7", "0.1.8", "0.1.24"])
-def test_genuine_historical_payloads_keep_their_original_manifest(version, tmp_path):
-    release = resolve_release(str(ROOT), version=version)
-    historical = json.loads(git_test(ROOT, "show", f"v{version}:al/release-layout.json"))
+def test_genuine_historical_payloads_keep_their_original_manifest(version, tmp_path, release_history):
+    release = resolve_release(str(release_history), version=version)
+    historical = json.loads(git_test(release_history, "show", f"v{version}:al/release-layout.json"))
     expected = build_manifest(release, layout=historical)
     observed = build_manifest(release)
     assert observed == expected
@@ -104,11 +130,11 @@ def test_planning_revision_helper_is_required_from_the_release_after_0_1_76(vers
     assert selected - {"al_planning_revision.py"} == set(layout["required_scripts"]) - {"al_planning_revision.py"}
 
 
-@pytest.mark.parametrize("version", PUBLISHED_VERSIONS)
-def test_each_published_contract_matches_the_genuine_layout(version):
+@pytest.mark.parametrize("version", sorted(PUBLISHED_VERSIONS | ARCHIVED_REFS.keys()))
+def test_each_published_contract_matches_the_genuine_layout(version, release_history):
     from al.installer.release_compatibility import required_scripts
 
-    actual = json.loads(git_test(ROOT, "show", f"v{version}:al/release-layout.json"))
+    actual = json.loads(git_test(release_history, "show", f"v{version}:al/release-layout.json"))
     current = load_layout()
     # Historic contracts must stay fixed when the next release adds a helper.
     if tuple(map(int, version.split('.'))) <= (0, 1, 24):

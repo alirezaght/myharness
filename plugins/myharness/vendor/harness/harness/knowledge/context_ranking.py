@@ -105,6 +105,7 @@ def rank_key(row, request, locators=()):
             row["predicate"] == "defines"
             and ("test-focused-objective" in why or "exact-affected-source" in why)
         ),
+        -row.get("_fusion", 0),
         -name_relevance(row, request),
         -sum(token in text for token in tokens(request)),
         priorities.index(row["predicate"]) if row["predicate"] in priorities else len(priorities),
@@ -179,6 +180,8 @@ def presentation(payload, request):
         aid = assertion["assertion_id"]
         names = sorted(locators.get(aid, ()))
         why = reasons(assertion, request, names)
+        if aid in payload.get("semantic_selection", {}):
+            why.append("semantic-association")
         if name_relevance(assertion, request):
             why.append("approximate-symbol-name-match")
         selection.append(

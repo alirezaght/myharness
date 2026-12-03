@@ -100,8 +100,13 @@ def test_planning_role_host_refusal_returns_pending_handback_without_step_succes
         sys,
         "argv",
         [
-            "standard.py", "--repository", str(tmp_path), "--platform", "codex",
-            "--session", "petshop-240-build",
+            "standard.py",
+            "--repository",
+            str(tmp_path),
+            "--platform",
+            "codex",
+            "--session",
+            "petshop-240-build",
         ],
     )
     dispatch = {
@@ -242,13 +247,23 @@ def startup_case(tmp_path, monkeypatch):
     source = root / "app.py"
     source.write_text("from flask import Flask\napp = Flask(__name__)\n")
     contract = tmp_path / "readiness.json"
-    contract.write_text(json.dumps({
-        "sources": ["app.py"], "command": ["python", "app.py"], "port": 8080,
-        "scenarios": {"readiness": [{"path": "/health", "status": 200}]},
-    }))
+    contract.write_text(
+        json.dumps(
+            {
+                "sources": ["app.py"],
+                "command": ["python", "app.py"],
+                "port": 8080,
+                "scenarios": {"readiness": [{"path": "/health", "status": 200}]},
+            }
+        )
+    )
     record = {
-        "id": "D1", "stage": "writer", "role": "al-engineer", "route": "full",
-        "classification": "STANDARD", "prompt": str(root / "D1-prompt.md"),
+        "id": "D1",
+        "stage": "writer",
+        "role": "al-engineer",
+        "route": "full",
+        "classification": "STANDARD",
+        "prompt": str(root / "D1-prompt.md"),
     }
     image = "sha256:" + "1" * 64
     return standard, root, source, contract, record, image
@@ -303,6 +318,7 @@ def test_startup_uses_frozen_docker_service_before_writer_submission(
         return standard.drive_work(
             step, complete, {"stop": "DISPATCH", "dispatches": [record]}, lambda _: None, check
         )
+
     if outcome == "healthy":
         assert action() == {"stop": "ASK"}
         assert len(submitted) == 1
@@ -311,9 +327,12 @@ def test_startup_uses_frozen_docker_service_before_writer_submission(
             action()
         assert submitted == []
     receipt = json.loads(next(root.glob("D1-startup-*.json")).read_bytes())
-    assert receipt["verdict"] == {
-        "healthy": "PASS", "exited": "FAIL", "infrastructure": "ERROR", "stale": "STALE"
-    }[outcome]
+    assert (
+        receipt["verdict"]
+        == {"healthy": "PASS", "exited": "FAIL", "infrastructure": "ERROR", "stale": "STALE"}[
+            outcome
+        ]
+    )
     assert commands[-1][0] == ("create" if outcome == "infrastructure" else "rm")
     if outcome == "exited":
         assert receipt["cases"][0]["failures"][0]["observed"] == {
@@ -347,8 +366,11 @@ def test_failed_writer_keeps_primary_error_and_startup_diagnosis(startup_case, m
 
     with pytest.raises(standard.HostStop) as raised:
         standard.drive_work(
-            lambda _: pytest.fail("must not submit"), complete,
-            {"stop": "DISPATCH", "dispatches": [record]}, lambda _: None, check
+            lambda _: pytest.fail("must not submit"),
+            complete,
+            {"stop": "DISPATCH", "dispatches": [record]},
+            lambda _: None,
+            check,
         )
     assert raised.value is failure
     assert frozen == [source.read_text()]
@@ -431,8 +453,11 @@ def test_startup_timeout_bytes_keep_valid_receipt_and_primary_error(
 
     with pytest.raises(standard.HostStop) as raised:
         standard.drive_work(
-            lambda _: pytest.fail("must not submit"), complete,
-            {"stop": "DISPATCH", "dispatches": [record]}, lambda _: None, check
+            lambda _: pytest.fail("must not submit"),
+            complete,
+            {"stop": "DISPATCH", "dispatches": [record]},
+            lambda _: None,
+            check,
         )
     receipt = json.loads(next(root.glob("D1-startup-*.json")).read_bytes())
     assert receipt["verdict"] == "ERROR"
@@ -446,8 +471,10 @@ def test_startup_timeout_bytes_keep_valid_receipt_and_primary_error(
         assert raised.value.startup_handback["dispatch"] == "D1"
 
 
-@pytest.mark.parametrize("malformed", [None, [], {}, {"scenarios": []}, "bad-sources",
-                                         "bad-request", "bad-port", "bad-status"])
+@pytest.mark.parametrize(
+    "malformed",
+    [None, [], {}, {"scenarios": []}, "bad-sources", "bad-request", "bad-port", "bad-status"],
+)
 def test_startup_malformed_contract_fails_closed(startup_case, malformed):
     standard, root, _source, contract, _record, image = startup_case
     if isinstance(malformed, str):
@@ -519,7 +546,7 @@ def test_startup_handback_rechecks_without_submitting_unlisted_changed_product(
     monkeypatch.setattr(standard, "native_host", lambda *_: Host())
 
     def run(argv, **_kwargs):
-        args = argv[argv.index("--host-dispatch") + 1:]
+        args = argv[argv.index("--host-dispatch") + 1 :]
         if args:
             submissions.append(args)
             pytest.fail("startup failure must not submit writer output")
@@ -532,17 +559,34 @@ def test_startup_handback_rechecks_without_submitting_unlisted_changed_product(
         raise subprocess.TimeoutExpired(["docker", "exec"], 45, stderr=b"probe timeout")
 
     monkeypatch.setattr(native_verify, "observe", unavailable)
-    monkeypatch.setattr(sys, "argv", [
-        "standard.py", "--drive-work", "--platform", platform, "--session", "same-run",
-        "--repository", str(root), "--startup-contract", str(contract), "--startup-image", image,
-    ])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "standard.py",
+            "--drive-work",
+            "--platform",
+            platform,
+            "--session",
+            "same-run",
+            "--repository",
+            str(root),
+            "--startup-contract",
+            str(contract),
+            "--startup-image",
+            image,
+        ],
+    )
     assert standard.main() == 1
     handback = json.loads(capsys.readouterr().out)
     assert handback["kind"] == "al-startup-handback-v1"
     assert handback["automatic_recovery"] is False
     assert handback["platform"] == platform
     assert handback["guarded_delivery"] == [
-        "--dispatch", "D1", "--agent-id", "native-writer",
+        "--dispatch",
+        "D1",
+        "--agent-id",
+        "native-writer",
         *(["--result", str(result)] if delivered else []),
     ]
     assert "complete candidate, including tests and unlisted modules" in handback["next_action"]
@@ -570,8 +614,9 @@ def test_startup_handback_rechecks_without_submitting_unlisted_changed_product(
     assert calls == ["D1"] and submissions == []
 
 
-@pytest.mark.parametrize("failure", ["source-missing", "contract-missing",
-                                     "source-unreadable", "contract-unreadable"])
+@pytest.mark.parametrize(
+    "failure", ["source-missing", "contract-missing", "source-unreadable", "contract-unreadable"]
+)
 def test_observation_cache_input_failure_persists_receipt_and_supervisor_handback(
     startup_case, monkeypatch, failure
 ):
@@ -625,8 +670,11 @@ def test_observation_cache_input_failure_persists_receipt_and_supervisor_handbac
 
         with pytest.raises(standard.HostStop, match="service startup ERROR") as raised:
             standard.drive_work(
-                lambda args: submissions.append(args), complete,
-                {"stop": "DISPATCH", "dispatches": [observation]}, lambda _: None, check
+                lambda args: submissions.append(args),
+                complete,
+                {"stop": "DISPATCH", "dispatches": [observation]},
+                lambda _: None,
+                check,
             )
         handback = raised.value.startup_handback
         receipt_path = Path(handback["startup_receipt"])
@@ -637,7 +685,10 @@ def test_observation_cache_input_failure_persists_receipt_and_supervisor_handbac
         assert handback["automatic_recovery"] is False
         assert handback["agent_id"] == "same-native-writer"
         assert handback["guarded_delivery"] == [
-            "--dispatch", "D2", "--agent-id", "same-native-writer"
+            "--dispatch",
+            "D2",
+            "--agent-id",
+            "same-native-writer",
         ]
         assert handback["recheck_argv"] == check.recheck_command()
         assert "reauthenticate the native completion" in handback["next_action"]
@@ -670,17 +721,28 @@ def test_unchanged_observations_preserve_writer_identity_without_another_startup
         return [[200, "ready"]]
 
     monkeypatch.setattr(native_verify, "observe", observe)
-    followup = dict(record, id="D2", stage="observations", resume="native-writer",
-                    prompt=str(root / "D2-prompt.md"))
+    followup = dict(
+        record,
+        id="D2",
+        stage="observations",
+        resume="native-writer",
+        prompt=str(root / "D2-prompt.md"),
+    )
 
     def step(argv):
         submissions.append(argv)
-        return ({"stop": "DISPATCH", "dispatches": [followup]}
-                if len(submissions) == 1 else {"stop": "ASK"})
+        return (
+            {"stop": "DISPATCH", "dispatches": [followup]}
+            if len(submissions) == 1
+            else {"stop": "ASK"}
+        )
 
     assert standard.drive_work(
-        step, lambda _: ("native-writer", None),
-        {"stop": "DISPATCH", "dispatches": [record]}, lambda _: None, check
+        step,
+        lambda _: ("native-writer", None),
+        {"stop": "DISPATCH", "dispatches": [record]},
+        lambda _: None,
+        check,
     ) == {"stop": "ASK"}
     assert submissions == [
         ["--dispatch", "D1", "--agent-id", "native-writer"],
