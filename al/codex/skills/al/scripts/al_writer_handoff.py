@@ -19,7 +19,8 @@ def admitted_plan(st):
         return ''
     report = admission['report']
     return ('\n\nRead the admitted Architect planning report before implementing the assignment: '
-            + report['stored_path'] + '\nSHA-256: ' + report['sha256'])
+            + report['stored_path'] + '\nSHA-256: ' + report['sha256']
+            + '\nFollow its implementation_plan when present, including the assigned steps and checks.')
 
 
 def restart_checkpoint(st, sid, files):

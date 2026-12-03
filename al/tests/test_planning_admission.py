@@ -82,6 +82,8 @@ REFUSALS = (
     "wrong-model",
     "forged-role",
     "self-reference",
+    "empty-plan",
+    "missing-plan",
     "missing-scenario",
     "missing-failure",
     "unknown-consumer",
@@ -103,6 +105,10 @@ def refused_report(report, mutation):
         report["authored_obligations"]["authorship"]["report_ref"] = report["authored_obligations"][
             "criteria_registry"
         ][0]["artifact"]
+    elif mutation == "empty-plan":
+        report["implementation_plan"] = "  "
+    elif mutation == "missing-plan":
+        del report["implementation_plan"]
     elif mutation == "missing-scenario":
         report["authored_obligations"]["obligations"][0]["scenarios"].pop()
     elif mutation == "missing-failure":
