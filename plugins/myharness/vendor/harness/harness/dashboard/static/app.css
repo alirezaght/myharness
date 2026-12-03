@@ -1186,6 +1186,11 @@ figure.diagram figcaption {
   padding: 0.5rem;
 }
 
+.knowledge-query-form select {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .knowledge-panel button {
   max-width: 100%;
   font: inherit;
