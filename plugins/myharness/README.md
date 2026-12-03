@@ -94,6 +94,19 @@ operator review, so install the plugin only from a source whose tag publishing y
 
 To keep this machine plugin-only, create the file `~/.local/state/myharness-bridge/plugin-only`. While it exists, the bridge skips global installation, updates and skill synchronization on both hosts. Marketplace plugin updates remain available.
 
+### Continue a run created before removing a global installation
+
+A run belongs to the launcher registry that issued its pin. Before removing a standalone launcher, keep its executable, its registry at the original location, and the snapshots, run pins and artifacts referenced there. Verify each ongoing session with the original launcher from its Git working directory. Defer retirement if this check fails.
+
+If the standalone executable was moved into a private backup, use its archived absolute path for the existing run. For example, from the original repository:
+
+```sh
+archived_alctl="$HOME/.local/state/myharness-retired/global-before-plugin-only/.local/bin/alctl"
+"$archived_alctl" run --repository "$PWD" --platform claude --session "$AL_SESSION" --existing-run -- show
+```
+
+Set `AL_SESSION` to the original session ID. Check the phase and last issued dispatch. For supervisor operations on that session, keep the same launcher, working directory, platform, session ID and original result arguments. Keep new sessions on the plugin launcher. The archived command still validates the original binding and immutable runtime. An issued handoff remains the responsibility of the original session. Installing another release does not transfer it.
+
 ## Coexistence with a global install
 
 - Plugin sessions use the plugin's AL: `/myharness:al`, the scoped `myharness:al-*` roles and the private
