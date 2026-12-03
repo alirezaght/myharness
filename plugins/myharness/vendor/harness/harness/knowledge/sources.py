@@ -6,6 +6,7 @@ import re
 import stat
 import subprocess
 from pathlib import Path, PurePosixPath
+from time import perf_counter
 
 from harness.db import git_env
 from harness.knowledge.models import (
@@ -107,7 +108,7 @@ class SourceSizeCapped(ValueError):
 
 _SECRET = re.compile(
     r"(-----BEGIN .*PRIVATE KEY-----|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|"
-    r'(?i:password|api[_-]?key|secret|access[_-]?token)\s*[:=]\s*["\x27][^"\x27\s]{8,})'
+    r'(?i:password|api[_-]?key|secret|access[_-]?token)["\x27]?\s*[:=]\s*["\x27][^"\x27\s]{8,})'
 )
 
 
@@ -321,7 +322,18 @@ def enumerate_sources(
     ):
         raise ValueError("source limits exceed supported bounds")
     root = scope.repository.resolve()
+    started = perf_counter()
     names, observation = inventory_names(root, request)
+    diagnostics = dict(
+        scan_seconds=perf_counter() - started,
+        inventory_files=len(names),
+        read_attempts=0,
+        files_read=0,
+        bytes_read=0,
+        read_failures=0,
+        hash_seconds=0.0,
+    )
+    read_started = perf_counter()
     ordered = sorted(names, key=lambda name: (priority(name), name))
     limit = len(ordered) if request.max_files is None else request.max_files
     coverage, sources, retained_bytes = [], [], 0
@@ -337,6 +349,12 @@ def enumerate_sources(
     for name in ordered[limit:]:
         coverage.append({"locator": name, "status": "capped", "reason": "file-count-capped"})
     for name, before, raw, after in _read_all(root, ordered[:limit], request, observation):
+        diagnostics["read_attempts"] += 1
+        if isinstance(raw, Exception):
+            diagnostics["read_failures"] += 1
+        else:
+            diagnostics["files_read"] += 1
+            diagnostics["bytes_read"] += len(raw)
         remaining_bytes = MAX_REFRESH_BYTES - retained_bytes
         try:
             if isinstance(raw, Exception):
@@ -367,7 +385,9 @@ def enumerate_sources(
             )
             continue
         source_id = identity(scope.project_id, name)
+        hash_started = perf_counter()
         sha = digest(raw)
+        diagnostics["hash_seconds"] += perf_counter() - hash_started
         visibility = (
             "task:" + scope.task_id
             if name in observation.get("task_private_paths", [])
@@ -430,6 +450,7 @@ def enumerate_sources(
         else dict(c, visibility="project")
         for c in coverage
     ]
+    diagnostics["read_hash_seconds"] = perf_counter() - read_started
     return SourceInventory(
         tuple(sources),
         all(c["status"] == "excluded-sensitive" for c in coverage),
@@ -437,6 +458,7 @@ def enumerate_sources(
         observation,
         frozenset(names),
         True,
+        diagnostics,
     )
 
 

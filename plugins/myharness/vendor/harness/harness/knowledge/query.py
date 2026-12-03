@@ -327,7 +327,8 @@ def _head_observation(conn, scope, snapshot):
     ]
 
 
-def _candidates(conn, scope, request, exclusions):
+def _candidates(conn, scope, request, exclusions, semantic=None, mode="graph"):
+    semantic = semantic or {}
     references, ambiguities = set(), []
     for ref in dict.fromkeys((*request.entity_refs, *request.affected_entities)):
         alternatives = resolve(conn, scope.project_id, ref)
@@ -346,16 +347,31 @@ def _candidates(conn, scope, request, exclusions):
         expression = " OR ".join('"' + token.replace('"', '""') + '"' for token in tokens)
         # Evaluate the full-text match once, then intersect: a join let SQLite re-run MATCH per
         # eligible row, which is quadratic in common tokens on a large snapshot (#12).
-        ids.update(
-            r[0]
-            for r in conn.execute(
+        if task_aware(request):
+            # Score only eligible rows before capping. Hash order otherwise discards useful
+            # evidence before typed ranking; global FTS statistics must not rank other projects.
+            score = " + ".join("(instr(haystack, ?) > 0)" for _ in tokens)
+            lexical = (
+                "WITH m AS MATERIALIZED (SELECT rowid AS r FROM knowledge_assertion_fts "
+                "WHERE knowledge_assertion_fts MATCH ?), permitted AS MATERIALIZED ("
+                "SELECT a.assertion_id,lower(s.scoped_key || ' ' || coalesce(o.scoped_key,'') "
+                "|| ' ' || a.text) AS haystack FROM knowledge_assertions a "
+                "JOIN temp.k_eligible k USING(assertion_id) "
+                "JOIN knowledge_entities s ON s.entity_id=a.subject_id "
+                "LEFT JOIN knowledge_entities o ON o.entity_id=a.object_id "
+                "WHERE k.rowid IN (SELECT r FROM m)) SELECT assertion_id FROM permitted "
+                "ORDER BY (" + score + ") DESC,assertion_id LIMIT ?"
+            )
+            matched = conn.execute(lexical, (expression, *tokens, CANDIDATE_CAP))
+        else:
+            matched = conn.execute(
                 "WITH m AS MATERIALIZED (SELECT rowid AS r FROM knowledge_assertion_fts "
                 "WHERE knowledge_assertion_fts MATCH ?) SELECT k.assertion_id FROM "
                 "temp.k_eligible k WHERE k.rowid IN (SELECT r FROM m) "
                 "ORDER BY k.assertion_id LIMIT ?",
                 (expression, CANDIDATE_CAP),
             )
-        )
+        ids.update(r[0] for r in matched)
         # Legacy snapshots use a bounded permitted-only slice, without backfill.
         legacy = conn.execute(
             _ROW
@@ -391,6 +407,10 @@ def _candidates(conn, scope, request, exclusions):
     if task_aware(request):
         source_explicit, guidance = candidate_sources(conn, request, CANDIDATE_CAP)
         explicit.update(source_explicit | guidance)
+    if mode == "semantic":
+        ids = set(semantic)
+    else:
+        ids.update(semantic)
     ids.update(explicit)
     if len(ids) >= CANDIDATE_CAP:
         exclusions["candidate-cap"] += 1
@@ -414,6 +434,23 @@ def _candidates(conn, scope, request, exclusions):
             aid,
         ),
     )
+    if semantic:
+        lexical_ranks = {
+            aid: rank
+            for rank, aid in enumerate(ordered, 1)
+            if aid not in semantic
+            or any(
+                t
+                in f"{rows[aid]['subject']} {rows[aid]['object'] or ''} {rows[aid]['text']}".lower()
+                for t in tokens
+            )
+        }
+        semantic_ranks = {aid: rank for rank, aid in enumerate(semantic, 1)}
+        for aid, row in rows.items():
+            row["_fusion"] = (1 / (60 + lexical_ranks[aid]) if aid in lexical_ranks else 0) + (
+                1 / (60 + semantic_ranks[aid]) if aid in semantic_ranks else 0
+            )
+        ordered.sort(key=lambda aid: (-int(aid in explicit), -rows[aid]["_fusion"], aid))
     if task_aware(request):
         located = candidate_context(conn, rows, CANDIDATE_CAP)
         for row in rows.values():
@@ -586,6 +623,11 @@ def _bundle_size(payload):
 
 def _fit(payload, limit, exclusions, units=None, refresh=None):
     while True:
+        if "semantic_selection" in payload:
+            present = {a["assertion_id"] for a in payload["assertions"]}
+            payload["semantic_selection"] = {
+                aid: info for aid, info in payload["semantic_selection"].items() if aid in present
+            }
         if refresh is not None:
             refresh()
         payload["exclusions"] = dict(sorted(exclusions.items()))
@@ -625,6 +667,11 @@ def _fit(payload, limit, exclusions, units=None, refresh=None):
             break
         if collapsed:
             continue
+        retrieval = payload.get("retrieval", {})
+        if "model" in retrieval:
+            retrieval.pop("model")
+            exclusions["metadata-detail-budget"] += 1
+            continue
         if payload["assertions"]:
             removed = {payload["assertions"][-1]["assertion_id"]}
             if units:
@@ -643,12 +690,22 @@ def _fit(payload, limit, exclusions, units=None, refresh=None):
         raise ValueError("request metadata exceeds bundle budget")
 
 
-def query(conn, scope, request: ContextRequest = _DEFAULT_CONTEXT_REQUEST) -> ContextBundle:
+def query(
+    conn, scope, request: ContextRequest = _DEFAULT_CONTEXT_REQUEST, *, include_summaries=True
+) -> ContextBundle:
     started, reads = (
         monotonic(),
         {"count": 0, "bytes": 0, "max_count": 40, "max_bytes": MAX_REFRESH_BYTES // 2},
     )
     request_preferences = preferences(request)
+    if not isinstance(request.retrieval_mode, str) or request.retrieval_mode not in {
+        "auto",
+        "lexical",
+        "semantic",
+        "graph",
+        "hybrid",
+    }:
+        raise ValueError("unsupported knowledge retrieval mode")
     project = validate_scope(conn, scope)
     if scope.snapshot_id and request.as_of_snapshot not in {None, scope.snapshot_id}:
         raise PermissionError("review snapshot is pinned")
@@ -676,7 +733,12 @@ def query(conn, scope, request: ContextRequest = _DEFAULT_CONTEXT_REQUEST) -> Co
             max_bytes=MAX_REFRESH_BYTES // 2 - 4 * 1024 * 1024 + reads["bytes"],
         )
     exclusions = Counter()
-    rows, ordered, ambiguities, references = _candidates(conn, scope, request, exclusions)
+    from harness.knowledge.semantic_retrieval import candidates as semantic_candidates
+
+    semantic, retrieval = semantic_candidates(conn, scope, request, snapshot, reads)
+    rows, ordered, ambiguities, references = _candidates(
+        conn, scope, request, exclusions, semantic, retrieval["effective_mode"]
+    )
     seeds = ordered[: request.limits.assertions]
     if len(ordered) > len(seeds):
         exclusions["assertion-budget"] += len(ordered) - len(seeds)
@@ -718,16 +780,19 @@ def query(conn, scope, request: ContextRequest = _DEFAULT_CONTEXT_REQUEST) -> Co
     # Required provenance gets the shared work allowance before optional traversal.
     for aid in seeds:
         discover_parents(aid)
-    selected, paths, examined = _expand(
-        conn,
-        rows,
-        seeds,
-        references,
-        request.limits,
-        exclusions,
-        examined=examined,
-        per_hub=16 if task_aware(request) else None,
-    )
+    if retrieval["effective_mode"] in {"lexical", "semantic"}:
+        selected, paths = list(seeds), {}
+    else:
+        selected, paths, examined = _expand(
+            conn,
+            rows,
+            seeds,
+            references,
+            request.limits,
+            exclusions,
+            examined=examined,
+            per_hub=16 if task_aware(request) else None,
+        )
     immutable = json.loads(snap["observation_json"]).get("mode") == "commit"
     historical = immutable or (
         scope.snapshot_id is None
@@ -736,6 +801,8 @@ def query(conn, scope, request: ContextRequest = _DEFAULT_CONTEXT_REQUEST) -> Co
     )
     payload = {
         "schema_version": 2,
+        "retrieval": retrieval,
+        "semantic_selection": {},
         "snapshot_id": snapshot,
         "policy_digest": policy_digest(scope),
         "purpose": scope.purpose,
@@ -766,6 +833,13 @@ def query(conn, scope, request: ContextRequest = _DEFAULT_CONTEXT_REQUEST) -> Co
         "notice": "Context grants no execution or approval authority; "
         "no result proves no dependency.",
     }
+    if (
+        request.retrieval_mode == "auto"
+        and retrieval["effective_mode"] == "graph"
+        and retrieval["availability"] == "not-requested"
+    ):
+        payload.pop("retrieval")
+        payload.pop("semantic_selection")
     if task_aware(request):
         payload["context"] = {
             "request_identity": digest(canonical(request_preferences).encode()),
@@ -784,6 +858,12 @@ def query(conn, scope, request: ContextRequest = _DEFAULT_CONTEXT_REQUEST) -> Co
         )
 
     def fit(units=None):
+        if "retrieval" in payload:
+            payload["semantic_selection"] = {
+                a["assertion_id"]: {"reason": "semantic-association"}
+                for a in payload["assertions"]
+                if a["assertion_id"] in semantic
+            }
         fit_context(payload, request, _fit, request.limits.bytes, exclusions, units)
 
     if scope.permitted_source_versions is not None:
@@ -825,7 +905,7 @@ def query(conn, scope, request: ContextRequest = _DEFAULT_CONTEXT_REQUEST) -> Co
                     conn, scope, json.loads(attempt["coverage_json"]), snapshot
                 )
             )
-    cache, emitted, visiting = {}, set(), set()
+    cache, emitted, visiting = reads.pop("semantic_cache", {}), set(), set()
 
     def include(aid):
         nonlocal examined
@@ -986,6 +1066,10 @@ def query(conn, scope, request: ContextRequest = _DEFAULT_CONTEXT_REQUEST) -> Co
                 for ref in _evidence(conn, aid)
             ):
                 raise ValueError("selected source changed before bundle publication")
+    if include_summaries:
+        from harness.knowledge.summary_store import attach
+
+        attach(conn, scope, payload, reads, max_bytes=request.limits.bytes)
     encoded = canonical(payload)
     bundle_hash = digest(encoded.encode())
     expired = conn.execute(
@@ -1021,6 +1105,11 @@ def query(conn, scope, request: ContextRequest = _DEFAULT_CONTEXT_REQUEST) -> Co
             for a in payload["assertions"]
         ):
             raise PermissionError("selected knowledge no longer permitted")
+        for summary in payload.get("summaries", []):
+            from harness.knowledge.summary_store import presentation, read
+
+            if presentation(read(conn, scope, summary["summary_id"], reads=reads)) != summary:
+                raise ValueError("summary changed before bundle publication")
         existing = conn.execute(
             "SELECT invalidated_at FROM knowledge_bundles WHERE bundle_hash=?", (bundle_hash,)
         ).fetchone()

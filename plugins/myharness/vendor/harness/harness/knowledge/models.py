@@ -115,6 +115,7 @@ class SourceInventory:
     observation: dict
     names: frozenset[str] | None = None
     names_complete: bool = True
+    diagnostics: dict = field(default_factory=dict, compare=False)
 
 
 @dataclass(frozen=True)
@@ -160,6 +161,7 @@ class RefreshResult:
     snapshot_id: str | None
     status: str
     coverage: tuple[dict, ...]
+    diagnostics: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -185,6 +187,7 @@ class ContextRequest:
     entity_refs: tuple[str, ...] = ()
     as_of_snapshot: str | None = None
     limits: QueryLimits = field(default_factory=QueryLimits)
+    retrieval_mode: str = field(default="auto", kw_only=True)
     request_version: int = field(default=1, kw_only=True)
     objective: str = field(default="", kw_only=True)
     stage: str | None = field(default=None, kw_only=True)

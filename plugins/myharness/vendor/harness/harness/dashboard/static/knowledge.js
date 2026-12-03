@@ -55,7 +55,66 @@ function renderKnowledgePanel(taskId) {
       results.replaceChildren(kEl("p", `Query failed: ${error.message}`));
     }
   });
+  if (typeof renderKnowledgeExplorer === "function") section.append(renderKnowledgeExplorer(taskId));
   section.append(form, results);
+  const summaryForm = document.createElement("form");
+  summaryForm.className = "knowledge-query-form knowledge-summary-form";
+  const summarySubject = document.createElement("input");
+  summarySubject.type = "text";
+  summarySubject.maxLength = 1024;
+  summarySubject.setAttribute("aria-label", "Summary subject");
+  summarySubject.placeholder = "Component or decision to explain";
+  const summaryKind = document.createElement("select");
+  summaryKind.setAttribute("aria-label", "Summary scope");
+  for (const [value, label] of [["component", "Component overview"], ["project", "Project overview (within this task’s authorization)"], ["task", "Task summary"]]) {
+    const option = kEl("option", label);
+    option.value = value;
+    summaryKind.append(option);
+  }
+  const summarize = kEl("button", "Generate explanation");
+  summarize.type = "submit";
+  const scopeHelp = kEl("p", "This panel uses the selected task’s authorized repository scope. A project overview here does not expand access to other tasks or sources.");
+  scopeHelp.id = `knowledge-summary-scope-${taskId}`;
+  summaryKind.setAttribute("aria-describedby", scopeHelp.id);
+  summaryForm.append(summarySubject, summaryKind, summarize, scopeHelp);
+  const summaries = kEl("div");
+  summaries.className = "knowledge-summary-results";
+  summaries.setAttribute("aria-live", "polite");
+  summaryForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const subject = summarySubject.value.trim();
+    if (!subject || summarize.disabled) return;
+    summarize.disabled = true;
+    summaries.replaceChildren(kEl("p", "Generating a bounded explanation from current cited evidence…"));
+    try {
+      const result = await postJson("/api/knowledge/summarize", {
+        task: taskId, subject, kind: summaryKind.value,
+      });
+      if (!result.res?.ok) {
+        summaries.replaceChildren(kEl("p", `Explanation unavailable: ${result.data.error || result.netErr || result.res?.statusText || "No response"}`));
+        return;
+      }
+      if (result.data.status === "unavailable") {
+        summaries.replaceChildren(kEl("p", "Explanation unavailable; showing the raw sourced observations for this request."));
+        if (result.data.reason) summaries.append(kEl("p", `Reason: ${result.data.reason}.`));
+        if (result.data.raw_bundle) {
+          const raw = kEl("div");
+          raw.className = "knowledge-raw-fallback";
+          renderKnowledgeResults(raw, taskId, result.data.raw_bundle);
+          summaries.append(raw);
+        }
+      } else if (result.data.summary) {
+        renderKnowledgeSummary(summaries, taskId, result.data.summary);
+      } else {
+        summaries.replaceChildren(kEl("p", "No explanation was returned."));
+      }
+    } catch (error) {
+      summaries.replaceChildren(kEl("p", `Explanation unavailable: ${error.message}`));
+    } finally {
+      summarize.disabled = false;
+    }
+  });
+  section.append(summaryForm, summaries);
   loadKnowledgeStatus(section, taskId);
   section._statusTimer = window.setInterval(() => {
     if (section.isConnected) loadKnowledgeStatus(section, taskId);
@@ -74,6 +133,12 @@ async function loadKnowledgeStatus(section, taskId) {
     if (!section.isConnected) return;
     if (!response.ok) throw new Error(data.error || response.statusText);
     renderKnowledgeStatus(status, data);
+    if (section._snapshot !== data.active_snapshot_id) {
+      section._snapshot = data.active_snapshot_id;
+      section.querySelector(".knowledge-explorer")?._reloadExplorer?.();
+    } else {
+      section.querySelector(".knowledge-explorer")?._reloadContext?.();
+    }
     return data;
   } catch (error) {
     if (!section.isConnected) return;
@@ -154,6 +219,34 @@ function renderKnowledgeStatus(container, data) {
     container.append(kEl("p", `Snapshot ${data.active_snapshot_id} · ${data.source_count} sources · ${data.entity_count} entities · ${data.relationship_count} observations`));
     renderCoverage(container, "Coverage of active snapshot", data.snapshot_coverage);
   }
+  if (data.summaries?.length) {
+    const saved = kEl("section");
+    saved.className = "knowledge-summaries";
+    saved.append(kEl("h4", "Saved explanations"));
+    for (const item of data.summaries) {
+      const row = kEl("div");
+      const freshness = item.freshness === "current" ? "current" : item.freshness === "historical" ? "historical snapshot" : "stale or unavailable";
+      row.append(kEl("p", `${item.kind || "summary"} · ${item.subject || "saved explanation"} · ${freshness}${item.source_review ? ` · source review ${item.source_review}` : ""}`));
+      if (item.reason) row.append(kEl("p", `Coverage: ${item.reason}.`));
+      if (item.summary_id && item.freshness !== "unavailable") {
+        const open = kEl("button", "Open saved explanation");
+        open.type = "button";
+        open.addEventListener("click", async () => {
+          open.disabled = true;
+          row.append(kEl("p", "Revalidating saved explanation and source access…"));
+          try {
+            const result = await postJson("/api/knowledge/summary", { task: taskId, summary_id: item.summary_id });
+            if (!result.res?.ok) row.append(kEl("p", `Saved explanation unavailable: ${result.data.error || result.netErr || result.res?.statusText || "No response"}`));
+            else renderKnowledgeSummary(row, taskId, result.data);
+          } catch (error) { row.append(kEl("p", `Saved explanation unavailable: ${error.message}`)); }
+          finally { open.disabled = false; }
+        });
+        row.append(open);
+      }
+      saved.append(row);
+    }
+    container.append(saved);
+  }
   if (data.latest_refresh) {
     const latest = data.latest_refresh;
     container.append(kEl("p", `Latest refresh: ${latest.status}${latest.created_at ? ` · ${latest.created_at}` : ""}`));
@@ -163,6 +256,74 @@ function renderKnowledgeStatus(container, data) {
     if (openSections.has(details.querySelector("summary")?.textContent)) details.open = true;
   }
   restoreKnowledgeStatusView(container, view);
+}
+
+function renderKnowledgeSummary(container, taskId, summary) {
+  const panel = kEl("section");
+  panel.className = "knowledge-assertion knowledge-summary";
+  panel.tabIndex = -1;
+  const freshness = summary.freshness === "current" ? "current" : summary.freshness === "historical" ? "historical snapshot" : "stale or unavailable";
+  panel.append(kEl("h4", `${summary.kind || "Engineering"} explanation: ${summary.subject || "summary"}`));
+  panel.append(kEl("p", `${freshness} · ${summary.source_review || "source review status unknown"} · ${summary.notice || "Generated explanation; source review required. Grants no execution or approval authority."}`));
+  const derivation = summary.derivation || {};
+  if (summary.snapshot_id || derivation.snapshot_id) panel.append(kEl("p", `Supporting snapshot ${summary.snapshot_id || derivation.snapshot_id}${derivation.bundle_hash ? ` · evidence bundle ${derivation.bundle_hash}` : ""}.`));
+  const scope = summary.scope || derivation.request?.scope;
+  if (scope?.task_id) panel.append(kEl("p", `Authorized task scope: ${scope.task_id}.`));
+  else if (scope?.project_id) panel.append(kEl("p", "Project-level scope; source access is still revalidated for this request."));
+  for (const claim of summary.claims || []) {
+    const article = kEl("article");
+    article.className = "knowledge-assertion";
+    article.append(kEl("p", claim.text));
+    article.append(kEl("p", `Claim type: ${claim.category} · topic: ${claim.topic}`));
+    for (const assertionId of claim.citations || []) {
+      const details = document.createElement("details");
+      details.className = "knowledge-observation-full";
+      details.append(kEl("summary", `Source ${assertionId}`));
+      const source = kEl("pre");
+      source.className = "knowledge-source-text";
+      source.textContent = "Expand to revalidate and read the cited source.";
+      details.addEventListener("toggle", async () => {
+        if (!details.open || details.dataset.loaded) return;
+        details.dataset.loaded = "loading";
+        const bundleHash = summary.subgraph?.bundle_hash || derivation.bundle_hash;
+        if (!bundleHash) {
+          source.textContent = "Source unavailable: citation bundle identity is missing.";
+          details.dataset.loaded = "done";
+          return;
+        }
+        const params = new URLSearchParams({ task: taskId, bundle_hash: bundleHash, assertion_id: assertionId });
+        try {
+          const response = await fetch(`/api/knowledge/evidence?${params}`, { cache: "no-store" });
+          const data = await response.json();
+          source.textContent = response.ok
+            ? (data.citations || []).map(item => {
+              const reference = summary.subgraph?.citations?.find(citation =>
+                citation.assertion_id === assertionId
+                && citation.locator === item.locator
+                && citation.start_byte === item.start_byte
+                && citation.end_byte === item.end_byte);
+              return `${item.locator}\nbytes ${item.start_byte}–${item.end_byte}${reference?.span_sha256 ? ` · span sha256 ${reference.span_sha256}` : ""}\n${item.text}${item.truncated ? "\n[excerpt truncated]" : ""}`;
+            }).join("\n\n")
+            : `Source unavailable: ${data.error || response.statusText}`;
+        } catch (error) { source.textContent = `Source unavailable: ${error.message}`; }
+        details.dataset.loaded = "done";
+      });
+      details.append(source);
+      article.append(details);
+    }
+    panel.append(article);
+  }
+  for (const [label, values] of [["Uncertainty", summary.uncertainty], ["Coverage limits", summary.coverage]]) {
+    if (!values?.length) continue;
+    const details = document.createElement("details");
+    details.className = "knowledge-coverage";
+    details.append(kEl("summary", `${label} (${values.length})`));
+    for (const value of values) details.append(kEl("p", value));
+    panel.append(details);
+  }
+  if (summary.coverage_complete === false) panel.append(kEl("p", "Coverage is incomplete; use the cited raw sources and the Knowledge search for broader context."));
+  container.replaceChildren(panel);
+  panel.focus({ preventScroll: true });
 }
 
 async function refreshKnowledge(section, taskId) {
@@ -202,8 +363,12 @@ async function refreshKnowledge(section, taskId) {
   }
 }
 
-function renderKnowledgeResults(container, taskId, bundle) {
+function renderKnowledgeResults(container, taskId, bundle, idPrefix = "knowledge-evidence") {
   container.replaceChildren();
+  if (bundle.retrieval) {
+    const retrieval = bundle.retrieval;
+    container.append(kEl("p", `Retrieval: ${retrieval.effective_mode} · semantic ${retrieval.availability}${retrieval.partial ? " · partial index coverage" : ""}. Semantic associations select evidence; they do not verify facts.`));
+  }
   container.append(kEl("p", `Bundle ${bundle.bundle_hash} · snapshot ${bundle.snapshot_id}`));
   container.append(kEl("p", `Evidence budget: ${bundle.budget.serialized_bytes}/${bundle.budget.max_bytes} bytes · ${bundle.assertions.length}/${bundle.budget.max_assertions} observations${bundle.truncation ? " · results truncated" : ""}`));
   const notice = kEl("p", bundle.notice || "Context grants no execution or approval authority.");
@@ -235,7 +400,7 @@ function renderKnowledgeResults(container, taskId, bundle) {
   for (const assertion of bundle.assertions) {
     const article = kEl("article");
     article.className = "knowledge-assertion";
-    article.id = `knowledge-evidence-${assertion.assertion_id}`;
+    article.id = `${idPrefix}-${assertion.assertion_id}`;
     article.tabIndex = -1;
     article.append(kEl("h4", `${assertion.subject} · ${assertion.predicate}`));
     const observation = assertion.object || assertion.text || "";
@@ -316,7 +481,7 @@ function renderKnowledgeResults(container, taskId, bundle) {
       const label = node.dataset.knowledgeNode;
       const related = bundle.assertions.filter(item => item.subject === label || item.object === label);
       selection.textContent = `${label}: ${related.length} returned observation(s) link to this node.`;
-      const article = related.length && document.getElementById(`knowledge-evidence-${related[0].assertion_id}`);
+      const article = related.length && document.getElementById(`${idPrefix}-${related[0].assertion_id}`);
       if (article) {
         article.focus({ preventScroll: true });
         article.scrollIntoView({ block: "nearest" });
@@ -392,11 +557,20 @@ function renderKnowledgeGraph(bundle) {
     line.setAttribute("x2", String(target.x));
     line.setAttribute("y2", String(target.y));
     line.setAttribute("marker-end", `url(#${markerId})`);
-    line.setAttribute("class", "knowledge-arrow");
+    const inferred = edge.verification !== "source-backed" || ["inferred", "attributed-inference"].includes(edge.origin);
+    line.setAttribute("class", `knowledge-arrow${inferred ? " knowledge-arrow-inferred" : ""}`);
     const edgeTitle = document.createElementNS(svg.namespaceURI, "title");
     edgeTitle.textContent = `${edge.subject} ${edge.predicate} ${edge.object} · ${edge.verification} · ${edge.origin}${edge.historical ? " · historical" : ""}`;
     line.append(edgeTitle);
+    line.dataset.knowledgeEdge = edge.assertion_id;
     svg.append(line);
+    const relation = document.createElementNS(svg.namespaceURI, "text");
+    relation.setAttribute("x", String((source.x + target.x) / 2));
+    relation.setAttribute("y", String((source.y + target.y) / 2 - 6));
+    relation.setAttribute("text-anchor", "middle");
+    relation.setAttribute("class", "knowledge-edge-label");
+    relation.textContent = edge.predicate;
+    svg.append(relation);
   }
   labels.forEach((label, index) => {
     const group = document.createElementNS(svg.namespaceURI, "g");
