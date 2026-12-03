@@ -1,0 +1,29 @@
+.knowledge-explorer { margin-block: 1rem; min-width: 0; }
+.knowledge-explorer-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
+.knowledge-explorer-controls label { display: grid; gap: .25rem; min-width: 0; max-width: 100%; }
+.knowledge-explorer-controls input, .knowledge-explorer-controls select, .knowledge-context select { box-sizing: border-box; max-width: 100%; min-width: 0; padding: .5rem; }
+.knowledge-explorer-controls input[type=search] { flex: 1 1 16rem; }
+.knowledge-component-groups { display: grid; gap: .6rem; max-height: 32rem; overflow: auto; padding: .3rem; }
+.knowledge-component-groups > details { border: 1px solid var(--border, #b8bbc2); border-radius: .5rem; padding: .6rem; }
+.knowledge-component { padding: .5rem; border-top: 1px solid var(--border, #b8bbc2); }
+.knowledge-component button { max-width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.knowledge-component button[aria-pressed=true] { outline: 2px solid currentColor; }
+.knowledge-edge { border-left: 3px solid #427e67; padding: .6rem; margin-block: .5rem; }
+.knowledge-edge.inferred { border-left-style: dashed; border-left-color: #b4813e; }
+.knowledge-explorer :is(p, summary, pre), .knowledge-context { overflow-wrap: anywhere; min-width: 0; }
+.knowledge-explorer summary { cursor: pointer; }
+.knowledge-context-overlay { margin-block: 1rem; padding: .6rem; border: 1px solid var(--border, #b8bbc2); }
+.knowledge-context pre { white-space: pre-wrap; max-height: 28rem; overflow: auto; }
+.knowledge-explorer :focus-visible { outline: 2px solid #2689c8; outline-offset: 3px; }
+@media (max-width: 520px) {
+  .knowledge-explorer-controls > * { width: 100%; }
+  .knowledge-explorer-controls input[type=search] { flex-basis: auto; }
+  .knowledge-component-groups { max-height: 26rem; }
+}
+
+.knowledge-arrow-inferred { stroke-dasharray: 6 4; }
+.knowledge-edge-label { font-size: 11px; fill: currentColor; paint-order: stroke; stroke: var(--surface, #fff); stroke-width: 3px; }
+
+.knowledge-explorer .knowledge-graph-svg { min-width: 0; height: auto; }
+.knowledge-explorer .knowledge-arrow { cursor: pointer; }
+.knowledge-explorer .knowledge-arrow:focus { stroke-width: 5; opacity: 1; }
