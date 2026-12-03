@@ -172,6 +172,11 @@ def packet(st, sid, r, binding):
     data = annotate_packet(st, data)
     data["rework_recovery_lineage"] = lineage(st)
     data["repository_review_rules"] = al_review_rules.capture(st, sid)
+    import al_knowledge_context as K
+    data.pop("knowledge", None)
+    context = K.packet_context(data)
+    data["knowledge"] = Light.knowledge_slot(context["items"])
+    data["knowledge_metadata"] = K.packet_metadata(context)
     return data
 
 

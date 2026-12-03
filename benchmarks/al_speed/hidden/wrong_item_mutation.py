@@ -1,4 +1,5 @@
 """Operator-owned pytest plugin for the inventory benchmark only."""
+
 import os
 import re
 
@@ -18,8 +19,13 @@ def pytest_configure(config):
         global activated
         response = original(app, response)
         match = re.fullmatch(r"/items/([1-9][0-9]*)/quantity", request.path)
-        if (not match or match[1] == "1" or request.method != "PATCH" or response.status_code != 200
-                or request.headers.get("X-Benchmark-Control")):
+        if (
+            not match
+            or match[1] == "1"
+            or request.method != "PATCH"
+            or response.status_code != 200
+            or request.headers.get("X-Benchmark-Control")
+        ):
             return response
         delta = (request.get_json(silent=True) or {}).get("delta")
         if type(delta) is not int or delta == 0:
@@ -47,8 +53,10 @@ def pytest_configure(config):
             if restored.status_code != 200:
                 return response
             selected_expected -= delta
-        if (client.get("/items/1").get_json()["quantity"] == first_expected
-                and client.get(selected_path).get_json()["quantity"] == selected_expected):
+        if (
+            client.get("/items/1").get_json()["quantity"] == first_expected
+            and client.get(selected_path).get_json()["quantity"] == selected_expected
+        ):
             activated = True
         return response
 
@@ -61,10 +69,18 @@ def pytest_runtest_setup(item):
 
 
 def pytest_runtest_makereport(item, call):
-    if call.when == 'call' and activated and call.excinfo and call.excinfo.errisinstance(AssertionError):
+    if (
+        call.when == "call"
+        and activated
+        and call.excinfo
+        and call.excinfo.errisinstance(AssertionError)
+    ):
         item.config._wrong_item_failures.append(item.nodeid)
 
 
 def pytest_terminal_summary(terminalreporter):
     import json
-    terminalreporter.write_line('WRONG_ITEM_ASSERTIONS=' + json.dumps(terminalreporter.config._wrong_item_failures))
+
+    terminalreporter.write_line(
+        "WRONG_ITEM_ASSERTIONS=" + json.dumps(terminalreporter.config._wrong_item_failures)
+    )

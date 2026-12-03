@@ -114,12 +114,13 @@ def test_recovery_names_actual_recorded_failures_and_small_budget_is_explicit(cu
         assemble(current, max_bytes=8193)
 
 
-def test_packet_projection_cannot_read_writer_state_or_follow_references(current, monkeypatch):
+@pytest.mark.parametrize("stage", ["fresh", "light"])
+def test_packet_projection_cannot_read_writer_state_or_follow_references(current, monkeypatch, stage):
     def forbidden(*args, **kwargs):
         raise AssertionError("packet context must never read artifacts or state")
     monkeypatch.setattr(A, "read", forbidden)
     monkeypatch.setattr(al_store, "load", forbidden)
-    packet = {"stage": "fresh", "task_package": {"accepted_spec": "Review the service"},
+    packet = {"stage": stage, "task_package": {"accepted_spec": "Review the service"},
               "candidate": {"fingerprint": "candidate"}, "evidence": {"entries": []},
               "fresh": {"secret": "comparison-only canary"}, "writer_output": "forbidden canary"}
     before = copy.deepcopy(packet)
@@ -132,7 +133,7 @@ def test_packet_projection_cannot_read_writer_state_or_follow_references(current
     packet["stage"] = "compare"
     comparison = K.packet_context(packet)
     assert "packet:#/fresh" in {i["reference"] for i in comparison["items"]}
-    assert packet | {"stage": "fresh"} == before
+    assert packet | {"stage": stage} == before
     with pytest.raises(ValueError, match="issued packet"):
         K.assemble(current, role="al-architect", stage="fresh")
 
@@ -196,3 +197,18 @@ def test_delta_projection_keeps_changed_evidence_without_duplicate_items():
     assert metadata["packet_basis_sha256"] == J.digest(packet)
     assert "corpus retrieval refused" in metadata["source_basis"]
     assert "Clean host provenance unavailable." in metadata["gaps"]
+
+
+def test_amended_task_context_retains_each_authorized_revision(current):
+    original = current["task_package"]
+    amendment = A.snapshot_bytes(current["session_id"], b'{"scope":"retain the service interface"}',
+                                 "task-amendment", "accepted amendment")
+    current["amendments"].append({"artifact": amendment})
+    before = copy.deepcopy(current)
+    context = assemble(current)
+    assert context["task_revision"] == original["sha256"]
+    assert context["amendment_revisions"] == [amendment["sha256"]]
+    for ref in (original, amendment):
+        assert any(i["reference"] == ref["stored_path"] and i["revision"] == ref["sha256"]
+                   for i in context["items"])
+    assert current == before
