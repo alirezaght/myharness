@@ -1,5 +1,6 @@
 """Build and inspect the exact approved Harness wheel in an owned copy."""
 
+import re
 import stat
 import tempfile
 import tomllib
@@ -21,6 +22,9 @@ PAIRED_RESOURCE_LAYOUT = {
 PAIRED_RESOURCE_REQUIRED = {
     "harness/skills/harness/" + name
     for name in ("SKILL.md", "claude.md", "codex.md", "protocol.md")
+}
+SEMANTIC_EXTRA = {
+    "semantic": ["onnxruntime>=1.23,<2", "tokenizers>=0.22,<1", "numpy>=2,<3"],
 }
 PAIRED_REQUIRED = {
     "al/installer/" + name
@@ -59,6 +63,7 @@ def project(contents):
         metadata.get("name") != "harness"
         or not isinstance(metadata.get("version"), str)
         or metadata.get("dependencies") != []
+        or metadata.get("optional-dependencies", {}) not in ({}, SEMANTIC_EXTRA)
         or metadata.get("dynamic")
         or metadata.get("scripts", {}).get("harness") != "harness.cli:main"
         or backend != {"requires": ["uv_build>=0.10,<0.11"], "build-backend": "uv_build"}
@@ -171,8 +176,27 @@ def inspect_wheel(path, version, *, contents=None):
     }
 
 
+def _base_configuration(raw):
+    """Project only validated extras out of the private, dependency-free build."""
+    original = tomllib.loads(raw.decode())
+    if "optional-dependencies" not in original["project"]:
+        return raw
+    projected = re.sub(
+        r"(?m)^\[project\.optional-dependencies\][ \t]*(?:#[^\n]*)?\r?\n"
+        r"(?:(?![ \t]*\[)[^\n]*(?:\n|$))*",
+        "",
+        raw.decode(),
+    ).encode()
+    expected = {**original, "project": dict(original["project"])}
+    del expected["project"]["optional-dependencies"]
+    if tomllib.loads(projected.decode()) != expected:
+        raise ValueError("unsupported approved Harness optional dependency representation")
+    return projected
+
+
 def build_copy(contents, directory, files=None):
     metadata = project(contents)
+    configuration = _base_configuration(contents["pyproject.toml"])
     root = safe(directory)
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
     for name, raw in contents.items():
@@ -186,7 +210,7 @@ def build_copy(contents, directory, files=None):
             raise ValueError("unsafe approved build input")
         target = root / relative
         target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        target.write_bytes(raw)
+        target.write_bytes(configuration if name == "pyproject.toml" else raw)
         target.chmod(files[name]["mode"] if files is not None else 0o644)
     return root, metadata
 

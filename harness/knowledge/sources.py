@@ -107,7 +107,7 @@ class SourceSizeCapped(ValueError):
 
 _SECRET = re.compile(
     r"(-----BEGIN .*PRIVATE KEY-----|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|"
-    r'(?i:password|api[_-]?key|secret|access[_-]?token)\s*[:=]\s*["\x27][^"\x27\s]{8,})'
+    r'(?i:password|api[_-]?key|secret|access[_-]?token)["\x27]?\s*[:=]\s*["\x27][^"\x27\s]{8,})'
 )
 
 

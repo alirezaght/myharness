@@ -1,0 +1,14 @@
+{
+  "proposal": {
+    "id": 1,
+    "task_id": "t-f07a4849",
+    "question_id": 27,
+    "title": "Optional local ONNX sentence embeddings with scoped SQLite vectors",
+    "recommendation": "Use an explicitly provisioned, hash-pinned all-MiniLM-L6-v2 CPU ONNX model and the existing scoped SQLite store. Keep lexical and typed-graph retrieval available when the local provider is unavailable.",
+    "rationale": "The local adapter avoids external content transfer and a new service. Semantic retrieval found relevant passages on additional public held-out cases, with additional indexing time and storage. Vector similarity provides candidate selection only.",
+    "status": "pending",
+    "response": null,
+    "created_at": "2026-12-03T13:58:24+00:00",
+    "resolved_at": null
+  }
+}

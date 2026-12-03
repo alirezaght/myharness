@@ -1,0 +1,944 @@
+{
+  "schema_version": 1,
+  "upstream_source": "c26e4c5a8b06ab782c2b6381299e9bbef358fc8b",
+  "corpus": "4c3cb4845a857012dd575992d7edcc9ffbf3ba2a",
+  "original_acceptance_sha256": "5ab1cdcfeaa1ed67cf66f6dec59a5bba087379a5b79e393c2b264799e2378433",
+  "original_inputs": [
+    {
+      "source": "61-final-span-review.json",
+      "source_sha256": "dc0af764a1e853be890c3d4d091bd035d13a261de30bf07800704838a13f1bb4",
+      "disposition": "byte-identical",
+      "public_file": "61-final-span-review.json",
+      "derivation": [
+        {
+          "from": "",
+          "to": ""
+        }
+      ],
+      "omission_rule": "Nothing omitted."
+    },
+    {
+      "source": "semantic-evaluation-slice-manifest.json",
+      "source_sha256": "89c14915df7ff1a00cd531fdb5f538c3f965c8fe46021cd51a41b5fba4339656",
+      "disposition": "byte-identical",
+      "public_file": "semantic-evaluation-slice-manifest.json",
+      "derivation": [
+        {
+          "from": "",
+          "to": ""
+        }
+      ],
+      "omission_rule": "Nothing omitted."
+    },
+    {
+      "source": "semantic-evaluation-engine-final/manifest.json",
+      "source_sha256": "f6e9911406070f37e0727e619c8f8029189abb36394e40c5ded8543a7d3383dc",
+      "disposition": "withheld",
+      "reason": "Acquisition implementation, engine inventory, or raw execution log; not needed to recompute published figures. Original bytes remain private; not publicly hash-verified."
+    },
+    {
+      "source": "heldout-source-labels.json",
+      "source_sha256": "37f601c94ab4a0d9f33dd838125a87fe7ab55aa047ffd3cc091b8beede205973",
+      "disposition": "extract",
+      "public_file": "heldout-source-labels.json",
+      "derivation": [
+        {
+          "from": "/revision",
+          "to": "/revision"
+        },
+        {
+          "from": "/distractor",
+          "to": "/distractor"
+        },
+        {
+          "from": "/rows",
+          "to": "/rows"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/results.json",
+      "source_sha256": "fa8e21fbac3a8c7273cff9d5fa5042c9137d80bc3e1d1d6be72623dcee2f25ce",
+      "disposition": "byte-identical",
+      "public_file": "four-arm-semantic-frozen2/results.json",
+      "derivation": [
+        {
+          "from": "",
+          "to": ""
+        }
+      ],
+      "omission_rule": "Nothing omitted."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/warmup.json",
+      "source_sha256": "67564008e3530553ba6df398bd1efb82f3126db12a5df23d13c50add3006772f",
+      "disposition": "byte-identical",
+      "public_file": "four-arm-semantic-frozen2/warmup.json",
+      "derivation": [
+        {
+          "from": "",
+          "to": ""
+        }
+      ],
+      "omission_rule": "Nothing omitted."
+    },
+    {
+      "source": "four_arm_trial.py",
+      "source_sha256": "86ae12dcf996a3094faf4ccdce8cbc11e015c4a3f97077d79aeceb7105662797",
+      "disposition": "withheld",
+      "reason": "Acquisition implementation, engine inventory, or raw execution log; not needed to recompute published figures. Original bytes remain private; not publicly hash-verified."
+    },
+    {
+      "source": "grade_semantic_spans.py",
+      "source_sha256": "7e4cf14f9b427d582c916dba3d657d7e844175aeb726228816ab731c37a9b930",
+      "disposition": "withheld",
+      "reason": "Acquisition implementation, engine inventory, or raw execution log; not needed to recompute published figures. Original bytes remain private; not publicly hash-verified."
+    },
+    {
+      "source": "61-public-delivery-observation.json",
+      "source_sha256": "4c97ffe5cb3ed0fa3c6ad1e7ade1319a6be61de4680fbc9b48cb43b37b401306",
+      "disposition": "byte-identical",
+      "public_file": "61-public-delivery-observation.json",
+      "derivation": [
+        {
+          "from": "",
+          "to": ""
+        }
+      ],
+      "omission_rule": "Nothing omitted."
+    },
+    {
+      "source": "61-public-delivery-observation.log",
+      "source_sha256": "9df389ca9b7587eb5e308a5831f25c8386da2045a804425c97ad9a9aacabb62b",
+      "disposition": "withheld",
+      "reason": "Acquisition implementation, engine inventory, or raw execution log; not needed to recompute published figures. Original bytes remain private; not publicly hash-verified."
+    },
+    {
+      "source": "semantic-delivery-lab/tests/test_operator_semantic_delivery.py",
+      "source_sha256": "09e5d47b3596095bf40b3fa6dff92561c0cfc5ca6c82677776e360465b6a6624",
+      "disposition": "withheld",
+      "reason": "Acquisition implementation, engine inventory, or raw execution log; not needed to recompute published figures. Original bytes remain private; not publicly hash-verified."
+    },
+    {
+      "source": "61-semantic-use-report.json",
+      "source_sha256": "33605fdb4d645b6605d5a86ef10ccb4a88c6b5902dc1310e3c38c9eb241d9dee",
+      "disposition": "extract",
+      "public_file": "al-use-report.json",
+      "derivation": [
+        {
+          "from": "/attempt_id",
+          "to": "/attempt_id"
+        },
+        {
+          "from": "/model",
+          "to": "/model"
+        },
+        {
+          "from": "/effort",
+          "to": "/effort"
+        },
+        {
+          "from": "/packet_sha256",
+          "to": "/packet_sha256"
+        },
+        {
+          "from": "/binding",
+          "to": "/binding"
+        },
+        {
+          "from": "/specification/reason",
+          "to": "/reason"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable.",
+      "transformations": {
+        "binding": "Retain /binding except repository_identity retains only merge_base, target, target_oid; omit common_dir,cwd,git_dir,root.",
+        "reason": "Replace the installed absolute agent-rules filename with [installed AL agent-rules reference]; all other explanatory text is byte-for-byte unchanged."
+      }
+    },
+    {
+      "source": "61-decision-checklist.json",
+      "source_sha256": "d58b8059201bf07afca34ee91230f8ae3f95dc6e6d2ec0795859d827e36461a4",
+      "disposition": "extract",
+      "public_file": "61-decision-checklist.json",
+      "derivation": [
+        {
+          "from": "/blocking",
+          "to": "/blocking"
+        },
+        {
+          "from": "/counts",
+          "to": "/counts"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/1-graph.json",
+      "source_sha256": "0bcc53433af0a91ee2823dbecb1753f9aa4da6167e082915d50124b3aee0da5b",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/1-graph.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/1-hybrid.json",
+      "source_sha256": "e0ed593dfc838313a78e166de546784e5d9a248f611b04c7a659efd2b0dafb71",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/1-hybrid.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/1-lexical.json",
+      "source_sha256": "d7f750296267a8a5d20a4a126f9981d41037b1943bb070146c57f72c18c6a565",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/1-lexical.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/1-semantic.json",
+      "source_sha256": "d59462c90d4b7b01e89ad1c3f62c8fc156f64224648079cb6fa0390152c486c0",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/1-semantic.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/2-graph.json",
+      "source_sha256": "ce70c937eec1ad6476ab7789bfbde1061c6ec72e556b634b17d8d548232a49ba",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/2-graph.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/2-hybrid.json",
+      "source_sha256": "d6e2579d35916df0012d345addbd46a0091ab3ce57566ca3326b461375163f60",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/2-hybrid.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/2-lexical.json",
+      "source_sha256": "abdb544505d6a6724883c31e648c1564b5188a446889b03723d9b113cacb1b4a",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/2-lexical.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/2-semantic.json",
+      "source_sha256": "0f260d53620f2470d3723b86c17ed7b9b630dae93f04dfbb093d159de59cca7c",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/2-semantic.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/3-graph.json",
+      "source_sha256": "230c519337ec498236675814a8b9bd0b1885fe967afcd2a7c42f6ca0459a2b6b",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/3-graph.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/3-hybrid.json",
+      "source_sha256": "a149efc053b1bc56b1b6c33e1765949aff592acbe5472bbc45da629636a0628e",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/3-hybrid.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/3-lexical.json",
+      "source_sha256": "4082beec72a6f220470f8f451ad046af11ce24366fd9add76b6d69b2074b1404",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/3-lexical.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/3-semantic.json",
+      "source_sha256": "fa1a49d2b99f0c55b90e4bbb7398075971dcb64c43d81b8e68c5e54eaf22697a",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/3-semantic.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/4-graph.json",
+      "source_sha256": "1d42971b1b631f40137e15cc3913eea8ddbefd10512f4f77c83dc62fb1559f3c",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/4-graph.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/4-hybrid.json",
+      "source_sha256": "703c37d7e43b9768d9c2d62084b88095e89d98624948bcafa1c072cc68d2e260",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/4-hybrid.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/4-lexical.json",
+      "source_sha256": "ae6c1a5008e4bdc9b3cb820818e2a4b6462c0d2861943f89051c2ef53babb565",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/4-lexical.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/4-semantic.json",
+      "source_sha256": "92c557efe15f8e71eb25cbbda22d7f041e9b5072d1e97ecb3533bfecc6a9425c",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/4-semantic.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/5-graph.json",
+      "source_sha256": "d3bedd22a4b0ac6373f3f72926983616cedf6de0ddf8d85cd4f9256e52322828",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/5-graph.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/5-hybrid.json",
+      "source_sha256": "7b703e430e5325c483fcfae35e21b56b87d84f6de62b2fc55f46a657e14430b7",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/5-hybrid.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/5-lexical.json",
+      "source_sha256": "7e7170e4e003f0b3456c025c16f248d8a03922eac0d2ac9354418f47face3d08",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/5-lexical.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/5-semantic.json",
+      "source_sha256": "48baa5898c02bfbf3d5bc1e319c129143d3075c1271b08c72a7a3736c2184453",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/5-semantic.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/6-graph.json",
+      "source_sha256": "91c14981972a0d9ecfb641395756ac22d11e975da3234671d94a95524ec95138",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/6-graph.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/6-hybrid.json",
+      "source_sha256": "44692766362d75d22ca5ad1249592886c676d0dfa9783a892ecf561a5310ce9b",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/6-hybrid.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/6-lexical.json",
+      "source_sha256": "96cdd4c0cc0cf94f1c2461807302e884c2202b7ba26d0386b873dd88f4139daf",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/6-lexical.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen2/6-semantic.json",
+      "source_sha256": "c499c395f0997b8a17dfaaa9bbedaad9856e683e8035cb1e020d0ba1ed8535a9",
+      "disposition": "extract",
+      "public_file": "four-arm-semantic-frozen2/6-semantic.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "61-decision-workflow-source.json",
+      "source_sha256": "2e74bc9dee57d5929ac6c82f3bb48c18ecca75546e1fa39763c77318dda8f39f",
+      "disposition": "extract",
+      "public_file": "proposal.json",
+      "derivation": [
+        {
+          "from": "/0",
+          "to": "/proposal"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "private-al/al-packet.json",
+      "source_sha256": "05466224c374dc3c5421869bd066eadca4d7d047d3bf6c2d25492f23045ec9f8",
+      "disposition": "extract",
+      "public_file": "al-packet.json",
+      "derivation": [
+        {
+          "from": "/content/attempt/attempt_id",
+          "to": "/attempt_id"
+        },
+        {
+          "from": "/content/attempt/binding",
+          "to": "/binding"
+        },
+        {
+          "from": "/packet/sha256",
+          "to": "/packet_sha256"
+        },
+        {
+          "from": "/content/source_observation/sha256",
+          "to": "/source_observation_sha256"
+        },
+        {
+          "from": "/content/task_package/sha256",
+          "to": "/task_sha256"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable.",
+      "transformations": {
+        "binding": "Retain binding except repository_identity retains only merge_base, target, target_oid; omit common_dir,cwd,git_dir,root."
+      }
+    },
+    {
+      "source": "private-al/al-capture.json",
+      "source_sha256": "ca475e39ff66f806be77e6a92998ebc6d78955fa6d8bb51ac4e7bc789f2869dc",
+      "disposition": "extract",
+      "public_file": "al-capture.json",
+      "derivation": [
+        {
+          "from": "/session_id",
+          "to": "/session_id"
+        },
+        {
+          "from": "/run_id",
+          "to": "/run_id"
+        },
+        {
+          "from": "/status",
+          "to": "/status"
+        },
+        {
+          "from": "/phase",
+          "to": "/phase"
+        },
+        {
+          "from": "/agent",
+          "to": "/agent"
+        },
+        {
+          "from": "/model",
+          "to": "/model"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "private-al/al-task.json",
+      "source_sha256": "c50181c013edc7e74b40a3ab0270177ff55e77ea455c99358396b55494e893cc",
+      "disposition": "extract",
+      "public_file": "al-task.json",
+      "derivation": [
+        {
+          "from": "/accepted_spec",
+          "to": "/accepted_spec"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    },
+    {
+      "source": "four-arm-semantic-frozen1/1-semantic.json",
+      "source_sha256": "e8b4ab964894ccde0ad838f407ea7fbb5c0ba20598b651449f39a56ef8e902c2",
+      "disposition": "extract",
+      "public_file": "al-issued-evidence.json",
+      "derivation": [
+        {
+          "from": "/receipt_id",
+          "to": "/receipt_id"
+        },
+        {
+          "from": "/snapshot_id",
+          "to": "/snapshot_id"
+        },
+        {
+          "from": "/citations",
+          "to": "/citations"
+        },
+        {
+          "from": "/retrieval",
+          "to": "/retrieval"
+        }
+      ],
+      "omission_rule": "All JSON fields outside retained pointers are withheld; array order retained. No omitted original bytes are publicly rehashable."
+    }
+  ],
+  "public_files": {
+    "61-final-span-review.json": "dc0af764a1e853be890c3d4d091bd035d13a261de30bf07800704838a13f1bb4",
+    "semantic-evaluation-slice-manifest.json": "89c14915df7ff1a00cd531fdb5f538c3f965c8fe46021cd51a41b5fba4339656",
+    "heldout-source-labels.json": "50d79465079529e94001c177d907e80e567a6d7fa6bbc2b9dbbfb8d9e1cd4dbc",
+    "four-arm-semantic-frozen2/results.json": "fa8e21fbac3a8c7273cff9d5fa5042c9137d80bc3e1d1d6be72623dcee2f25ce",
+    "four-arm-semantic-frozen2/warmup.json": "67564008e3530553ba6df398bd1efb82f3126db12a5df23d13c50add3006772f",
+    "61-public-delivery-observation.json": "4c97ffe5cb3ed0fa3c6ad1e7ade1319a6be61de4680fbc9b48cb43b37b401306",
+    "al-use-report.json": "1a3e75d9dd92278ed53bcf37d576530a56a455f1e39185ea865e5d432ec7d8a1",
+    "61-decision-checklist.json": "33fd18033428bcdb29faf0db3ec27e094efec1be1a774e4bc6bfe39b6b930822",
+    "four-arm-semantic-frozen2/1-graph.json": "43bc7129e9f5a8bf890e2ae3e33d986c21ac2b463920b5c037ed6b70463d5ba9",
+    "four-arm-semantic-frozen2/1-hybrid.json": "298c37726c815ff2dc4c8f47eef5836402867574dcd48ffcca3fd74cf6ec50ed",
+    "four-arm-semantic-frozen2/1-lexical.json": "e8c3ff6c97b9a92ea6bd29cb839cfe47a4e43bb916b5ab9f2a55c87c4f645d9c",
+    "four-arm-semantic-frozen2/1-semantic.json": "d4ea6e54b0ed37e8b710a4e32bf2a273683a75204bddf5ddb3154991a474db63",
+    "four-arm-semantic-frozen2/2-graph.json": "0e802dc23b4ee5122c74506cca791dd2c9dc88becfe55ff5e981ef61ecf4b836",
+    "four-arm-semantic-frozen2/2-hybrid.json": "61698daa3972386b2d2c19e3c5a2c89aaaf6909825adc32c9067d59dae04ea0c",
+    "four-arm-semantic-frozen2/2-lexical.json": "ec4abbae2999b4a5dcf489183af53c805af6b27579594643bf8ed43715b6c15d",
+    "four-arm-semantic-frozen2/2-semantic.json": "b38a22364bc6df7a66f7aaa175a071fb57becb75010b03a36b19761448f6490c",
+    "four-arm-semantic-frozen2/3-graph.json": "e85e921ef2a63f5220cb6d7b77f75d576686ed086dc4295d1ab37dd3a0cfb1ce",
+    "four-arm-semantic-frozen2/3-hybrid.json": "d85000dbeec9a079195c2a8915ef080b7ad7f092ecb345e20521d16d2117668a",
+    "four-arm-semantic-frozen2/3-lexical.json": "9b62b94ed962f42f0072722fe10b2b3b2b344265212ef0b63c73f0a13b1f4f6b",
+    "four-arm-semantic-frozen2/3-semantic.json": "04b1eddb8600f4e0157f411b7dea9e36e8e3e39c1eacd3658787a287b276e0ef",
+    "four-arm-semantic-frozen2/4-graph.json": "26733a93c72143753b1d830cb33906f8964ca0d7db827b225dc950adb166e96a",
+    "four-arm-semantic-frozen2/4-hybrid.json": "097c52cc4fb924de7368ec51ae6aa0f8fea499af24172b48310a60e6fa2c01d9",
+    "four-arm-semantic-frozen2/4-lexical.json": "5d45e31d2a7311cdde10a5e20feb7813a73376b2c5590d70f82c8ca27416a2b9",
+    "four-arm-semantic-frozen2/4-semantic.json": "d1b5891332445a73ff71f200721a20267531bcf75cc25e708e31080fa92b05db",
+    "four-arm-semantic-frozen2/5-graph.json": "273253b3c1923207551f4817b5179a6708f21a87849c9b632ec67e8054f58296",
+    "four-arm-semantic-frozen2/5-hybrid.json": "fa7a07c9f60f6755b2975c6c00da039f809e4f50304f40d1df9daef54c6de3e6",
+    "four-arm-semantic-frozen2/5-lexical.json": "01cbb2eb765649ac2ab5978e0319ac3513c8c182c1692ba7c6c3c79d1ecec2c2",
+    "four-arm-semantic-frozen2/5-semantic.json": "7d3320f03a8a2f1b266c23635139b0a45cf5acc0509d211ddd70faa2108d9d55",
+    "four-arm-semantic-frozen2/6-graph.json": "cbc5d7bd5c27ec6c3424b2e266dc7736c06cca5a219f8075e7992aa82135a547",
+    "four-arm-semantic-frozen2/6-hybrid.json": "b6b7eaec8c12bfc2589977d3a058a5f41301bba55b27847338fc9564f73f534e",
+    "four-arm-semantic-frozen2/6-lexical.json": "680296636834d1c519d9446b09d1f4badb611e50ad8352c6ff852f7a9d1fb7b2",
+    "four-arm-semantic-frozen2/6-semantic.json": "c92c9fbd027ac5e1233894eeda3af1ee26c2597ce6b22a4df6ca9cc31d8f42ed",
+    "proposal.json": "6139f1a7c13bf8c3ed771abcb2182fd31bfc5b923ae5636bffd8e53992f400a2",
+    "al-packet.json": "5aab6dd7bf5b5ac4fc6012f2b24f98c5e76d62fd6b7a4dc8312759dd1bb708d9",
+    "al-capture.json": "a9a19ef5b8bcb8e0efe113b47b09d59044d9f401ac1ad8679a1bc320594335cc",
+    "al-task.json": "727a402486c33fd576199a4978386b06df48d0636d1d3cc8b0a778dc587da33c",
+    "al-issued-evidence.json": "e410d0eafab76ec42b3c97a08e70e7f0386b23b9e6b87d094d5e07385f1391f5",
+    "recorded-summary.json": "97d3b6bf5a822abe3627b9382b1bbeeae2b18cbd5050a6a4d22d74ca7e2d437f"
+  },
+  "summary_derivation": {
+    "source": "61-acceptance-artifacts.json",
+    "source_sha256": "5ab1cdcfeaa1ed67cf66f6dec59a5bba087379a5b79e393c2b264799e2378433",
+    "retained_pointers": [
+      "/arm_results",
+      "/warmup",
+      "/decision",
+      "/limitations"
+    ]
+  }
+}

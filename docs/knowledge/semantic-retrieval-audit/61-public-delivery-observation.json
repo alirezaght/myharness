@@ -1,0 +1,57 @@
+{
+  "scenario": "Real Harness OperationController assignment and local pinned ONNX, fixture-generated native session registration; no observed native model use in this test.",
+  "live_receipt": "8d63022fe74165bf21732c589b0e5ed1",
+  "offline_receipt": "dd0c2b75d122b89940debac9a6e1fe4c",
+  "live": {
+    "requested_mode": "auto",
+    "effective_mode": "hybrid",
+    "availability": "available",
+    "cache_hits": 0,
+    "inferred_chunks": 2,
+    "model_calls": 2,
+    "inferred_bytes": 62,
+    "indexed_vector_bytes": 3072,
+    "partial": false,
+    "remote_cost_usd": 0,
+    "local_compute_cost_usd": null,
+    "model": {
+      "model": "sentence-transformers/all-MiniLM-L6-v2",
+      "revision": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
+      "model_sha256": "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452",
+      "runtime": "1.32.0",
+      "pooling": "masked-mean-l2-v1-sequence256",
+      "dimension": 384,
+      "vocabulary_sha256": "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037",
+      "vocabulary_runtime": "0.23.3"
+    },
+    "model_identity": "166ffb28403916313aeccece8315c6706b7075023b666ba379cb35627eb546e4",
+    "coverage_basis": "authorized-cache-proposals-then-byte-validated-seeds",
+    "eligible_chunks_examined": 2,
+    "validated_vector_bytes": 3072,
+    "eligible_source_versions": 2,
+    "indexed_source_versions": 2,
+    "latency_ms": 339.512
+  },
+  "fallback": {
+    "requested_mode": "auto",
+    "effective_mode": "graph",
+    "availability": "model-unavailable",
+    "cache_hits": 0,
+    "inferred_chunks": 0,
+    "model_calls": 0,
+    "inferred_bytes": 0,
+    "indexed_vector_bytes": 0,
+    "partial": false,
+    "remote_cost_usd": 0,
+    "local_compute_cost_usd": null,
+    "latency_ms": 0.048
+  },
+  "cited_sources": [
+    "source/bounded.py",
+    "source/bounded.py",
+    "service.py",
+    "service.py"
+  ],
+  "exact_size": 8484,
+  "authorized_stage": "implementation"
+}

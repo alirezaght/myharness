@@ -1,0 +1,33 @@
+{
+  "attempt_id": "cde91bc47b7f3dbdf9d16d9c",
+  "model": "astra",
+  "effort": "medium",
+  "packet_sha256": "69e5897a3703a1e9496c05ec9af00a4558d10fcdae6700528479195b82e52bcc",
+  "binding": {
+    "document_hash": "cf2c78ee18219ef3698ba516016695f8cbe4a03e649b09945dc754b6c2e4ca10",
+    "planning_occurrence": 0,
+    "requirement_lineage_hash": "cf2c78ee18219ef3698ba516016695f8cbe4a03e649b09945dc754b6c2e4ca10",
+    "routing": {
+      "classification": "STANDARD",
+      "designer_required": false
+    },
+    "run_id": "9175b55d",
+    "runtime_pin": {
+      "pin_identity": "43d071d0ef1c948dc481248204411ee0ccd9a500eb98ccc09de5caa0b61d09e3",
+      "pin_manifest_digest": "1d77e0978901f1f746510729eabb6036929a16868f7bbba6076f94c6681bca29"
+    },
+    "session_id": "p45-61-use-semantic",
+    "source_observation_sha256": "86137f1381e5a7a2be67b28718b8d4bc18a1e73b37683f8cf62a629178d83943",
+    "verifier_policy": {
+      "digest": "e2a7391c1ae63868ff62e152cd330bf918eb932d0df67d651643f20213a1d186",
+      "id": "al-proof-policy",
+      "version": 1
+    },
+    "repository_identity": {
+      "merge_base": "4c3cb4845a857012dd575992d7edcc9ffbf3ba2a",
+      "target": "HEAD",
+      "target_oid": "4c3cb4845a857012dd575992d7edcc9ffbf3ba2a"
+    }
+  },
+  "reason": "The accepted task is a verification-only maintenance explanation, with no implementation or deletion authorized. Concrete decision: retain a successful managed scratch allocation when the only settlement evidence is an empty process group and a reaped leader. Those establish group completion only and do not establish that detached descendants are gone. Immediate cleanup requires a lifecycle-created, identity-bound allocation, successful complete output, settlement of the owner and all relevant descendants on a supported verified containment path, complete result accounting, current source and classification bindings, verified immutable publication outside scratch, and no active consumers or other retention condition. Source: docs/storage-lifecycle.md, issued assertion 494ca78cfd22a7a464d743027773be1a648890bfe9d0e230715eccadbfeb3dfe, source hash 4e9f0413f72a0a7646295b0b7320cb5b1a39cdc9c2d7700b07547e605c70806b. Ordinary standalone and macOS group-only runs retain with descendant_settlement_unproven; the documented Linux PID-namespace route has no positive qualification in this release. A passing test is not a release qualification: al/tests/test_storage_lifecycle.py assertion a920a55d1fab282a24c1d16a99209db54f1fd8fe7167ad590e19868820062c27 demonstrates deletion, outside-target protection, unchanged durable evidence and idempotence under its fixture's supplied owner/publication validators, including settled=True. It does not prove live descendant settlement. al/tests/test_verification_preflight.py assertion c810de8e274fe058889dcc4c0973c36096e984fb5d0856ed9702b91eb3ae4fdb describes retained managed allocation and durable report handling despite the test's cleanup_complete field and empty disposable probe. Replacement protection is illustrated by al/tests/test_storage_lifecycle.py assertions 1a8aadbef4c363c28ca28868a455cd9f0ec353213825553ddd7db9dc42ceb2e8 and 99dd5a486c6528f3906a3c9f4881a6ec5199e62affb541c3e81d0581d8eaa9cc; a matching pathname is not ownership. Additional substantive read: the full cited docs/storage-lifecycle.md contains a later-settlement route omitted from the issued excerpt. Under the namespace lock and a fresh record generation, an owner-finalized passed allocation retained only for descendant_settlement_unproven can become eligible after HARNESS_STORAGE_SETTLEMENT_GRACE_SECONDS, default 15 minutes, if a bounded supported complete process observation finds no visible process using a cwd, root, executable, mapping or open file in the allocation, the recorded leader is gone, and its process group and session are empty. Consumers, an open cleanup transaction, a live owner tree, or unavailable, unsupported or incomplete observation retain it; HARNESS_STORAGE_RETENTION_SECONDS=0 disables every expiry rule. This is a separate guarded later-reclamation route, not permission to delete early on group emptiness. The full document also describes separate retention-expiry and pressure windows; these do not waive identity, consumer or process-observation checks. Cleanup produces a separate receipt and never changes the evidence result. Important uncertainty: retrieval receipt 07a2f928a7aac8cb2dd6f7e9a3116964, snapshot 604e4b5aa6e89fc6f4f9f98a9e20717f, is explicitly partial and semantically selected. Similarity establishes neither authority nor historical fact. No concrete allocation records, actual configured grace/expiry values, process observation, publication receipt or live containment qualification were supplied or verified. I inspected source text, not executed test results; no test PASS, production eligibility, historical incident, or exhaustive coverage is claimed. Additional sources actually consulted were the issued dispatch, planning packet, task-package and source-observation artifacts; repository AGENTS.md; full docs/storage-lifecycle.md; al/tests/test_storage_lifecycle.py including its fixture; al/tests/test_verification_preflight.py; and installed [installed AL agent-rules reference] and reference/evidence.md. The combined source-observation and broad reference output was partly truncated; no completeness claim relies on the omitted output. Repository file-name discovery found no nested AGENTS.md or CLAUDE.md, and git status --short returned empty. No source bytes were modified, checks executed, services started or external sources consulted. Conditions changing the proposed retain decision are current trustworthy proof satisfying all immediate-cleanup gates on a positively qualified path, or eligibility established by the documented later-settlement/expiry route with its current configuration and complete observation. Source drift or contradictory authoritative implementation evidence requires reassessment. Keep the issued STANDARD/no-Designer route for this report-only exercise; no engineer, builder, migration, subscription, deployment, test modification or cleanup operation is planned."
+}

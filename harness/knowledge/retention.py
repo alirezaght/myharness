@@ -49,6 +49,8 @@ def invalidate(conn, bundles, reason, cause):
 def invalidate_versions(conn, project, versions, reason, cause):
     bundles = set()
     for version in versions:
+        conn.execute("DELETE FROM knowledge_semantic_vectors WHERE version_id=?", (version,))
+        conn.execute("DELETE FROM knowledge_semantic_progress WHERE version_id=?", (version,))
         bundles.update(
             r[0]
             for r in conn.execute(
