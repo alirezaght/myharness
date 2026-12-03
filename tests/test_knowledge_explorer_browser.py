@@ -174,10 +174,13 @@ def test_explorer_keeps_scope_identity_accessible_without_dominating_overview(tm
             assert "snapshot-" + "b" * 64 in identity_text
 
 
-@pytest.mark.parametrize(("import_module", "import_symbol", "assertion"), [
-    ("demo.export", "export_rows", 'export_rows([["a"]]) == ["a"]'),
-    ("demo.api.routes", "ROUTES", '"/items" in ROUTES'),
-])
+@pytest.mark.parametrize(
+    ("import_module", "import_symbol", "assertion"),
+    [
+        ("demo.export", "export_rows", 'export_rows([["a"]]) == ["a"]'),
+        ("demo.api.routes", "ROUTES", '"/items" in ROUTES'),
+    ],
+)
 def test_knowledge_edge_labels_keep_readable_halo_in_both_color_schemes(
     db_path, sample_repo, tmp_path, import_module, import_symbol, assertion
 ):
@@ -197,23 +200,30 @@ def test_knowledge_edge_labels_keep_readable_halo_in_both_color_schemes(
         db_path,
         # The overview is byte-bounded before relation filtering. Search the real source
         # module so unrelated evidence cannot evict this contrast target.
-        json.dumps({
-            "task": task_id, "view": "code", "search": "tests.test_export",
-            "relation": "imports",
-        }).encode(),
+        json.dumps(
+            {
+                "task": task_id,
+                "view": "code",
+                "search": "tests.test_export",
+                "relation": "imports",
+            }
+        ).encode(),
         "explore",
     )
     assert status == 200
-    target = next(edge for edge in public_graph["edges"] if (
-        edge["predicate"] == "imports"
-        and edge["subject"] == "module:tests.test_export"
-        and edge["object"] == f"module:{import_module}"
-    ))
+    target = next(
+        edge
+        for edge in public_graph["edges"]
+        if (
+            edge["predicate"] == "imports"
+            and edge["subject"] == "module:tests.test_export"
+            and edge["object"] == f"module:{import_module}"
+        )
+    )
     assert target["origin"] == "static-analysis"
     assert target["verification"] == "source-backed"
     assert target["citations"]
-    assert all(citation["locator"] == "tests/test_export.py"
-               for citation in target["citations"])
+    assert all(citation["locator"] == "tests/test_export.py" for citation in target["citations"])
 
     artifacts = Path(os.environ.get("HARNESS_EXPLORER_ARTIFACTS", tmp_path / "artifacts"))
     artifacts.mkdir(parents=True, exist_ok=True)
@@ -370,7 +380,9 @@ def test_knowledge_edge_labels_keep_readable_halo_in_both_color_schemes(
                     image_bytes = base64.b64decode(shot["data"])
                     screenshot_path = artifacts / f"mounted-halo-{scheme}-{width}.png"
                     screenshot_path.write_bytes(image_bytes)
-                    navigation = evaluate(call, """(() => {
+                    navigation = evaluate(
+                        call,
+                        """(() => {
                       const e=document.querySelector('.knowledge-explorer');
                       const edge=e._explorerState.data.edges.find(x=>x.predicate==='imports');
                       const scroller=e.querySelector('.knowledge-graph-scroll');
@@ -388,29 +400,44 @@ def test_knowledge_edge_labels_keep_readable_halo_in_both_color_schemes(
                       });
                       e.querySelector('[data-knowledge-edge]').focus();
                       return endpoints;
-                    })()""")
+                    })()""",
+                    )
                     assert len(navigation) == 2
-                    assert all(endpoint["readable"] and endpoint["accessible"]
-                               for endpoint in navigation)
+                    assert all(
+                        endpoint["readable"] and endpoint["accessible"] for endpoint in navigation
+                    )
                     call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter"})
                     call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter"})
-                    details = evaluate(call, """(() => {
+                    details = evaluate(
+                        call,
+                        """(() => {
                       const detail=document.activeElement.closest('[data-relationship]');
                       return {open:detail?.open,text:detail?.innerText};
-                    })()""")
+                    })()""",
+                    )
                     assert details["open"]
-                    for value in (target["subject"], target["object"], "tests/test_export.py",
-                                  "source-backed", "static-analysis", "source sha256"):
+                    for value in (
+                        target["subject"],
+                        target["object"],
+                        "tests/test_export.py",
+                        "source-backed",
+                        "static-analysis",
+                        "source sha256",
+                    ):
                         assert value in details["text"]
                     for endpoint in navigation:
-                        evaluate(call,
-                                 "[...document.querySelectorAll('[data-knowledge-node]')]"
-                                 f".find(n=>n.dataset.knowledgeNode==={json.dumps(endpoint['id'])}).focus()")
+                        evaluate(
+                            call,
+                            "[...document.querySelectorAll('[data-knowledge-node]')]"
+                            f".find(n=>n.dataset.knowledgeNode==={json.dumps(endpoint['id'])}).focus()",
+                        )
                         call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter"})
                         call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter"})
-                        wait(call,
-                             "document.querySelector('.knowledge-explorer')?._explorerState.data?.focus"
-                             f"==={json.dumps(endpoint['id'])}")
+                        wait(
+                            call,
+                            "document.querySelector('.knowledge-explorer')?._explorerState.data?.focus"
+                            f"==={json.dumps(endpoint['id'])}",
+                        )
                     observations.append(
                         {
                             "scheme": scheme,
@@ -986,6 +1013,43 @@ def test_public_dashboard_explorer_reuses_history_and_retains_live_state(tmp_pat
 
                 event_kind = f"d1.public.explorer.sse.{width}"
                 assert evaluate(call, "workspaceData.task.latest_activity?.kind") != event_kind
+                # Observe the real main-tree replacement, then sample beyond the
+                # Explorer's restoration frame without waiting on expected offsets.
+                evaluate(
+                    call,
+                    "void (window.__explorerSsePaint = new Promise(resolve => {"
+                    "const main = document.getElementById('main');"
+                    "const observer = new MutationObserver(records => {"
+                    "if (!records.some(record => record.type === 'childList') || "
+                    "workspaceData.task.latest_activity?.kind !== "
+                    + json.dumps(event_kind)
+                    + ") return;"
+                    "observer.disconnect();"
+                    "requestAnimationFrame(() => requestAnimationFrame(() => {"
+                    "const e = document.querySelector('.knowledge-explorer');"
+                    "resolve({state: {"
+                    "same:e===window.keptExplorer,"
+                    "selected:e.querySelector('[aria-pressed=true]')?.dataset.contextNode,"
+                    "focus:document.activeElement?.textContent,"
+                    "zoom:e.querySelector('[aria-label=\"Graph zoom\"]').value,"
+                    "groupOpen:[...e.querySelectorAll('.knowledge-component-groups > details')]"
+                    ".some(item=>item.open),"
+                    "sourceOpen:[...e.querySelectorAll('summary')]"
+                    ".some(item=>item.textContent.includes('Source observations')&&"
+                    "item.parentElement.open),"
+                    "pathsOpen:[...e.querySelectorAll('summary')]"
+                    ".some(item=>item.textContent.includes('Typed paths')&&"
+                    "item.parentElement.open),"
+                    "relationshipOpen:Boolean(e.querySelector('[data-relationship][open]')),"
+                    "groupScroll:e.querySelector('.knowledge-component-groups').scrollTop,"
+                    "graphScroll:e.querySelector('.knowledge-graph-scroll').scrollLeft,"
+                    "bodyWidth:document.documentElement.scrollWidth,viewport:innerWidth"
+                    "}});"
+                    "}));"
+                    "});"
+                    "observer.observe(main, {childList:true});"
+                    "}));",
+                )
                 conn = connect(db_path)
                 try:
                     HarnessController(conn).workspace(later_task).record_event(
@@ -993,36 +1057,8 @@ def test_public_dashboard_explorer_reuses_history_and_retains_live_state(tmp_pat
                     )
                 finally:
                     conn.close()
-                wait(
-                    call,
-                    f"workspaceData.task.id==={json.dumps(later_task)}&&"
-                    f"workspaceData.task.latest_activity?.kind==={json.dumps(event_kind)}",
-                )
-                after = evaluate(
-                    call,
-                    """(() => {
-                      const e=document.querySelector('.knowledge-explorer');
-                      return {
-                        same:e===window.keptExplorer,
-                        selected:e.querySelector('[aria-pressed=true]')?.dataset.contextNode,
-                        focus:document.activeElement?.textContent,
-                        zoom:e.querySelector('[aria-label="Graph zoom"]').value,
-                        groupOpen:[...e.querySelectorAll('.knowledge-component-groups > details')]
-                          .some(item=>item.open),
-                        sourceOpen:[...e.querySelectorAll('summary')]
-                          .some(item=>item.textContent.includes('Source observations')&&
-                            item.parentElement.open),
-                        pathsOpen:[...e.querySelectorAll('summary')]
-                          .some(item=>item.textContent.includes('Typed paths')&&
-                            item.parentElement.open),
-                        relationshipOpen:Boolean(e.querySelector('[data-relationship][open]')),
-                        groupScroll:e.querySelector('.knowledge-component-groups').scrollTop,
-                        graphScroll:e.querySelector('.knowledge-graph-scroll').scrollLeft,
-                        bodyWidth:document.documentElement.scrollWidth,
-                        viewport:innerWidth
-                      };
-                    })()""",
-                )
+                paint = evaluate(call, "window.__explorerSsePaint")
+                after = paint["state"]
                 assert after == {"same": True, **before}
 
                 selected_png = artifact_dir / f"public-after-sse-{width}.png"
