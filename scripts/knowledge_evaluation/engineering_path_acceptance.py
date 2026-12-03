@@ -440,6 +440,8 @@ def source_hashes(artifacts: Path) -> dict[str, str]:
 
 
 def verify_tampered_receipt_rejected(artifacts: Path) -> None:
+    # Temporary audit links must still reach a caller-supplied relative artifact directory.
+    artifacts = artifacts.resolve()
     original = artifacts / "58-engineering-lifecycle/changed-before-refresh.json"
     before = hashlib.sha256(original.read_bytes()).hexdigest()
     with tempfile.TemporaryDirectory(prefix="engineering-path-acceptance-") as temp:
