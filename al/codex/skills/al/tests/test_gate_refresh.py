@@ -174,3 +174,46 @@ def test_verify_rechecks_writer_ownership_after_running_broad_evidence(cli, run_
     code, out, err = invoke(cli, 'verify', ok=False)
     assert 'verify blocked: writer joined is ACTIVE' in str(code) + out + err
     assert cli.state()['gate_manifests'] == before
+
+
+def test_verify_rediscovers_new_planned_directory_without_carrying_pass(cli, repo, tmp_path, run_state):
+    import al_gate_currency as currency
+    import al_gate_refresh as refresh
+    import al_artifacts
+
+    run_state('planned')
+    # A stable CI command with repository-wide scope, like the public benchmark.
+    # The fixture's package-specific architecture gate would change executable scope.
+    (repo / 'pyproject.toml').write_text('[project]\nname="al-fixture"\ndependencies=[]\n')
+    (repo / '.gitlab-ci.yml').write_text('unit:\n  script:\n    - python3 -m pytest\n')
+    paths = tmp_path / 'planned-paths.json'
+    paths.write_text(json.dumps(['svc/app.py', 'pyproject.toml', '.gitlab-ci.yml', 'tests']))
+    invoke(cli, 'gates', 'discover', '--paths-file', str(paths))
+    (repo / 'tests').mkdir(exist_ok=True)
+    (repo / 'tests/test_service.py').write_text('def test_service():\n    assert 1 + 1 == 2\n')
+    st = cli.state()
+    refusal = currency.check(st)
+    assert refusal['reasons'] == [currency.REQUIREMENTS]
+    previous = st['gate_manifests'][-1]
+    assert refresh.refresh_verification_scope(dict(st, gate_recovery={'replacement_manifest': previous['sha256']}), refusal) == refusal
+    assert refresh.refresh_verification_scope(st, refusal)['current']
+    replacement = st['gate_manifests'][-1]
+    assert previous != replacement and 'tests/test_service.py' in al_artifacts.read_json(replacement)['paths']
+    # The same paths do not suffice if an executable gate or its coverage obligation changes.
+    import copy
+    old = al_artifacts.read_json(previous)
+    for change in ('gate', 'binding'):
+        changed = copy.deepcopy(al_artifacts.read_json(replacement))
+        if change == 'gate':
+            executable = next(g for g in changed['gates'] if g['applicability'] == 'APPLICABLE')
+            executable['scope'] = ['tests/test_service.py']
+        else:
+            binding = changed['service_coverage']['assessment']['required_bindings'][0]
+            binding['required_scope'] = ['tests/test_service.py']
+        assert not refresh._same_verification_contract(old, changed)
+    assert st['gate_refreshes'][-1]['superseded'] == previous['sha256']
+    assert not any(run['manifest'] == replacement['sha256'] for run in st.get('gate_runs', []))
+    (repo / 'unplanned.py').write_text('x = 1\n')
+    drift = currency.check(st)
+    assert not refresh.refresh_verification_scope(st, drift)['current']
+    assert st['gate_manifests'][-1] == replacement

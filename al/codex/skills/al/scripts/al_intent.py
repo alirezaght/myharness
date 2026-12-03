@@ -404,6 +404,9 @@ def cmd_verify(a, sid):
         count = len(current.get("gate_manifests", []))
         currency = refresh(current)
         if not currency["current"]:
+            from al_gate_refresh import refresh_verification_scope
+            currency = refresh_verification_scope(current, currency)
+        if not currency["current"]:
             if not count:
                 recovery = _gate_resolution(currency["reasons"], "base")
             else:

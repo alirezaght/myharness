@@ -28,7 +28,9 @@ def evidence(st,ids):
     if not isinstance(ids,list) or not ids: refuse('traceability requires verification IDs')
     for eid in ids:
         entry=L.find(st,eid)
-        if not entry or L.entry_verdict(st,entry)[0]!='VALID': refuse('invalid linked evidence '+str(eid))
+        if not entry or L.entry_verdict(st,entry)[0]!='VALID':
+            valid = [e['id'] for e in L.ledger(st)['entries'] if L.entry_verdict(st,e)[0]=='VALID']
+            refuse('invalid linked evidence '+str(eid)+'; currently valid IDs: '+(', '.join(valid) or '(none)'))
 
 def consolidate(findings):
     by_id={}
@@ -77,7 +79,7 @@ def validate(st,report,prior=()):
     if not isinstance(located,list):refuse('report invariants must be an array')
     seen=set()
     for row in located:
-        if not isinstance(row,dict) or row.get('id') not in package['invariants'] or row['id'] in seen: refuse('report invariant entry requires a unique known invariant id')
+        if not isinstance(row,dict) or row.get('id') not in package['invariants'] or row['id'] in seen: refuse('report invariant entry requires a unique known invariant id; allowed: '+(', '.join(package['invariants']) or '(none)'))
         seen.add(row['id']); locations(row.get('locations'))
         if row.get('status') not in (None,'UPHELD','VIOLATED'): refuse('report invariant status must be UPHELD or VIOLATED')
     for f in findings:

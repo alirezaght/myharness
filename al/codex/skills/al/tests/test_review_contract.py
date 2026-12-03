@@ -29,7 +29,26 @@ def test_real_v2_fresh_and_comparison_schema_runtime_roundtrip(cli, tmp_path, st
         if report['stage']=='compare':
             report['assessments']={'rollout':{'applicable':True,'reason':'Exercise applicable assessment protocol.',**{name:{'status':'EVIDENCED','reason':'Immutable fixture exercises reference validation.','artifacts':[artifact]} for name in ('expand_contract','deployment_order','aggregator_environment','consumer_deployment','dlq_redrive')}},
                 'ui':{'applicable':True,'reason':'Deterministic protocol fixture, no live rendering claim.','browser':'fixture','viewport':'10x10','functional_checks':['Reference protocol exercised.'],'alignment_observations':['Static fixture has a bounded rectangle.'],'ux_observations':['No live interaction performed.'],'artifacts':[artifact]}}
+        st=json.loads(state_file().read_bytes())
+        packet=json.loads(Path(st['review']['packets'][report['stage']]['stored_path']).read_bytes())
+        guide=packet['report_authoring_guidance']
+        assert set(c['id'] for c in report['criteria']) == {c['id'] for c in guide['report_ids']['criteria']}
+        assert guide['planned_evidence']
+        report['criteria'][0]['evidence'] = [guide['planned_evidence'][0]['id']]
+        assert all(r['area'] in st['evidence']['plan'] for r in guide['planned_evidence'])
+        for key in ('criteria','invariants'):
+            from al_requirement_bindings import validate
+            authority=json.loads(Path(packet['verification_authority']['artifact']['stored_path']).read_bytes())
+            assert guide['report_ids'][key] == [{'id': b['id'], 'requirement': validate(st,b)} for b in authority[key]]
         variants=[]
+        for field, value, message in [('inspected_artifacts', [artifact], 'SHA-256 strings'),
+                                      ('criteria', [dict(report['criteria'][0],evidence=['E-absent'])], 'currently valid IDs')]:
+            bad = dict(report, **{field:value})
+            path = tmp_path/'invalid-id.json'
+            path.write_text(json.dumps(bad))
+            code,out,err=getattr(cli,'raw',cli)('review-fresh' if report['stage']=='fresh' else 'review-result','--file',str(path))
+            assert code and message in str(code)+out+err, (out,err)
+
         for bad_ref in [artifact['stored_path'],{'stored_path':artifact['stored_path']},dict(artifact,id='0'*64,sha256='0'*64)]:
             bad=copy.deepcopy(report);bad['criteria'][0]['locations']=[{'artifact':bad_ref,'explanation':'Invalid reference must refuse.'}];variants.append(bad)
         for location in ['svc/app.py:1-2','svc/app.py:0','svc/app.py:99999','missing-review-file.py']:
@@ -73,7 +92,7 @@ def test_real_v2_fresh_and_comparison_schema_runtime_roundtrip(cli, tmp_path, st
         assert packet['schema_version']==report['schema_version']==2
         assert 'literal marker "FILL:"' in report['criteria'][0]['rationale']
         assert 'literal FILL:' in report['criteria'][0]['locations'][-1]['explanation']
-        assert set(packet['report_authoring_guidance'])=={'locations','artifact_references','rollout','ui','invariants','counterexamples','placeholders'}
+        assert set(packet['report_authoring_guidance'])=={'locations','artifact_references','rollout','ui','invariants','counterexamples','placeholders','report_ids','planned_evidence','traceability'}
         if stage=='fresh':
             assert packet['reserved_finding_ids']==[]
             assert not {'prior_findings','fresh','approved_inputs','comparison_contents'} & set(packet)
@@ -137,3 +156,40 @@ def test_actual_fresh_counterexample_requires_selected_criterion_blocker(cli,tmp
     assert saved['stage']=='fresh-saved' and saved['packets']['fresh']==issued
     assert json.loads(Path(saved['fresh']['stored_path']).read_bytes())==valid
     assert not list(_contract_validator('architect-report').iter_errors(valid))
+
+
+def test_reviewer_invariant_display_value_refused_then_canonical_id_admitted(cli, tmp_path):
+    from evidence_helpers import plan_na_gates
+    from hook_regression_helpers import invoke
+    from launcher_context import admit_planning
+    from test_step_driver import package
+
+    # The prebuilt admitted runs have empty invariant registries; issue an explicit normative value.
+    path = package(tmp_path)
+    task = json.loads(path.read_bytes())
+    display = 'Preserve the public output.'
+    task['invariants'] = [display]
+    path.write_text(json.dumps(task))
+    invoke(cli, 'start', '--package-file', str(path))
+    invoke(cli, 'spec-gate', 'SPEC_READY')
+    invoke(cli, 'classify', 'STANDARD', '--designer', 'no', '--implementers', 'al-engineer')
+    plan_na_gates(cli, tmp_path)
+    admit_planning(cli)
+    invoke(cli, 'phase', 'IMPLEMENTATION')
+    assert plan_and_run_broad(cli)==0
+    invoke(cli, 'phase', 'VERIFICATION')
+
+    def check(report):
+        st = cli.state()
+        packet = json.loads(Path(st['review']['packets'][report['stage']]['stored_path']).read_bytes())
+        row, = packet['report_authoring_guidance']['report_ids']['invariants']
+        assert row == {'id':'invariants-0', 'requirement':display}
+        report['invariants'] = [{'id':row['id'], 'locations':['svc/app.py:1']}]
+        bad = copy.deepcopy(report)
+        bad['invariants'][0]['id'] = display
+        path = tmp_path / 'display-id.json'
+        path.write_text(json.dumps(bad))
+        command = 'review-fresh' if report['stage']=='fresh' else 'review-result'
+        code,out,err = getattr(cli, 'raw', cli)(command, '--file', str(path))
+        assert code and 'allowed: invariants-0' in str(code)+out+err
+    complete_review(cli, tmp_path, blocking=False, inspect_report=check)

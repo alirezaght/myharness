@@ -239,7 +239,10 @@ def validate_report(st,report,stage, *, issuer_policy=None):
     packet_value=A.read_json(packet)
     from al_rework_recovery_contract import lineage,required_hashes
     if packet_value.get("rework_recovery_lineage")!=lineage(st):refuse("review recovery lineage changed")
-    if not required_hashes(st)<=set(report.get("inspected_artifacts",[])):refuse("review did not inspect recovery decisions/receipts")
+    inspected = report.get('inspected_artifacts', [])
+    if not isinstance(inspected, list) or not all(isinstance(item, str) for item in inspected):
+        refuse('inspected_artifacts must be an array of SHA-256 strings for inspected artifacts')
+    if not required_hashes(st)<=set(inspected):refuse("review did not inspect recovery decisions/receipts")
     Behavior.validate_report(st,report,stage,packet_value)
     if report.get('schema_version')!=(2 if Behavior.enabled(st) else 1) or report.get('stage')!=stage or report.get('review_id')!=r['id'] or report.get('reviewer_role')!='al-architect': refuse('review report schema/identity/role mismatch')
     if report.get('candidate_hash')!=r['candidate']['fingerprint'] or report.get('task_hash')!=(packet_value['task_hash'] if Behavior.enabled(st) else r['task_hash']) or report.get('packet_hash')!=packet['sha256']: refuse('report hashes do not match packet')

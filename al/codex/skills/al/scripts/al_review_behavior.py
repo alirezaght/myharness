@@ -231,6 +231,23 @@ def packet(st, data):
         # Checks AL did not verify (#17) are reviewer-visible notes that never block.
         if set(data) - {"unverified"} != allowed:
             refuse("fresh review context contains unsupported inputs")
+    from al_requirement_bindings import validate
+    authority = J.read(review["verification_authority"]["artifact"])
+    rows = data["evidence"] if data["stage"] == "fresh" else data["evidence"]["entries"]
+    guidance = data["report_authoring_guidance"]
+    guidance["report_ids"] = {
+        group: [{"id": item["id"], "requirement": validate(st, item)} for item in authority[group]]
+        for group in ("criteria", "invariants")
+    }
+    import al_ledger as L
+    planned = L.ledger(st)['plan']
+    guidance["planned_evidence"] = [{"id": row["id"], "area": row["area"]} for row in rows
+                                   if row["validity"]["verdict"] == "VALID" and row["area"] in planned
+                                   and planned[row["area"]]["tier"] in ("focused", "broad")]
+    guidance["traceability"] = ("Use the report_ids IDs, not their displayed requirement text. "
+        "Prefer the planned_evidence checks that demonstrate the claim; all ledger verdicts remain in evidence. "
+        "Gate execution and artifact hashes are separate from criterion evidence. "
+        "inspected_artifacts contains SHA-256 strings for artifacts actually inspected.")
     return data
 
 
