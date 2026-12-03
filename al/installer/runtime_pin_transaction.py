@@ -14,6 +14,19 @@ from .runtime_pin import _directory
 from .validator_origin import canonical, capture, decode, digest, repository_identity, safe
 
 
+@contextmanager
+def missing_binding_hint(existing_run):
+    try:
+        yield
+    except FileNotFoundError as exc:
+        if not existing_run:
+            raise
+        raise ValueError("existing-run: this launcher cannot locate the requested pin. "
+                         "From the original repository, use the launcher that issued the run "
+                         "(its archived executable if retired), the same platform and session, "
+                         "and --existing-run -- show to verify the retained phase and dispatch.") from exc
+
+
 def storage(*, readonly=False):
     pinned = sys.modules.get("_al_run_pin_context")
     if pinned is not None:
@@ -81,10 +94,12 @@ class PublicationLock:
 def publication_lock(value, *, readonly=False):
     context = sys.modules.get('_al_run_pin_context')
     readonly = readonly or bool(getattr(context, 'readonly', False))
-    directory = _directory(storage(readonly=readonly) / 'runs', create=not readonly)
-    lock = directory / (key(value) + '.lock')
-    safe(lock)
-    descriptor = os.open(lock, (0 if readonly else os.O_CREAT) | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    root = storage(readonly=readonly)
+    with missing_binding_hint(readonly):
+        directory = _directory(root / 'runs', create=not readonly)
+        lock = directory / (key(value) + '.lock')
+        safe(lock)
+        descriptor = os.open(lock, (0 if readonly else os.O_CREAT) | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     capability = None
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX)

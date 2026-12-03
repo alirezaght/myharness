@@ -12,7 +12,7 @@ from .interpreter_execution import launcher, validate_launch
 from .runtime_pin import _directory, prepare_pin
 from .runtime_pin_cache import verify_pin_cached
 from .runtime_pin_boot import program
-from .runtime_pin_transaction import coordinated, publication_lock, read, reserve_locked, storage, subject, validate
+from .runtime_pin_transaction import coordinated, missing_binding_hint, publication_lock, read, reserve_locked, storage, subject, validate
 from .validator_origin import verify_snapshot
 
 
@@ -89,7 +89,8 @@ def run(repository, platform, session, argv, *, existing_run=False, private_sess
     control = activate("launcher", repository=repository, platform=platform, session=session, argv=argv)
     value = subject(repository, platform, session)
     from .runtime_successor_store import require_ordinary_authority
-    storage(readonly=existing_run)
+    with missing_binding_hint(existing_run):
+        storage(readonly=existing_run)
     require_ordinary_authority(value)
     native_root = os.environ.get("CLAUDE_PROJECT_DIR")
     if native_root and Path(native_root).resolve() != Path(value["repository_identity"]["root"]):
