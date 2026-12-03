@@ -118,15 +118,21 @@ shown in the EVIDENCE block; that ledger ID is for evidence attribution only.
 Native conversation IDs are attribution only and must never replace the session
 identifier. The
 run pins repository root and current working directory; a mismatch is a runtime
-guard, not a reason to change its expected path. Use the approved gate manifest,
-register writer ownership for your production files, and leave global installs,
+guard, not a reason to change its expected path. Use the approved gate manifest. Outside an already-issued writer step,
+register writer ownership for your production files. Leave global installs,
 repository synchronization and MR actions to the supervisor.
 Before every writer start, confirm that the declared paths are covered by
 current and prospective gate obligations and applicable base readiness. Use the
 guarded replacement-planning route when new obligations are not covered.
 
 1. Inspect your resulting diff (`git diff`, `git status --porcelain`).
-2. Run targeted verification for what you touched (the VERIFICATION_COMMANDS
+2. For an issued `al-writer-result-v1` step, ownership has already been
+   registered. Run any writer checks explicitly assigned in the EVIDENCE block.
+   Return new checks as argv, tier and scope in the result's `tests` field.
+   The step driver registers and executes those checks after delivery. When the
+   handoff contains no EVIDENCE block, no ledger launcher lookup is needed.
+   Report a pass only when a ledger receipt establishes it.
+   For a handoff outside that step protocol, run targeted verification for what you touched (the VERIFICATION_COMMANDS
    from the plan that apply, or narrower) **through the AL ledger** —
    `<the run's "${STATE[@]}" launcher prefix> evidence run --tier focused --area <a> --scope
    <what it depends on> -- <argv>` (the exact command is in your prompt's
@@ -138,7 +144,10 @@ guarded replacement-planning route when new obligations are not covered.
    evidence, gates and review start); do not run those yourself.
 3. Compare the implementation against the pseudocode and the plan.
 
-## Output EXACTLY
+## Output
+
+For a protected step, return the JSON object in its issued result contract through
+the delivery channel named in that handoff. For other handoffs, use this exact summary:
 
 ```
 IMPLEMENTATION_SUMMARY
