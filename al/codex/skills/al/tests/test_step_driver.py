@@ -1415,21 +1415,33 @@ def test_review_retains_oversized_evidence_and_bounds_rendered_candidate(repo):
     assert artifacts.read(compact["untracked_artifacts"]["report.csv"]) == content
 
 
-def test_evidence_admission_reloads_after_unconfirmed_owner_and_refuses_persistent_uncertainty(monkeypatch):
+def test_evidence_admission_reloads_after_unconfirmed_owner_and_refuses_persistent_uncertainty(cli, run_state, monkeypatch):
     import al_evidence
+    import al_process_observation as process
+    import al_store
     import al_writers
-    calls = []
-    def reserve(sid, run, **fields):
-        calls.append(run)
-        if len(calls) != 2:
-            raise al_writers.UnconfirmedCheckOwner("al_state: reconcile interrupted check E11")
-        return {"id": "E12"}
-    monkeypatch.setattr(al_evidence, "_reserve", reserve)
+    run_state("implemented")
+    initial = state(cli)
+    sid = initial["session_id"]
+    def reserve(area, code):
+        return al_evidence._create(sid, initial["run_id"], area=area, kind="check", tier="focused",
+                                   argv=[PY, "-c", f"raise SystemExit({code})"], cwd=".", scope=["svc"], env_names=[])
+    first = reserve("first-check", 1)
+    assert process.observe(al_store.load(sid)["evidence"]["entries"][-1])["owner"] == "live"
+    al_evidence._execute(sid, first, 10, commit=False)
+    assert first["status"] == "FAIL" and first["exit"] == 1
+    # Another observer cannot authenticate this owner. Its terminal commit can land
+    # only after the refused admission releases the ledger lock.
+    monkeypatch.setattr(process, "domain", lambda: "different-host-instance")
+    monkeypatch.setattr(al_evidence.time, "sleep", lambda delay: al_evidence._commit(sid, first))
+    second = reserve("next-check", 0)
+    entries = al_store.load(sid)["evidence"]["entries"]
+    assert [(e["id"], e["status"]) for e in entries[-2:]] == [(first["id"], "FAIL"), (second["id"], "RUNNING")]
+    monkeypatch.setattr(process, "domain", lambda: "unconfirmed-owner")
     monkeypatch.setattr(al_evidence.time, "sleep", lambda delay: None)
-    assert al_evidence._create("session", "run") == {"id": "E12"}
-    with pytest.raises(al_writers.UnconfirmedCheckOwner, match="E11"):
-        al_evidence._create("session", "run")
-    assert len(calls) == 5
+    with pytest.raises(al_writers.UnconfirmedCheckOwner, match=second["id"]):
+        reserve("refused-check", 0)
+    assert al_store.load(sid)["evidence"]["entries"] == entries
 
 
 def test_gate_contention_preserves_wait_instead_of_dispatching_a_writer(monkeypatch):

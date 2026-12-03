@@ -3,7 +3,7 @@
 import os
 import re
 
-from flask import Flask, request
+from flask import Flask, g, request
 
 activated = False
 
@@ -27,8 +27,11 @@ def pytest_configure(config):
             or request.headers.get("X-Benchmark-Control")
         ):
             return response
-        delta = (request.get_json(silent=True) or {}).get("delta")
-        if type(delta) is not int or delta == 0:
+        previous = g.get("_benchmark_previous_quantity")
+        if type(previous) is not int:
+            return response
+        delta = response.get_json()["quantity"] - previous
+        if not delta:
             return response
         # The public success response is identical in both controls. Only later
         # observations of the service can reveal a missing or collateral update.
@@ -63,9 +66,13 @@ def pytest_configure(config):
     dispatch = Flask.full_dispatch_request
 
     def capture_request(app):
-        # A candidate may consume the body with cache=False in its view.
-        if request.method == "PATCH":
-            request.get_data(cache=True)
+        # Observe the public state without reading or buffering the writer's request.
+        match = re.fullmatch(r"/items/([1-9][0-9]*)/quantity", request.path)
+        if (match and request.method == "PATCH" and match[1] != "1"
+                and not request.headers.get("X-Benchmark-Control")):
+            before = app.test_client().get(f"/items/{match[1]}")
+            if before.status_code == 200:
+                g._benchmark_previous_quantity = before.get_json()["quantity"]
         return dispatch(app)
 
     Flask.full_dispatch_request = capture_request

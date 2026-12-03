@@ -87,7 +87,8 @@ if run_context.readonly and (transaction['status']!='ACTIVE' or old is None):rai
 if transaction['status']=='ACTIVE' and old is None:raise ValueError('active runtime state missing')
 if request.get('prepared_start') and old is not None:raise ValueError('prepared bootstrap cannot overwrite published state')
 if transaction['status']=='RESERVED' and old is not None:
-    commit_run_binding(transaction)
+    try:commit_run_binding(transaction)
+    except (ValueError,OSError) as exc:raise SystemExit("alctl: run binding recovery refused: "+str(exc)) from None
     transaction=dict(transaction,status='ACTIVE');run_context.transaction=transaction
     if request['argv'][0]=='start':
         print('AL start recovered exact published run '+transaction['session_id'])
