@@ -34,6 +34,17 @@ def norm(path):
     return os.path.normpath(path.strip().strip('"').strip("'").rstrip("/")) if path.strip() else ""
 
 
+def wildcard_ownership(path):
+    from pathlib import Path
+    import al_store
+    parent = al_store.REPO_ROOT
+    for part in Path(path).parts:
+        parent = parent / part
+        if any(char in part for char in "*?[") and not parent.exists():
+            return True
+    return False
+
+
 def parse_paths(raw):
     """Split a comma/newline separated ownership list into normalised paths."""
     if not raw:

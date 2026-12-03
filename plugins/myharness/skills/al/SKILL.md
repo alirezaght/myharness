@@ -151,7 +151,7 @@ command its prompt names (the read-only Architect always does; a Designer has no
 save the content it returns verbatim to the result file). **INPUT**: ask the owner, then
 `step --answer TEXT`. **DONE**: approved, or stopped with the exact refusal and its recovery
 command. The writer plan (`{"writers": [{"id", "role", "files", "task", "group"?,
-"finalization"?}]}`) is yours: writers sharing a `group` run together; COMPLEX needs a
+"finalization"?}]}`) is yours: writers sharing a positive integer `group` run together. STANDARD sequences Engineer then Builder with groups 1 and 2. Only COMPLEX uses finalization and needs a
 finalization `al-builder`. AL runs the checks a writer reports, records its behaviour observation
 drafts with their passing runs, sends invalid results and failing checks back to the same agent,
 gives operational refusals to an AL-Builder dispatch (never to the owner) and records `approved`

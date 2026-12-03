@@ -64,6 +64,7 @@ def parse_plan(value, route, classification):
     {"writers": [{"id", "role", "files", "task", "group"?, "finalization"?}]}: writers sharing a
     `group` are parallel-safe and dispatched together (ownership is still checked by `writer
     start`); groups run in ascending order. `finalization` marks COMPLEX Builder finalization."""
+    import al_parallel
     problems = []
     if not isinstance(value, dict) or not isinstance(value.get("writers"), list) or not value["writers"]:
         return None, ["the writer plan must be {\"writers\": [...]} with at least one writer"]
@@ -88,6 +89,8 @@ def parse_plan(value, route, classification):
         files = row.get("files")
         if not isinstance(files, list) or not files or any(not isinstance(f, str) or not f.strip() for f in files):
             problems.append(where + ": files must be a nonempty list of repository paths it owns")
+        elif any(al_parallel.wildcard_ownership(f) for f in files):
+            problems.append(where + ": list explicit files or directories such as src instead of src/**")
         if not isinstance(row.get("task"), str) or not row["task"].strip():
             problems.append(where + ": task must say what this writer implements")
         group = row.get("group", index + 1)
@@ -129,6 +132,11 @@ def implementers(plan):
 
 def _strings(value):
     return isinstance(value, list) and all(isinstance(v, str) and v.strip() for v in value)
+
+
+def _evidence_areas(draft):
+    value = draft["evidence_area"]
+    return [value] if isinstance(value, str) else value
 
 
 def validate_result(value, writer, *, needs_broad, scenarios):
@@ -212,8 +220,9 @@ def validate_result(value, writer, *, needs_broad, scenarios):
         if key in seen:
             problems.append(where + " repeats scenario " + key)
         seen.add(key)
-        if not isinstance(draft["evidence_area"], str) or not draft["evidence_area"]:
-            problems.append(where + ".evidence_area must name the evidence area whose run exercises it")
+        areas_for_draft = _evidence_areas(draft)
+        if not areas_for_draft or not _strings(areas_for_draft) or len(set(areas_for_draft)) != len(areas_for_draft):
+            problems.append(where + ".evidence_area must name one area or a nonempty list of distinct evidence areas")
     if "summary" in value and not isinstance(value["summary"], str):
         problems.append("summary must be text")
     return problems
@@ -290,6 +299,8 @@ def run(parent, sid, argv, *, correction_origin=None):
         if exc.code not in (None, 0):
             ok, refusal = False, exc.code if isinstance(exc.code, str) else "exit " + str(exc.code)
     output = buffer.getvalue()
+    if ok and argv[0] == "review-packet" and "--output" in argv:
+        output = "Review packet written to " + argv[argv.index("--output") + 1] + "\n"
     _log(sid, "$ " + shlex.join(argv) + "\n" + output + (errors.getvalue() and "[stderr]\n" + errors.getvalue())
          + ("REFUSED: " + refusal + "\n" if not ok else ""))
     return ok, output, refusal
@@ -555,7 +566,7 @@ def _draft_template(group, scenario):
     required = sorted(set().union(*(set(scenario[k]) for k in (
         "initial_state_ids", "transition_ids", "outcome_ids", "failure_case_ids", "real_component_ids"))))
     return {"obligation_id": group, "scenario_id": scenario["id"],
-            "evidence_area": "FILL: the tests[].area whose run exercises this scenario",
+            "evidence_area": "FILL: one tests[].area or a list of areas whose runs exercise this scenario",
             "starting_state": rows("initial_state_ids", "state_id", True),
             "real_components": rows("real_component_ids", "component_id"),
             "simulated_dependencies": [{"component_id": name, "mechanism": "FILL", "limitations": "FILL"}
@@ -1452,8 +1463,10 @@ def _dispatch_review(parent, sid, st):
             "compare": "MODE: REVIEW (comparison: a separate invocation from the fresh review)"}[stage]
     body = (mode + "\nYour review packet is " + str(packet) + ". Inspect only that packet, the artifacts it references and "
             "the repository, and return the complete report its stage requires.")
+    packet_hash = st["review"]["packets"][stage]["sha256"]
+    if stage != "light":
+        body += f" Use {packet_hash} as packet_hash."
     if stage == "light":
-        packet_hash = st["review"]["packets"][stage]["sha256"]
         body += (f" Follow the packet's report_contract and use {packet_hash} as packet_hash. "
                  "Return only the fields listed in that contract.")
         body += "\n\n" + _light_guide(st)
@@ -1583,7 +1596,7 @@ def _observe(parent, sid, st):
     if absent:
         return _missing_drafts(parent, sid, st, last, ["no observation draft for scenario " + key for key in absent])
     plan = L.ledger(st)["plan"]
-    for area in sorted({drafts[k]["evidence_area"] for k in missing}):
+    for area in sorted({area for k in missing for area in _evidence_areas(drafts[k])}):
         if area not in plan:
             return _missing_drafts(parent, sid, st, last, ["evidence_area " + area + " is not a planned check"])
         if L.planned_verdict(st, area, plan[area])[1] != "VALID":
@@ -1598,10 +1611,17 @@ def _observe(parent, sid, st):
     batch = []
     for key in missing:
         draft = {k: v for k, v in drafts[key].items() if k != "evidence_area"}
-        entry, verdict, _ = L.planned_verdict(st, drafts[key]["evidence_area"], plan[drafts[key]["evidence_area"]])
+        evidence_ids = []
+        for area in _evidence_areas(drafts[key]):
+            if area not in plan:
+                return _missing_drafts(parent, sid, st, last, ["the evidence area " + area + " was retired"])
+            entry, verdict, _ = L.planned_verdict(st, area, plan[area])
+            if verdict != "VALID":
+                return _missing_drafts(parent, sid, st, last, ["the evidence area " + area + " is no longer current"])
+            evidence_ids.append(entry["id"])
         batch.append({**draft, "schema_version": 1, "kind": "behavior-observation-v1",
                       "obligation_revision": {"artifact": artifact["artifact"], "revision": artifact["content"]["revision"]},
-                      "evidence_ids": [entry["id"]],
+                      "evidence_ids": evidence_ids,
                       "binding": {"repository_identity": st["identity"], "session_id": st["session_id"],
                                   "run_id": st["run_id"], "verification_authority_hash": packet["verification_authority"]["hash"],
                                   "document_hash": packet["document_hash"], "candidate_fingerprint": packet["candidate_fingerprint"],
@@ -1761,6 +1781,8 @@ def _refusal(parent, sid, argv, why):
                      and (requested is None or gap.startswith(f"{stage} gate {requested} requires setup qualification ("))]
         if handbacks:
             return _done("stopped", handbacks[0], "`gates status` lists all blocked gates and their evidence")
+    if "shared-state check overlap " in text or "wait for active check " in text:
+        return _done("stopped", text, resolve or "Wait for the competing check to finish, then rerun `step`.")
     if head == "verify" and " requires setup qualification (" in text:
         return _done("stopped", text, resolve or "`gates status`")
     if head == "verify" and "evidence did not pass" in text and "affected-by" not in text.lower():

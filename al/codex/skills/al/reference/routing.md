@@ -93,7 +93,7 @@ improve the implementation.
 
 - Designer is skipped; the Architect's plan is the implementation guidance, and
   it must be concrete enough for that.
-- AL-Engineer implements. AL-Builder runs at the finalization barrier only when
+- AL-Engineer implements. AL-Builder runs in a later integer group (for example 2 after Engineer group 1) only when
   there is real support work (`LEFT_FOR_BUILDER` non-empty, or the plan's
   `SUPPORT_SCOPE` is not trivial). No Builder round for its own sake.
 - Parallel writers only in the unusual case where the six conditions in

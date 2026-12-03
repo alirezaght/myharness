@@ -618,8 +618,9 @@ report normally; the driver still settles required base checks before admitting 
 `classify`; it never makes them. The package file must be the run's own task package
 (the protected launcher mints the run with `start`). The writer plan is
 `{"writers": [{"id", "role", "files", "task", "group"?, "finalization"?}]}`: writers
-sharing a `group` are dispatched together (ownership is still checked by `writer
-start`), the light route has exactly one writer, and COMPLEX needs an `al-builder`
+in the same positive integer `group` are dispatched together after ownership checks.
+STANDARD sequences Engineer then Builder with groups 1 and 2. The light route has
+exactly one writer. Only COMPLEX uses finalization and requires an `al-builder`
 writer with `"finalization": true`, which runs after `phase FINALIZATION`.
 
 Before writer admission on the full route, use `step --writer-plan FILE --owner --reason TEXT`
@@ -629,7 +630,7 @@ keeps the previous plan and extends gate discovery before assigning the added sc
 A writer's result is `al-writer-result-v1`: `writer`, `files` (every changed file,
 inside its ownership), `tests` (`area`, `tier` focused|broad, `scope`, `argv`,
 optional `kind` and `cwd`; at least one broad check), `observations` (full route: one
-draft per behaviour scenario, naming the `evidence_area` that exercises it), and
+draft per behaviour scenario, naming one area or a list of distinct areas in `evidence_area`), and
 `blockers` (`question` for the owner, `operational` for missing tooling). AL plans and
 runs those checks with `evidence run --writer`, finishes the writer with `writer
 finish --evidence auto`, attaches the area's passing run ids and the run binding to

@@ -300,6 +300,10 @@ def _operation_blockers(st):
                          "`writer reconcile --id " + w["id"] + " --reason TEXT --artifact PATH`"))
     for e in st["evidence"]["entries"]:
         if (e["status"] == "RUNNING" or e.get("interrupted")) and not e.get("reconciliation"):
+            import al_process_observation
+            if not e.get("interrupted") and al_process_observation.observe(e)["owner"] == "live":
+                rows.append(("wait for active check " + e["id"], "rerun `step` after the active check settles"))
+                continue
             rows.append(("check " + e["id"] + " (" + e["area"] + ") is unresolved",
                          "wait for it, or `check-reconcile --id " + e["id"] + " --reason TEXT --artifact PATH`"))
     return rows
@@ -336,7 +340,9 @@ def run_gates(parent, sid, stage):
         return []
     if any("manifest missing" in g or "new touched unit" in g for g in gaps):
         return gaps
-    step(parent, sid, ["gates", "run", "--stage", stage, "--resume"])
+    ok, reason = step(parent, sid, ["gates", "run", "--stage", stage, "--resume"])
+    if not ok and "shared-state check overlap " in reason:
+        _blocked("verify", reason, "Wait for the competing check to settle, then rerun `step` to resume the remaining gates.")
     return _gate_gaps(al_store.load(sid), stage)
 
 

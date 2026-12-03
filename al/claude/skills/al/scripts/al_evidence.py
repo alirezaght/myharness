@@ -156,7 +156,19 @@ def _commit(sid, entry):
         al_store.save(sid, st)
 
 
-def _create(sid, expected_run, *, gate_context=None, own_writer=None, **fields):
+def _create(sid, expected_run, **fields):
+    # Reacquire from disk. A terminal result can be waiting for our admission lock.
+    for delay in (0, 0.05, 0.2):
+        if delay:
+            time.sleep(delay)
+        try:
+            return _reserve(sid, expected_run, **fields)
+        except al_writers.UnconfirmedCheckOwner:
+            if delay == 0.2:
+                raise
+
+
+def _reserve(sid, expected_run, *, gate_context=None, own_writer=None, **fields):
     """Allocate the entry id and record it as RUNNING, atomically — refused when
     the session was restarted since the caller read the state."""
     with al_store.locked(sid):
@@ -186,12 +198,13 @@ def _create(sid, expected_run, *, gate_context=None, own_writer=None, **fields):
         entry["fp_before"] = _fingerprint(entry)
         entry["inputs_before"] = L.inputs_fingerprint(entry)
         _SNAPSHOTS[entry["reservation"]] = L.scope_snapshot(entry["scope"])
-        if destination is not None and not os.environ.get('HARNESS_CHECK_CONTEXT'):
+        if not os.environ.get('HARNESS_CHECK_CONTEXT'):
             # No local gate child can launch until the owner commits the first-launch barrier.
             # Persist the owner and reservation together, even if the caller dies on return.
             import al_process_observation
             entry['process_observation'] = al_process_observation.allocate(entry)
-            entry['gate_launch_phase'] = 'reserved'
+            if destination is not None:
+                entry['gate_launch_phase'] = 'reserved'
             al_store.save(sid, st)
             return entry
         al_store.save(sid, st)
@@ -694,6 +707,8 @@ def cmd_evidence_run(a, sid):
     else:
         sys.exit(f"al_state: no planned check named {a.area}; plan it or pass `-- <argv>`")
     if getattr(a, "storage_file", None):spec["storage"]=_storage_file(a, spec["argv"])
+    if planned and not L.same_command(spec, planned):
+        sys.exit(f"al_state: supplied check differs from planned area {a.area}; run the stored area or replan it")
     _require_scope(spec["scope"],spec.get("sources",[]),spec["cwd"])
     if not (al_store.REPO_ROOT / spec["cwd"]).is_dir():
         sys.exit(f"al_state: cwd {spec['cwd']} does not exist under {al_store.REPO_ROOT}")

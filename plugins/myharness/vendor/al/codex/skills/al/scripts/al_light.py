@@ -526,7 +526,7 @@ def approval_gaps(st):
     out += Review.gaps(st)
     review = st.get("review") or {}
     if review.get("route") == "light" and review.get("candidate"):
-        size = measure(st, review["candidate"])
+        size = measure(st) if "diff_artifact" in review["candidate"] else measure(st, review["candidate"])
         out += ["light limit exceeded (" + trigger + "): " + reason for trigger, reason in limit_gaps(size)]
     return out
 

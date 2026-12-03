@@ -284,13 +284,22 @@ def test_full_route_runs_from_start_to_approved_with_parallel_writers_and_two_re
     assert "observations" in Path(engineer["prompt"]).read_text()
     (repo / "svc/app.py").write_text(GOOD)
     (repo / "svc/tests/fixtures/rows.json").write_text("[1]\n")
-    stop, out = deliver(cli, tmp_path, engineer, writer_result(observations=drafts_for(cli)), "agent-eng")
+    result = writer_result(observations=drafts_for(cli))
+    fixture_check = {"area": "fixture", "tier": "focused", "kind": "check", "scope": ["svc/tests"],
+                            "argv": [PY, "-m", "json.tool", "svc/tests/fixtures/rows.json"]}
+    for draft in result["observations"]:
+        draft["evidence_area"] = ["suite", "fixture"]
+    stop, out = deliver(cli, tmp_path, engineer, result, "agent-eng")
     assert only(stop)["id"] == builder["id"]          # the parallel sibling is still awaited
     stop, out = deliver(cli, tmp_path, builder, writer_result(writer="builder", files=["svc/tests/fixtures/rows.json"],
-                                                             tests=[]), "agent-build")
+                                                             tests=[fixture_check]), "agent-build")
     fresh = only(stop, "review-fresh")
     st = state(cli)
     assert st["behavior_observations"] and st["phase"] == "REVIEW"
+    import al_artifacts as A
+    areas = {e["id"]: e["area"] for e in st["evidence"]["entries"]}
+    for ref in st["behavior_observations"]:
+        assert [areas[eid] for eid in A.read_json(ref)["evidence_ids"]] == ["suite", "fixture"]
     text = Path(fresh["prompt"]).read_text()
     # Independence: the fresh prompt is the packet alone, never the plan or earlier findings.
     assert st["proof_admission"]["report"]["stored_path"] not in text and "plan" not in text.lower().replace("explain", "")
@@ -1372,3 +1381,67 @@ def test_initial_structural_proposal_precedes_first_writer(cli, tmp_path, repo):
     assert not state(cli)["writers"]
     expected = "account service can resolve the eligible event"
     assert expected in planning["repair_proposal"] and expected in Path(planning["prompt"]).read_text()
+
+
+def test_writer_paths_reject_patterns_and_keep_existing_literal_components(repo):
+    import al_step
+    from al_writers import canonical_paths
+    (repo / "app" / "[id]").mkdir(parents=True)
+    literal = "app/[id]/new.py"
+    writer = {"id": "engineer", "role": "al-engineer", "files": [literal], "task": "Update this route"}
+    assert canonical_paths([literal]) == [literal]
+    assert not al_step.parse_plan({"writers": [writer]}, "full", "STANDARD")[1]
+    for pattern in ("src/**", "svc/test?.py", "src/[abc]"):
+        writer["files"] = [pattern]
+        assert "explicit files or directories" in " ".join(al_step.parse_plan({"writers": [writer]}, "full", "STANDARD")[1])
+        with pytest.raises(SystemExit, match="explicit files or directories"):
+            canonical_paths([pattern])
+
+
+def test_review_retains_oversized_evidence_and_bounds_rendered_candidate(repo):
+    import base64
+    import al_artifacts as artifacts
+    import al_review
+    content = b"large generated report\n" * 80000
+    (repo / "report.csv").write_bytes(content)
+    st = {"session_id": "large-review", "identity": {"merge_base": "HEAD"}, "writers": {}}
+    candidate = {"changed_paths": ["report.csv"], "base": "HEAD", "fingerprint": "original",
+                 "diff": "", "files": [], "untracked": {"report.csv": {"encoding": "base64",
+                 "content": base64.b64encode(content).decode()}}}
+    compact = al_review.review_candidate(st, st["session_id"], candidate)
+    assert len(json.dumps(compact)) < 24000
+    assert compact["fingerprint"] == candidate["fingerprint"]
+    assert compact["review_paths"] == ["report.csv"]
+    assert artifacts.read(compact["untracked_artifacts"]["report.csv"]) == content
+
+
+def test_evidence_admission_reloads_after_unconfirmed_owner_and_refuses_persistent_uncertainty(monkeypatch):
+    import al_evidence
+    import al_writers
+    calls = []
+    def reserve(sid, run, **fields):
+        calls.append(run)
+        if len(calls) != 2:
+            raise al_writers.UnconfirmedCheckOwner("al_state: reconcile interrupted check E11")
+        return {"id": "E12"}
+    monkeypatch.setattr(al_evidence, "_reserve", reserve)
+    monkeypatch.setattr(al_evidence.time, "sleep", lambda delay: None)
+    assert al_evidence._create("session", "run") == {"id": "E12"}
+    with pytest.raises(al_writers.UnconfirmedCheckOwner, match="E11"):
+        al_evidence._create("session", "run")
+    assert len(calls) == 5
+
+
+def test_gate_contention_preserves_wait_instead_of_dispatching_a_writer(monkeypatch):
+    import al_intent
+    import al_step
+    st = {"evidence": {"entries": []}}
+    monkeypatch.setattr(al_intent.al_store, "load", lambda sid: st)
+    monkeypatch.setattr(al_intent, "_gate_gaps", lambda st, stage: ["candidate gate still needs passing evidence"])
+    monkeypatch.setattr(al_intent, "step", lambda *args: (False, "al_state: shared-state check overlap E81"))
+    with pytest.raises(SystemExit, match="overlap E81") as refusal:
+        al_intent.run_gates(None, "session", "candidate")
+    monkeypatch.setattr(al_step, "_load", lambda sid: st)
+    stop = al_step._refusal(None, "session", ["verify"], str(refusal.value))
+    assert stop["stop"] == "DONE" and stop["outcome"] == "stopped"
+    assert "rerun `step`" in stop["recovery"] and "E81" in stop["summary"]

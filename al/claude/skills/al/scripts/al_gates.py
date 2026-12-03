@@ -249,7 +249,7 @@ def unverified(st):
     if not m:return []
     out=[{'gate':g['id'],'category':g['category'],'reason':g.get('reason',''),
           'verified_by':'not verified'}
-         for g in m['gates'] if g['applicability']=='UNRESOLVED' and g['id'] not in {'imports-unresolved','ci'}
+         for g in m['gates'] if g['applicability']=='UNRESOLVED' and g['id'] != 'ci'
          and not str((g.get('source') or {}).get('job','')).startswith('<unresolved-')]
     # Pipeline-verified CI jobs and services: recorded remote results, verbatim-recipe mappings (#17).
     import al_ci_evidence as CIEvidence

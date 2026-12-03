@@ -103,7 +103,7 @@ def _review_inputs(st):
     if missing:return missing,None,unobserved
     candidate=S.capture_candidate(st)
     candidate['changed_paths']=S.changed_paths(candidate['base'])
-    return missing,candidate,unobserved
+    return missing,review_candidate(st, st["session_id"], candidate),unobserved
 
 
 @S.decision
@@ -141,6 +141,55 @@ def observation_todo(st,missing):
     return ('. '+str(len(templates))+' ready-to-fill observation template(s) for exactly these scenarios: '+path+
             ' (replace every FILL: value from the passing runs: evidence ids, assertion locations, what each run showed), '
             'then record them all at once with `behavior observe --file '+path+'`')
+
+
+def review_candidate(st, sid, candidate):
+    """Retain the complete capture and give the reviewer bounded, attributable content."""
+    limit = 24 * 1024
+    file_inventory = json.dumps(candidate["files"], sort_keys=True).encode()
+    if (len(file_inventory) <= 1024 * 1024 and len(candidate["diff"].encode())
+            + sum(len(v["content"]) for v in candidate["untracked"].values()) <= limit):
+        return candidate
+    import base64
+    import al_assessments
+    compact = dict(candidate)
+    compact["rollout_triggered"] = al_assessments.triggers(candidate)[0]
+    compact["diff_artifact"] = A.snapshot_bytes(sid, candidate["diff"].encode(), "candidate-diff", "repository")
+    selected = set(candidate["changed_paths"])
+    if st.get("writers") and st.get("review_mode") != "whole-mr":
+        from al_task_attribution import classify_changes
+        selected.difference_update(classify_changes(st)["unchanged_preexisting"])
+    compact["review_paths"] = sorted(selected)
+    if len(file_inventory) > limit:
+        compact["file_inventory_artifact"] = A.snapshot_bytes(sid, file_inventory, "candidate-file-inventory", "repository")
+        compact["files"] = [row for row in candidate["files"] if row["path"] in selected]
+        if len(json.dumps(compact["files"]).encode()) > limit:
+            compact["files"] = []
+    import al_light
+    if al_light.active(st):
+        compact["light_size"] = al_light.measure(st, candidate)
+    # Scope only the presentation. Keep the complete file identities and full candidate digest.
+    diff = candidate["diff"]
+    if selected != set(candidate["changed_paths"]):
+        diff = S.git_bytes("diff", "--binary", candidate["base"], "--", *sorted(selected)).decode(errors="replace") if selected else ""
+    compact["diff"] = diff if len(diff.encode()) <= limit else ""
+    if not compact["diff"] and diff:
+        compact["review_diff_artifact"] = A.snapshot_bytes(sid, diff.encode(), "review-scope-diff", "repository")
+    remaining = limit - len(compact["diff"].encode())
+    compact["untracked"] = {}
+    refs = {}
+    for path, item in candidate["untracked"].items():
+        if path in selected and len(item["content"]) <= remaining:
+            compact["untracked"][path] = item
+            remaining -= len(item["content"])
+        else:
+            refs[path] = A.snapshot_bytes(sid, base64.b64decode(item["content"]), "candidate-file", path)
+    encoded_refs = json.dumps(refs, sort_keys=True, indent=2).encode()
+    if len(encoded_refs) > limit:
+        compact["untracked_manifest"] = A.snapshot_bytes(sid, encoded_refs, "candidate-file-references", "repository")
+    else:
+        compact["untracked_artifacts"] = refs
+    return compact
 
 
 def cmd_review_start(a,sid):
@@ -231,7 +280,7 @@ def cmd_packet(a,sid):
     context = K.packet_context(data)
     data['knowledge'] = al_light.knowledge_slot(context['items'])
     data['knowledge_metadata'] = K.packet_metadata(context, delta=data.get('review_mode') == 'delta')
-    raw=(json.dumps(data,sort_keys=True,separators=(',',':')) if data.get('review_mode')=='delta' else json.dumps(data,sort_keys=True)).encode()
+    raw=(json.dumps(data,sort_keys=True,separators=(',',':')) if data.get('review_mode')=='delta' else json.dumps(data,sort_keys=True,indent=2 if "diff_artifact" in data["candidate"] else None)).encode()
     ref=A.snapshot_bytes(sid,raw,'review-packet-'+a.stage+('-v2' if Behavior.enabled(st) else ''),'runtime')
     r['packets'][a.stage]=ref; al_store.save(sid,st)
     if a.output: Path(a.output).write_bytes(raw)

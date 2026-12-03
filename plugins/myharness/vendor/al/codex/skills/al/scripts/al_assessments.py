@@ -12,7 +12,7 @@ def triggers(candidate):
     changed=[posixpath.normpath(p) for p in candidate.get('changed_paths',[])]
     alembic=any(len(parts:=PurePosixPath(p).parts)>=5 and parts[0]=='services' and parts[2:4]==('alembic','versions') for p in changed)
     diff=candidate['diff']
-    rollout=alembic or any(re.search(r'(migration|terraform|infra/|\.tf$|\.env|event|pubsub|config)',p,re.I) for p in changed) or bool(re.search(r'^\+.*(os\.environ|process\.env|import\.meta\.env|Pub/Sub|pubsub)',diff,re.M))
+    rollout=candidate.get("rollout_triggered", False) or alembic or any(re.search(r'(migration|terraform|infra/|\.tf$|\.env|event|pubsub|config)',p,re.I) for p in changed) or bool(re.search(r'^\+.*(os\.environ|process\.env|import\.meta\.env|Pub/Sub|pubsub)',diff,re.M))
     ui=any(rendered_path(p) for p in changed)
     return rollout,ui
 

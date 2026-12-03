@@ -74,6 +74,8 @@ def sibling_drift(command, st, *, current=None, rerun=None):
 def canonical_paths(paths):
     out=[]
     for raw in paths:
+        if al_parallel.wildcard_ownership(raw):
+            refuse("list explicit files or directories such as src instead of src/**")
         p=Path(raw)
         target=(al_store.REPO_ROOT/p).resolve()
         if p.is_absolute() or '..' in p.parts or target == al_store.REPO_ROOT or al_store.REPO_ROOT not in target.parents:
@@ -109,6 +111,10 @@ def _check_effects(st, spec):
     return []
 
 
+class UnconfirmedCheckOwner(SystemExit):
+    """Retry admission after releasing the ledger lock to let the owner settle."""
+
+
 def admit_check(st, spec, *, gate_context=None, own_writer=None):
     from al_execution_tasks import admit_check as execution_check
     execution_check(st, spec, gate_context=gate_context)
@@ -125,7 +131,9 @@ def admit_check(st, spec, *, gate_context=None, own_writer=None):
     for e in st['evidence']['entries']:
         if e.get('reconciliation') or (e['status']!='RUNNING' and not e.get('interrupted')): continue
         import al_process_observation
-        if e.get('interrupted') or al_process_observation.observe(e)['owner'] != 'live': refuse('reconcile interrupted check '+e['id'])
+        if e.get('interrupted'): refuse('reconcile interrupted check '+e['id'])
+        if al_process_observation.observe(e)['owner'] != 'live':
+            raise UnconfirmedCheckOwner('al_state: reconcile interrupted check '+e['id'])
         if shared or _check_effects(st,e): refuse('shared-state check overlap '+e['id'])
     # A base gate runs in a disposable checkout of the base commit: writers in the working tree
     # cannot affect it, nor it them.

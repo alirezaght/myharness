@@ -164,6 +164,8 @@ def save(sid, st):
         with os.fdopen(fd, "w") as f:
             f.write(json.dumps(st, indent=2, allow_nan=False))
             f.flush()
+            if os.fstat(f.fileno()).st_size > 16 * 1024 * 1024:
+                raise SystemExit("al_state: run state exceeds the protected 16 MiB limit; previous state retained")
             os.fsync(f.fileno())
         os.replace(tmp, path)
         directory = os.open(RUNTIME_DIR, os.O_RDONLY)

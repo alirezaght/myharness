@@ -81,7 +81,8 @@ else:
         if read(path)!=transaction:raise ValueError('protected run transaction changed')
 validate(transaction,value)
 validate_live(manifest['interpreter_execution_identity'],manifest['interpreter'],observe(os.getpid()))
-old=read_state(transaction)
+try:old=read_state(transaction)
+except (ValueError,OSError) as exc:raise SystemExit("alctl: run state read refused: "+str(exc)) from None
 if run_context.readonly and (transaction['status']!='ACTIVE' or old is None):raise ValueError('existing-run requires matching ACTIVE state')
 if transaction['status']=='ACTIVE' and old is None:raise ValueError('active runtime state missing')
 if request.get('prepared_start') and old is not None:raise ValueError('prepared bootstrap cannot overwrite published state')
@@ -103,16 +104,24 @@ import al_state
 explicit=[] if request.get('native_implicit') else ['--session',transaction['session_id']]
 sys.argv=[str(payload/prefix/'al_state.py'),*explicit,*request['argv']]
 control_exit=None
-try:al_state.main()
+import contextlib, io
+step_output=io.StringIO() if request['argv'][:1]==['step'] else None
+try:
+    with contextlib.redirect_stdout(step_output) if step_output is not None else contextlib.nullcontext():
+        al_state.main()
 except SystemExit as exit:
     control_exit=exit
 transaction=run_context.transaction
-if run_context.readonly:
-    with coordinated(value) as path:
-        if read(path)!=request['transaction']:raise ValueError('existing-run protected binding changed')
-    if read_state(transaction) is None:raise ValueError('existing-run state disappeared')
-elif not request.get('prepared_start') and read_state(transaction) is not None:commit_run_binding(transaction)
+try:
+    if run_context.readonly:
+        with coordinated(value) as path:
+            if read(path)!=request['transaction']:raise ValueError('existing-run protected binding changed')
+        if read_state(transaction) is None:raise ValueError('existing-run state disappeared')
+    elif not request.get('prepared_start') and read_state(transaction) is not None:commit_run_binding(transaction)
+except (ValueError,OSError) as exc:
+    raise SystemExit('alctl: run binding verification refused: '+str(exc)) from None
 complete(control_exit.code if control_exit is not None and isinstance(control_exit.code,int) else 0)
+if step_output is not None:sys.stdout.write(step_output.getvalue())
 if control_exit is not None:raise control_exit
 """
 )

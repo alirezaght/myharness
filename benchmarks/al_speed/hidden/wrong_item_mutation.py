@@ -60,6 +60,15 @@ def pytest_configure(config):
             activated = True
         return response
 
+    dispatch = Flask.full_dispatch_request
+
+    def capture_request(app):
+        # A candidate may consume the body with cache=False in its view.
+        if request.method == "PATCH":
+            request.get_data(cache=True)
+        return dispatch(app)
+
+    Flask.full_dispatch_request = capture_request
     Flask.process_response = change_persisted_state
 
 

@@ -125,7 +125,7 @@ def start(st, sid, candidate):
     """Start the light review of the current candidate (the review-start light branch)."""
     from al_render import render_line
     current = Light.authority(st)
-    size = Light.measure(st, candidate)
+    size = candidate.get("light_size") or Light.measure(st, candidate)
     st["review_iteration"] += 1
     st["review"] = {"id": "R" + str(st["review_iteration"]), "route": "light", "stage": STAGE,
                     "candidate": candidate, "task_hash": al_task.task_hash(st), "packets": {},
@@ -182,7 +182,7 @@ def packet(st, sid, r, binding):
 
 def issue_packet(st, sid, r, binding, output, render):
     data = packet(st, sid, r, binding)
-    raw = json.dumps(data, sort_keys=True).encode()
+    raw = json.dumps(data, sort_keys=True, indent=2 if "diff_artifact" in data["candidate"] else None).encode()
     ref = A.snapshot_bytes(sid, raw, "review-packet-light", "runtime")
     r["packets"][STAGE] = ref
     al_store.save(sid, st)
@@ -636,7 +636,7 @@ def save(a, sid, st):
         refuse("issued attempt unavailable; replace the unsaved stage explicitly")
     if authored:
         r["light_authored"] = A.snapshot_bytes(sid, raw, AUTHORED_KIND, a.file)
-        raw = json.dumps(data, sort_keys=True).encode()
+        raw = json.dumps(data, sort_keys=True, indent=2).encode()
     ref = A.snapshot_bytes(sid, raw, "architect-light-review", a.file)
     requirements = J.snapshot(sid, data["requirements"], "light-requirements-v1")
     r["light"] = ref
