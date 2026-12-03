@@ -193,6 +193,9 @@ prove that inherited context is absent; the ordinary packet-local AL review rema
 available. See [knowledge evaluation accounting](docs/knowledge/evaluation-accounting.md)
 and [native compatibility](docs/native-compatibility.md).
 
+For optional local semantic retrieval setup, query modes, citations, measured results and
+known limits, see the [semantic retrieval operator guide](docs/knowledge/semantic-retrieval.md).
+
 The knowledge graph is opt-in. `harness investigate` does not index a repository nobody
 has indexed: on a large monorepo that costs more than an investigation gains, and files,
 symbols and text are what grep and reads already give an agent. Run
