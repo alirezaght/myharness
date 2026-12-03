@@ -286,8 +286,21 @@ class NativeAuthor:
         self.diagnostics = []
 
     def run(self, inputs, *, cancelled=lambda: False, observed=lambda process: None):
-        self.diagnostics = []
         context = validate_context(inputs)
+        instruction = INVESTIGATION_PROMPT if inputs.get("investigation") else ""
+        return self._run_bounded(
+            inputs,
+            PROMPT + instruction + context,
+            lambda raw: validate_output(raw, inputs),
+            cancelled=cancelled,
+            observed=observed,
+        )
+
+    def _run_bounded(self, inputs, prompt, validator, *, cancelled, observed, model=None):
+        """Shared no-tool transport; callers retain their own strict input/output contracts."""
+        self.diagnostics = []
+        self.usage = None
+        self.profile_identity = None
         with tempfile.TemporaryDirectory(prefix="harness-authoring-") as directory:
             root = Path(directory)
             profile = build_profile(self.host, root, executable=self.executable)
@@ -303,6 +316,7 @@ class NativeAuthor:
                 or admitted.get("profile_identity") != profile["identity"]
             ):
                 raise ValueError("Native host profile unavailable or changed since request")
+            self.profile_identity = profile["identity"]
             output = root / "result.json"
             argv = [
                 profile["executable"]["path"],
@@ -317,14 +331,19 @@ class NativeAuthor:
                 str(root),
                 "-",
             ]
+            if model is not None:
+                from harness.native_tool_policy import restricted_catalog
+
+                if model not in {m["slug"] for m in restricted_catalog()["models"]}:
+                    raise ValueError("unsupported native summary model")
+                argv[2:2] = ["--model", model]
             # Files bound output memory; a temporary directory supplies no repository access.
             with (
                 (root / "stdout").open("w+b") as stdout,
                 (root / "stderr").open("w+b") as stderr,
                 (root / "input").open("w+b") as stdin,
             ):
-                instruction = INVESTIGATION_PROMPT if inputs.get("investigation") else ""
-                stdin.write((PROMPT + instruction + context).encode())
+                stdin.write(prompt.encode())
                 stdin.seek(0)
                 with subprocess.Popen(
                     argv,
@@ -407,6 +426,7 @@ class NativeAuthor:
                                 ):
                                     raise ValueError("Native emitted an invalid completed turn")
                                 completed = True
+                                self.usage = usage
                             item = event.get("item", {})
                             if not isinstance(item, dict):
                                 raise ValueError("Native emitted an invalid event")
@@ -460,7 +480,7 @@ class NativeAuthor:
                             raise ValueError("Native did not complete a successful turn")
                         if not output.is_file():
                             raise ValueError("Native returned no authoring output")
-                        return validate_output(output.read_bytes(), inputs)
+                        return validator(output.read_bytes())
                     finally:
                         try:
                             os.killpg(process.pid, signal.SIGKILL)
