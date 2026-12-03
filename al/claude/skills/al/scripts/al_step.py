@@ -425,6 +425,11 @@ def new_dispatch(st, sid, *, role, stage, body, writer=None, packet_attempt=None
         # and a Claude Architect cannot name a run explicitly (the guard refuses --session), so in a
         # run not bound to the conversation the supervisor saves the agent's final JSON block verbatim.
         capture = "final-message"
+    native_writer = (role == "al-engineer" and stage in {"writer", "observations"}
+                     and st.get("classification") == "STANDARD" and _platform() == "codex"
+                     and (capture == "native-final" or parent and _find(st, parent).get("delivery")))
+    if native_writer:
+        capture = "final-message"
     directory = _dir(sid)
     prompt, result = directory / (did + "-prompt.md"), directory / (did + "-result.json")
     command = inbox_command(st, sid, attempt, role)
@@ -451,6 +456,9 @@ def new_dispatch(st, sid, *, role, stage, body, writer=None, packet_attempt=None
                        ("packet_attempt", packet_attempt)):
         if value:
             record[key] = value
+    if native_writer:
+        import al_native_delivery
+        record["delivery"] = al_native_delivery.binding(st, record)
     record["classification"] = st.get("classification")
     if stage == "writer" and st.get("classification") == "STANDARD" and writer:
         import al_parallel
@@ -486,7 +494,7 @@ def _dispatch_stop(records):
     out = []
     for d in records:
         out.append({key: d[key] for key in ("id", "role", "agent", "stage", "route", "prompt", "result", "inbox", "fresh")
-                    if key in d} | {k: d[k] for k in ("writer", "resume", "resume_dispatch", "capture",
+                    if key in d} | {k: d[k] for k in ("writer", "resume", "resume_dispatch", "capture", "delivery",
                                           "classification", "requires_supervision", "parallel_step", "component_areas") if d.get(k)})
     names = " ".join(d["id"] for d in records)
     submit = ("submit `step --dispatch <id> --agent-id <host agent id>` for " + names
@@ -752,6 +760,11 @@ def consume(parent, sid, a):
     raw, source = _result_bytes(st, d, a)
     if raw is None:
         refuse("no result for " + d["id"] + ": pass --result FILE, or let the agent store it with `inbox put`")
+    if d.get("delivery"):
+        if not getattr(parent, "host_dispatch", False) or not a.agent_id:
+            refuse("native writer delivery requires its authenticated owning host")
+        import al_native_delivery
+        al_native_delivery.verify(st, d, a.agent_id, raw)
     with _edit(sid) as st:
         _find(st, d["id"])["agent_id"] = a.agent_id or _find(st, d["id"]).get("resume")
     d = _find(_load(sid), d["id"])
@@ -1017,7 +1030,8 @@ def _start_writers(parent, sid, writers, *, extra="", resume=None, correction=No
                 st["step"].setdefault("extra_writers", []).append(w)
                 st["step"]["corrections"].pop(0)
             records.append(new_dispatch(st, sid, role=w["role"], stage="writer", body=body, writer=w["id"],
-                                        resume=resume or _warm(st, w["role"], w["id"])))
+                                        resume=resume or _warm(st, w["role"], w["id"]),
+                                        capture="native-final" if getattr(parent, "host_dispatch", False) else None))
     return _dispatch_stop(records)
 
 
@@ -1305,9 +1319,17 @@ def _dispatch_planning(parent, sid, output):
         return _dispatch_stop(existing)
     packet = _dir(sid) / ("planning-" + attempt + ".json")
     packet.write_text(output, encoding="utf-8")
+    # Only the native STANDARD route uses the smaller presentation. Canonical output is retained.
+    if getattr(parent, "host_dispatch", False) and st.get("classification") == "STANDARD":
+        import al_planning_presenter
+        reference = A.snapshot_bytes(sid, output.encode(), "canonical-planning-response", str(packet))
+        presented = al_planning_presenter.compact(json.loads(output), reference)
+        packet = _dir(sid) / ("planning-authoring-" + attempt + ".json")
+        packet.write_text(json.dumps(presented, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     body = ("MODE: PLAN\nAL-Architect planning for this run. Your planning packet is " + str(packet)
             + " (the issued packet, its content, authoring view and `report_template`). Read it in full, inspect the "
-            "repository, and author the complete architect-planning-report-v1 from the template.")
+            "repository, and author the complete architect-planning-report-v1 from the template. "
+            "If authoring_instructions are present, follow them; canonical_response retains the original response.")
     with _edit(sid) as st:
         record = new_dispatch(st, sid, role="al-architect", stage="planning", body=body, packet_attempt=attempt,
                               capture="final-message" if getattr(parent, "host_dispatch", False) else None)
@@ -1815,7 +1837,8 @@ def _step_locked(a, sid):
             if getattr(a, "host_dispatch", False) and a.dispatch and a.agent_id and not a.result:
                 import al_comms
                 target = _target(st, a)
-                if (target["stage"] == "writer" and not al_inbox.stored(st, target["attempt"])
+                if (target["stage"] == "writer" and not target.get("delivery")
+                        and not al_inbox.stored(st, target["attempt"])
                         and any(q["kind"] == "blocking" for q in al_comms.open_questions(st))):
                     with _edit(sid) as current:
                         _find(current, target["id"])["agent_id"] = a.agent_id

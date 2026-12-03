@@ -1,0 +1,1030 @@
+{
+  "issue": 240,
+  "measured_utc": "2026-12-03T09:31:21.098144+00:00",
+  "phases": [
+    {
+      "phase": "initial",
+      "arm": "direct",
+      "elapsed": 61.405410051345825,
+      "requests": 7,
+      "tokens": {
+        "input_tokens": 203255,
+        "cached_input_tokens": 179584,
+        "output_tokens": 3278,
+        "total_tokens": 206533
+      },
+      "begin": "2026-12-03T09:09:09.213138+00:00",
+      "end": "2026-12-03T09:10:10.618548+00:00",
+      "terminal": "completed",
+      "baseline_tree": "00d3ad3738df8222e0f9b44dfc8e1178b7358381",
+      "request_sha256": "e5d58ce2e4fdda03e5df7578dd1883d9e0bbb50cba287ecff120c7f8181d1207",
+      "sessions": [
+        {
+          "thread_hash": "e14ddbac5ce4de88461a82367bd5513e74f7fbea647d68d0baf132fc77bee82f",
+          "role": null,
+          "requests": 7,
+          "tokens": {
+            "input_tokens": 203255,
+            "cached_input_tokens": 179584,
+            "output_tokens": 3278,
+            "total_tokens": 206533
+          }
+        }
+      ],
+      "accounting_sha256": "a889225b2b6c553c3c0a455ef173801c2f94580adf6454102f8488e2f33e7128",
+      "grade": {
+        "external": {
+          "exit": 0,
+          "passed": 21
+        },
+        "delivered": {
+          "exit": 0,
+          "passed": 19
+        },
+        "original_inventory_unchanged": true,
+        "seconds": 0.3920590877532959
+      },
+      "files": {
+        ".gitignore": {
+          "sha256": "a51104264729e7b362ea8c739de0ada29ba6e4f6047580ec3a3fd330ad20fd47",
+          "bytes": 28
+        },
+        ".gitlab-ci.yml": {
+          "sha256": "5baacc153981d46e3e3dc4bab2a70861a6980a4e0c20ac9c396f09911ec401cb",
+          "bytes": 36
+        },
+        "inventory/__init__.py": {
+          "sha256": "9db0266db0ebf8c7540b124a21f8eedf1f6990447e5528655b8bf69d8735ba03",
+          "bytes": 2908
+        },
+        "requirements.txt": {
+          "sha256": "3068291528ddcaff864571b73f1b764e9eb63692f25f019c4c57dfaedf377b84",
+          "bytes": 27
+        },
+        "service.py": {
+          "sha256": "54ef6c6f9022d3f4f42c2198bcd3acf5eb1ea2ad897f3bdb6e9eaf8f4679cc20",
+          "bytes": 3235
+        },
+        "test_original_public.py": {
+          "sha256": "10729ae9afff533e5e7d2c7c9f99882d0521a6f48cb6f6b43190789108439d3d",
+          "bytes": 1908
+        },
+        "tests/test_public_access.py": {
+          "sha256": "5f58afee70e196204203f4c3cab2d9aba74b401ddf25e51855a3f038e814c59e",
+          "bytes": 5613
+        }
+      }
+    },
+    {
+      "phase": "initial",
+      "arm": "governed",
+      "elapsed": 582.5214037895203,
+      "requests": 90,
+      "tokens": {
+        "input_tokens": 4699422,
+        "cached_input_tokens": 4404736,
+        "output_tokens": 24079,
+        "total_tokens": 4723501
+      },
+      "begin": "2026-12-03T09:09:48.150050+00:00",
+      "end": "2026-12-03T09:19:30.671454+00:00",
+      "terminal": "APPROVED",
+      "baseline_tree": "00d3ad3738df8222e0f9b44dfc8e1178b7358381",
+      "request_sha256": "e5d58ce2e4fdda03e5df7578dd1883d9e0bbb50cba287ecff120c7f8181d1207",
+      "sessions": [
+        {
+          "thread_hash": "4712e89fcab6fe171b2fb2c2c3c0e44300ce42f3e18b092979d7c23e5dd65688",
+          "role": null,
+          "requests": 5,
+          "tokens": {
+            "input_tokens": 168691,
+            "cached_input_tokens": 154752,
+            "output_tokens": 282,
+            "total_tokens": 168973
+          }
+        },
+        {
+          "thread_hash": "e21594e2c1c64a0836537f1a8475161e1d9e2c14bfc0d3684802ff7ab2bbd93d",
+          "role": "al-architect",
+          "requests": 6,
+          "tokens": {
+            "input_tokens": 215795,
+            "cached_input_tokens": 198400,
+            "output_tokens": 3605,
+            "total_tokens": 219400
+          }
+        },
+        {
+          "thread_hash": "0f3abb43408fb0f83a1fd2cd444fdabd404ad0afe019b499fb4d15afcac576b2",
+          "role": null,
+          "requests": 6,
+          "tokens": {
+            "input_tokens": 205725,
+            "cached_input_tokens": 184320,
+            "output_tokens": 350,
+            "total_tokens": 206075
+          }
+        },
+        {
+          "thread_hash": "5c4d398c030404531c4d0655aa02025b7d2e03e3c58058ecfecf6a8e00b77258",
+          "role": "al-engineer",
+          "requests": 10,
+          "tokens": {
+            "input_tokens": 440614,
+            "cached_input_tokens": 401920,
+            "output_tokens": 7144,
+            "total_tokens": 447758
+          }
+        },
+        {
+          "thread_hash": "1fb213e944df3d544f9e2f1f5f1266ccdf43559823711f26c65ccf3a80547c32",
+          "role": null,
+          "requests": 12,
+          "tokens": {
+            "input_tokens": 523741,
+            "cached_input_tokens": 490496,
+            "output_tokens": 722,
+            "total_tokens": 524463
+          }
+        },
+        {
+          "thread_hash": "c729f32a29f73206ea100243570e1b93da7765d8cb9f14c109dfeb5e238e6851",
+          "role": "al-architect",
+          "requests": 17,
+          "tokens": {
+            "input_tokens": 851307,
+            "cached_input_tokens": 792960,
+            "output_tokens": 4909,
+            "total_tokens": 856216
+          }
+        },
+        {
+          "thread_hash": "2a2a664631f97968ede4131b059f85ffbd8ca1a8e5c7d54615d1d9f8a6ac358e",
+          "role": null,
+          "requests": 4,
+          "tokens": {
+            "input_tokens": 132597,
+            "cached_input_tokens": 104448,
+            "output_tokens": 269,
+            "total_tokens": 132866
+          }
+        },
+        {
+          "thread_hash": "2d380103cab3fbc837e6be83a19c4e75f9a59ffaf02b850f033cbe1de67dde15",
+          "role": "al-architect",
+          "requests": 7,
+          "tokens": {
+            "input_tokens": 277441,
+            "cached_input_tokens": 226432,
+            "output_tokens": 1776,
+            "total_tokens": 279217
+          }
+        },
+        {
+          "thread_hash": "a12ec3ea981456866c649e4bd65423cd39a340d10abe4d24246431177d6af310",
+          "role": "operational Builder",
+          "requests": 8,
+          "tokens": {
+            "input_tokens": 262760,
+            "cached_input_tokens": 240384,
+            "output_tokens": 2017,
+            "total_tokens": 264777
+          }
+        },
+        {
+          "thread_hash": "08db1e91b44550d83d2b94659478266b9d1a92b37fe0d7b427a2a81fe80d345c",
+          "role": "supervisor handoff",
+          "requests": 15,
+          "tokens": {
+            "input_tokens": 1620751,
+            "cached_input_tokens": 1610624,
+            "output_tokens": 3005,
+            "total_tokens": 1623756
+          }
+        }
+      ],
+      "accounting_sha256": "249c6021fc9888be1198ce47bf57a10366138649169287f944dfcd69921c8201",
+      "grade": {
+        "external": {
+          "exit": 0,
+          "passed": 21
+        },
+        "delivered": {
+          "exit": 0,
+          "passed": 19
+        },
+        "original_inventory_unchanged": true,
+        "seconds": 0.406203031539917
+      },
+      "files": {
+        ".gitignore": {
+          "sha256": "a51104264729e7b362ea8c739de0ada29ba6e4f6047580ec3a3fd330ad20fd47",
+          "bytes": 28
+        },
+        ".gitlab-ci.yml": {
+          "sha256": "5baacc153981d46e3e3dc4bab2a70861a6980a4e0c20ac9c396f09911ec401cb",
+          "bytes": 36
+        },
+        "inventory/__init__.py": {
+          "sha256": "9db0266db0ebf8c7540b124a21f8eedf1f6990447e5528655b8bf69d8735ba03",
+          "bytes": 2908
+        },
+        "requirements.txt": {
+          "sha256": "3068291528ddcaff864571b73f1b764e9eb63692f25f019c4c57dfaedf377b84",
+          "bytes": 27
+        },
+        "service.py": {
+          "sha256": "fd0bb89cecc1247091a30c7f1e9c2f2b6fca721a4d33a5ea7895fe32d5209d7a",
+          "bytes": 3400
+        },
+        "test_original_public.py": {
+          "sha256": "10729ae9afff533e5e7d2c7c9f99882d0521a6f48cb6f6b43190789108439d3d",
+          "bytes": 1908
+        },
+        "tests/test_public_access.py": {
+          "sha256": "5cd4cdc0778b97aa6f7fa2610f7f11c3b2eff30bffba13542c98db78087b405c",
+          "bytes": 6784
+        }
+      },
+      "workflow": {
+        "status": "APPROVED",
+        "phase": "DONE",
+        "review_status": "APPROVED",
+        "dispatches": [
+          {
+            "id": "D1",
+            "stage": "planning",
+            "role": "al-architect",
+            "status": "consumed",
+            "agent_hash": "e21594e2c1c64a0836537f1a8475161e1d9e2c14bfc0d3684802ff7ab2bbd93d"
+          },
+          {
+            "id": "D2",
+            "stage": "writer",
+            "role": "al-engineer",
+            "status": "consumed",
+            "agent_hash": "5c4d398c030404531c4d0655aa02025b7d2e03e3c58058ecfecf6a8e00b77258",
+            "delivery": {
+              "attempt": "19098969f915d1d36553c099",
+              "dispatch": "D2",
+              "mode": "native-final",
+              "prompt_sha256": "b920ef1577cc6327f88e5c9de0cfea20cd7cea01b310dd1d6038607eb52989e6",
+              "role": "al-engineer",
+              "role_profile_sha256": "cb983a5570bba68b65d39a4c2ff59c40930f5e7d1223ec7198968926c977f2b5",
+              "writer": "access"
+            },
+            "result_digest_matches": true,
+            "startup": [
+              {
+                "verdict": "PASS",
+                "snapshot_sha256": "c4509cd64613b1c14dcccffdbbe59e0dcc88b33c6cea298f90017865c4994b71",
+                "diagnostic_only": false,
+                "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e"
+              }
+            ]
+          },
+          {
+            "id": "D3",
+            "stage": "operational",
+            "role": "al-builder",
+            "status": "consumed",
+            "agent_hash": "a12ec3ea981456866c649e4bd65423cd39a340d10abe4d24246431177d6af310"
+          },
+          {
+            "id": "D4",
+            "stage": "review-fresh",
+            "role": "al-architect",
+            "status": "superseded",
+            "agent_hash": "c729f32a29f73206ea100243570e1b93da7765d8cb9f14c109dfeb5e238e6851"
+          },
+          {
+            "id": "D5",
+            "stage": "review-fresh",
+            "role": "al-architect",
+            "status": "superseded",
+            "agent_hash": "c729f32a29f73206ea100243570e1b93da7765d8cb9f14c109dfeb5e238e6851"
+          },
+          {
+            "id": "D6",
+            "stage": "review-fresh",
+            "role": "al-architect",
+            "status": "consumed",
+            "agent_hash": "c729f32a29f73206ea100243570e1b93da7765d8cb9f14c109dfeb5e238e6851"
+          },
+          {
+            "id": "D7",
+            "stage": "review-compare",
+            "role": "al-architect",
+            "status": "consumed",
+            "agent_hash": "2d380103cab3fbc837e6be83a19c4e75f9a59ffaf02b850f033cbe1de67dde15"
+          }
+        ]
+      },
+      "planning": [
+        {
+          "compact_bytes": 16283,
+          "canonical_bytes": 12335,
+          "separate_task_bytes": 14870,
+          "prior_required_read_bytes": 27205,
+          "canonical_sha256": "74f0c885d5a0ae4fe2ffbe3a4b793f199955d67e0c5c0bd8f8032644466568ef"
+        }
+      ],
+      "packaged_stages": [
+        {
+          "dispatch": "D4",
+          "stage": "review-fresh",
+          "role": "al-architect",
+          "wall_seconds": 67.97773003578186,
+          "total_tokens": 691971
+        },
+        {
+          "dispatch": "D2",
+          "stage": "writer",
+          "role": "al-engineer",
+          "wall_seconds": 129.55189394950867,
+          "total_tokens": 653833
+        },
+        {
+          "dispatch": "D7",
+          "stage": "review-compare",
+          "role": "al-architect",
+          "wall_seconds": 56.92580437660217,
+          "total_tokens": 412083
+        },
+        {
+          "dispatch": "D6",
+          "stage": "review-fresh",
+          "role": "al-architect",
+          "wall_seconds": 38.781211137771606,
+          "total_tokens": 397377
+        },
+        {
+          "dispatch": "D1",
+          "stage": "planning",
+          "role": "al-architect",
+          "wall_seconds": 79.54661893844604,
+          "total_tokens": 388373
+        },
+        {
+          "dispatch": "D5",
+          "stage": "review-fresh",
+          "role": "al-architect",
+          "wall_seconds": 37.99580764770508,
+          "total_tokens": 291331
+        }
+      ],
+      "packaged_tokens": 2834968,
+      "operational_builder_tokens": 264777,
+      "supervisor_handoff_tokens": 1623756,
+      "waits_overlap_work": true,
+      "native_guardian_tokens": 0
+    },
+    {
+      "phase": "maintenance",
+      "arm": "direct",
+      "elapsed": 55.35552668571472,
+      "requests": 6,
+      "tokens": {
+        "input_tokens": 185397,
+        "cached_input_tokens": 175616,
+        "output_tokens": 3135,
+        "total_tokens": 188532
+      },
+      "begin": "2026-12-03T09:19:47.060709+00:00",
+      "end": "2026-12-03T09:20:42.416236+00:00",
+      "terminal": "completed",
+      "baseline_tree": "6c9e2b89e3567cb54cc42a34f4b5f00bc4f9c057",
+      "request_sha256": "a942fbb7587560989881eb7631f0a8d8c0fcf2b59b416dd5d00c18ac722584a5",
+      "sessions": [
+        {
+          "thread_hash": "5b1eef7ca75712d8abe1f381da48d132133bbf519804bb2fc447bc8e06922198",
+          "role": null,
+          "requests": 6,
+          "tokens": {
+            "input_tokens": 185397,
+            "cached_input_tokens": 175616,
+            "output_tokens": 3135,
+            "total_tokens": 188532
+          }
+        }
+      ],
+      "accounting_sha256": "9eac440790b0f577a393712b0124feb8fbc65ef05a5ca2820039d116eea63f99",
+      "grade": {
+        "external": {
+          "exit": 0,
+          "passed": 36
+        },
+        "delivered": {
+          "exit": 0,
+          "passed": 35
+        },
+        "original_inventory_unchanged": true,
+        "seconds": 0.5232341289520264
+      },
+      "files": {
+        ".gitignore": {
+          "sha256": "a51104264729e7b362ea8c739de0ada29ba6e4f6047580ec3a3fd330ad20fd47",
+          "bytes": 28
+        },
+        ".gitlab-ci.yml": {
+          "sha256": "5baacc153981d46e3e3dc4bab2a70861a6980a4e0c20ac9c396f09911ec401cb",
+          "bytes": 36
+        },
+        "inventory/__init__.py": {
+          "sha256": "9db0266db0ebf8c7540b124a21f8eedf1f6990447e5528655b8bf69d8735ba03",
+          "bytes": 2908
+        },
+        "requirements.txt": {
+          "sha256": "3068291528ddcaff864571b73f1b764e9eb63692f25f019c4c57dfaedf377b84",
+          "bytes": 27
+        },
+        "service.py": {
+          "sha256": "3b72a32e9e68a7ccf354c1eedfd492b05ae018d14ecdad989fd8284bfdad31bf",
+          "bytes": 4901
+        },
+        "test_original_public.py": {
+          "sha256": "10729ae9afff533e5e7d2c7c9f99882d0521a6f48cb6f6b43190789108439d3d",
+          "bytes": 1908
+        },
+        "tests/test_public_access.py": {
+          "sha256": "8319eb3ed51d2105756ee7ffdd48efa3e51bce4e110d3d89983fb545fa05e16b",
+          "bytes": 10898
+        }
+      }
+    },
+    {
+      "phase": "maintenance",
+      "arm": "governed",
+      "elapsed": 699.6852920055389,
+      "requests": 128,
+      "tokens": {
+        "input_tokens": 6160981,
+        "cached_input_tokens": 5614720,
+        "output_tokens": 27182,
+        "total_tokens": 6188163
+      },
+      "begin": "2026-12-03T09:19:32.119072+00:00",
+      "end": "2026-12-03T09:31:11.804364+00:00",
+      "terminal": "APPROVED",
+      "baseline_tree": "e231eee64cc4de35cbf05b63f8f89b453e8e274f",
+      "request_sha256": "a942fbb7587560989881eb7631f0a8d8c0fcf2b59b416dd5d00c18ac722584a5",
+      "sessions": [
+        {
+          "thread_hash": "09955a6552bb6e5178df33c902be2fa8ab09e86eef2377abcd03ee45fc6f2611",
+          "role": null,
+          "requests": 4,
+          "tokens": {
+            "input_tokens": 133861,
+            "cached_input_tokens": 104448,
+            "output_tokens": 268,
+            "total_tokens": 134129
+          }
+        },
+        {
+          "thread_hash": "22fc3204bda692648bf155bf988003109efdfca61b25485998d11b14a99e4525",
+          "role": "al-architect",
+          "requests": 6,
+          "tokens": {
+            "input_tokens": 225956,
+            "cached_input_tokens": 179072,
+            "output_tokens": 2845,
+            "total_tokens": 228801
+          }
+        },
+        {
+          "thread_hash": "55886b4840dd637d5e586b60b43ca0e76a5035c207d676af87ae70f27f8df18e",
+          "role": null,
+          "requests": 12,
+          "tokens": {
+            "input_tokens": 477060,
+            "cached_input_tokens": 435968,
+            "output_tokens": 749,
+            "total_tokens": 477809
+          }
+        },
+        {
+          "thread_hash": "384ad2657d6f5cbce7b54d75e2a896667155b27f19a3ad2200993df276ddca59",
+          "role": "al-engineer",
+          "requests": 21,
+          "tokens": {
+            "input_tokens": 1048163,
+            "cached_input_tokens": 988672,
+            "output_tokens": 9306,
+            "total_tokens": 1057469
+          }
+        },
+        {
+          "thread_hash": "150eab9e3ae7478d958a44969aff49001603b542f232cb44dc859533702e3e2e",
+          "role": null,
+          "requests": 5,
+          "tokens": {
+            "input_tokens": 166750,
+            "cached_input_tokens": 131072,
+            "output_tokens": 278,
+            "total_tokens": 167028
+          }
+        },
+        {
+          "thread_hash": "b9ec827d1c8acbeaf36cb5cdfbbed6155587671352d0453594e13ae352ad0b94",
+          "role": "al-architect",
+          "requests": 12,
+          "tokens": {
+            "input_tokens": 616033,
+            "cached_input_tokens": 556032,
+            "output_tokens": 2759,
+            "total_tokens": 618792
+          }
+        },
+        {
+          "thread_hash": "e7f172ad0860e041590efdf503b72c26c6de938b91b9d836707842d684339c04",
+          "role": null,
+          "requests": 5,
+          "tokens": {
+            "input_tokens": 166875,
+            "cached_input_tokens": 138368,
+            "output_tokens": 287,
+            "total_tokens": 167162
+          }
+        },
+        {
+          "thread_hash": "332a740af5b320109ccf3ba82575ddcf6ba478512a621308cd32cc261fc47792",
+          "role": "al-architect",
+          "requests": 12,
+          "tokens": {
+            "input_tokens": 502114,
+            "cached_input_tokens": 446208,
+            "output_tokens": 2185,
+            "total_tokens": 504299
+          }
+        },
+        {
+          "thread_hash": "5c9889622b3aec66c933df609531f97e0a4b96ff17ccf3e4c29ba005a15bc5a4",
+          "role": null,
+          "requests": 1,
+          "tokens": {
+            "input_tokens": 21460,
+            "cached_input_tokens": 5888,
+            "output_tokens": 356,
+            "total_tokens": 21816
+          }
+        },
+        {
+          "thread_hash": "b4fb88af8a9854e034e975946ec8a032f0dd677d1b25cfde1cb5c3e643c53214",
+          "role": null,
+          "requests": 5,
+          "tokens": {
+            "input_tokens": 166601,
+            "cached_input_tokens": 154752,
+            "output_tokens": 307,
+            "total_tokens": 166908
+          }
+        },
+        {
+          "thread_hash": "6cc9235ecef7c66a743138555a42cca4ce897106b7e12939053e650e920d7330",
+          "role": "al-architect",
+          "requests": 13,
+          "tokens": {
+            "input_tokens": 599627,
+            "cached_input_tokens": 543616,
+            "output_tokens": 2539,
+            "total_tokens": 602166
+          }
+        },
+        {
+          "thread_hash": "8d12586295cfe89a4094db9e61626a32e17132fe83401f7dd7b20201a0b27a2e",
+          "role": null,
+          "requests": 4,
+          "tokens": {
+            "input_tokens": 132706,
+            "cached_input_tokens": 120832,
+            "output_tokens": 258,
+            "total_tokens": 132964
+          }
+        },
+        {
+          "thread_hash": "096e1a34da31e848522e93239a7951e3d0587454fc55dc707f0ae75964ea092b",
+          "role": "al-architect",
+          "requests": 10,
+          "tokens": {
+            "input_tokens": 432065,
+            "cached_input_tokens": 406016,
+            "output_tokens": 2154,
+            "total_tokens": 434219
+          }
+        },
+        {
+          "thread_hash": "0259b26c829ea7fafefd4bd7513b9ec4077a7668225ee35ca59b99a009eb11f1",
+          "role": "operational Builder",
+          "requests": 10,
+          "tokens": {
+            "input_tokens": 348372,
+            "cached_input_tokens": 283648,
+            "output_tokens": 1962,
+            "total_tokens": 350334
+          }
+        },
+        {
+          "thread_hash": "08db1e91b44550d83d2b94659478266b9d1a92b37fe0d7b427a2a81fe80d345c",
+          "role": "supervisor handoff",
+          "requests": 8,
+          "tokens": {
+            "input_tokens": 1123338,
+            "cached_input_tokens": 1120128,
+            "output_tokens": 929,
+            "total_tokens": 1124267
+          }
+        }
+      ],
+      "accounting_sha256": "f3c37bef5a9237baf21dbafd83c3ad2a6c4cebc622367e5c0a9966f364d3477d",
+      "grade": {
+        "external": {
+          "exit": 0,
+          "passed": 36
+        },
+        "delivered": {
+          "exit": 0,
+          "passed": 22
+        },
+        "original_inventory_unchanged": true,
+        "seconds": 0.46204304695129395
+      },
+      "files": {
+        ".gitignore": {
+          "sha256": "a51104264729e7b362ea8c739de0ada29ba6e4f6047580ec3a3fd330ad20fd47",
+          "bytes": 28
+        },
+        ".gitlab-ci.yml": {
+          "sha256": "5baacc153981d46e3e3dc4bab2a70861a6980a4e0c20ac9c396f09911ec401cb",
+          "bytes": 36
+        },
+        "inventory/__init__.py": {
+          "sha256": "9db0266db0ebf8c7540b124a21f8eedf1f6990447e5528655b8bf69d8735ba03",
+          "bytes": 2908
+        },
+        "requirements.txt": {
+          "sha256": "3068291528ddcaff864571b73f1b764e9eb63692f25f019c4c57dfaedf377b84",
+          "bytes": 27
+        },
+        "service.py": {
+          "sha256": "f9572f72a8a205f5a17573217c4ae45e33babddbff764af1a95164334d50a4db",
+          "bytes": 5662
+        },
+        "test_original_public.py": {
+          "sha256": "10729ae9afff533e5e7d2c7c9f99882d0521a6f48cb6f6b43190789108439d3d",
+          "bytes": 1908
+        },
+        "tests/test_public_access.py": {
+          "sha256": "d58c95e7c3f0ffa91bfba2d301bd5393f4ed51d6a949eb18687b84b8772ae173",
+          "bytes": 13089
+        }
+      },
+      "workflow": {
+        "status": "APPROVED",
+        "phase": "DONE",
+        "review_status": "APPROVED",
+        "dispatches": [
+          {
+            "id": "D1",
+            "stage": "planning",
+            "role": "al-architect",
+            "status": "consumed",
+            "agent_hash": "22fc3204bda692648bf155bf988003109efdfca61b25485998d11b14a99e4525"
+          },
+          {
+            "id": "D2",
+            "stage": "writer",
+            "role": "al-engineer",
+            "status": "consumed",
+            "agent_hash": "384ad2657d6f5cbce7b54d75e2a896667155b27f19a3ad2200993df276ddca59",
+            "delivery": {
+              "attempt": "38b21734eb9f2196efe0b62f",
+              "dispatch": "D2",
+              "mode": "native-final",
+              "prompt_sha256": "5c70e3980e3f17fde83f914cad392e768cd64194af927dd68b2690c09ef27ff3",
+              "role": "al-engineer",
+              "role_profile_sha256": "cb983a5570bba68b65d39a4c2ff59c40930f5e7d1223ec7198968926c977f2b5",
+              "writer": "access"
+            },
+            "result_digest_matches": true,
+            "startup": [
+              {
+                "verdict": "PASS",
+                "snapshot_sha256": "21ffa1c4e11b1c7d00d127598462313661dec6553b2c72c6af8d3b08671fc615",
+                "diagnostic_only": false,
+                "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e"
+              }
+            ]
+          },
+          {
+            "id": "D3",
+            "stage": "review-fresh",
+            "role": "al-architect",
+            "status": "consumed",
+            "agent_hash": "b9ec827d1c8acbeaf36cb5cdfbbed6155587671352d0453594e13ae352ad0b94",
+            "review_status": "CHANGES_REQUIRED",
+            "findings": [
+              {
+                "id": "R1-F1",
+                "severity": "BLOCKING",
+                "description": "Authenticated POST /favorites returns 400 for a valid 4,301-digit positive integer identifying no listing, although the missing-listing contract requires JSON 404."
+              },
+              {
+                "id": "R1-F2",
+                "severity": "BLOCKING",
+                "description": "DELETE with a 4,301-digit positive listing ID fails during route conversion, returning HTML 404 to both clients where guests require JSON 401 and members require JSON 404."
+              }
+            ]
+          },
+          {
+            "id": "D4",
+            "stage": "review-compare",
+            "role": "al-architect",
+            "status": "consumed",
+            "agent_hash": "332a740af5b320109ccf3ba82575ddcf6ba478512a621308cd32cc261fc47792",
+            "review_status": "CHANGES_REQUIRED",
+            "findings": [
+              {
+                "id": "R1-F1",
+                "severity": "BLOCKING",
+                "description": "Authenticated POST classifies a valid positive integer beyond the decoder's conversion limit as malformed and returns 400 where the unknown listing requires JSON 404."
+              },
+              {
+                "id": "R1-F2",
+                "severity": "BLOCKING",
+                "description": "DELETE route conversion rejects long positive IDs before authentication and returns HTML 404 where guests require JSON 401 and members require JSON 404."
+              }
+            ]
+          },
+          {
+            "id": "D5",
+            "stage": "writer",
+            "role": "al-engineer",
+            "status": "consumed",
+            "agent_hash": "384ad2657d6f5cbce7b54d75e2a896667155b27f19a3ad2200993df276ddca59",
+            "delivery": {
+              "attempt": "3d238a19e738aab1e02378e1",
+              "dispatch": "D5",
+              "mode": "native-final",
+              "prompt_sha256": "6d029ffaf0fb9ba1dcb13d01a45e0bf5ebc86a6e645ae846e05b091f1f0dfb23",
+              "role": "al-engineer",
+              "role_profile_sha256": "cb983a5570bba68b65d39a4c2ff59c40930f5e7d1223ec7198968926c977f2b5",
+              "writer": "corr1-engineer"
+            },
+            "result_digest_matches": true,
+            "startup": [
+              {
+                "verdict": "PASS",
+                "snapshot_sha256": "adc798db2001456140c6737e228aac56e7c7654ec89bbec4c7f07b1468951f58",
+                "diagnostic_only": false,
+                "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e"
+              }
+            ]
+          },
+          {
+            "id": "D6",
+            "stage": "operational",
+            "role": "al-builder",
+            "status": "consumed",
+            "agent_hash": "0259b26c829ea7fafefd4bd7513b9ec4077a7668225ee35ca59b99a009eb11f1"
+          },
+          {
+            "id": "D7",
+            "stage": "review-fresh",
+            "role": "al-architect",
+            "status": "consumed",
+            "agent_hash": "6cc9235ecef7c66a743138555a42cca4ce897106b7e12939053e650e920d7330",
+            "review_status": "APPROVED",
+            "findings": []
+          },
+          {
+            "id": "D8",
+            "stage": "review-compare",
+            "role": "al-architect",
+            "status": "consumed",
+            "agent_hash": "096e1a34da31e848522e93239a7951e3d0587454fc55dc707f0ae75964ea092b",
+            "review_status": "APPROVED",
+            "findings": []
+          }
+        ]
+      },
+      "planning": [
+        {
+          "compact_bytes": 18790,
+          "canonical_bytes": 12678,
+          "separate_task_bytes": 21585,
+          "prior_required_read_bytes": 34263,
+          "canonical_sha256": "118a6b725897ec5f5691a54e767aef8a7d766e839bb74474ff9fc32e0c856de9"
+        }
+      ],
+      "packaged_stages": [
+        {
+          "dispatch": "D5",
+          "stage": "writer",
+          "role": "al-engineer",
+          "wall_seconds": 101.25232243537903,
+          "total_tokens": 865932
+        },
+        {
+          "dispatch": "D3",
+          "stage": "review-fresh",
+          "role": "al-architect",
+          "wall_seconds": 84.0865831375122,
+          "total_tokens": 785820
+        },
+        {
+          "dispatch": "D7",
+          "stage": "review-fresh",
+          "role": "al-architect",
+          "wall_seconds": 74.9607446193695,
+          "total_tokens": 769074
+        },
+        {
+          "dispatch": "D4",
+          "stage": "review-compare",
+          "role": "al-architect",
+          "wall_seconds": 75.82857823371887,
+          "total_tokens": 671461
+        },
+        {
+          "dispatch": "D2",
+          "stage": "writer",
+          "role": "al-engineer",
+          "wall_seconds": 105.03859114646912,
+          "total_tokens": 669346
+        },
+        {
+          "dispatch": "D8",
+          "stage": "review-compare",
+          "role": "al-architect",
+          "wall_seconds": 65.47983694076538,
+          "total_tokens": 567183
+        },
+        {
+          "dispatch": "D1",
+          "stage": "planning",
+          "role": "al-architect",
+          "wall_seconds": 69.88449382781982,
+          "total_tokens": 362930
+        }
+      ],
+      "packaged_tokens": 4691746,
+      "operational_builder_tokens": 350334,
+      "supervisor_handoff_tokens": 1124267,
+      "waits_overlap_work": true,
+      "native_guardian_tokens": 21816
+    }
+  ],
+  "model": "gpt-6.2-sol / medium for both writers",
+  "method": {
+    "issue": 240,
+    "workload": "Same public build and unseen maintenance held by operator",
+    "prior_protocol": "frozen-protocol.json",
+    "frozen_before_governed": true,
+    "seed": "82d43f875549308385d4c530c53bf951635870cd",
+    "writer": "gpt-6.2-sol",
+    "effort": "medium",
+    "inference": "signed-in Codex only",
+    "deps": "New clean Git checkout for each build. Both arms share the same prebuilt immutable workload Python toolchain from the preceding trial; setup is excluded from workflow times.",
+    "timing": "Direct from writer launch through final response. Governed from protected runtime start through terminal approval; all in-run retries and handoffs counted. Independent post-run grading and engineering reported separately.",
+    "measurement": "Native request usage per originating thread, including all governed parent and role calls. Input includes cached reads; total is input plus output.",
+    "stops": "Retain every failed or refused attempt; never replay a denied delivery through another mode. Stopped runs are not completed results.",
+    "graders": [
+      "test_access.py",
+      "test_favorites.py"
+    ],
+    "request_hashes": {
+      "initial": "e5d58ce2e4fdda03e5df7578dd1883d9e0bbb50cba287ecff120c7f8181d1207",
+      "maintenance": "a942fbb7587560989881eb7631f0a8d8c0fcf2b59b416dd5d00c18ac722584a5"
+    },
+    "seed_change": "A real pytest CI binding was added to the same seed for both arms. Both routes received the same explicit public test command. Prior attempts retain their original inputs and results.",
+    "followup": "Fixed equal operator instruction to run the public suite before returning, while preserving all protected gates. The governed writer assignment references the accepted spec once. Both arms rerun with the same seed and updated public instruction.",
+    "supervision": "The operator uses the frozen packaged drive_plan, drive_work, native host and startup check; the authenticated host stays alive across explicit handoffs. The supervisor reads any issued operational stop and the actual role resolves it. All handoffs included."
+  },
+  "earlier_attempts": [
+    {
+      "phase": "initial",
+      "elapsed": 220.70218682289124,
+      "terminal": "RUNNING",
+      "requests": 31,
+      "tokens": {
+        "input_tokens": 1233013,
+        "cached_input_tokens": 1027328,
+        "output_tokens": 10887,
+        "total_tokens": 1243900
+      },
+      "complete_approval": false,
+      "accounting_sha256": "82c28c1afbbc3fec6f0991ee2961d46ace723e71622cfff2816ffa5bccdc0f57",
+      "reason": "Issued native policy path mismatch; protected admission refused."
+    },
+    {
+      "phase": "initial",
+      "elapsed": 236.69081282615662,
+      "terminal": "RUNNING",
+      "requests": 36,
+      "tokens": {
+        "input_tokens": 1457014,
+        "cached_input_tokens": 1288448,
+        "output_tokens": 11025,
+        "total_tokens": 1468039
+      },
+      "complete_approval": false,
+      "accounting_sha256": "c5c941979fba936cc2e454f65f150d3b2048e3c613f60c4bc4505d449381b2cf",
+      "reason": "Isolated readiness check failed; duplicate Flask endpoint."
+    },
+    {
+      "phase": "initial",
+      "elapsed": 811.1641080379486,
+      "terminal": "RUNNING",
+      "requests": 144,
+      "tokens": {
+        "input_tokens": 9777847,
+        "cached_input_tokens": 9311744,
+        "output_tokens": 36523,
+        "total_tokens": 9814370
+      },
+      "complete_approval": false,
+      "accounting_sha256": "09610f614ee366dd0fc6ff46aa72221264932c27eb68eb6cee85706ae4091d16",
+      "reason": "Comparison review required sourced root verification; the original seed had no executable repository test job."
+    },
+    {
+      "phase": "initial",
+      "elapsed": 218.70799016952515,
+      "terminal": "RUNNING",
+      "requests": 30,
+      "tokens": {
+        "input_tokens": 1249159,
+        "cached_input_tokens": 1124480,
+        "output_tokens": 11236,
+        "total_tokens": 1260395
+      },
+      "complete_approval": false,
+      "accounting_sha256": "61a3ae0e50258043aa911f156518b988e842b113759b87810e1acac793a10246",
+      "reason": "On the corrected seed, the isolated readiness check caught a duplicate Flask endpoint before review."
+    }
+  ],
+  "completed_totals": {
+    "direct": {
+      "elapsed": 116.76093673706055,
+      "requests": 13,
+      "tokens": {
+        "input_tokens": 388652,
+        "cached_input_tokens": 355200,
+        "output_tokens": 6413,
+        "total_tokens": 395065
+      }
+    },
+    "governed": {
+      "elapsed": 1282.2066957950592,
+      "requests": 218,
+      "tokens": {
+        "input_tokens": 10860403,
+        "cached_input_tokens": 10019456,
+        "output_tokens": 51261,
+        "total_tokens": 10911664
+      }
+    }
+  },
+  "candidate_sources": {
+    "al/claude/skills/al/reference/parity-manifest.json": "baf30c9b7bafaf1fe6b0222956d2f41cde62d0af3fed7054e8c44d1d8a1322b1",
+    "al/claude/skills/al/scripts/al_inbox.py": "217776a5b784d0be22a2f26b6bc5db483cd3aff4a1d9b478453f0f4d4df26297",
+    "al/claude/skills/al/scripts/al_step.py": "f753f9a3d9e6a82023be3efad72677efbd13d6889a9a53111a8524a2200b4d3b",
+    "al/codex/skills/al/reference/parity-manifest.json": "baf30c9b7bafaf1fe6b0222956d2f41cde62d0af3fed7054e8c44d1d8a1322b1",
+    "al/codex/skills/al/scripts/al_inbox.py": "217776a5b784d0be22a2f26b6bc5db483cd3aff4a1d9b478453f0f4d4df26297",
+    "al/codex/skills/al/scripts/al_step.py": "f753f9a3d9e6a82023be3efad72677efbd13d6889a9a53111a8524a2200b4d3b",
+    "al/codex/skills/al/tests/test_planning_template.py": "2aecbc99b6aa6d399bf56bba02f5dbe0a2c90c1d6abd466c88901ba6a010cd6f",
+    "plugins/myharness/scripts/codex_light_host.py": "3c04b1a1ae3784c45833eb27b5d7e4ff6ea818121d55cde1d9a9fa32df57e273",
+    "tests/test_plugin_standard.py": "01014e06a61eaf7fa9499b9733b9a1cb427345db0f1f7fccc3bc0e05bdf9c5bb",
+    "al/claude/skills/al/scripts/al_codex_native.py": "853ef0a046ea1b89e194d8f657702506b177293e0a9ca9f2d8e8c81d096b6ae6",
+    "al/claude/skills/al/scripts/al_native_delivery.py": "3c39c4ce4d5bf2833031a13da13b26e504ec5dd8308babf938706b74fb24de6c",
+    "al/claude/skills/al/scripts/al_planning_presenter.py": "d74cda5af748901a73196aa802fc6e59e70a792ff1877daa14ac793933c7ea28",
+    "al/codex/skills/al/scripts/al_codex_native.py": "853ef0a046ea1b89e194d8f657702506b177293e0a9ca9f2d8e8c81d096b6ae6",
+    "al/codex/skills/al/scripts/al_native_delivery.py": "3c39c4ce4d5bf2833031a13da13b26e504ec5dd8308babf938706b74fb24de6c",
+    "al/codex/skills/al/scripts/al_planning_presenter.py": "d74cda5af748901a73196aa802fc6e59e70a792ff1877daa14ac793933c7ea28",
+    "al/codex/skills/al/tests/test_native_delivery.py": "cb7826e701319599ede7ef50f11194474e743f7251e9cb0031eaa75c9cd4dac9"
+  },
+  "accounting_scope": "Native signed-in Codex token records include cached inputs once. Packaged times and role tokens are retained separately. The inclusive totals also charge every enclosing supervisor request during an operational handoff, even when it covered other investigation. Overlapping waits are not additive.",
+  "timing_scope": "Wall time per phase from actual launch through final answer (direct) or real approval (governed). Independent post-freeze grading and plugin development excluded. Both maintenance routes began after both builds froze; they overlapped in wall time.",
+  "public_replay": {
+    "archive": "public-access-v98-replay-2026-12-03.tar.gz",
+    "sha256": "847104de086f75187f9b38b441ccf98daf9ed8372906b9d24c288326cd0926fe"
+  },
+  "post_hoc_review_regression": {
+    "source_test_sha256": "d58c95e7c3f0ffa91bfba2d301bd5393f4ed51d6a949eb18687b84b8772ae173",
+    "test": "test_favorites_large_positive_ids_require_authentication_then_return_not_found",
+    "stages": {
+      "direct": {
+        "exit": 1,
+        "overall": "1 failed in 4.75s",
+        "product_sha256": "3b72a32e9e68a7ccf354c1eedfd492b05ae018d14ecdad989fd8284bfdad31bf"
+      },
+      "governed": {
+        "exit": 0,
+        "overall": "1 passed in 2.01s",
+        "product_sha256": "f9572f72a8a205f5a17573217c4ae45e33babddbff764af1a95164334d50a4db"
+      }
+    },
+    "method": "Post-hoc regression requested by independent review. Same test bytes and immutable Python dependencies for both products. Excluded from the 36 predeclared external checks and from measured writer time."
+  },
+  "candidate_note": "Frozen 0.1.98 candidate. Final host edits sort imports from a single module and apply formatting; normalized host syntax and protected core sources match. Benchmark fixtures and provider runs are Codex only.",
+  "decision": "Hold promotion for this workload until the governed route meets the time and token targets. Single paired measurement."
+}

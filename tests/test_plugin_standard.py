@@ -689,3 +689,151 @@ def test_unchanged_observations_preserve_writer_identity_without_another_startup
     assert observed == [before] and source.read_bytes() == before
     assert json.loads(next(root.glob("D1-startup-*.json")).read_bytes())["verdict"] == "PASS"
     assert list(root.glob("D2-startup-*.json")) == []
+
+
+def test_native_writer_host_captures_authenticated_final_result_before_guarded_step(
+    tmp_path, monkeypatch
+):
+    import hashlib
+
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[1] / "plugins/myharness/scripts")
+    )
+    import codex_light_host as host
+    from light import parse_report
+
+    prompt = tmp_path / "D2-prompt.md"
+    prompt.write_text("# AL dispatch D2\nReturn final JSON.\n")
+    result = tmp_path / "D2-result.json"
+    issued = {
+        "id": "D2",
+        "agent": "al-engineer",
+        "role": "al-engineer",
+        "prompt": str(prompt),
+        "result": str(result),
+        "delivery": {"mode": "native-final", "attempt": "fresh"},
+    }
+    journal = tmp_path / "D2-codex-launch.json"
+    journal.write_text(
+        json.dumps(
+            {
+                "prompt_sha256": hashlib.sha256(prompt.read_bytes()).hexdigest(),
+                "delivery": issued["delivery"],
+            }
+        )
+    )
+    monkeypatch.setattr(host, "verify_launcher", lambda *args, **kwargs: None)
+    monkeypatch.setattr(host, "native_child", lambda *args: "observed-writer")
+    authored = '{"kind":"al-writer-result-v1","writer":"owner","summary":"exact authored text"}'
+    monkeypatch.setattr(
+        host, "native_receipt", lambda *args: ("```json\n" + authored + "\n```", [])
+    )
+    monkeypatch.setattr(
+        host,
+        "native_transcript",
+        lambda *args: [{"payload": {"source": {"subagent": {"thread_spawn": {}}}}}],
+    )
+    launcher = object.__new__(host.CodexHost)
+    launcher.root, launcher.plugin, launcher.sessions = (
+        tmp_path,
+        tmp_path / "plugin",
+        tmp_path / "sessions",
+    )
+    launcher.continuations, launcher.parse_report = {}, parse_report
+    monkeypatch.setattr(
+        launcher, "_policy_paths", lambda dispatch: (tmp_path / "skill", tmp_path / "profile")
+    )
+    agent, path = launcher._deliver(
+        issued,
+        {},
+        [
+            {"type": "thread.started", "thread_id": "parent"},
+            {"type": "turn.completed", "usage": {}},
+        ],
+        0,
+        elapsed_seconds=1,
+    )
+    assert agent == "observed-writer" and path == str(result)
+    assert result.read_text() == authored
+    receipt = json.loads((tmp_path / "D2-codex-result.json").read_bytes())
+    assert receipt["delivery"] == issued["delivery"]
+    assert receipt["result_sha256"] == hashlib.sha256(authored.encode()).hexdigest()
+    before = result.read_bytes()
+    with pytest.raises(host.CodexDeliveryError, match="mode changed"):
+        launcher._deliver(
+            dict(issued, delivery={"mode": "other"}),
+            {},
+            [
+                {"type": "thread.started", "thread_id": "parent"},
+                {"type": "turn.completed", "usage": {}},
+            ],
+            0,
+            elapsed_seconds=1,
+        )
+    assert result.read_bytes() == before
+
+
+def test_native_writer_launch_uses_issued_immutable_policy_and_keeps_failure_terminal(
+    tmp_path, monkeypatch
+):
+    import hashlib
+
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[1] / "plugins/myharness/scripts")
+    )
+    import codex_light_host as host
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    snapshot = tmp_path / "registry/installer/cli/snapshots/pinned/codex"
+    profile = snapshot / "agents/al-engineer.toml"
+    profile.parent.mkdir(parents=True)
+    profile.write_text(
+        'model="gpt-6.2-sol"\nmodel_reasoning_effort="medium"\nsandbox_mode="workspace-write"\n'
+    )
+    skill = snapshot / "skills/al/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("name: al\n$al <task>\n")
+    prompt = workspace / "D2-prompt.md"
+    prompt.write_text("# AL dispatch D2\nReturn exact final result.\n")
+    delivery = {"mode": "native-final", "attempt": "fresh"}
+    for key, path in (("skill", skill), ("role_profile", profile)):
+        delivery[key + "_path"] = str(path)
+        delivery[key + "_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    issued = {
+        "id": "D2",
+        "agent": "al-engineer",
+        "role": "al-engineer",
+        "prompt": str(prompt),
+        "result": str(workspace / "D2-result.json"),
+        "delivery": delivery,
+    }
+    launcher = object.__new__(host.CodexHost)
+    launcher.executable, launcher.root, launcher.plugin = (
+        "codex",
+        workspace,
+        tmp_path / "stale-plugin",
+    )
+    launcher.session_id, launcher.continuations = "protected-run", {}
+    calls = []
+
+    def launch(argv, **kwargs):
+        calls.append(argv)
+        assert "agents.al-engineer.config_file=" + json.dumps(str(profile)) in argv
+        assert host.expected_al_skill_read(skill) in kwargs["input"]
+        assert str(launcher.plugin) not in kwargs["input"]
+        return subprocess.CompletedProcess(argv, 2)
+
+    monkeypatch.setattr(subprocess, "run", launch)
+    with pytest.raises(host.CodexDeliveryError, match="could not complete"):
+        launcher.complete(issued)
+    journal = workspace / "D2-codex-launch.json"
+    before = journal.read_bytes()
+    assert json.loads(before)["delivery"] == delivery
+    with pytest.raises(host.CodexDeliveryError, match="prior launch or delivery"):
+        launcher.complete(issued)
+    assert len(calls) == 1 and journal.read_bytes() == before
+    assert not Path(issued["result"]).exists()
+    skill.write_text("changed policy")
+    with pytest.raises(host.CodexDeliveryError, match="policy is changed or unsafe"):
+        launcher._policy_paths(issued)

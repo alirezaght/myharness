@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 from evidence_helpers import plan_na_gates
 from execution_helpers import bound
@@ -297,3 +298,74 @@ def test_real_asserting_test_scope_requires_new_execution_before_observation(
     before=state_file().read_bytes();code,out,err=cli('evidence','plan','--help')
     assert code==0 and 'asserting test files' in ' '.join(out.split())
     assert 'Command arguments do not expand' in ' '.join(out.split()) and state_file().read_bytes()==before
+
+
+def test_compact_authoring_keeps_unique_task_text_and_canonical_validation(cli, repo, tmp_path, monkeypatch):
+    import al_artifacts as A
+    import al_planning_presenter as presenter
+    import al_planning_template as template
+    import al_proof_json as J
+
+    packet = _packet(cli, repo, tmp_path, monkeypatch)
+    canonical = A.snapshot_bytes(packet['content']['binding']['session_id'], J.raw(packet),
+                                 'canonical-planning-response', 'test planning packet')
+    view = presenter.compact(packet, canonical)
+    assert J.read(view['canonical_response']) == packet
+    assert view['content'] == packet['content'] and view['authoring'] == packet['authoring']
+    assert view['task_views'][0]['canonical_artifact'] == packet['content']['task_package']
+    assert len(J.raw(view)) < len(J.raw(packet))
+    # The author fills the smaller template; the existing validator restores only its fixed fields.
+    report = json.loads(json.dumps(view['report_template']).replace('FILL: ', 'Architect: '))
+    expected = _filled(packet)
+    restored = json.loads(json.dumps(report))
+    template.restore_fixed(restored, packet['report_template'])
+    assert restored == expected
+    path = tmp_path / 'compact-report.json'
+    for corrupt in ('packet', 'requirements'):
+        bad = json.loads(json.dumps(report))
+        if corrupt == 'packet':
+            bad['packet_sha256'] = '0' * 64
+        else:
+            bad['authored_obligations']['obligations'][0]['criterion_ids'] = []
+        path.write_text(json.dumps(bad))
+        code, out, err = cli('planning', 'report', '--file', str(path))
+        assert code != 0, (corrupt, code, out, err)
+        assert J.read(view['canonical_response']) == packet
+    path.write_text(json.dumps(report))
+    code, out, err = cli('planning', 'report', '--file', str(path))
+    assert code == 0, (code, out, err)
+    stored = json.loads(Path(json.loads(out)['report']['stored_path']).read_bytes())
+    assert stored == expected
+    assert cli('planning', 'admit')[0] == 0
+
+
+def test_repeated_task_text_view_is_byte_lossless_with_unique_suffix_and_provenance():
+    import al_planning_presenter as presenter
+
+    original = 'Original requirement α with exact whitespace.\n' * 40
+    accepted = original + '\nUnique accepted addition β.  '
+    package = {'original_request': original, 'accepted_spec': accepted,
+               'acceptance': {'text': accepted, 'source': 'explicit owner acceptance'},
+               'constraints': ['Preserve this unique constraint'], 'criteria': ['AC-unique']}
+    view = presenter.deduplicate_text(package)
+    assert view['original_request'] == original
+    assert view['accepted_spec']['text_parts'] == [
+        {'same_text_as': '/original_request'}, {'text': '\nUnique accepted addition β.  '}]
+    assert view['acceptance']['text'] == {'same_text_as': '/accepted_spec'}
+    assert view['acceptance']['source'] == package['acceptance']['source']
+    assert view['constraints'] == package['constraints'] and view['criteria'] == package['criteria']
+    def resolve(value):
+        if isinstance(value, dict):
+            if set(value) == {'same_text_as'}:
+                found = view
+                for key in value['same_text_as'].split('/')[1:]:
+                    found = found[key]
+                return resolve(found)
+            if set(value) == {'text_parts'}:
+                return ''.join(resolve(part) if 'same_text_as' in part else part['text'] for part in value['text_parts'])
+            return {key: resolve(child) for key, child in value.items()}
+        if isinstance(value, list):
+            return [resolve(child) for child in value]
+        return value
+    assert resolve(view) == package
+    assert len(json.dumps(view)) < len(json.dumps(package)) / 2

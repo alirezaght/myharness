@@ -82,6 +82,9 @@ def stored(st, attempt):
 
 def put(st, sid, attempt, role, raw):
     """Store `raw` for the issued `attempt` (refusing any other attempt, a second put or another role)."""
+    if any(d.get("attempt") == attempt and d.get("delivery")
+           for d in (st.get("step") or {}).get("dispatches", [])):
+        refuse("inbox put: this attempt was issued for authenticated native final-message delivery")
     current = issued(st)
     if attempt not in current:
         known = ", ".join(v["stage"] + " " + k for k, v in sorted(current.items())) or "none"
