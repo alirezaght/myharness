@@ -321,3 +321,43 @@ All elapsed times include checkout setup, the baseline check, repairs and approv
 Keep the active writer from the first edit through any corrections and follow-up maintenance. Verify its exact clean commit against the operator’s mandatory checks. Block on a failed check. When important requirements lack passing mapped tests, send them together to one independent reviewer and return any blocking finding to the same writer. Measure the independently sampled direct route and the time when the active writer’s own output first passed ordinary checks.
 
 Evaluate three Codex workloads through approval: the local-access build, previously unseen favorites maintenance, and the scoped JSON 404 repair. The owner's quality-adjusted screen allows less than 1.5 times direct elapsed time and total tokens when there is a material, demonstrated improvement in the delivered code or tests. Record ordinary behavior checks, defects found and reproducible differences in regression protection. Additional reviews and passing check counts alone do not establish that improvement.
+
+### Codex measurements through approval
+
+The direct column comes from a separately sampled Codex writer. Both columns include ordinary mandatory checks, setup and corrections. Maintenance time starts with disclosure on the same writer chat. Total tokens count input, including cached input, plus output. The last two columns isolate the additional time and tokens after the Harness writer's own output first passed ordinary checks.
+
+| Wave and task | Direct seconds / tokens | Harness seconds / tokens | Time / token ratio versus direct | After ordinary approval | Review tokens or subsequent writer work |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Confirm build | 99.4 s / 139,745 | 113.1 s / 264,786 | 1.14× / 1.89× | +6.19 s | +17,106 |
+| Confirm maintenance | 111.7 s / 273,817 | 104.7 s / 210,867 | 0.94× / 0.77× | +6.28 s | +19,267 |
+| Confirm listing-repair | 62.5 s / 145,313 | 65.0 s / 186,797 | 1.04× / 1.29× | +1.55 s | +0 |
+| Pilot build | 102.4 s / 159,634 | 121.3 s / 254,835 | 1.18× / 1.60× | +7.15 s | +17,105 |
+| Pilot maintenance | 102.3 s / 166,356 | 112.6 s / 227,532 | 1.10× / 1.37× | +6.08 s | +19,229 |
+| Pilot listing-repair | 57.3 s / 163,331 | 63.6 s / 227,734 | 1.11× / 1.39× | +2.35 s | +0 |
+
+Summed across the three confirmatory tasks, direct took 273.6 s and 558,875 tokens. Harness took 282.8 s and 662,450 tokens (1.03× time, 1.19× tokens). These are sums of individual task times.
+
+The pilot began before the stale-commit and provider guards were finalized. The confirmatory wave used the final runtime. Both use the same signed-in Codex model, medium effort, ordinary suites and frozen-image verification contract. The build and maintenance share a writer within each arm and each maintenance starts from its own approved build. The listing repair starts from the same historical JSON 404 defect in both arms. One final pair per task limits inference about future runs.
+
+### Post-approval code quality
+
+All twelve products passed the 32-client lifecycle and their unmodified delivered tests. Each row shows which regressions the writer's tests detected.
+
+| Wave and task | Direct caught | Harness caught | Harness independent reviews | Both costs below 1.5× direct |
+| --- | --- | --- | --- | --- |
+| Confirm build | none | sessions, revoke | PASS | no |
+| Confirm maintenance | favorites | favorites | PASS | yes |
+| Confirm listing-repair | listing | listing | none | yes |
+| Pilot build | listing | listing | PASS | no |
+| Pilot maintenance | listing, favorites | listing, favorites | PASS | yes |
+| Pilot listing-repair | listing | listing | none | yes |
+
+On the confirmatory build, two Harness-delivered tests caught loss of an existing same-account session. The direct build suite missed it. The Harness tests were already present before independent review. This build used 1.89× direct tokens. The pilot did not reproduce that test advantage.
+
+The listing probe changes the long-ID JSON 404 into a plain-text 404. The sessions probe rejects an older valid session on /me, and the supplemental revoke probe invalidates the session throughout the app. The favorites probe causes one account to lose its readback. Each mutation had an independent positive control. The local mixed-client workload measures isolation and regression protection. Production throughput and broader maintainability remain unmeasured.
+
+Keep #240 open. No confirmatory task demonstrated both stronger delivered-test protection on the measured regressions and time and total tokens below 1.5× direct. This evidence supports workload-specific decisions. More host and workload evidence would be required for a default change.
+
+[Metered results and quality outcomes](https://github.com/alirezaght/myharness/blob/v0.1.103/benchmarks/native_rollout/active-writer-v103-2026-12-03.json) · [Public products and replay code](https://github.com/alirezaght/myharness/blob/v0.1.103/benchmarks/native_rollout/active-writer-v103-replay-2026-12-03.tar.gz)
+
+The release regression suite passed all 177 tests in 62.97 seconds. The sealed source inventory matched all 519 entries. No Claude credits were used.
