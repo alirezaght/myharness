@@ -186,6 +186,114 @@ def test_shared_status_refreshes_explorer_context_and_summaries_without_stale_ov
         assert viewport == width
 
 
+def test_summary_scope_select_fits_desktop_and_mobile(tmp_path):
+    from harness.dashboard.server import STATIC_DIR
+
+    script = (
+        "window.fetch=async()=>({ok:true,json:async()=>({status:'indexed',"
+        "snapshot_coverage:[],summaries:[]})});window.setInterval=()=>1;"
+        "const panel=renderKnowledgePanel('summary-width');"
+        "document.getElementById('out').append(panel);"
+    )
+    html = tmp_path / "knowledge-summary-scope.html"
+    html.write_text(_page(STATIC_DIR, script), encoding="utf-8")
+    from tests.test_dashboard_live_view_state_browser import chrome, evaluate, wait
+
+    artifacts = tmp_path / "summary-scope-width-artifacts"
+    artifacts.mkdir()
+    captures = []
+    for width, height, name in (
+        (1280, 800, "summary-scope-desktop.png"),
+        (390, 844, "summary-scope-mobile.png"),
+    ):
+        artifact = artifacts / name
+        with chrome(
+            tmp_path / f"summary-scope-profile-{width}", html.as_uri(), width, height
+        ) as call:
+            wait(
+                call,
+                "Boolean(document.querySelector('.knowledge-summary-form select'))",
+            )
+            metrics = evaluate(
+                call,
+                "(()=>{const select=document.querySelector("
+                "'.knowledge-summary-form select');"
+                "const rect=select.getBoundingClientRect();return {innerWidth,"
+                "visualWidth:visualViewport.width,selectLeft:rect.left,"
+                "selectRight:rect.right,selectWidth:rect.width,"
+                "scrollWidth:document.documentElement.scrollWidth,"
+                "label:select.getAttribute('aria-label'),"
+                "options:[...select.options].map(o=>o.value),"
+                "tabIndex:select.tabIndex};})()",
+            )
+            assert abs(metrics["innerWidth"] - width) < 1, metrics
+            assert abs(metrics["visualWidth"] - width) < 1, metrics
+            assert metrics["selectRight"] <= width + 1, metrics
+            assert metrics["scrollWidth"] <= width + 1, metrics
+            assert metrics["label"] == "Summary scope", metrics
+            assert metrics["options"] == ["component", "project", "task"], metrics
+            assert metrics["tabIndex"] == 0, metrics
+            if width == 390:
+                evaluate(
+                    call,
+                    "document.querySelector('input[type=text]').focus()",
+                )
+                call(
+                    "Input.dispatchKeyEvent",
+                    {
+                        "type": "keyDown",
+                        "key": "Tab",
+                        "code": "Tab",
+                        "windowsVirtualKeyCode": 9,
+                    },
+                )
+                call(
+                    "Input.dispatchKeyEvent",
+                    {
+                        "type": "keyUp",
+                        "key": "Tab",
+                        "code": "Tab",
+                        "windowsVirtualKeyCode": 9,
+                    },
+                )
+                assert evaluate(
+                    call,
+                    "document.activeElement===document.querySelector("
+                    "'.knowledge-summary-form select')",
+                )
+                call(
+                    "Input.dispatchKeyEvent",
+                    {
+                        "type": "keyDown",
+                        "key": "ArrowDown",
+                        "code": "ArrowDown",
+                        "windowsVirtualKeyCode": 40,
+                    },
+                )
+                call(
+                    "Input.dispatchKeyEvent",
+                    {
+                        "type": "keyUp",
+                        "key": "ArrowDown",
+                        "code": "ArrowDown",
+                        "windowsVirtualKeyCode": 40,
+                    },
+                )
+                assert evaluate(
+                    call,
+                    "document.querySelector('select').value==='project'",
+                )
+            shot = call(
+                "Page.captureScreenshot",
+                {"format": "png", "captureBeyondViewport": False},
+            )
+            artifact.write_bytes(base64.b64decode(shot["data"]))
+        assert artifact.is_file() and artifact.stat().st_size > 0
+        captures.append(str(artifact))
+        print("summary scope width", width, json.dumps(metrics, sort_keys=True))
+    print("summary scope screenshots: " + ", ".join(captures))
+
+
 def test_graph_is_bounded_keyboard_linked_safe_and_screenshot_ready(tmp_path):
     from harness.dashboard.server import STATIC_DIR
 
