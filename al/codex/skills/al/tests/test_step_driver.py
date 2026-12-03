@@ -264,7 +264,9 @@ def test_full_route_runs_from_start_to_approved_with_parallel_writers_and_two_re
     assert planning["capture"] == "final-message" and planning["inbox"] is None
     assert "single JSON block" in text and "inbox put" not in text
     report = planning_report(planning)
+    plan = "Step 1. Parse decimal quantities from rows.csv.\nStep 2. Verify with the decimal-row evidence area."
     report["specification"]["reason"] = "Read fixture rows as decimal quantities."
+    report["implementation_plan"] = plan
     stop, out = deliver(cli, tmp_path, planning, report, "arch-plan")
     st = state(cli)
     assert st["proof_admission"]["status"] == "admitted"
@@ -276,7 +278,9 @@ def test_full_route_runs_from_start_to_approved_with_parallel_writers_and_two_re
     for dispatch in (engineer, builder):
         prompt = Path(dispatch["prompt"]).read_text()
         assert admitted["stored_path"] in prompt and admitted["sha256"] in prompt
-        assert json.loads(Path(admitted["stored_path"]).read_bytes())["specification"] == report["specification"]
+        retained = json.loads(Path(admitted["stored_path"]).read_bytes())
+        assert retained["specification"] == report["specification"]
+        assert retained["implementation_plan"] == plan
     assert "observations" in Path(engineer["prompt"]).read_text()
     (repo / "svc/app.py").write_text(GOOD)
     (repo / "svc/tests/fixtures/rows.json").write_text("[1]\n")
