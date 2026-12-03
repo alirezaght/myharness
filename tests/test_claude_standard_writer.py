@@ -7,16 +7,25 @@ from pathlib import Path
 
 import pytest
 
-
 SCRIPT = Path(__file__).resolve().parents[1] / "plugins/myharness/scripts/light.py"
-REPORT = '{ "kind": "al-writer-result-v1", "schema_version": 1, "writer": "engineer", "files": [], "tests": [], "observations": [], "blockers": [], "summary": "Finished." }'
+REPORT = (
+    '{ "kind": "al-writer-result-v1", "schema_version": 1,'
+    ' "writer": "engineer", "files": [], "tests": [],'
+    ' "observations": [], "blockers": [], "summary": "Finished." }'
+)
 
 
 def dispatch(root, number, stage="writer", **fields):
     return {
-        "id": f"D{number}", "role": "al-engineer", "agent": "al-engineer", "route": "full",
-        "classification": "STANDARD", "stage": stage, "writer": "engineer",
-        "prompt": str(root / f"D{number}-prompt.md"), "result": str(root / f"D{number}-result.json"),
+        "id": f"D{number}",
+        "role": "al-engineer",
+        "agent": "al-engineer",
+        "route": "full",
+        "classification": "STANDARD",
+        "stage": stage,
+        "writer": "engineer",
+        "prompt": str(root / f"D{number}-prompt.md"),
+        "result": str(root / f"D{number}-result.json"),
         **fields,
     }
 
@@ -34,11 +43,22 @@ def native(tmp_path, monkeypatch):
             assert "return the complete al-writer-result-v1" in argv[-1]
             if effect:
                 effect()
-            return subprocess.CompletedProcess(argv, status, json.dumps({
-                "type": "result", "subtype": "success", "session_id": identity, "result": message,
-                "is_error": False, "permission_denials": [],
-                **changes,
-            }), "")
+            return subprocess.CompletedProcess(
+                argv,
+                status,
+                json.dumps(
+                    {
+                        "type": "result",
+                        "subtype": "success",
+                        "session_id": identity,
+                        "result": message,
+                        "is_error": False,
+                        "permission_denials": [],
+                        **changes,
+                    }
+                ),
+                "",
+            )
 
         monkeypatch.setattr(subprocess, "run", launch)
 
@@ -56,10 +76,15 @@ def test_native_writer_and_warm_observation_return_exact_final_blocks(native, tm
     assert json.loads((tmp_path / "D2-claude-launch.json").read_text())["session_id"] == identity
 
 
-@pytest.mark.parametrize("changes", [
-    {"permission_denials": [{"tool_name": "Write"}]}, {"session_id": "foreign"},
-    {"is_error": True}, {"status": 1},
-])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"permission_denials": [{"tool_name": "Write"}]},
+        {"session_id": "foreign"},
+        {"is_error": True},
+        {"status": 1},
+    ],
+)
 def test_native_refusal_precedes_valid_final_capture(native, tmp_path, changes):
     host, respond, stop = native
     issued = dispatch(tmp_path, 1)
@@ -70,9 +95,15 @@ def test_native_refusal_precedes_valid_final_capture(native, tmp_path, changes):
     assert json.loads((tmp_path / "D1-claude-result.json").read_text())["result"] == REPORT
 
 
-@pytest.mark.parametrize("changes", [
-    {"type": None}, {"subtype": "error_during_execution"}, {"is_error": None}, {"permission_denials": None},
-])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"type": None},
+        {"subtype": "error_during_execution"},
+        {"is_error": None},
+        {"permission_denials": None},
+    ],
+)
 def test_incomplete_native_completion_keeps_final_report_in_receipt(native, tmp_path, changes):
     host, respond, stop = native
     issued = dispatch(tmp_path, 1)
@@ -86,7 +117,11 @@ def test_incomplete_native_completion_keeps_final_report_in_receipt(native, tmp_
 def test_native_error_subtype_also_rejects_file_delivered_with_prose(native, tmp_path):
     host, respond, stop = native
     issued = dispatch(tmp_path, 1)
-    respond("Stored.", subtype="error_during_execution", effect=lambda: Path(issued["result"]).write_text(REPORT))
+    respond(
+        "Stored.",
+        subtype="error_during_execution",
+        effect=lambda: Path(issued["result"]).write_text(REPORT),
+    )
     with pytest.raises(stop, match="did not confirm completion"):
         host.complete(issued)
     assert Path(issued["result"]).read_text() == REPORT and not host.completed
@@ -97,7 +132,10 @@ def test_writer_preserves_stored_delivery_and_refuses_conflicting_bytes(native, 
     respond("Stored the issued inbox result.")
     assert host.complete(dispatch(tmp_path, 1))[1] is None
     same = dispatch(tmp_path, 2)
-    respond("```json\n  " + REPORT + "\n```", effect=lambda: Path(same["result"]).write_text(REPORT + "\n"))
+    respond(
+        "```json\n  " + REPORT + "\n```",
+        effect=lambda: Path(same["result"]).write_text(REPORT + "\n"),
+    )
     assert host.complete(same)[1] == same["result"]
     conflict = dispatch(tmp_path, 3)
     respond(REPORT, effect=lambda: Path(conflict["result"]).write_text("different"))

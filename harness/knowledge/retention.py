@@ -201,6 +201,9 @@ def retain(conn, scope, *, now=None, limit=500):
     if now.tzinfo is None:
         raise ValueError("retention requires timezone-aware time")
     cutoff = (now - timedelta(days=30)).isoformat()
+    from harness.knowledge.refresh_metrics import history_counts, sqlite_space
+
+    before = sqlite_space(conn)
     with transaction(conn):
         require_operator(conn, scope)
         bundles = [

@@ -55,6 +55,7 @@ function renderKnowledgePanel(taskId) {
       results.replaceChildren(kEl("p", `Query failed: ${error.message}`));
     }
   });
+  if (typeof renderKnowledgeExplorer === "function") section.append(renderKnowledgeExplorer(taskId));
   section.append(form, results);
   const summaryForm = document.createElement("form");
   summaryForm.className = "knowledge-query-form knowledge-summary-form";
@@ -132,6 +133,12 @@ async function loadKnowledgeStatus(section, taskId) {
     if (!section.isConnected) return;
     if (!response.ok) throw new Error(data.error || response.statusText);
     renderKnowledgeStatus(status, data);
+    if (section._snapshot !== data.active_snapshot_id) {
+      section._snapshot = data.active_snapshot_id;
+      section.querySelector(".knowledge-explorer")?._reloadExplorer?.();
+    } else {
+      section.querySelector(".knowledge-explorer")?._reloadContext?.();
+    }
     return data;
   } catch (error) {
     if (!section.isConnected) return;
@@ -356,8 +363,12 @@ async function refreshKnowledge(section, taskId) {
   }
 }
 
-function renderKnowledgeResults(container, taskId, bundle) {
+function renderKnowledgeResults(container, taskId, bundle, idPrefix = "knowledge-evidence") {
   container.replaceChildren();
+  if (bundle.retrieval) {
+    const retrieval = bundle.retrieval;
+    container.append(kEl("p", `Retrieval: ${retrieval.effective_mode} · semantic ${retrieval.availability}${retrieval.partial ? " · partial index coverage" : ""}. Semantic associations select evidence; they do not verify facts.`));
+  }
   container.append(kEl("p", `Bundle ${bundle.bundle_hash} · snapshot ${bundle.snapshot_id}`));
   container.append(kEl("p", `Evidence budget: ${bundle.budget.serialized_bytes}/${bundle.budget.max_bytes} bytes · ${bundle.assertions.length}/${bundle.budget.max_assertions} observations${bundle.truncation ? " · results truncated" : ""}`));
   const notice = kEl("p", bundle.notice || "Context grants no execution or approval authority.");
@@ -389,7 +400,7 @@ function renderKnowledgeResults(container, taskId, bundle) {
   for (const assertion of bundle.assertions) {
     const article = kEl("article");
     article.className = "knowledge-assertion";
-    article.id = `knowledge-evidence-${assertion.assertion_id}`;
+    article.id = `${idPrefix}-${assertion.assertion_id}`;
     article.tabIndex = -1;
     article.append(kEl("h4", `${assertion.subject} · ${assertion.predicate}`));
     const observation = assertion.object || assertion.text || "";
@@ -456,7 +467,7 @@ function renderKnowledgeResults(container, taskId, bundle) {
       const label = node.dataset.knowledgeNode;
       const related = bundle.assertions.filter(item => item.subject === label || item.object === label);
       selection.textContent = `${label}: ${related.length} returned observation(s) link to this node.`;
-      const article = related.length && document.getElementById(`knowledge-evidence-${related[0].assertion_id}`);
+      const article = related.length && document.getElementById(`${idPrefix}-${related[0].assertion_id}`);
       if (article) {
         article.focus({ preventScroll: true });
         article.scrollIntoView({ block: "nearest" });
@@ -532,11 +543,20 @@ function renderKnowledgeGraph(bundle) {
     line.setAttribute("x2", String(target.x));
     line.setAttribute("y2", String(target.y));
     line.setAttribute("marker-end", `url(#${markerId})`);
-    line.setAttribute("class", "knowledge-arrow");
+    const inferred = edge.verification !== "source-backed" || ["inferred", "attributed-inference"].includes(edge.origin);
+    line.setAttribute("class", `knowledge-arrow${inferred ? " knowledge-arrow-inferred" : ""}`);
     const edgeTitle = document.createElementNS(svg.namespaceURI, "title");
     edgeTitle.textContent = `${edge.predicate} · ${edge.verification} · ${edge.origin}${edge.historical ? " · historical" : ""}`;
     line.append(edgeTitle);
+    line.dataset.knowledgeEdge = edge.assertion_id;
     svg.append(line);
+    const relation = document.createElementNS(svg.namespaceURI, "text");
+    relation.setAttribute("x", String((source.x + target.x) / 2));
+    relation.setAttribute("y", String((source.y + target.y) / 2 - 6));
+    relation.setAttribute("text-anchor", "middle");
+    relation.setAttribute("class", "knowledge-edge-label");
+    relation.textContent = edge.predicate;
+    svg.append(relation);
   }
   labels.forEach((label, index) => {
     const group = document.createElementNS(svg.namespaceURI, "g");

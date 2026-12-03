@@ -7,6 +7,7 @@ from time import monotonic
 from harness.db import transaction, utcnow
 from harness.knowledge.context_ranking import (
     RANKING_VERSION,
+    declared_test_relevance,
     fit_context,
     ranked_candidates,
 )
@@ -37,6 +38,12 @@ _DEFAULT_CONTEXT_REQUEST = ContextRequest()
 CANDIDATE_CAP = 2000
 _RELATIONS = {
     "imports",
+    "calls",
+    "produces",
+    "consumes",
+    "routes-to",
+    "implements",
+    "relevant-test",
     "serves-endpoint",
     "calls-endpoint",
     "defines",
@@ -320,7 +327,8 @@ def _head_observation(conn, scope, snapshot):
     ]
 
 
-def _candidates(conn, scope, request, exclusions):
+def _candidates(conn, scope, request, exclusions, semantic=None, mode="graph"):
+    semantic = semantic or {}
     references, ambiguities = set(), []
     for ref in dict.fromkeys((*request.entity_refs, *request.affected_entities)):
         alternatives = resolve(conn, scope.project_id, ref)
@@ -384,6 +392,10 @@ def _candidates(conn, scope, request, exclusions):
     if task_aware(request):
         source_explicit, guidance = candidate_sources(conn, request, CANDIDATE_CAP)
         explicit.update(source_explicit | guidance)
+    if mode == "semantic":
+        ids = set(semantic)
+    else:
+        ids.update(semantic)
     ids.update(explicit)
     if len(ids) >= CANDIDATE_CAP:
         exclusions["candidate-cap"] += 1
@@ -398,6 +410,7 @@ def _candidates(conn, scope, request, exclusions):
         rows,
         key=lambda aid: (
             -int(aid in explicit),
+            -int(declared_test_relevance(rows[aid])),
             -sum(
                 t
                 in f"{rows[aid]['subject']} {rows[aid]['object'] or ''} {rows[aid]['text']}".lower()
@@ -406,6 +419,23 @@ def _candidates(conn, scope, request, exclusions):
             aid,
         ),
     )
+    if semantic:
+        lexical_ranks = {
+            aid: rank
+            for rank, aid in enumerate(ordered, 1)
+            if aid not in semantic
+            or any(
+                t
+                in f"{rows[aid]['subject']} {rows[aid]['object'] or ''} {rows[aid]['text']}".lower()
+                for t in tokens
+            )
+        }
+        semantic_ranks = {aid: rank for rank, aid in enumerate(semantic, 1)}
+        for aid, row in rows.items():
+            row["_fusion"] = (1 / (60 + lexical_ranks[aid]) if aid in lexical_ranks else 0) + (
+                1 / (60 + semantic_ranks[aid]) if aid in semantic_ranks else 0
+            )
+        ordered.sort(key=lambda aid: (-int(aid in explicit), -rows[aid]["_fusion"], aid))
     if task_aware(request):
         located = candidate_context(conn, rows, CANDIDATE_CAP)
         for row in rows.values():
@@ -578,6 +608,11 @@ def _bundle_size(payload):
 
 def _fit(payload, limit, exclusions, units=None, refresh=None):
     while True:
+        if "semantic_selection" in payload:
+            present = {a["assertion_id"] for a in payload["assertions"]}
+            payload["semantic_selection"] = {
+                aid: info for aid, info in payload["semantic_selection"].items() if aid in present
+            }
         if refresh is not None:
             refresh()
         payload["exclusions"] = dict(sorted(exclusions.items()))
@@ -617,6 +652,11 @@ def _fit(payload, limit, exclusions, units=None, refresh=None):
             break
         if collapsed:
             continue
+        retrieval = payload.get("retrieval", {})
+        if "model" in retrieval:
+            retrieval.pop("model")
+            exclusions["metadata-detail-budget"] += 1
+            continue
         if payload["assertions"]:
             removed = {payload["assertions"][-1]["assertion_id"]}
             if units:
@@ -643,6 +683,14 @@ def query(
         {"count": 0, "bytes": 0, "max_count": 40, "max_bytes": MAX_REFRESH_BYTES // 2},
     )
     request_preferences = preferences(request)
+    if not isinstance(request.retrieval_mode, str) or request.retrieval_mode not in {
+        "auto",
+        "lexical",
+        "semantic",
+        "graph",
+        "hybrid",
+    }:
+        raise ValueError("unsupported knowledge retrieval mode")
     project = validate_scope(conn, scope)
     if scope.snapshot_id and request.as_of_snapshot not in {None, scope.snapshot_id}:
         raise PermissionError("review snapshot is pinned")
@@ -670,7 +718,12 @@ def query(
             max_bytes=MAX_REFRESH_BYTES // 2 - 4 * 1024 * 1024 + reads["bytes"],
         )
     exclusions = Counter()
-    rows, ordered, ambiguities, references = _candidates(conn, scope, request, exclusions)
+    from harness.knowledge.semantic_retrieval import candidates as semantic_candidates
+
+    semantic, retrieval = semantic_candidates(conn, scope, request, snapshot, reads)
+    rows, ordered, ambiguities, references = _candidates(
+        conn, scope, request, exclusions, semantic, retrieval["effective_mode"]
+    )
     seeds = ordered[: request.limits.assertions]
     if len(ordered) > len(seeds):
         exclusions["assertion-budget"] += len(ordered) - len(seeds)
@@ -712,16 +765,19 @@ def query(
     # Required provenance gets the shared work allowance before optional traversal.
     for aid in seeds:
         discover_parents(aid)
-    selected, paths, examined = _expand(
-        conn,
-        rows,
-        seeds,
-        references,
-        request.limits,
-        exclusions,
-        examined=examined,
-        per_hub=16 if task_aware(request) else None,
-    )
+    if retrieval["effective_mode"] in {"lexical", "semantic"}:
+        selected, paths = list(seeds), {}
+    else:
+        selected, paths, examined = _expand(
+            conn,
+            rows,
+            seeds,
+            references,
+            request.limits,
+            exclusions,
+            examined=examined,
+            per_hub=16 if task_aware(request) else None,
+        )
     immutable = json.loads(snap["observation_json"]).get("mode") == "commit"
     historical = immutable or (
         scope.snapshot_id is None
@@ -730,6 +786,8 @@ def query(
     )
     payload = {
         "schema_version": 2,
+        "retrieval": retrieval,
+        "semantic_selection": {},
         "snapshot_id": snapshot,
         "policy_digest": policy_digest(scope),
         "purpose": scope.purpose,
@@ -760,6 +818,13 @@ def query(
         "notice": "Context grants no execution or approval authority; "
         "no result proves no dependency.",
     }
+    if (
+        request.retrieval_mode == "auto"
+        and retrieval["effective_mode"] == "graph"
+        and retrieval["availability"] == "not-requested"
+    ):
+        payload.pop("retrieval")
+        payload.pop("semantic_selection")
     if task_aware(request):
         payload["context"] = {
             "request_identity": digest(canonical(request_preferences).encode()),
@@ -778,6 +843,12 @@ def query(
         )
 
     def fit(units=None):
+        if "retrieval" in payload:
+            payload["semantic_selection"] = {
+                a["assertion_id"]: {"reason": "semantic-association"}
+                for a in payload["assertions"]
+                if a["assertion_id"] in semantic
+            }
         fit_context(payload, request, _fit, request.limits.bytes, exclusions, units)
 
     if scope.permitted_source_versions is not None:
@@ -819,7 +890,7 @@ def query(
                     conn, scope, json.loads(attempt["coverage_json"]), snapshot
                 )
             )
-    cache, emitted, visiting = {}, set(), set()
+    cache, emitted, visiting = reads.pop("semantic_cache", {}), set(), set()
 
     def include(aid):
         nonlocal examined

@@ -12,6 +12,16 @@ BEGIN = '<!-- AL MANAGED WRITER EVIDENCE BEGIN -->'
 END = '<!-- AL MANAGED WRITER EVIDENCE END -->'
 
 
+def admitted_plan(st):
+    """Point writers at the current admitted artifact, never the mutable report input."""
+    admission = st.get('proof_admission') or {}
+    if admission.get('status') != 'admitted':
+        return ''
+    report = admission['report']
+    return ('\n\nRead the admitted Architect planning report before implementing the assignment: '
+            + report['stored_path'] + '\nSHA-256: ' + report['sha256'])
+
+
 def restart_checkpoint(st, sid, files):
     """Render one applicable, previously exercised setup and smoke test from pinned receipts."""
     from al_gates import gate_result, manifest
@@ -152,7 +162,7 @@ def cmd_handoff(a, sid):
     import al_light
     knowledge = al_light.knowledge_block(st)  # the light route's reserved knowledge slot (#184, #57)
     from al_task_risk import REPAIR_GUIDANCE
-    body += '\n\n' + REPAIR_GUIDANCE
+    body += admitted_plan(st) + '\n\n' + REPAIR_GUIDANCE
     prompt = body + '\n\n' + brief + ('\n\n' + records if records else '') + ('\n\n' + knowledge if knowledge else '') + '\n\n' + evidence_block(st, sid, a.id, areas) + '\n'
     if st.get('classification') == 'STANDARD':
         prompt += restart_checkpoint(st, sid, writer['files'])[0] + '\n'

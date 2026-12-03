@@ -146,12 +146,19 @@ def edges_knowledge(
 
 
 def query_knowledge(
-    controller, repository, text="", *, entity_refs=(), snapshot_id=None, task_id=None
+    controller,
+    repository,
+    text="",
+    *,
+    entity_refs=(),
+    snapshot_id=None,
+    task_id=None,
+    retrieval_mode="auto",
 ):
     return query(
         controller.conn,
         current_operator_scope(controller.conn, repository, task_id=task_id),
-        ContextRequest(text, tuple(entity_refs), snapshot_id),
+        ContextRequest(text, tuple(entity_refs), snapshot_id, retrieval_mode=retrieval_mode),
     ).to_dict()
 
 
@@ -291,6 +298,8 @@ def add_knowledge_parser(subparsers):
         "retain",
         "consumers",
         "edges",
+        "explore",
+        "context",
     ):
         action = actions.add_parser(name, allow_abbrev=False)
         action.add_argument(

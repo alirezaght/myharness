@@ -1,4 +1,5 @@
-"""Reference solution of task/spec.md: proves the hidden tests are satisfiable and seeds the probe."""
+"""Reference inventory implementation for the hidden acceptance tests and probe."""
+
 from decimal import Decimal, InvalidOperation
 
 from flask import Flask, jsonify, request
@@ -58,8 +59,12 @@ def create_app():
     @app.post("/items")
     def create():
         body = _body(FIELDS)
-        item = {"id": len(items) + 1, "name": _name(body["name"]),
-                "quantity": _integer(body["quantity"], 1, 1000, "quantity"), "price": _price(body["price"])}
+        item = {
+            "id": len(items) + 1,
+            "name": _name(body["name"]),
+            "quantity": _integer(body["quantity"], 1, 1000, "quantity"),
+            "price": _price(body["price"]),
+        }
         items[item["id"]] = item
         return jsonify(item), 201
 
