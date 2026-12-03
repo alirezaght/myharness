@@ -134,6 +134,64 @@ def _refresh(st):
     return currency
 
 
+def _same_verification_contract(old, new):
+    # Discovery may enumerate new files inside a planned directory. Only the scope
+    # of a mechanically inapplicable gate may expand; every executable gate is exact.
+    ignored = {'paths', 'revision', 'id', 'gates', 'service_coverage'}
+    def without(value, keys):
+        return {k: v for k, v in value.items() if k not in keys}
+    if without(old, ignored) != without(new, ignored):
+        return False
+    before, after = old['service_coverage'], new['service_coverage']
+    if (before['bindings'] != after['bindings']
+            or without(before['assessment'], {'projection_sha256'}) != without(after['assessment'], {'projection_sha256'})):
+        return False
+    earlier = {g['id']: g for g in old['gates']}
+    if earlier.keys() != {g['id'] for g in new['gates']}:
+        return False
+    for gate in new['gates']:
+        previous = earlier[gate['id']]
+        if gate['applicability'] == 'UNRESOLVED':
+            return False
+        if gate == previous:
+            continue
+        if (gate['applicability'] != 'NOT_APPLICABLE' or without(previous, {'scope'}) != without(gate, {'scope'})
+                or previous['scope'] != old['paths'] or gate['scope'] != new['paths']):
+            return False
+    return True
+
+
+def refresh_verification_scope(st, currency):
+    """Rediscover once under the verify lock. Commit only a current, independently validated contract."""
+    import al_gate_inventory as V
+    if currency.get('reasons') != [Currency.REQUIREMENTS] or not st.get('gate_manifests') or st.get('gate_recovery'):
+        return currency
+    previous = st['gate_manifests'][-1]
+    old = A.read_json(previous)
+    with V.reuse_inventories():
+        new = D.discover(st, old['paths'], old.get('ci_context'), bounded=old.get('discovery_mode') == 'bounded')
+        covered = Coverage.Coverage(old['paths'])
+        if not all(covered(path) for path in new['paths']):
+            return currency
+        # The validator canonicalizes discovery defaults (including empty env_names and sources).
+        D.validate_manifest(st, new)
+        if not _same_verification_contract(old, new):
+            return currency
+        new.update(id=old['id'], revision=len(st['gate_manifests']) + 1)
+        ref = A.snapshot_bytes(st['session_id'], json.dumps(new, sort_keys=True).encode(),
+                               'gate-manifest', 'verification scope rediscovery')
+        proposed = dict(st, gate_manifests=[*st['gate_manifests'], ref])
+        after = Currency.check(proposed)
+        if not after['current']:
+            return currency
+        st['gate_manifests'].append(ref)
+        # Re-execute both stages. A new manifest grants no inherited pass, exception or decision.
+        st.setdefault('gate_refreshes', []).append({'superseded': previous['sha256'], 'manifest': ref['sha256'],
+            'reasons': currency['reasons'], 'carried': [], 'kept_planned': [], 'at': time.time(),
+            'added_paths': sorted(set(new['paths']) - set(old['paths']))})
+        return after
+
+
 def _carry(st,old,old_sha,new,new_sha):
     olds={g['id']:g for g in old['gates']}
     same=[g['id'] for g in new['gates'] if g['id'] in olds and all(olds[g['id']].get(k)==g.get(k) for k in SAME)]
