@@ -48,7 +48,7 @@ def with_code_edges(extraction: Extraction, source: SourceVersion, code_edges) -
     subject = _subject(source)
     edges = tuple(
         Assertion(
-            subject,
+            edge.get("subject", subject),
             edge["relation"],
             edge["target"],
             edge["value"],
@@ -56,6 +56,8 @@ def with_code_edges(extraction: Extraction, source: SourceVersion, code_edges) -
             edge["start"],
             edge["end"],
             origin="static-analysis",
+            verification=edge.get("verification", "source-backed"),
+            applicability={"evidence_kind": edge.get("evidence_kind", "static")},
         )
         for edge in code_edges
     )
@@ -202,4 +204,10 @@ def extract_source(source: SourceVersion, code_edges=None) -> Extraction:
         for n in ast.walk(tree)
     ):
         coverage.append({"locator": locator, "status": "dynamic-reference-unresolved"})
+    if locator.endswith(".md"):
+        from harness.knowledge.engineering_links import declarations
+
+        declared = declarations(source)
+        assertions.extend(declared.assertions)
+        coverage.extend(declared.coverage)
     return Extraction(tuple(assertions), tuple(coverage))

@@ -226,6 +226,11 @@ def cmd_packet(a,sid):
     if r.get('mode')=='delta':
         import al_review_delta as Delta
         data=Delta.slim(st,data,r)
+    import al_knowledge_context as K
+    import al_light
+    context = K.packet_context(data)
+    data['knowledge'] = al_light.knowledge_slot(context['items'])
+    data['knowledge_metadata'] = K.packet_metadata(context, delta=data.get('review_mode') == 'delta')
     raw=(json.dumps(data,sort_keys=True,separators=(',',':')) if data.get('review_mode')=='delta' else json.dumps(data,sort_keys=True)).encode()
     ref=A.snapshot_bytes(sid,raw,'review-packet-'+a.stage+('-v2' if Behavior.enabled(st) else ''),'runtime')
     r['packets'][a.stage]=ref; al_store.save(sid,st)

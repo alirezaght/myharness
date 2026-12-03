@@ -90,6 +90,7 @@
     "al_intent.py",
     "al_interpreters.py",
     "al_isolation.py",
+    "al_knowledge_context.py",
     "al_ledger.py",
     "al_light.py",
     "al_light_review.py",
