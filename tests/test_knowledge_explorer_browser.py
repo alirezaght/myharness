@@ -183,13 +183,11 @@ def test_knowledge_edge_labels_keep_readable_halo_in_both_color_schemes(
 
     (sample_repo / "tests/test_export.py").write_text(
         "from demo.export import export_rows\n\n"
-        "def test_rows():\n    assert export_rows([[\"a\"]]) == [\"a\"]\n",
+        'def test_rows():\n    assert export_rows([["a"]]) == ["a"]\n',
         encoding="utf-8",
     )
     task_id = _task(db_path, sample_repo)
-    status, refreshed = knowledge_action(
-        db_path, json.dumps({"task": task_id}).encode(), "refresh"
-    )
+    status, refreshed = knowledge_action(db_path, json.dumps({"task": task_id}).encode(), "refresh")
     assert status == 200 and refreshed["status"] in {"published", "published-partial"}
     status, public_graph = knowledge_action(
         db_path,
