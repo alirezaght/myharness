@@ -268,11 +268,14 @@ def covered(statement, quotes):
 CRITERION_ID = re.compile(r"\s*([A-Za-z][A-Za-z0-9_.]*(?:-[A-Za-z0-9_.]+)*)\s*(?::|\s-\s|\s\u2013\s|\s\u2014\s)\s*\S")
 
 
+NUMBERED_CRITERION_ID = re.compile(r"\s*([A-Za-z]+-?[0-9]+)\.\s+\S")
+
+
 def criterion_ids(criteria):
-    """{leading ID: full criterion} for criteria written as 'ID: text' or 'ID - text', unambiguous only."""
+    """{leading ID: full criterion} for explicitly labelled criteria, unambiguous only."""
     found = {}
     for criterion in criteria:
-        match = CRITERION_ID.match(criterion)
+        match = CRITERION_ID.match(criterion) or NUMBERED_CRITERION_ID.match(criterion)
         if match and len(criterion.split()) > 1:
             found.setdefault(match.group(1), []).append(criterion)
     return {key: values[0] for key, values in found.items() if len(values) == 1 and key not in criteria}

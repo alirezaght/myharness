@@ -892,3 +892,15 @@ def test_authored_review_reports_provenance_location_and_itemization_together(re
     assert 'inspected_artifacts: expected array of strings' in message
     assert 'requirements[0].locations' in message
     assert 'needs its own requirement quoting it' in message and criterion in message
+
+
+def test_numbered_criterion_labels_resolve_only_with_a_unique_reference():
+    from al_light_review import resolve
+    first = 'C1. Return the selected record.'
+    second = 'AC-2. Preserve sibling records.'
+    criteria = [first, second, 'Note. This is ordinary prose.']
+    assert resolve('C1', criteria) == first
+    assert resolve('AC-2', criteria) == second
+    assert resolve('Note', criteria) == 'Note'
+    assert resolve('C1', criteria + ['C1: Another obligation.']) == 'C1'
+    assert resolve('C1', criteria + ['C1']) == 'C1'
