@@ -403,6 +403,7 @@ def _gaps(view):
     for path, value in sorted(view.edges().items()):
         if value['status'] not in ('ok', 'unsupported'):
             gaps.append({'locator': path, 'status': 'unresolved', 'reason': value['status']})
+        gaps.extend(dict(g, locator=path) for g in value.get('gaps', []))
     return gaps
 
 
@@ -415,12 +416,17 @@ def edge_rows(view, paths=()):
     rows = []
     for path in selected:
         for relation, target, value, start, end, text in view.edges()[path]['edges']:
-            rows.append({'locator': path, 'relation': relation, 'target': target, 'value': value,
+            metadata = value.get('engineering', {}) if isinstance(value, dict) else {}
+            rows.append({**metadata, 'locator': path, 'relation': relation, 'target': target, 'value': value,
                          'start': start, 'end': end, 'text': text})
+    for row in list(rows):
+        if row['relation'] == 'imports' and ('tests' in row['locator'].split('/') or row['locator'].rsplit('/', 1)[-1].startswith('test_')):
+            rows.append({**row, 'relation': 'relevant-test', 'subject': 'file:' + row['locator'],
+                         'verification': 'source-backed', 'evidence_kind': 'static-test-relevance'})
     gaps = [g for g in _gaps(view) if not paths or g['locator'] in selected]
     # The Git blob id each file's edges were computed from, so a caller holding the bytes can
     # tell that the edges describe exactly them.
-    return {'schema': SCHEMA, 'tree': view.tree, 'status': 'partial' if gaps else 'complete',
+    return {'schema': SCHEMA, 'capabilities': ['engineering-sse-v1', 'engineering-sse-v2', 'engineering-sse-v3', 'engineering-sse-v4', 'engineering-sse-v5', 'engineering-sse-v6'], 'tree': view.tree, 'status': 'partial' if gaps else 'complete',
             'files': {path: view.files[path] for path in selected}, 'edges': rows, 'gaps': gaps}
 
 
