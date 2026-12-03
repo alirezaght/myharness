@@ -96,6 +96,10 @@ def cmd_classify(a, sid):
     if a.classification == "COMPLEX":
         hard_parts = _hard_parts(a, assessment, refuse)
     if a.classification == "SMALL" and len((a.implementers or "al-engineer").split(",")) != 1: refuse("SMALL requires one writer")
+    if assessment:
+        from al_task_risk import repair_proposal
+        if proposal := repair_proposal(assessment):
+            print(proposal)
     _, optional, skipped = phase_plan(a.classification, designer)
     impl = [x.strip() for x in (a.implementers or "").split(",") if x.strip()]
     unchanged = (

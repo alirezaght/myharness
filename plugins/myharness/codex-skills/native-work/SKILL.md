@@ -3,7 +3,19 @@ name: native-work
 description: Use the active writer and an independent local HTTP verifier with adaptive clarification and resumable checkpoints. Verify service changes with an operator-provided contract and pinned Docker image.
 ---
 
-Work directly in this conversation once the scope and edit permissions are clear. Keep the selected model. Make the first authorized edit without dispatching a planner or specialist. Follow any mandatory repository workflow. If the task lacks an acceptance contract, clarify the intended behavior with the owner.
+Work directly in this conversation once the scope and edit permissions are clear. Keep the selected model. Inspect a defect and present any required design comparison before the first authorized edit. Follow any mandatory repository workflow. If the task lacks an acceptance contract, clarify the intended behavior with the owner.
+
+For a defect, including a failed CI follow-up, trace the user-visible outcome before
+editing production code or tests. When a patch would add or change a flag, retry,
+receipt or acknowledgement across components, inspect where the necessary facts first
+coexist. If work there depends on another component sending a reminder, compare completing it at
+that owner with the smallest local mitigation. Check what happens if the prompt never
+arrives, arrives twice, or arrives out of order, as relevant. Before editing, show
+the owner-side design first, its trigger and tradeoff, the patch and its remaining
+failure, and a test that distinguishes them. Recommend the option the evidence supports.
+Surface the comparison to the supervisor before choosing a repair.
+Obtain a scope decision only if the recommended change exceeds authorization.
+A demonstrated single-owner local bug follows the normal fast path.
 
 ## Edit and test together
 

@@ -39,6 +39,21 @@ inspect relevant CI timeouts and per-environment rollout/pilot flags; record
 missing inputs as investigation and verification work unless a real developer
 engineering choice remains.
 
+For a defect, including a failed CI follow-up, trace the user-visible outcome before
+editing production code or tests. When a patch would add or change a flag, retry,
+receipt or acknowledgement across components, inspect where the necessary facts first
+coexist. If work there depends on another component sending a reminder, compare completing it at
+that owner with the smallest local mitigation. Check what happens if the prompt never
+arrives, arrives twice, or arrives out of order, as relevant. Before editing, show
+the owner-side design first, its trigger and tradeoff, the patch and its remaining
+failure, and a test that distinguishes them. Recommend the option the evidence supports.
+Use the Architect when the repair changes ownership, an interface or an invariant.
+Obtain a scope decision only if the recommended change exceeds authorization.
+A demonstrated single-owner local bug follows the normal fast path.
+For a coordination defect, record the comparison in the source-backed
+[repair assessment](reference/routing-risk.md) before choosing the route. Apply this
+also when CI fails after an earlier implementation or approval.
+
 Read [routing](reference/routing.md) and
 [implementation continuity](reference/implementation-continuity.md). Load other
 references at the point they are needed; do not read every manual before writing

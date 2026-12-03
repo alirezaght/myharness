@@ -82,11 +82,55 @@ def named_hard_part(value):
     return {"kind": kind, "name": name}
 
 
+REPAIR_GUIDANCE = """For a defect, including a failed CI follow-up, trace the user-visible outcome
+before editing production code or tests. When a patch would add or change a flag, retry,
+receipt or acknowledgement across components, inspect where the necessary facts first
+coexist. If work there depends on another component sending a reminder, compare completing it at
+that owner with the smallest local mitigation. Check what happens if the prompt never
+arrives, arrives twice, or arrives out of order, as relevant. Before editing, show
+the owner-side design first, its trigger and tradeoff, the patch and its remaining
+failure, and a test that distinguishes them. Recommend the option the evidence supports.
+Use the Architect when the repair changes ownership, an interface or an invariant.
+Obtain a scope decision only if the recommended change exceeds authorization.
+A demonstrated single-owner local bug follows the normal fast path."""
+
+# The supervisor supplies facts from the inspected sources. A reference to a race in
+# a task title is insufficient evidence to change the route.
+REPAIR_FIELDS = (
+    "outcome",
+    "owner",
+    "trigger",
+    "dependency",
+    "mitigation",
+    "tradeoff",
+    "verification",
+)
+
+
+def repair_proposal(assessment):
+    if "repair_design" not in assessment:
+        return ""
+    design = assessment["repair_design"]
+    if not isinstance(design, dict) or set(design) != set(REPAIR_FIELDS):
+        raise ValueError("repair_design needs " + ", ".join(REPAIR_FIELDS))
+    if any(not isinstance(value, str) or not value.strip() for value in design.values()):
+        raise ValueError("repair_design needs concrete findings for every field")
+    return "\n".join(
+        (
+            f"Durable option: {design['owner']} can {design['outcome']} when {design['trigger']}.",
+            f"Dependency to remove: {design['dependency']}",
+            f"Local mitigation: {design['mitigation']}",
+            f"Tradeoff and recommendation: {design['tradeoff']}",
+            f"Distinguishing check: {design['verification']}",
+        )
+    )
+
+
 def assess(value, root):
     required = set(ASSESSMENT_FIELDS)
     if (
         not isinstance(value, dict)
-        or set(value) != required
+        or set(value) - {"repair_design"} != required
         or type(value["schema_version"]) is not int
         or value["schema_version"] != 1
     ):
@@ -102,6 +146,7 @@ def assess(value, root):
         raise ValueError("clarify material behavior choices before final implementation routing")
     if not isinstance(value["reason"], str) or len(value["reason"].strip()) < MIN_EXPLANATION:
         raise ValueError("routing requires a concrete implementation reason")
+    proposal = repair_proposal(value)
     root = Path(root).resolve()
     evidence = value["evidence"]
     if not isinstance(evidence, list) or not evidence:
@@ -157,7 +202,8 @@ def assess(value, root):
     if any(p["new_design"] for p in parts) and len(benefit.strip()) >= MIN_EXPLANATION:
         return "COMPLEX"
     if (
-        value["scope"] == "local"
+        not proposal
+        and value["scope"] == "local"
         and value["existing_pattern"]
         and not any(p["new_design"] for p in parts)
     ):

@@ -108,6 +108,21 @@ def validated_request(st,a):
     from al_schema import refuse
     if type(a.findings) is not int or a.findings<1:refuse('--findings must be at least 1 (batch every confirmed defect into one return)')
     repro=_check_repro(st,a)
+    assessment_file = getattr(a, "assessment_file", None)
+    if assessment_file:
+        import json
+        import al_store
+        from al_task_risk import assess, repair_proposal
+        try:
+            assessment = json.loads(Path(assessment_file).read_bytes())
+            assess(assessment, al_store.REPO_ROOT)
+            proposal = repair_proposal(assessment)
+        except (ValueError, OSError) as exc:
+            refuse(str(exc))
+        if proposal:
+            # Reuse the guarded nonlocal route and its immutable recovery history.
+            a.local = "no"
+            a.label = (a.label + "\n" + proposal).strip()
     reasons=[why for key,bad,why in TRIGGERS if getattr(a,key)==bad]
     from al_writers import canonical_paths
     files=[f.strip() for f in (a.files or '').split(',') if f.strip()]
@@ -160,6 +175,8 @@ def cmd_rework(a, sid):
         sys.exit(10)
     consume_return(st,request);save(sid,st)
     print(f"AL · Rework {rw['used']}/{rw['max']} · {a.findings} defect(s) from {a.source}")
+    if getattr(a, "assessment_file", None) and request["label"]:
+        print(request["label"])
     if request['reasons']:
         print('→ AL-Architect first (MODE: RESOLVE_CONFLICT) — '+'; '.join(request['reasons']));sys.exit(12)
     print('→ AL-Engineer · fast path: confirmed local core defect, interface and invariants unchanged')
@@ -184,6 +201,7 @@ def register(sub):
     p = sub.add_parser("rework-resolve"); p.add_argument("--index", type=int, required=True)
     p.add_argument("--repro", required=True); p.add_argument("--reason", required=True); p.add_argument("--artifact", required=True); p.set_defaults(fn=cmd_rework_resolve)
     p = sub.add_parser("rework")
+    p.add_argument("--assessment-file", help="source-bound repair design comparison")
     p.add_argument("--source", required=True, choices=["finalization", "verification", "core-flaw"])
     p.add_argument("--findings", type=int, default=1)
     p.add_argument("--files", default="")

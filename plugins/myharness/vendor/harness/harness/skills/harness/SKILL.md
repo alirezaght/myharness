@@ -162,6 +162,19 @@ its “Save a reconnect request” action does not impersonate the invoking agen
 
 ## Investigate and publish
 
+For a defect, including a failed CI follow-up, trace the user-visible outcome before
+editing production code or tests. When a patch would add or change a flag, retry,
+receipt or acknowledgement across components, inspect where the necessary facts first
+coexist. If work there depends on another component sending a reminder, compare completing it at
+that owner with the smallest local mitigation. Check what happens if the prompt never
+arrives, arrives twice, or arrives out of order, as relevant. Before editing, show
+the owner-side design first, its trigger and tradeoff, the patch and its remaining
+failure, and a test that distinguishes them. Recommend the option the evidence supports.
+Carry the comparison into the proposed design and AL handoff when applicable.
+Obtain a scope decision only if the recommended change exceeds authorization.
+A demonstrated single-owner local bug follows the normal fast path.
+Use the optional `repair_design` in a Harness risk assessment to publish the comparison.
+
 Use only the invoking agent's already-authorized repository and provider tools.
 For Jira, use the task's configured read-only access and report operational gaps
 plainly. Do not create or edit Jira content, request new scopes, or start login.

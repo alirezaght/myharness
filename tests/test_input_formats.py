@@ -109,3 +109,26 @@ def test_host_command_points_at_installed_formats_not_a_repository_path():
     assert "docs/harness-al-maintenance.md" not in text
     assert "`uv run harness context import --schema`" in text
     assert "`uv run harness classify --assessment-schema`" in text
+
+
+def test_coordination_repair_is_proposed_during_routing(capsys, tmp_path):
+    printed = _printed(capsys, ["classify", "--assessment-schema"])
+    example = printed["example"]
+    path = tmp_path / example["evidence"][0]["path"]
+    path.parent.mkdir(parents=True)
+    path.write_text("def bind(account, subject): return subject.receipt\n")
+    example["evidence"][0]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    example["repair_design"] = {
+        "outcome": "resolve a pending conversion",
+        "owner": "profile",
+        "trigger": "the account is bound",
+        "dependency": "another browser request",
+        "mitigation": "mark the request; losing it still drops the conversion",
+        "tradeoff": "bind in the same transaction, change the old POST-count test",
+        "verification": "close the tab after bind, check the conversion exactly once",
+    }
+    jsonschema.validate(example, printed["json_schema"])
+    assert assess(example, tmp_path) == "STANDARD"
+    del example["repair_design"]["verification"]
+    with pytest.raises(ValueError, match="verification"):
+        assess(example, tmp_path)

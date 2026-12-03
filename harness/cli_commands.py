@@ -120,6 +120,10 @@ def cmd_classify(args: argparse.Namespace) -> int:
             value = json.loads(Path(args.assessment).read_text())
             root = Path(args.repo) if args.repo else task_repo_root(controller, args.task_id)
             task = record(controller, args.task_id, value, root)
+            from harness.task_risk import repair_proposal
+
+            if proposal := repair_proposal(value):
+                print(proposal)
         elif args.level:
             task = controller.set_complexity(args.task_id, Complexity(args.level))
         else:

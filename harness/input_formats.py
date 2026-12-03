@@ -195,7 +195,7 @@ CONTEXT_NOTES = [
 
 def risk_schema():
     explanation = {"type": "string", "minLength": risk.MIN_EXPLANATION}
-    return {
+    schema = {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "harness classify --assessment (schema_version 1)",
         **_closed(
@@ -229,6 +229,11 @@ def risk_schema():
             },
         ),
     }
+
+    schema["properties"]["repair_design"] = _closed(
+        risk.REPAIR_FIELDS, {field: TEXT for field in risk.REPAIR_FIELDS}
+    )
+    return schema
 
 
 def risk_example():

@@ -262,3 +262,19 @@ def test_a_green_repro_whose_prerequisite_went_stale_still_blocks_review(cli, re
     (repo / "web" / "app.js").write_text("let a = 2\n")  # the needed focused check goes stale
     code, out, _ = cli("evidence", "require")
     assert code == 13 and "PREREQ_INVALID" in out
+
+
+def test_rework_detects_nonlocal_design_in_a_one_file_patch(cli, repo, state_file, tmp_path, run_state):
+    from test_risk_routing import value
+    run_state("finalizing")
+    assessment = value(repo)
+    assessment["repair_design"] = {"owner": "profile", "outcome": "resolve a waiting conversion",
+        "trigger": "an account is bound to a consenting visitor", "dependency": "a second browser POST",
+        "mitigation": "a flag isolates one race", "tradeoff": "binding removes the optional callback",
+        "verification": "one conversion when the browser sends no follow-up"}
+    path = tmp_path / "assessment.json"
+    path.write_text(json.dumps(assessment))
+    code, out, err = cli("rework", "--source", "verification", *fast(cli), "--assessment-file", str(path))
+    assert code == 12, (out, err)
+    assert "profile can resolve a waiting conversion" in out
+    assert load(state_file)["rework"]["history"][-1]["route"] == "architect"

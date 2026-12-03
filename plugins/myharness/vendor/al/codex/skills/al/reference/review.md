@@ -148,6 +148,11 @@ candidate and package hashes, criteria/evidence/gates/repros, assessments, and
 absence of active or unresolved writers/checks. A prompt or prose verdict alone
 never records approval.
 
+For a repair spanning owners, check the proposed trigger against the code and
+look for the distinguishing test (for example a missing, repeated or late
+message). A passing reproduction of one delivery order alone cannot establish
+that the proposed owner completes the work.
+
 ## Light review (light route)
 
 A light run ([routing](routing.md#7-the-light-route)) has ONE AL-Architect review (its usual

@@ -1310,3 +1310,55 @@ def test_resume_writer_executes_current_smoke_and_retains_assignment(cli, tmp_pa
     code, _, err = cli("step", "--resume-writer", writer["id"])
     assert "ownership or dispatch changed" in str(code) + err
     assert state(cli)["writers"][writer["writer"]]["state"] == "UNRESOLVED"
+
+
+def test_ci_followup_gets_design_before_another_edit(cli, tmp_path, repo, run_state):
+    first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
+    original = (repo / "svc/app.py").read_bytes()
+    failure = [{"area": "ci", "tier": "broad", "kind": "check", "scope": ["svc"],
+                "argv": [PY, "-c", "raise SystemExit('conversion still pending')"]}]
+    retry = only(deliver(cli, tmp_path, first, writer_result(files=[], tests=failure), "writer")[0], "writer")
+    finding = {"kind": "design", "text": "Account binding already has consent; browser races the update."}
+    architect = only(deliver(cli, tmp_path, retry, writer_result(files=[], tests=[], blockers=[finding]), "writer")[0],
+                     "repair-design")
+    assert architect["role"] == "al-architect"
+    unknown = only(deliver(cli, tmp_path, architect, {}, "architect")[0], "repair-design")
+    report = {"repair_design": {"owner": "profile service", "trigger": "the visitor is bound to the account",
+                                "outcome": "resolve the pending conversion", "dependency": "browser follow-up POST",
+                                "mitigation": "flag the account POST; a closed tab still loses attribution",
+                                "tradeoff": "move the decision to account binding; update the POST-count contract",
+                                "verification": "bind with no POST and observe one conversion even on repeat"},
+              "scope_question": "May we replace the POST-count acceptance criterion?"}
+    stop, output = deliver(cli, tmp_path, unknown, report, "architect")
+    assert stop["stop"] == "INPUT" and stop["question"] == report["scope_question"]
+    assert "profile service" in stop["repair_proposal"]
+    assert output.index("profile service") < output.index("browser follow-up POST")
+    assert (repo / "svc/app.py").read_bytes() == original
+    resumed = only(step(cli, "--answer", "No, keep the current scope.")[0], "writer")
+    prompt = Path(resumed["prompt"]).read_text()
+    assert resumed["writer"] == first["writer"] and resumed["resume"] == "writer"
+    assert resumed["repair_proposal"] == stop["repair_proposal"]
+    assert report["repair_design"]["verification"] in prompt and "No, keep the current scope." in prompt
+    assert state(cli)["classification"] == "STANDARD"
+
+
+
+def test_initial_structural_proposal_precedes_first_writer(cli, tmp_path, repo):
+    from test_risk_routing import value
+    assessment = value(repo)
+    assessment["repair_design"] = {"outcome": "resolve the eligible event", "owner": "account service",
+        "trigger": "the visitor and account are joined", "dependency": "one last page request",
+        "mitigation": "retry the request", "tradeoff": "move the decision to the durable bind",
+        "verification": "bind and observe one conversion without any further request"}
+    file = tmp_path / "assessment.json"
+    file.write_text(json.dumps(assessment))
+    pkg = package(tmp_path)
+    invoke(cli, "start", "--package-file", str(pkg))
+    plan_gates(cli, tmp_path, repo)
+    stop, _ = step(cli, "--start", "--package-file", str(pkg), "--spec-status", "SPEC_READY",
+                   "--writer-plan", str(writer_plan(tmp_path)), "--route", "full", "--classification", "STANDARD",
+                   "--reason", "An ownership decision is required", "--assessment-file", str(file))
+    planning = only(stop, "planning")
+    assert not state(cli)["writers"]
+    expected = "account service can resolve the eligible event"
+    assert expected in planning["repair_proposal"] and expected in Path(planning["prompt"]).read_text()

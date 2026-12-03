@@ -149,9 +149,9 @@ def validate_result(value, writer, *, needs_broad, scenarios):
         problems.append("writer must be " + writer["id"])
     blockers = value.get("blockers", [])
     if not isinstance(blockers, list) or any(
-            not isinstance(b, dict) or set(b) != {"kind", "text"} or b["kind"] not in {"question", "operational"}
+            not isinstance(b, dict) or set(b) != {"kind", "text"} or b["kind"] not in {"question", "operational", "design"}
             or not isinstance(b["text"], str) or not b["text"].strip() for b in blockers):
-        problems.append("blockers must be [{\"kind\": \"question\"|\"operational\", \"text\": ...}]")
+        problems.append("blockers must be [{\"kind\": \"question\"|\"operational\"|\"design\", \"text\": ...}]")
         blockers = []
     files = value.get("files")
     if not isinstance(files, list) or any(not isinstance(f, str) for f in files):
@@ -433,6 +433,10 @@ def new_dispatch(st, sid, *, role, stage, body, writer=None, packet_attempt=None
     directory = _dir(sid)
     prompt, result = directory / (did + "-prompt.md"), directory / (did + "-result.json")
     command = inbox_command(st, sid, attempt, role)
+    from al_task_risk import repair_proposal
+    proposal = repair_proposal(st.get("classification_assessment") or {}) if stage in {"planning", "writer"} and not parent else ""
+    if proposal:
+        body += "\nSource-backed repair proposal:\n" + proposal
     lines = ["# AL dispatch " + did + " · " + role + " · " + stage + (" · writer " + writer if writer else ""), "",
              body.rstrip(), "", "## Delivering your result", ""]
     if capture == "final-message":
@@ -459,6 +463,8 @@ def new_dispatch(st, sid, *, role, stage, body, writer=None, packet_attempt=None
     if native_writer:
         import al_native_delivery
         record["delivery"] = al_native_delivery.binding(st, record)
+    if proposal:
+        record["repair_proposal"] = proposal
     record["classification"] = st.get("classification")
     if stage == "writer" and st.get("classification") == "STANDARD" and writer:
         import al_parallel
@@ -495,7 +501,7 @@ def _dispatch_stop(records):
     for d in records:
         out.append({key: d[key] for key in ("id", "role", "agent", "stage", "route", "prompt", "result", "inbox", "fresh")
                     if key in d} | {k: d[k] for k in ("writer", "resume", "resume_dispatch", "capture", "delivery",
-                                          "classification", "requires_supervision", "parallel_step", "component_areas") if d.get(k)})
+                                          "classification", "requires_supervision", "parallel_step", "component_areas", "repair_proposal") if d.get(k)})
     names = " ".join(d["id"] for d in records)
     submit = ("submit `step --dispatch <id> --agent-id <host agent id>` for " + names
               + ": an agent that stored its result with `inbox put` needs no --result (step consumes the inbox); "
@@ -557,6 +563,10 @@ def _contract(st, writer, scenarios):
              "- `files`: every file you changed (your ownership: " + json.dumps(writer["files"]) + ").",
              "- `tests`: the checks AL must run, as argument lists: a focused check for your change and at least one "
              "broad check covering it, each with its area name, tier and scope.",
+             "- On first evidence of a coordination defect, return a design blocker before repair edits: "
+             '[{"kind":"design","text":"observed failure, source paths and affected scope"}]. '
+             "A read-only Architect compares the designs before work resumes. "
+             "Keep an evidenced single-owner local repair with its writer.",
              "- `blockers`: [{\"kind\": \"question\", \"text\": ...}] only for a specification or scope question the "
              "owner must answer; [{\"kind\": \"operational\", \"text\": ...}] for missing tooling. Keep working on "
              "everything a blocker does not affect."]
@@ -583,7 +593,8 @@ def _writer_body(parent, st, sid, writer, *, extra=""):
     if not handoff:
         import al_brief
         import al_light
-        handoff = body + "\n\n" + al_brief.render(al_brief.brief(st, writer["files"]))
+        from al_task_risk import REPAIR_GUIDANCE
+        handoff = body + "\n\n" + REPAIR_GUIDANCE + "\n\n" + al_brief.render(al_brief.brief(st, writer["files"]))
         knowledge = al_light.knowledge_block(st)
         handoff += ("\n\n" + knowledge) if knowledge else ""
         if st.get("classification") == "STANDARD":
@@ -667,7 +678,10 @@ def amend_writer_plan(sid, a):
 def _classify(parent, sid, a, plan):
     import al_light
     st = _load(sid)
+    assessment_file = getattr(a, "assessment_file", None)
     if a.route == "light":
+        if assessment_file:
+            refuse("an inspected assessment needs the full classified route")
         if al_light.active(st):
             _line("classification LIGHT already recorded")
             return
@@ -677,16 +691,22 @@ def _classify(parent, sid, a, plan):
         if st.get("classification") and not al_light.active(st):
             if st["classification"] != a.classification:
                 refuse("this run is already classified " + st["classification"] + ", not " + a.classification)
-            _line("classification " + st["classification"] + " already recorded")
-            return
+            if not assessment_file:
+                _line("classification " + st["classification"] + " already recorded")
+                return
         designer = a.designer or ("yes" if a.classification == "COMPLEX" else "no")
         argv = ["classify", a.classification, "--designer", designer, "--implementers", ",".join(implementers(plan)),
                 "--reason", a.reason]
+        if assessment_file:
+            argv += ["--assessment-file", assessment_file]
         for part in a.hard_part or []:
             argv += ["--hard-part", part]
     ok, out, why = run(parent, sid, argv)
     if not ok:
         refuse("classify refused: " + why)
+    from al_task_risk import repair_proposal
+    if proposal := repair_proposal(_load(sid).get("classification_assessment") or {}):
+        _line(proposal)
     _line("classification " + ("LIGHT" if a.route == "light" else a.classification) + " recorded")
 
 
@@ -735,7 +755,7 @@ def _record_agent(parent, sid, d, agent_id, purpose, fresh_reason=None):
     run(parent, sid, argv)
 
 
-def _redispatch(parent, sid, d, problems, *, note="Your result was not accepted", warm=True):
+def _redispatch(parent, sid, d, problems, *, note="Your result was not accepted", warm=True, failed_check=False):
     """Send the dispatch back to the same warm agent with the exact problems (`warm=False`: a new agent)."""
     with _edit(sid) as st:
         old = _find(st, d["id"])
@@ -743,6 +763,9 @@ def _redispatch(parent, sid, d, problems, *, note="Your result was not accepted"
         old["problems"] = problems
         body = (note + ". Fix exactly these problems and deliver a complete new result:\n"
                 + "\n".join("- " + p for p in problems) + "\n\nYour original instructions remain in " + old["prompt"] + ".")
+        if failed_check:
+            from al_task_risk import REPAIR_GUIDANCE
+            body = REPAIR_GUIDANCE + "\n\n" + body
         record = new_dispatch(st, sid, role=old["role"], stage=old["stage"], body=body, writer=old.get("writer"),
                               packet_attempt=old.get("packet_attempt"),
                               resume=(old.get("agent_id") or old.get("resume")) if warm else None, parent=old["id"],
@@ -783,6 +806,8 @@ def consume(parent, sid, a):
         _record_agent(parent, sid, d, a.agent_id, "design")
         _line(d["id"] + " pseudocode recorded")
         return None
+    if stage == "repair-design":
+        return _consume_repair_design(parent, sid, d, raw, source)
     if stage == "operational":
         return _consume_operational(parent, sid, d, raw)
     if stage == "observations":
@@ -837,6 +862,38 @@ def _consume_report(parent, sid, d, raw, source, a, command, stage):
     return None
 
 
+def _consume_repair_design(parent, sid, d, raw, source):
+    from al_task_risk import repair_proposal
+    try:
+        value = json.loads(raw)
+        if not isinstance(value, dict) or set(value) != {"repair_design", "scope_question"}:
+            raise ValueError("return repair_design and scope_question")
+        proposal = repair_proposal(value)
+        question = value["scope_question"]
+        if question is not None and (not isinstance(question, str) or not question.strip() or len(question) > 2000):
+            raise ValueError("scope_question must be null or a concrete scope decision")
+    except (ValueError, UnicodeError) as exc:
+        return _redispatch(parent, sid, d, [str(exc)])
+    st = _load(sid)
+    writer = _find(st, d["parent"])
+    while writer["stage"] == "repair-design":  # A corrected report keeps its original writer.
+        writer = _find(st, writer["parent"])
+    with _edit(sid) as current:
+        record = _find(current, d["id"])
+        record["outcome"] = A.snapshot_bytes(sid, raw, "repair-design", source)
+        record["status"] = "consumed"
+        _find(current, writer["id"])["repair_proposal"] = proposal
+        if question:
+            from al_comms import record_question
+            record_question(current, question, blocking=True, role=writer["role"], agent=writer.get("agent_id"),
+                            context="repair-design:" + writer["id"])
+        import al_light
+        if al_light.active(current):
+            al_light.escalate(current, sid, "repair-design", "coordination repair requires Architect planning", command="step")
+    _line(proposal)
+    return None
+
+
 def _consume_operational(parent, sid, d, raw):
     try:
         value = json.loads(raw)
@@ -887,6 +944,20 @@ def _consume_writer(parent, sid, d, raw, source, a):
         return _redispatch(parent, sid, d, problems)
     _record_agent(parent, sid, d, a.agent_id, "writer " + writer["id"])
     for blocker in value.get("blockers") or []:
+        if blocker["kind"] == "design":
+            from al_task_risk import REPAIR_FIELDS, REPAIR_GUIDANCE
+            with _edit(sid) as current:
+                _find(current, d["id"])["status"] = "blocked"
+                body = (REPAIR_GUIDANCE + "\nRead-only repair comparison. Inspect: " + blocker["text"]
+                        + "\nTask: " + st["task"] + "\nWriter assignment: " + writer["task"]
+                        + "\nOwned paths: " + json.dumps(writer["files"])
+                        + "\nOriginal instructions: " + d["prompt"]
+                        + "\nReturn JSON with repair_design (fields: " + ", ".join(REPAIR_FIELDS)
+                        + ") and scope_question (null unless owner authorization is needed). "
+                        "Cite the inspected sources. Do not edit or expand the assignment.")
+                record = new_dispatch(current, sid, role="al-architect", stage="repair-design", body=body,
+                                      resume=_warm(current, "al-architect"), parent=d["id"])
+            return _dispatch_stop([record])
         if blocker["kind"] == "question":
             ok, out, why = run(parent, sid, ["ask", "--blocking", "--question", blocker["text"], "--role", writer["role"]]
                                + (["--agent", a.agent_id] if a.agent_id else []))
@@ -921,7 +992,8 @@ def _consume_writer(parent, sid, d, raw, source, a):
                 _find(current, d["id"])["requires_supervision"] = True
             return _done("stopped", "Repeated component failure on unchanged inputs: " + "; ".join(component_failures),
                          "Inspect the recorded check and resolve its scope or prerequisite before continuing.")
-        return _redispatch(parent, sid, d, component_failures,
+        return _redispatch(parent, sid, d, component_failures, failed_check=any(
+                               row[0] == "FAIL" for row in failures_by_area.values()),
                            note="Component verification needs attention. Stay within your ownership; "
                                 "report a question for an out-of-scope change")
     for test in value.get("tests") or []:
@@ -937,12 +1009,17 @@ def _consume_writer(parent, sid, d, raw, source, a):
             return _redispatch(parent, sid, d, ["evidence plan refused for " + test["area"] + ": " + why.replace("al_state: ", "")])
         _line("evidence planned · " + test["area"] + " (" + test["tier"] + ")")
     failed = []
+    check_failed = False
     for test in value.get("tests") or []:
+        prior_seq = _load(sid)["evidence"].get("seq", 0)
         ok, out, why = run(parent, sid, ["evidence", "run", "--writer", writer["id"], "--area", test["area"]])
         if not ok:
+            ledger = _load(sid)["evidence"]
+            check_failed |= any(entry["area"] == test["area"] and entry["status"] == "FAIL"
+                                and int(entry["id"][1:]) > prior_seq for entry in ledger["entries"])
             failed.append(test["area"] + ": " + (why.replace("al_state: ", "") or "failed") + _tail(sid, test["area"]))
     if failed:
-        return _redispatch(parent, sid, d, failed, note="Your checks did not pass; the writer stays open for your fix")
+        return _redispatch(parent, sid, d, failed, failed_check=check_failed, note="Your checks did not pass")
     # Accepted: its observation drafts count from here on.
     with _edit(sid) as st:
         ref = A.snapshot_bytes(sid, raw, RESULT_KIND, source)
@@ -1078,10 +1155,13 @@ def decide(st):
     questions = [q for q in al_comms.open_questions(st) if q["kind"] == "blocking"]
     if questions:
         q = questions[0]
-        return "stop", {"stop": "INPUT", "question": q["question"], "question_id": q["id"],
-                        "then": "ask the owner, then `step --answer TEXT`"}
+        stop = {"stop": "INPUT", "question": q["question"], "question_id": q["id"],
+                "then": "ask the owner, then `step --answer TEXT`"}
+        if _repair_answer(q, st):
+            stop["repair_proposal"] = _find(st, q["context"].removeprefix("repair-design:"))["repair_proposal"]
+        return "stop", stop
     pending = issued(st)
-    if pending and al_comms.unforwarded(st):
+    if pending and any(not _repair_answer(q, st) for q in al_comms.unforwarded(st)):
         return "call", "forward"
     if pending:
         return "call", "reissue"
@@ -1543,10 +1623,18 @@ def _missing_drafts(parent, sid, st, last, problems):
     return _dispatch_stop([record])
 
 
+def _repair_answer(question, st):
+    context = question.get("context") or ""
+    if not context.startswith("repair-design:"):
+        return False
+    writer = _find(st, context.removeprefix("repair-design:"))
+    return bool(writer and writer.get("repair_proposal"))
+
+
 def _forward(parent, sid, st):
     """An owner answer goes back to the agent still working on its dispatch (warm), never to a new one."""
     import al_comms
-    answered = al_comms.unforwarded(st)
+    answered = [q for q in al_comms.unforwarded(st) if not _repair_answer(q, st)]
     pending = issued(st)
     records = []
     for q in answered:
@@ -1596,13 +1684,19 @@ def _unblock(parent, sid, st):
             old = _find(st2, d["id"])
             old["status"] = "superseded"
             answered = [q for q in st2.get("agent_questions", []) if q["state"] == "answered" and not q.get("forwarded")]
+            answered = [q for q in answered if not _repair_answer(q, st2) or q["context"] == "repair-design:" + old["id"]]
             body = "Continue your work and deliver a complete new result."
+            if old.get("repair_proposal"):
+                body = (old["repair_proposal"] + "\nUse the reviewed decision within existing scope and owned paths. "
+                        "An outstanding change to scope or ownership requires the usual authorization.\n" + body)
             if answered:
                 body = ("The owner answered: " + "; ".join(q["question"] + " -> " + q["answer"] for q in answered)
                         + "\n" + body)
             record = new_dispatch(st2, sid, role=old["role"], stage=old["stage"], body=body + "\nYour original "
                                   "instructions remain in " + old["prompt"] + ".", writer=old.get("writer"),
                                   resume=old.get("agent_id"), parent=old["id"], cycle=old.get("cycle"))
+            if old.get("repair_proposal"):
+                record["repair_proposal"] = old["repair_proposal"]
         for q in answered:
             run(parent, sid, ["ask", "--forwarded", q["id"]])
         return _dispatch_stop([record])
@@ -1869,6 +1963,7 @@ def register(sub):
     p.add_argument("--reason")
     p.add_argument("--owner", action="store_true")
     p.add_argument("--writer-plan")
+    p.add_argument("--assessment-file", help="source-bound risk assessment for step --start")
     p.add_argument("--result", help="the dispatched agent's result file")
     p.add_argument("--dispatch", help="the dispatch the result is for (several may be pending)")
     p.add_argument("--agent-id", help="the agent id the host returned for the dispatch")

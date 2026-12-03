@@ -102,6 +102,15 @@ def forward_line(st, q):
         + '; then `ask --forwarded ' + q['id'] + '`'
 
 
+def record_question(st, text, *, blocking, role, agent=None, context=None):
+    questions = st.setdefault('agent_questions', [])
+    q = {'id': 'Q' + str(len(questions) + 1), 'kind': 'blocking' if blocking else 'non-blocking',
+         'state': 'open', 'question': _text(text, 'ask --question'), 'phase': st.get('phase'), 'at': time.time()}
+    q.update({k: v for k, v in (('role', role), ('agent', agent), ('context', context)) if v})
+    questions.append(q)
+    return q
+
+
 def cmd_ask(a, sid):
     st = al_store.load(sid)
     questions = st.setdefault('agent_questions', [])
@@ -139,12 +148,7 @@ def cmd_ask(a, sid):
         return
     if a.blocking == a.non_blocking:
         refuse('ask needs exactly one of --blocking or --non-blocking')
-    q = {'id': 'Q' + str(len(questions) + 1), 'kind': 'blocking' if a.blocking else 'non-blocking', 'state': 'open',
-         'question': _text(a.question, 'ask --question'), 'phase': st.get('phase'), 'at': time.time()}
-    for key in ('role', 'agent', 'context'):
-        if getattr(a, key, None):
-            q[key] = getattr(a, key)
-    questions.append(q)
+    q = record_question(st, a.question, blocking=a.blocking, role=a.role, agent=a.agent, context=a.context)
     al_store.save(sid, st)
     print('AL · ' + q['id'] + ' recorded (' + q['kind'] + '). The agent continues independent work; answer with '
           '`ask --answer ' + q['id'] + ' --text "<answer>"` and send it to the same agent.')

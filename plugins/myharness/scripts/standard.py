@@ -336,13 +336,22 @@ def main():
             )
         return proc.stdout.splitlines()
 
+    shown_proposals = set()
+
     def step(argv):
         rows = [
             line.removeprefix("AL-STEP ") for line in invoke(argv) if line.startswith("AL-STEP ")
         ]
         if len(rows) != 1:
             raise HostStop("expected exactly one protected step stop")
-        return json.loads(rows[0])
+        stop = json.loads(rows[0])
+        proposals = [stop.get("repair_proposal")]
+        proposals.extend(d.get("repair_proposal") for d in stop.get("dispatches", []))
+        for proposal in proposals:
+            if proposal and proposal not in shown_proposals:
+                print(proposal, file=sys.stderr, flush=True)
+                shown_proposals.add(proposal)
+        return stop
 
     def baseline(identifier):
         lines = invoke(["--baseline-for", identifier])
