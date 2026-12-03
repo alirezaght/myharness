@@ -3,6 +3,7 @@
 import importlib
 import sqlite3
 import subprocess
+from copy import deepcopy
 
 import pytest
 
@@ -168,6 +169,7 @@ def assert_provider_cache_upgrade(
     older_provider_first,
     previous_extractor,
     previous_capability,
+    previous_answer=None,
 ):
     root = tmp_path / "repo"
     root.mkdir()
@@ -180,6 +182,8 @@ def assert_provider_cache_upgrade(
 
     class PreviousProvider:
         def query(self, *args):
+            if previous_answer is not None:
+                return deepcopy(previous_answer)
             answer = facts.query(*args)
             answer["capabilities"] = [previous_capability]
             answer["gaps"] = []

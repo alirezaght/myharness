@@ -592,7 +592,7 @@ def python_engineering_edges(locator, raw, tree):
 
 
 # Lex strings/comments as indivisible tokens so example code is never executable syntax.
-_JS_TOKEN = re.compile(r'''/\*.*?\*/|//[^\n]*|/(?:\\.|[^/\\\n])+/[a-z]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|[A-Za-z_$][\w$]*|\.\.\.|>>>=|\*\*=|&&=|\|\|=|\?\?=|<<=|>>=|[+*/%&|^-]=|\+\+|--|=>|===|!==|==|!=|[^\s]''', re.S)
+_JS_TOKEN = re.compile(r'''/\*.*?\*/|//[^\n]*|/(?:\\.|[^/\\\n])+/[a-z]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|[A-Za-z_$][\w$]*|\.\.\.|\?\.|>>>=|\*\*=|&&=|\|\|=|\?\?=|<<=|>>=|[+*/%&|^-]=|\+\+|--|=>|===|!==|==|!=|[^\s]''', re.S)
 
 
 def _js_delimiters(words):
@@ -686,9 +686,42 @@ def script_engineering_edges(locator, text):
     pairs = _js_delimiters(words)
     if pairs is None:
         return [], [{'status': 'unresolved', 'reason': 'sse-lexical-scope-unresolved', 'start': 0}]
+    # Embedded markup and legacy HTML comments need a language parser, not JS tokens.
+    if ('EventSource' in words or 'addEventListener' in words) and (
+            locator.endswith(('.jsx', '.tsx', '.vue', '.svelte', '.astro'))
+            or '<!--' in text or re.search(r'</[A-Za-z]|/\s*>|<>|</>', text)):
+        return [], [{'status': 'unresolved', 'reason': 'sse-language-context-unresolved', 'start': 0}]
+    # Executed text can rebind a lexical receiver or replace its listener. Without
+    # a call graph, even an eval in a nested function can affect a later registration.
+    if 'addEventListener' in words and 'EventSource' in words:
+        for i, word in enumerate(words):
+            bare_eval = word == 'eval' and (not i or words[i-1] not in ('.', '?.'))
+            template_eval = word.startswith('`') and '${' in word and re.search(r'\beval\b', word)
+            if bare_eval or template_eval:
+                return [], [{'status': 'unresolved', 'reason': 'sse-eval-binding-unresolved',
+                             'start': _byte_offsets(text)(tokens[i][1])}]
     pattern_writes = _js_pattern_writes(words, pairs)
     offset = _byte_offsets(text)
     edges, gaps, constants = [], [], {}
+    dynamic_scopes, reported_dynamic = [], set()
+    for i, word in enumerate(words):
+        if word != 'with' or words[i+1:i+2] != ['('] or i and words[i-1] in ('.', '?.'):
+            continue
+        body = pairs[i+1] + 1
+        # Braced bodies have exact bounds. An unsupported unbraced statement may
+        # contain control flow; conservatively keep the enclosing lexical tail unknown.
+        enclosing = [end for start, end in pairs.items() if words[start] == '{' and start < i < end]
+        end = pairs[body] if words[body:body+1] == ['{'] else min(enclosing, default=len(words))
+        dynamic_scopes.append((body, end, i))
+    def dynamic(i):
+        found = False
+        for start, end, marker in dynamic_scopes:
+            if start <= i <= end:
+                found = True
+                if marker not in reported_dynamic:
+                    reported_dynamic.add(marker)
+                    gaps.append({'status': 'unresolved', 'reason': 'sse-dynamic-scope-unresolved', 'start': offset(tokens[marker][1])})
+        return found
     def string(token):
         if len(token) >= 2 and token[0] in "\"'`" and token[-1] == token[0] and '\\' not in token and '${' not in token:
             return token[1:-1]
@@ -760,7 +793,7 @@ def script_engineering_edges(locator, text):
     def visible(declaration, use):
         return declaration < use < scope_end(declaration)
     for i in range(len(words) - 4):
-        if statement(i) and words[i] == 'const' and words[i+2] == '=' and words[i+4] == ';' and unique(words[i+1]):
+        if statement(i) and words[i] == 'const' and words[i+2] == '=' and words[i+4] == ';' and unique(words[i+1]) and not dynamic(i):
             value = string(words[i+3])
             if value is not None:
                 constants[words[i+1]] = (value, i)
@@ -778,38 +811,66 @@ def script_engineering_edges(locator, text):
             # Exact bounded ternary: return identifier ? `?key=${...}` : "";
             if (len(tail) == 6 and tail[1] == '?' and tail[3] == ':' and tail[5] == ';'
                     and tail[2].startswith(('"?', "'?", '`?')) and string(tail[4]) == ''):
+                if dynamic(i) or any(dynamic(start) for start, _, _ in dynamic_scopes if i < start < end):
+                    continue
                 helper = words[i+1]
                 if helper not in parameters and declarations(helper) == 1 and stores(helper) == 0 and not mutated(helper):
                     query_helpers[helper] = i
-    bindings = {}
+    bindings, constructors = {}, set()
     for i in range(len(words) - 7):
         if words[i] not in ('const', 'let') or words[i+2:i+6] != ['=', 'new', 'EventSource', '(']:
             continue
+        constructors.add(i + 4)
         receiver = words[i+1]
         j = i + 6
         constant = constants.get(words[j])
         path = string(words[j]) or (constant[0] if constant and visible(constant[1], i) else None)
         tail = words[j+1:j+6]
         safe_tail = tail[:2] == [')', ';'] or (len(tail) == 5 and tail[0] == '+' and tail[1] in query_helpers and visible(query_helpers[tail[1]], i) and tail[2:] == ['(', ')', ')'] and words[j+6:j+7] == [';'])
-        safe = statement(i) and constructor_safe and unique(receiver) and path and path.startswith('/') and '{}' not in path and safe_tail
+        safe = not dynamic(i+4) and statement(i) and constructor_safe and unique(receiver) and path and path.startswith('/') and '{}' not in path and safe_tail
         if safe:
             bindings[receiver] = (path, i, scope_end(i))
         else:
             gaps.append({'status': 'unresolved', 'reason': 'sse-endpoint-or-receiver-unresolved', 'start': offset(tokens[i][1])})
-    for i in range(len(words) - 5):
-        if words[i+1:i+4] != ['.', 'addEventListener', '(']:
+    for i, word in enumerate(words):
+        if word == 'EventSource' and i not in constructors and (
+                words[i+1:i+2] == ['('] or words[i-1:i] == ['(']):
+            gaps.append({'status': 'unresolved', 'reason': 'sse-construction-unresolved', 'start': offset(tokens[i][1])})
+        if word != 'addEventListener' or i < 2 or words[i-1] not in ('.', '?.'):
             continue
-        receiver, event = words[i], string(words[i+4])
-        if receiver not in bindings:
+        if dynamic(i-2):
             continue
-        if not event or words[i+5] != ',':
-            gaps.append({'status': 'unresolved', 'reason': 'sse-event-name-unresolved', 'start': offset(tokens[i][1])});continue
+        receiver = words[i-2]
+        # Only a complete bare identifier may resolve against local bindings. Property
+        # suffixes, escaped/private names and invocation wrappers are never that binding.
+        previous = words[i-3] if i >= 3 else ''
+        contiguous = i >= 3 and tokens[i-3][2] == tokens[i-2][1]
+        direct = (receiver in bindings and words[i-1] == '.' and previous not in ('.', '?.', '#', 'new')
+                  and not (contiguous and (previous[-1:].isalnum() or previous == '\\'))
+                  and words[i+1:i+2] == ['('])
+        if not direct:
+            # Plain unrelated DOM identifiers remain outside the SSE recognizer.
+            if receiver in bindings or receiver in (')', ']') or previous in ('.', '?.', '#', 'new', 'as', 'satisfies') or not re.fullmatch(r'[A-Za-z_$][\w$]*', receiver) or words[i-1] == '?.' or contiguous:
+                gaps.append({'status': 'unresolved', 'reason': 'sse-receiver-expression-unresolved', 'start': offset(tokens[i-2][1])})
+            continue
+        event = string(words[i+2]) if i + 2 < len(words) else None
+        if not event or words[i+3:i+4] != [',']:
+            gaps.append({'status': 'unresolved', 'reason': 'sse-event-name-unresolved', 'start': offset(tokens[i-2][1])});continue
         path, binding_start, binding_end = bindings[receiver]
-        if not binding_start < i < binding_end:
-            gaps.append({'status': 'unresolved', 'reason': 'sse-receiver-outside-binding-scope', 'start': offset(tokens[i][1])});continue
-        start, end = offset(tokens[i][1]), offset(tokens[i+5][2])
-        # Include the binding and unique constant declarations in the evidence span.
+        if not binding_start < i-2 < binding_end:
+            gaps.append({'status': 'unresolved', 'reason': 'sse-receiver-outside-binding-scope', 'start': offset(tokens[i-2][1])});continue
+        end = offset(tokens[i+3][2])
         edges.append(_engineering_edge('consumes', 'file:' + locator, 'event:sse:' + path + '#' + event,
-                     0, end, text[:tokens[i+5][2]], transport='sse', endpoint=path,
+                     0, end, text[:tokens[i+3][2]], transport='sse', endpoint=path,
                      receiver=receiver, event=event))
+    for i, word in enumerate(words):
+        if word != '[' or i == 0:
+            continue
+        close = pairs[i]
+        if words[close+1:close+2] not in (['('], ['?.']):
+            continue
+        if dynamic(i):
+            continue
+        if words[i-1] in bindings or (words[i-1] == '?.' and i > 1 and words[i-2] in bindings) or words[i+1:close] in (["'addEventListener'"], ['"addEventListener"']):
+            gaps.append({'status': 'unresolved', 'reason': 'sse-computed-listener-unresolved', 'start': offset(tokens[i-1][1])})
     return edges, gaps

@@ -79,10 +79,23 @@ module-constant path equality branches invoking a handler. Literal returned enco
 SSE frames join only when exactly one configured route reaches their method.
 JavaScript analysis tokenizes strings/comments, accepts a uniquely declared
 `EventSource` receiver and literal or unique constant absolute path, and accepts
-literal listener names. The dashboard's query-only helper is recognized by a
+literal listener names on direct bare local receivers. Member, computed, optional,
+wrapped and delegated listener expressions remain unresolved; a property suffix
+never borrows a same-named local binding. Embedded JSX/component languages and
+markup contexts require a language parser and remain unresolved in this subset.
+The dashboard's query-only helper is recognized by a
 bounded conditional return whose appended values begin with `?` or are empty.
 Reassignment, receiver shadowing, computed paths/events and ambiguous producer
-routes remain unresolved. Static call edges do not establish dynamic dispatch.
+routes remain unresolved. Dynamic `with` bodies (including nested closures and ambiguous contextual
+methods) cannot establish constructor, constant, helper or receiver identity. Braced
+bodies are bounded exactly; unbraced forms conservatively retain uncertainty
+through the enclosing lexical scope. Unaffected lexical scopes remain usable.
+When an SSE source references bare JavaScript `eval`, the analyser reports an
+unresolved binding. Evaluated code can replace a receiver or its listener, including
+from a nested function. Capability `engineering-sse-v6` and extractor
+`6+al-code-facts-6` supersede earlier provider assertions even for unchanged bytes;
+older provider responses cannot cache their engineering edges under this version.
+Historical assertions and snapshots remain retained. Static call edges do not establish dynamic dispatch.
 
 This syntax subset does not establish cloud Pub/Sub subscriptions, arbitrary
 framework routing, event schemas, runtime endpoint ownership or causal delivery.

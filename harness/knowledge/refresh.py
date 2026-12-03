@@ -71,9 +71,13 @@ def _code_facts(facts, sources, cached, commit, coverage):
         )
         return {}
     rich = ENGINEERING_FACTS_CAPABILITY in answer.get("capabilities", [])
-    if not rich and {"engineering-sse-v1", "engineering-sse-v2"}.intersection(
-        answer.get("capabilities", [])
-    ):
+    if not rich and {
+        "engineering-sse-v1",
+        "engineering-sse-v2",
+        "engineering-sse-v3",
+        "engineering-sse-v4",
+        "engineering-sse-v5",
+    }.intersection(answer.get("capabilities", [])):
         coverage.append({"status": "unresolved", "reason": "engineering-facts-upgrade-required"})
     found = {locator: (oid, [], rich, []) for locator, oid in answer.get("files", {}).items()}
     for gap in answer.get("gaps", []):

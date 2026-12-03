@@ -15,14 +15,20 @@ EXTRACTOR_VERSION = "6"  # 6: typed engineering relations and explicit declarati
 # A code source whose import/endpoint edges came from AL's code facts (#34) is a distinct,
 # richer extraction of the same bytes. Per-file edges depend only on path and bytes, so once
 # published it stays valid while the bytes do: a later refresh without AL keeps it.
-CODE_FACTS_EXTRACTOR = EXTRACTOR_VERSION + "+al-code-facts-3"
+CODE_FACTS_EXTRACTOR = EXTRACTOR_VERSION + "+al-code-facts-6"
+V5_CODE_FACTS_EXTRACTOR = EXTRACTOR_VERSION + "+al-code-facts-5"
+V4_CODE_FACTS_EXTRACTOR = EXTRACTOR_VERSION + "+al-code-facts-4"
+V3_CODE_FACTS_EXTRACTOR = EXTRACTOR_VERSION + "+al-code-facts-3"
 PREVIOUS_CODE_FACTS_EXTRACTOR = EXTRACTOR_VERSION + "+al-code-facts-2"
 EARLIER_CODE_FACTS_EXTRACTOR = EXTRACTOR_VERSION + "+al-code-facts-1"
-ENGINEERING_FACTS_CAPABILITY = "engineering-sse-v3"
+ENGINEERING_FACTS_CAPABILITY = "engineering-sse-v6"
 LEGACY_CODE_FACTS_EXTRACTOR = "5+al-code-facts-1"
 EXTRACTORS = (
     EXTRACTOR_VERSION,
     CODE_FACTS_EXTRACTOR,
+    V5_CODE_FACTS_EXTRACTOR,
+    V4_CODE_FACTS_EXTRACTOR,
+    V3_CODE_FACTS_EXTRACTOR,
     PREVIOUS_CODE_FACTS_EXTRACTOR,
     EARLIER_CODE_FACTS_EXTRACTOR,
     LEGACY_CODE_FACTS_EXTRACTOR,
