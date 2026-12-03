@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 
 from harness.knowledge.models import canonical
 
-RANKING_VERSION = "task-context-6"
+RANKING_VERSION = "task-context-8"
 STAGE_PREDICATES = {
     "investigation": ("defines", "references", "imports"),
     "planning": (
@@ -250,6 +250,7 @@ def rank_key(row, request, locators=()):
         -int("implementation-source-candidate" in why),
         # A check's own name is more specific than repeated module/body vocabulary.
         -name_relevance(row, request) if _intent(request) & TEST_WORDS else 0,
+        -row.get("_fusion", 0),
         -lexical_relevance(row, request),
         -name_relevance(row, request),
         -int(request.stage == "implementation" and row.get("_approved_decision", False)),
@@ -329,6 +330,8 @@ def presentation(payload, request):
         aid = assertion["assertion_id"]
         names = sorted(locators.get(aid, ()))
         why = reasons(assertion, request, names)
+        if aid in payload.get("semantic_selection", {}):
+            why.append("semantic-association")
         if name_relevance(assertion, request):
             why.append("approximate-symbol-name-match")
         selection.append(

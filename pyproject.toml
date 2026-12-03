@@ -6,6 +6,9 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = []
 
+[project.optional-dependencies]
+semantic = ["onnxruntime>=1.23,<2", "tokenizers>=0.22,<1", "numpy>=2,<3"]
+
 [project.scripts]
 harness = "harness.cli:main"
 

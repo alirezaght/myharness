@@ -1,5 +1,6 @@
 """Legacy and paired package builds keep the approved workspace wheel boundary closed."""
 
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -96,9 +97,15 @@ def test_backend_package_selection_cannot_expand_or_change(replacement):
         W.project(contents)
 
 
-@pytest.fixture(scope="module", params=[False, True], ids=["legacy", "paired"])
+@pytest.fixture(scope="module", params=[False, True, "older"], ids=["legacy", "paired", "older"])
 def public_built(request, tmp_path_factory):
-    contents = inputs(paired=request.param)
+    paired = bool(request.param)
+    contents = inputs(paired=paired)
+    if request.param == "older":
+        contents["pyproject.toml"] = contents["pyproject.toml"].replace(
+            b'[project.optional-dependencies]\n'
+            b'semantic = ["onnxruntime>=1.23,<2", "tokenizers>=0.22,<1", "numpy>=2,<3"]\n', b""
+        )
     directory = tmp_path_factory.mktemp(
         "workspace-storage-" + ("paired" if request.param else "legacy")
     )
@@ -122,7 +129,7 @@ def public_built(request, tmp_path_factory):
     observed = W.inspect_wheel(artifact, metadata["version"], contents=contents)
     assert record["returncode"] == 0 and record["cleanup"]["leader_reaped"] is True
     assert record["cleanup"]["descendants_settled"] is None
-    return request.param, contents, artifact, observed, directory
+    return paired, contents, artifact, observed, directory
 
 
 def mutated_wheel(original, target, *, remove=None, add=None, replace=None):
@@ -206,3 +213,80 @@ def test_missing_build_manifest_is_actionable_before_creating_source(tmp_path):
     with pytest.raises(ValueError, match="configuration missing"):
         W.build_copy({}, tmp_path / "source")
     assert not (tmp_path / "source").exists()
+
+
+@pytest.mark.parametrize("extra", [
+    'other = ["numpy>=2,<3"]',
+    'semantic = ["onnxruntime>=1.23,<2", "tokenizers>=0.22,<1", "numpy>=2,<4"]',
+    'semantic = ["onnxruntime>=1.23,<2", "tokenizers>=0.22,<1", "numpy>=2,<3", "numpy>=2,<3"]',
+    'semantic = ["numpy @ https://example.invalid/package.whl"]',
+    '''semantic = ["numpy>=2,<3; python_version >= '3.13'"]''',
+    'semantic = "numpy>=2,<3"',
+])
+def test_unsupported_extra_refuses_before_copy_and_preserves_input(tmp_path, extra):
+    contents = inputs()
+    contents["pyproject.toml"] = contents["pyproject.toml"].replace(
+        b'semantic = ["onnxruntime>=1.23,<2", "tokenizers>=0.22,<1", "numpy>=2,<3"]',
+        extra.encode(),
+    )
+    before = dict(contents)
+    with pytest.raises(ValueError, match="configuration"):
+        W.build_copy(contents, tmp_path / "source")
+    assert contents == before and not (tmp_path / "source").exists()
+
+
+@pytest.mark.parametrize("declaration", [
+    b'dependencies = ["numpy>=2,<3"]', b'dependencies = []\ndynamic = ["version"]',
+])
+def test_runtime_or_dynamic_declaration_refuses_before_copy(tmp_path, declaration):
+    contents = inputs()
+    contents["pyproject.toml"] = contents["pyproject.toml"].replace(
+        b"dependencies = []", declaration, 1
+    )
+    with pytest.raises(ValueError, match="configuration"):
+        W.build_copy(contents, tmp_path / "source")
+    assert not (tmp_path / "source").exists()
+
+
+@pytest.mark.parametrize("older", [False, True])
+def test_private_projection_preserves_original_source_and_all_other_configuration(tmp_path, older):
+    contents = inputs()
+    if older:
+        contents["pyproject.toml"] = contents["pyproject.toml"].replace(
+            b'[project.optional-dependencies]\n'
+            b'semantic = ["onnxruntime>=1.23,<2", "tokenizers>=0.22,<1", "numpy>=2,<3"]\n', b""
+        )
+    before = dict(contents)
+    source, _ = W.build_copy(contents, tmp_path / "source")
+    original = tomllib.loads(contents["pyproject.toml"].decode())
+    original["project"].pop("optional-dependencies", None)
+    assert tomllib.loads((source / "pyproject.toml").read_text()) == original
+    assert contents == before
+    for name, raw in contents.items():
+        if name != "pyproject.toml":
+            assert (source / name).read_bytes() == raw
+
+
+def test_dependency_injected_after_build_always_refuses(public_built, tmp_path):
+    _, contents, artifact, observed, _ = public_built
+    name = next(n for n in observed["members"] if n.endswith(".dist-info/METADATA"))
+    with zipfile.ZipFile(artifact) as archive:
+        metadata = archive.read(name)
+    assert b"Requires-Dist:" not in metadata
+    corrupt = mutated_wheel(artifact, tmp_path / artifact.name, replace=(
+        name, b'Requires-Dist: numpy>=2,<3; extra == "semantic"\n' + metadata
+    ))
+    for supplied in (None, contents):
+        with pytest.raises(ValueError, match="dependency-free"):
+            W.inspect_wheel(corrupt, "0.1.0", contents=supplied)
+
+
+def test_unrecognized_extra_table_spelling_refuses_without_removing_other_tables(tmp_path):
+    contents = inputs()
+    contents["pyproject.toml"] = contents["pyproject.toml"].replace(
+        b"[project.optional-dependencies]", b'[project."optional-dependencies"]'
+    )
+    before = dict(contents)
+    with pytest.raises(ValueError, match="representation"):
+        W.build_copy(contents, tmp_path / "source")
+    assert contents == before and not (tmp_path / "source").exists()

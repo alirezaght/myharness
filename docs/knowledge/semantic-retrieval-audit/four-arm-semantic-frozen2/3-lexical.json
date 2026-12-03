@@ -1,0 +1,169 @@
+{
+  "receipt_id": "35ecc8987334a902309906c68b78e3a0",
+  "snapshot_id": "ff43dedfb653ffeda82fd6df3f041071",
+  "citations": [
+    {
+      "assertion_id": "0c83d76069417f1391af847c74e041b50f06f7bb008dd15a7e82409c8e943b54",
+      "content_sha256": "9e75d5b1be1e3bac26ea89b646e2613bad2aa0bfe7d080b509367b6ee74dd197",
+      "end_byte": 2607,
+      "locator": "al/codex/skills/al/tests/test_verification_stdin.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "4b1abbcb01f2e89f23d7b0613b80914d58d3c0b9894323c9342cba63d015b94d",
+      "start_byte": 1314,
+      "version_id": "55fcbfbcfccf0f6f232aaebb71bc00aab580f0b6668aeb9cff11fab6ea49d0ed"
+    },
+    {
+      "assertion_id": "3b4078e8338923b537a166e6aa8417c74cad2c466814eba1551194df8a6cf74a",
+      "content_sha256": "4b1874a7e99cdcf93dba8678a76f425a5fa0e51c0ffb2f9d8f5e06f840934715",
+      "end_byte": 2857,
+      "locator": "al/codex/skills/al/tests/test_plan_verification.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "09643acd209240d1ddaecbcb1a3dbe937780be7902912161d2def4d39391261f",
+      "start_byte": 2111,
+      "version_id": "83dde092a0d2787cd9b62d3a8ba0f03f1dce5bbb9901b1619bd673646fd3222f"
+    },
+    {
+      "assertion_id": "a45b3c0a11224e799e97d8b36a8deb346fea96278c405afcb6a4088100d33343",
+      "content_sha256": "1c0ffe1c0694572360f2235847acdd10f97a899e6d5b480b1f8e398661d0f2dd",
+      "end_byte": 1282,
+      "locator": "al/tests/test_doctor.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "2a22d04bb621f140058a6e443023499d5eb608f70c66a5d999a6cc2e3876e025",
+      "start_byte": 542,
+      "version_id": "48e3ffb642779eac5abb2090c315ace5e2a6dd0229af7293d2d397bb2147a35d"
+    },
+    {
+      "assertion_id": "7761532c1a452f795003bada5b9f7b587184ff652c9c7d4d970186f3f31b96da",
+      "content_sha256": "a145ff4edf7e7c2694032d8fd1e07b85778fed47526698745899104aa6224cc3",
+      "end_byte": 5780,
+      "locator": "tests/test_knowledge_workflow_context.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "ef633e3fba0a877d37a0873d713bc82ecc8b9f10f15a889079a5a3a7c27b4a5e",
+      "start_byte": 4978,
+      "version_id": "89cb4da7cafa86c24d6ee86fe91904db1ba834f750d01843ef53456d4838dc86"
+    },
+    {
+      "assertion_id": "a60c23bbf2410e3b3abb44063a071c6f74b00fad959b8b66612d209eff002c9f",
+      "content_sha256": "23698083c1e7da185502adc6dd80aca89d43f4b7b864eec34243432cfe6ed30d",
+      "end_byte": 2615,
+      "locator": "al/tests/test_verification_harness.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "69e370ee517b8796a041ea62b3ceab1f75cb5bd7208dabe1fa92ec6e10a47171",
+      "start_byte": 2169,
+      "version_id": "0339d2d71894b9914e36f9f645de8e7d299fcc7332c363d1c36bf51592710b81"
+    },
+    {
+      "assertion_id": "bcb467013edec92f80a5aaacae96f2fe14d1d0fb23886ccc478aeb07e0886bc6",
+      "content_sha256": "4b1874a7e99cdcf93dba8678a76f425a5fa0e51c0ffb2f9d8f5e06f840934715",
+      "end_byte": 2685,
+      "locator": "al/codex/skills/al/tests/test_plan_verification.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "df89bfd58a71c6f8230fc00c01e561e2f30fa056436749afe91a8c63c1addb5e",
+      "start_byte": 2598,
+      "version_id": "83dde092a0d2787cd9b62d3a8ba0f03f1dce5bbb9901b1619bd673646fd3222f"
+    },
+    {
+      "assertion_id": "fd350f12e66adb84b41e530d7154f3ec5b8bfef9a036527f003dd8317f378ddb",
+      "content_sha256": "b09c3108316fcf5a58f23ce178346cedc1b7de239ac603d608b75d8f39567a66",
+      "end_byte": 9930,
+      "locator": "tests/test_testplan.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "b77fe7010a7aefb10f72e0e96bc81a662a9f76fe0c8cc8d82f3c745b424b7695",
+      "start_byte": 9022,
+      "version_id": "bb30a59989c39adaa3ace0cfcb98e553da922568d77457f54cc3773a08992008"
+    },
+    {
+      "assertion_id": "c5a789f6f3b4fac7bce24623541a88425a00c99c07e5acaf6498dc93e09b5cee",
+      "content_sha256": "974b2cebda365f9a5d4ca35334dc49f511f2a7ee609393ef63a53a2b44696595",
+      "end_byte": 3807,
+      "locator": "harness/knowledge/consumers.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "a22280bfb9ffcbeca58bb6a9901d32550f9d13e22444f93e2f3af4da55b99a84",
+      "start_byte": 2093,
+      "version_id": "7861d413a5b0f699ec23d259798738e1292a88cfe26bbb5f1aec31ca131e5cf0"
+    },
+    {
+      "assertion_id": "3991757f156d3ba7b3fc4bd2f6f53d48732275e53027de65234f421f993ad0c7",
+      "content_sha256": "a145ff4edf7e7c2694032d8fd1e07b85778fed47526698745899104aa6224cc3",
+      "end_byte": 4976,
+      "locator": "tests/test_knowledge_workflow_context.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "b6c9fc34f28ef94acc87df512c98383a03984bc4c5bfb13b1c0040816649a8ad",
+      "start_byte": 2382,
+      "version_id": "89cb4da7cafa86c24d6ee86fe91904db1ba834f750d01843ef53456d4838dc86"
+    },
+    {
+      "assertion_id": "2a540daa707d74361741c35bf79408cc3f963010c49169f63342c54c1710d3e0",
+      "content_sha256": "b68c2b83abba9e07037db9fae61a5c6b413239989c996217a46e3e6bbc032013",
+      "end_byte": 13748,
+      "locator": "tests/test_knowledge_lessons.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "990dc53ee24f3ffd6b8179c7a9fe03ac13c33f60e2821d1683f2ba1aa5100ab1",
+      "start_byte": 11439,
+      "version_id": "5b6c689f16ac348dc0dff8cae778d94cca570b6f4e1d5cc9fc6ee676ff3a5eeb"
+    },
+    {
+      "assertion_id": "3af8ed299cda224502e2aae6fdfdac4f86984ee5ce907c11d8b1857884658267",
+      "content_sha256": "b68c2b83abba9e07037db9fae61a5c6b413239989c996217a46e3e6bbc032013",
+      "end_byte": 5567,
+      "locator": "tests/test_knowledge_lessons.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "10ac593d50199b17b6c2edeca5ee7a445934c14d9882b0150de9df11e7b05d67",
+      "start_byte": 3317,
+      "version_id": "5b6c689f16ac348dc0dff8cae778d94cca570b6f4e1d5cc9fc6ee676ff3a5eeb"
+    },
+    {
+      "assertion_id": "a54a0fcfe2452fbd58bdfa498859c25a076744b412f6f4561fa16eb294237fb4",
+      "content_sha256": "f366053a7d9aaceae22e6c376a46bd7b4d93234cfabaa272e248efb44e183ac7",
+      "end_byte": 12672,
+      "locator": "al/tests/test_runtime_pin_cache.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "c3b7fdd8dee4f3d0f381a614e54369cace6a19a95dcebb47fbb94a5bca8e5f59",
+      "start_byte": 11453,
+      "version_id": "ec80ad3a29f0cd50297f25497a38abf819d1f0ca631bb0855a3fe0bc152b5c51"
+    },
+    {
+      "assertion_id": "ec680307032a94129df8e60bc7ea89d7a8215fdd1d0088ee04f23343cf7381d6",
+      "content_sha256": "a145ff4edf7e7c2694032d8fd1e07b85778fed47526698745899104aa6224cc3",
+      "end_byte": 21532,
+      "locator": "tests/test_knowledge_workflow_context.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "d3c407d18ee1ece9963dd89fd8ce5fbc206db19bc4167ff7fc8cc0a9398b28a5",
+      "start_byte": 18388,
+      "version_id": "89cb4da7cafa86c24d6ee86fe91904db1ba834f750d01843ef53456d4838dc86"
+    },
+    {
+      "assertion_id": "ed7f266945656e7aa49a0f8a46ec743af9a544f94a1cbeec465a35bc8987a198",
+      "content_sha256": "0f7eb6ca3f2494b33eac7fa077323b4f2f63bf27f946000838c2df9d2fcdd72f",
+      "end_byte": 13054,
+      "locator": "tests/test_runtime_recovery.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "a89b3b92ec1b62ef37a545fcfefacde8cdde9e0439f8183964e2053fa0f705e3",
+      "start_byte": 4868,
+      "version_id": "3ab11e1ae7c5a7b0040fc8d3665ad05f114dca770111785831d3bde8b6b40441"
+    },
+    {
+      "assertion_id": "1e91a6572f1e9499a2037b80ad531f61ffa8a1d46a97f05ffd990c8aa0ad4006",
+      "content_sha256": "175ec65bf6010ecf1372f712f7369db92e20b2cbf67e20b79d604bdce2f7fdfa",
+      "end_byte": 1761,
+      "locator": "al/tests/test_verification_runner.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "0b6f51c76f743c4e99dfcc3b70eacd75d1b2000f5f62bef7d57ea2314377d439",
+      "start_byte": 1189,
+      "version_id": "4183c20eb552476a428af5cf58c098a2d9b25c77c4f47efacd75a39d1f77ce26"
+    }
+  ],
+  "retrieval": {
+    "availability": "not-requested",
+    "cache_hits": 0,
+    "effective_mode": "lexical",
+    "indexed_vector_bytes": 0,
+    "inferred_bytes": 0,
+    "inferred_chunks": 0,
+    "local_compute_cost_usd": null,
+    "model_calls": 0,
+    "partial": false,
+    "remote_cost_usd": 0,
+    "requested_mode": "lexical"
+  }
+}
