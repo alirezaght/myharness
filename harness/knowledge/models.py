@@ -115,6 +115,7 @@ class SourceInventory:
     observation: dict
     names: frozenset[str] | None = None
     names_complete: bool = True
+    diagnostics: dict = field(default_factory=dict, compare=False)
 
 
 @dataclass(frozen=True)
@@ -160,6 +161,7 @@ class RefreshResult:
     snapshot_id: str | None
     status: str
     coverage: tuple[dict, ...]
+    diagnostics: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
