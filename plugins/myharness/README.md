@@ -92,6 +92,8 @@ The release source is recorded in `~/.local/state/myharness-bridge/status.json` 
 The bridge executes the newest stable tag's `al/alctl.py bootstrap` and installs its Harness package without an
 operator review, so install the plugin only from a source whose tag publishing you control.
 
+To keep this machine plugin-only, create the file `~/.local/state/myharness-bridge/plugin-only`. While it exists, the bridge skips global installation, updates and skill synchronization on both hosts. Marketplace plugin updates remain available.
+
 ## Coexistence with a global install
 
 - Plugin sessions use the plugin's AL: `/myharness:al`, the scoped `myharness:al-*` roles and the private

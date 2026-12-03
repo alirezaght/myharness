@@ -339,6 +339,30 @@ def refusal(call, *args, **kwargs):
 
 # ---------------------------------------------------------------- decision functions
 
+@pytest.mark.parametrize("spelling", ["src,docs", "src\ndocs", "src\x00docs", "./'docs'"])
+def test_ambiguous_plan_cannot_start_a_legacy_writer_group(spelling):
+    import al_step
+    good = {"id": "first", "role": "al-engineer", "files": ["src"], "task": "Change service"}
+    bad = dict(good, id="second", files=[spelling])
+    assert al_step.parse_plan({"writers": [bad]}, "light", None)[1]
+    with pytest.raises(SystemExit, match="ambiguous serialized writer ownership"):
+        al_step._start_writers(None, "legacy", [good, bad])
+
+
+def test_resumed_writer_uses_recorded_ownership_without_rewriting_plan(monkeypatch):
+    import al_step
+    original = {"id": "engineer", "role": "al-engineer", "task": "Change service", "files": ["svc/"]}
+    monkeypatch.setattr(al_step, "_plan", lambda st: {"writers": [original]})
+    state = {"step": {}, "writers": {"engineer": {"files": ["svc"]}}}
+    writer = al_step._writer_entry(state, "engineer")
+    result = writer_result()
+    assert not al_step.validate_result(result, writer, needs_broad=True, scenarios=set())
+    result["files"] = ["svc-other/app.py"]
+    assert "outside your ownership" in " ".join(
+        al_step.validate_result(result, writer, needs_broad=True, scenarios=set()))
+    assert original["files"] == ["svc/"]
+
+
 def test_writer_plan_and_result_contracts_are_validated_as_decisions():
     import al_step
     one = {"writers": [{"id": "engineer", "role": "al-engineer", "files": ["svc/app.py"], "task": "Do it."}]}
@@ -361,6 +385,10 @@ def test_writer_plan_and_result_contracts_are_validated_as_decisions():
     writer = plan["writers"][0]
     good = writer_result()
     assert al_step.validate_result(good, writer, needs_broad=True, scenarios=set()) == []
+    directory = dict(writer, files=["svc/"])
+    directory_plan, problems = al_step.parse_plan({"writers": [directory]}, "light", None)
+    assert not problems and directory_plan["writers"][0]["files"] == ["svc"]
+    assert not al_step.validate_result(good, directory_plan["writers"][0], needs_broad=True, scenarios=set())
     cases = {
         "outside ownership": (dict(good, files=["svc/app.py", "web/app.js"]), "outside your ownership"),
         "no broad check": (dict(good, tests=[dict(good["tests"][0], tier="focused")]), "at least one broad check"),

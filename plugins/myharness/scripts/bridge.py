@@ -74,6 +74,10 @@ def state_dir():
     return home() / ".local/state/myharness-bridge"
 
 
+def plugin_only():
+    return (state_dir() / "plugin-only").exists()
+
+
 def src_root():
     return state_dir() / "src"
 
@@ -665,6 +669,9 @@ def apply(source=None, take_over=False, install_missing=False, host=None):
         if not held:
             print("myharness: another update is already running; see `status`.")
             return 0
+        if plugin_only():
+            print("myharness: plugin-only mode is active. Global install management is disabled.")
+            return 0
         state = load()
         if source:
             state["source"] = source
@@ -784,7 +791,7 @@ def hook(host):
         lines, due = [], False
         with lock() as held:
             # A running worker holds the lock: its notices show next session.
-            if held:
+            if held and not plugin_only():
                 state = load()
                 for item in state.get("notices", []):
                     if item.get("level") == "action" or not item.get("shown"):
@@ -817,6 +824,8 @@ def hook(host):
 
 def status(as_json):
     state = load()
+    if plugin_only():
+        state = {"schema_version": SCHEMA, "notices": [], "global_management": "plugin-only"}
     if plugin_version():
         state["script"] = str(Path(__file__).resolve())
         for item in state.get("notices", []):
@@ -839,7 +848,7 @@ def status(as_json):
         if state.get("al_version")
         else "none recorded"
     )
-    rows = []
+    rows = [("global management", "plugin-only")] if plugin_only() else []
     version = plugin_version()
     if version:
         launcher = private_launcher()

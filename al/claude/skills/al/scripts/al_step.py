@@ -58,13 +58,25 @@ WRITING = ("IMPLEMENTATION", "FINALIZATION", "REWORK", "CORRECTION")
 
 # ---------------------------------------------------------------- the writer plan (session judgment)
 
+def _ambiguous_writer_paths(files):
+    # writer start transports the JSON entries as one comma-separated CLI argument.
+    import al_parallel
+    for path in files:
+        if any(c in path for c in ",\n\r\x00"):
+            return True
+        canonical = Path(path).as_posix()
+        if al_parallel.parse_paths(path) != [canonical] or al_parallel.parse_paths(canonical) != [canonical]:
+            return True
+    return False
+
+
 def parse_plan(value, route, classification):
     """(plan, problems): the session's writer plan, validated against its route.
 
     {"writers": [{"id", "role", "files", "task", "group"?, "finalization"?}]}: writers sharing a
     `group` are parallel-safe and dispatched together (ownership is still checked by `writer
     start`); groups run in ascending order. `finalization` marks COMPLEX Builder finalization."""
-    import al_parallel
+    from al_writers import canonical_paths
     problems = []
     if not isinstance(value, dict) or not isinstance(value.get("writers"), list) or not value["writers"]:
         return None, ["the writer plan must be {\"writers\": [...]} with at least one writer"]
@@ -89,8 +101,13 @@ def parse_plan(value, route, classification):
         files = row.get("files")
         if not isinstance(files, list) or not files or any(not isinstance(f, str) or not f.strip() for f in files):
             problems.append(where + ": files must be a nonempty list of repository paths it owns")
-        elif any(al_parallel.wildcard_ownership(f) for f in files):
-            problems.append(where + ": list explicit files or directories such as src instead of src/**")
+        elif _ambiguous_writer_paths(files):
+            problems.append(where + ": paths must survive writer-start serialization as distinct literal entries")
+        else:
+            try:
+                files = canonical_paths(files)
+            except SystemExit as exc:
+                problems.append(where + ": " + str(exc))
         if not isinstance(row.get("task"), str) or not row["task"].strip():
             problems.append(where + ": task must say what this writer implements")
         group = row.get("group", index + 1)
@@ -1079,12 +1096,12 @@ def _tail(sid, area):
 
 def _writer_entry(st, writer_id):
     """The plan entry for `writer_id`, or the correction/fix writer's own record."""
-    for w in _plan(st)["writers"]:
+    for w in [*_plan(st)["writers"], *st["step"].get("extra_writers", [])]:
         if w["id"] == writer_id:
-            return w
-    for w in st["step"].get("extra_writers", []):
-        if w["id"] == writer_id:
-            return w
+            if _ambiguous_writer_paths(w["files"]):
+                refuse("ambiguous serialized writer ownership in stored plan")
+            admitted = st["writers"].get(writer_id)
+            return dict(w, files=admitted["files"]) if admitted else w
     refuse("unknown step writer " + str(writer_id))
 
 
@@ -1107,6 +1124,8 @@ def _fix_writer(parent, sid, writer, problems, d=None, *, base=None, task=None):
 
 def _start_writers(parent, sid, writers, *, extra="", resume=None, correction=None):
     """`writer start` each writer (the guarded admission), then one DISPATCH naming them all."""
+    if any(_ambiguous_writer_paths(w["files"]) for w in writers):
+        refuse("ambiguous serialized writer ownership in stored plan")
     records = []
     for w in writers:
         origin = None

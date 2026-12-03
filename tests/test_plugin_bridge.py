@@ -247,6 +247,15 @@ def bootstraps(calls):
 QUIET = {"MYHARNESS_BRIDGE_INTERVAL": "99999"}
 
 
+def test_plugin_only_prevents_global_reinstallation_from_codex(world):
+    world.state.mkdir(parents=True, exist_ok=True)
+    (world.state / "plugin-only").touch()
+    assert world.bridge("apply", "--host", "codex").returncode == 0
+    assert not world.calls()
+    for host in (".codex", ".claude"):
+        assert not (world.home / host / "skills/harness/SKILL.md").exists()
+
+
 @pytest.mark.parametrize("request_", [("--install-missing",), ("--host", "codex")])
 def test_codex_or_explicit_request_installs_harness_alctl_al_and_skills(world, request_):
     assert world.bridge("apply", *request_).returncode == 0
