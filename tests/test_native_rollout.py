@@ -189,3 +189,82 @@ def test_resumed_writer_counts_only_new_tokens(tmp_path, monkeypatch):
     two = writer(tmp_path, tmp_path / "maintenance", "extend it", one)
     assert two["turn_usage"] == {"input_tokens": 60, "cached_input_tokens": 45, "output_tokens": 7}
     assert one["turn_usage"] == first and two["usage"] == [combined]
+
+
+def test_fixture_authorization_preserves_project_instructions(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(path.parent / "public-access-2026-12-02"))
+    from prepare_ci import install
+
+    scope = tmp_path / "AGENTS.md"
+    scope.write_text("Existing project workflow\n")
+    with pytest.raises(ValueError, match="existing project instructions"):
+        install(tmp_path, "listing-repair")
+    assert scope.read_text() == "Existing project workflow\n"
+    assert not (tmp_path / "operator_checks").exists()
+
+
+def test_listing_baseline_keeps_actual_failure_and_refuses_unrelated_failures(
+    tmp_path, monkeypatch
+):
+    import json
+    from types import SimpleNamespace
+
+    monkeypatch.syspath_prepend(str(path.parent / "public-access-2026-12-02"))
+    from compare_reviews import listing_baseline
+
+    node = "test_unknown_positive_listing_id_has_the_required_json_error"
+
+    def run_baseline(folder, failed, summary="1 failed, 21 passed in 0.1s"):
+        folder.mkdir()
+        log = f"E   isinstance(None, dict)\nFAILED owner/test_error.py::{failed}\n{summary}"
+        result = SimpleNamespace(returncode=1, stdout=json.dumps({"exit": 1, "log": log}))
+        monkeypatch.setattr("subprocess.run", lambda *args, **kwargs: result)
+        return listing_baseline(tmp_path, folder, "base")
+
+    assert "isinstance(None, dict)" in run_baseline(tmp_path / "expected", node)
+    with pytest.raises(ValueError, match="unexpected frozen listing baseline"):
+        run_baseline(tmp_path / "other", "unrelated")
+    assert "unrelated" in (tmp_path / "other/baseline.json").read_text()
+    with pytest.raises(ValueError, match="unexpected frozen listing baseline"):
+        run_baseline(
+            tmp_path / "teardown", node, "ERROR unrelated\n1 failed, 20 passed, 1 error in 0.1s"
+        )
+
+
+def test_listing_trace_reconciles_usage_and_preserves_grouped_actions(monkeypatch):
+    monkeypatch.syspath_prepend(str(path.parent))
+    from audit_listing_writer import trace
+
+    def event(kind, **payload):
+        return {"timestamp": "2026-01-01T00:00:00Z", "type": kind, "payload": payload}
+
+    usage = {"input_tokens": 91, "cached_input_tokens": 60, "output_tokens": 9}
+    events = [
+        event("response_item", type="custom_tool_call", call_id="a", input=""),
+        event(
+            "token_usage_record",
+            thread_id="one",
+            turn_id="turn",
+            response_id="response",
+            usage=usage,
+        ),
+        event("event_msg", type="item_completed", item={"type": "FileChange"}),
+        event(
+            "event_msg",
+            type="item_completed",
+            item={
+                "type": "CommandExecution",
+                "command": ["sh", "-c", "python -m pytest -q"],
+                "exit_code": 1,
+            },
+        ),
+        event("response_item", type="custom_tool_call_output", call_id="a"),
+    ]
+    meta = {"start": 0, "end": 2_000_000_000, "turn_usage": usage}
+    result = trace(events, "one", meta, set())
+    assert result["tool_groups"] == [["edit", "pytest nonzero"]]
+    assert len(result["responses"]) == 1
+    with pytest.raises(ValueError, match="counted twice"):
+        trace(events + [events[1]], "one", meta, set())
+    with pytest.raises(ValueError, match="disagrees"):
+        trace(events, "one", dict(meta, turn_usage=dict(usage, output_tokens=8)), set())

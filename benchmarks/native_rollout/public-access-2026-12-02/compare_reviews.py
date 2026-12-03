@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -103,29 +104,69 @@ def writer(repo, directory, prompt, previous=None):
     return meta
 
 
+def listing_baseline(repo, out, base):
+    """Run the public checks on the frozen starting product and retain the actual failure."""
+    result = subprocess.run(
+        [sys.executable, "-B", str(HERE / "replay_access.py"), str(repo)],
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
+    receipt = json.loads(result.stdout)
+    save(out / "baseline.json", {"base": base, **receipt})
+    log = receipt["log"].splitlines()
+    expected = "test_unknown_positive_listing_id_has_the_required_json_error"
+    failures = [line.rsplit("::", 1)[-1] for line in log if line.startswith("FAILED ")]
+    correct_counts = log and re.fullmatch(r"1 failed, 21 passed in [0-9.]+s", log[-1])
+    if (
+        result.returncode != 1
+        or receipt["exit"] != 1
+        or failures != [expected]
+        or not correct_counts
+        or any(line.startswith("ERROR ") for line in log)
+    ):
+        raise ValueError("unexpected frozen listing baseline; inspect baseline.json")
+    detail = " ".join(line[1:].strip() for line in log if line.startswith(("> ", "E ")))
+    return f"Frozen baseline: {expected} failed. Pytest reported {detail[:300]}."
+
+
 def phase(repo, out, stage, count, image, previous=None, continuous=False):
     out.mkdir()
     start = time.time()
     install(repo, stage)
-    git(repo, "add", "--", "operator_checks", ".gitlab-ci.yml")
+    git(repo, "add", "--", "operator_checks", ".gitlab-ci.yml", "AGENTS.md")
     git(repo, "commit", "-qm", "Install operator's " + stage + " contract")
     base = git(repo, "rev-parse", "HEAD")
-    protected = [".gitlab-ci.yml", "operator_checks", "inventory", "test_original_public.py"]
+    protected = [
+        "AGENTS.md",
+        ".gitlab-ci.yml",
+        "operator_checks",
+        "inventory",
+        "test_original_public.py",
+    ]
     prompt = (HERE / "build-spec.md").read_text()
     if stage == "maintenance":
         prompt += "\n" + (HERE / "maintenance-spec.md").read_text() + "\n" + BOUNDARY
     if stage == "listing-repair":
         prompt = (HERE / "listing-repair-spec.md").read_text()
+        prompt += "\n" + listing_baseline(repo, out, base)
+        prompt += (
+            "\nSource: service.py, create_app.local_listing. "
+            "Existing client and session helpers: tests/test_public_access.py.\n"
+        )
     if previous and stage == "maintenance":
         prompt = (HERE / "maintenance-spec.md").read_text() + "\n" + BOUNDARY
-    prompt += (
-        "\nWork directly as the single writer in this public synthetic checkout. "
-        "The operator owns operator_checks, CI, grading and publication. "
-        "Run your delivered tests and the owner tests using "
-        + sys.executable
-        + " -B -m pytest -q before returning. Work only in this repository. "
-        "Do not edit Git metadata.\n"
-    )
+    if stage == "listing-repair":
+        # Both routes own the identical delivered-test red/green replay before approval.
+        brief = (SCRIPTS / "native_regression_handoff.md").read_text()
+        prompt += f"\n{brief}\nUse {sys.executable} -B -m pytest -q tests for local feedback.\n"
+    else:
+        prompt += (
+            "\nWork directly as the single writer in this public synthetic checkout. "
+            "The operator owns operator_checks, CI, grading and publication. "
+            f"Run the delivered and owner tests using {sys.executable} -B -m pytest -q.\n"
+        )
+    prompt += "Follow this fixture's AGENTS.md. Work locally. Leave Git metadata to the operator.\n"
     feedback = ""
     operator_head = base
     for attempt in range(1, 5):
