@@ -4,11 +4,15 @@ BATCH_SIZE = 400
 
 
 def cached_versions(conn, project, extractors):
+    extractors = tuple(extractors)
+    if not extractors:
+        return frozenset()
+    marks = ",".join("?" for _ in extractors)
     rows = conn.execute(
         "SELECT c.version_id FROM knowledge_extraction_cache c "
         "JOIN knowledge_source_versions v USING(version_id) "
         "JOIN knowledge_sources s USING(source_id) "
-        "WHERE s.project_id=? AND c.extractor_version IN (?,?)",
+        f"WHERE s.project_id=? AND c.extractor_version IN ({marks})",
         (project, *extractors),
     )
     versions = set()

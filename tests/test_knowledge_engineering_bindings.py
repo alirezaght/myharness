@@ -253,3 +253,106 @@ def test_unchanged_sources_supersede_persisted_v1_false_edges_and_reject_old_pro
         for a in query(conn, scope, ContextRequest(entity_refs=(event,))).payload["assertions"]
     )
     conn.close()
+
+
+def test_stage_queries_follow_refreshed_routes_and_measured_no_change(tmp_path, monkeypatch):
+    """The combined ranking and cache contracts describe the same current source graph."""
+    import json
+
+    from harness.knowledge.context_ranking import RANKING_VERSION
+    from harness.knowledge.models import digest
+    from tests.test_knowledge_engineering_paths import CLIENT, SERVER
+    from tests.test_knowledge_lifecycle import git, members
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "server.py").write_bytes(SERVER)
+    (root / "app.js").write_bytes(CLIENT)
+    (root / "test_server.py").write_text("from server import Handler\n")
+    links = {
+        "schema": 1,
+        "links": [
+            {
+                "subject": "event:sse:/events#failure",
+                "relation": "relevant-test",
+                "target": "module:test_server",
+                "support": "Declared failure stream regression relevance; unverified.",
+            }
+        ],
+    }
+    (root / "links.md").write_text("```engineering-links\n" + json.dumps(links) + "\n```\n")
+    git(root, "init", "-q")
+    git(root, "add", ".")
+    facts = source_facts(root, tmp_path / "facts")
+    refresh_module = importlib.import_module("harness.knowledge.refresh")
+    actual_extract = refresh_module.extract_source
+    extracted = []
+
+    def counted(source):
+        extracted.append(source.locator)
+        return actual_extract(source)
+
+    monkeypatch.setattr(refresh_module, "extract_source", counted)
+    with connect(tmp_path / "state.db") as conn:
+        scope = operator_scope(root)
+        first = refresh(conn, scope, facts=facts)
+        assert sorted(extracted) == ["app.js", "links.md", "server.py", "test_server.py"]
+        original = members(conn, first.snapshot_id)["server.py"]["version_id"]
+        for stage in ("planning", "implementation", "verification"):
+            bundle = query(
+                conn,
+                scope,
+                ContextRequest(
+                    "failure stream",
+                    stage=stage,
+                    affected_entities=("file:server.py",),
+                    entity_refs=("event:sse:/events#failure", "module:server"),
+                ),
+            )
+            assertions = bundle.payload["assertions"]
+            assert {a["predicate"] for a in assertions} >= {"produces", "consumes", "relevant-test"}
+            assert bundle.payload["context"]["ranking_version"] == RANKING_VERSION
+            assert RANKING_VERSION not in {"task-context-4", "task-context-5"}
+            declared = [
+                a
+                for a in assertions
+                if a["predicate"] == "relevant-test"
+                and a["applicability"].get("evidence_kind") == "declaration"
+            ]
+            assert declared and all(a["verification"] == "unverified" for a in declared)
+            assert bundle.payload["citations"]
+            for citation in bundle.payload["citations"]:
+                raw = (root / citation["locator"]).read_bytes()
+                span = raw[citation["start_byte"] : citation["end_byte"]]
+                assert digest(span) == citation["span_sha256"]
+        extracted.clear()
+        warm = refresh(conn, scope, facts=facts)
+        assert warm.status == "unchanged" and warm.snapshot_id == first.snapshot_id
+        assert extracted == []
+        assert warm.diagnostics["extracted_sources"] == 0
+        assert warm.diagnostics["reused_sources"] == 4
+        assert warm.diagnostics["cache_seconds"] > 0
+        assert warm.diagnostics["elapsed_seconds"] >= warm.diagnostics["extraction_seconds"] >= 0
+        request = ContextRequest(entity_refs=("event:sse:/events#failure",), stage="planning")
+        (root / "server.py").write_bytes(SERVER.replace(b"/events", b"/changed"))
+        assert not any(
+            a["predicate"] == "produces" for a in query(conn, scope, request).payload["assertions"]
+        )
+        changed = refresh(conn, scope, facts=facts)
+        assert extracted == ["server.py"] and changed.diagnostics["extracted_sources"] == 1
+        current_request = ContextRequest(
+            entity_refs=("event:sse:/changed#failure",), stage="planning"
+        )
+        current = query(conn, scope, current_request)
+        assert any(a["predicate"] == "produces" for a in current.payload["assertions"])
+        assert original not in {c["version_id"] for c in current.payload["citations"]}
+        (root / "server.py").unlink()
+        git(root, "rm", "--cached", "server.py")
+        deleted = refresh(conn, scope, facts=facts)
+        assert members(conn, deleted.snapshot_id)["server.py"]["membership_state"] == "deleted"
+        assert not any(
+            a["predicate"] in {"produces", "routes-to"}
+            for a in query(conn, scope, current_request).payload["assertions"]
+        )
+        assert members(conn, first.snapshot_id)["server.py"]["version_id"] == original
+        assert members(conn, changed.snapshot_id)["server.py"]["version_id"] != original

@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 
 from harness.knowledge.models import canonical
 
-RANKING_VERSION = "task-context-4"
+RANKING_VERSION = "task-context-6"
 STAGE_PREDICATES = {
     "investigation": ("defines", "references", "imports"),
     "planning": (

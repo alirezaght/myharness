@@ -179,14 +179,9 @@ def _refresh(conn, scope, request, *, facts, metrics):
     request = pin_request(scope.repository, request)
     expected = project["active_snapshot_id"]
     try:
-        cached = frozenset(
-            row[0]
-            for row in conn.execute(
-                "SELECT version_id FROM knowledge_extraction_cache "
-                "WHERE extractor_version IN (" + ",".join("?" for _ in EXTRACTORS) + ")",
-                EXTRACTORS,
-            )
-        )
+        cache_started = perf_counter()
+        cached = cached_versions(conn, scope.project_id, EXTRACTORS)
+        metrics["cache_seconds"] = perf_counter() - cache_started
         from harness.knowledge import al_facts
 
         if facts is _AUTO_FACTS:
@@ -327,7 +322,10 @@ def _refresh(conn, scope, request, *, facts, metrics):
             coverage.append(gap)
             unknown.append(gap)
             continue
-        if not cache:
+        finally:
+            metrics["extraction_seconds"] += perf_counter() - extraction_started
+        metrics["extracted_sources" if cache is None else "reused_sources"] += 1
+        if cache is None:
             extraction = replace(
                 extraction,
                 coverage=extraction.coverage + tuple(code_gaps.get(source.version_id, ())),
