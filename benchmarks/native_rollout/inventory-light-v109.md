@@ -1,0 +1,25 @@
+# Governed LIGHT inventory benchmark
+
+Both stages used the v0.1.109 runtime pin. The direct control performed the same initial inventory API and maintenance transfer tasks. Counts sum provider input and output tokens including cached input. The LIGHT columns include the named role and its native launcher, excluding unmetered operator work. Wall time includes orchestration.
+
+| Stage | Direct | LIGHT | Outcome |
+|---|---:|---:|---|
+| Initial build | 120.77 s, 409,921 tokens | 579.90 s, 2,717,158 tokens | Approved, 4.80× time and 6.63× tokens |
+| Transfer maintenance | 123.27 s, 375,060 tokens | 2,053,994 tokens consumed through review | Pending writer correction, over 5× direct tokens before completion |
+
+| Stage and dispatch | Role tokens | Launcher tokens |
+|---|---:|---:|
+| Initial D1 engineer | 675,888 | 241,427 |
+| Initial D2 independent reviewer | 163,461 | 171,516 |
+| Initial D3 engineer correction | 567,424 | 222,720 |
+| Initial D4 independent reviewer | 162,479 | 170,055 |
+| Initial D5 reviewer format retry | 112,030 | 230,158 |
+| Maintenance D1 engineer | 1,040,429 | 312,865 |
+| Maintenance D2 operational builder | 123,939 | 194,535 |
+| Maintenance D3 independent reviewer | 211,801 | 170,425 |
+
+Both initial products passed all 45 external checks. The independent reviewer found that successful update tests targeted only the first record. After correction the LIGHT tests caught all three seeded behavior changes (wrong target, collateral update and missing selected update). The direct tests caught zero. D4 also exposed a criterion-label formatting failure. v0.1.110 accepted the preserved report in replay. The measured run includes the original retry.
+
+Both maintenance candidates passed 45 external checks and 30 transfer checks. The reviewer found that every successful transfer debited item 1, leaving a wrong-source debit undetected. The operator approved a correction requiring a transfer from item 2 to item 3 and readback of all three balances. After gate rediscovery and a separate builder handoff, the restarted benchmark driver lacked the original writer's authenticated launcher. The runtime stopped at D4. The candidate has no final approval or completed maintenance time. This run measures the cost of the interrupted path and demonstrates a gap in the benchmark driver's handling of operational handoffs.
+
+These measurements cover one pair per stage. The separate active-writer benchmark in this directory measures a different workflow.
