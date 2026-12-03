@@ -474,9 +474,266 @@ def code_edges(locator, data):
     except UnicodeError:
         return {'status': 'undecodable', 'edges': []}
     if suffix != '.py':
-        return {'status': 'ok', 'edges': script_edges(locator, text)}
+        engineering, gaps = script_engineering_edges(locator, text)
+        return {'status': 'ok', 'edges': script_edges(locator, text) + engineering, 'gaps': gaps}
     try:
         tree = parse(data)
     except (SyntaxError, ValueError, RecursionError):
         return {'status': 'syntax-error', 'edges': []}
-    return {'status': 'ok', 'edges': python_import_edges(locator, data, tree) + python_endpoint_edges(data, tree)}
+    engineering, gaps = python_engineering_edges(locator, data, tree)
+    return {'status': 'ok', 'edges': python_import_edges(locator, data, tree) + python_endpoint_edges(data, tree) + engineering, 'gaps': gaps}
+
+
+# Bounded SSE observations. Positional edge records stay backward compatible; optional
+# engineering metadata lives in value and is promoted by edge_rows.
+def _engineering_edge(relation, subject, target, start, end, text, **metadata):
+    return [relation, target, {'engineering': {'subject': subject, 'verification': 'source-backed', 'evidence_kind': 'static',
+            **metadata}}, start, end, text[:1024]]
+
+
+def python_engineering_edges(locator, raw, tree):
+    module = locator[:-3].replace('/', '.')
+    offsets = _line_offsets(raw)
+    edges, gaps = [], []
+    constants, writes = {}, defaultdict(int)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            writes[node.id] += 1
+        if isinstance(node, ast.arg):
+            writes[node.arg] += 2
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                constants[node.targets[0].id] = node.value.value
+
+    def literal(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.Name) and writes[node.id] == 1:
+            return constants.get(node.id)
+
+    def span(node):
+        return offsets[node.lineno - 1] + node.col_offset, offsets[node.end_lineno - 1] + node.end_col_offset
+
+    def add(relation, subject, target, node, **metadata):
+        start, end = span(node)
+        edges.append(_engineering_edge(relation, subject, target, start, end,
+                                       raw[start:end].decode('utf-8'), **metadata))
+
+    # Only direct same-class self.method calls; never resolve a method by name globally.
+    for cls in (n for n in tree.body if isinstance(n, ast.ClassDef)):
+        methods = {n.name: n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        if len(methods) != sum(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) for n in cls.body):
+            continue
+        calls, routes, events = defaultdict(set), [], []
+        rebound = {n.attr for n in ast.walk(cls) if isinstance(n, ast.Attribute)
+                   and isinstance(n.value, ast.Name) and n.value.id == 'self'
+                   and isinstance(n.ctx, (ast.Store, ast.Del))}
+        symbol = lambda name: 'symbol:' + module + ':' + cls.name + '.' + name
+        for name, method in methods.items():
+            nodes = []
+            def visit(node):
+                if node is not method and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                    return
+                nodes.append(node)
+                for child in ast.iter_child_nodes(node):
+                    visit(child)
+            visit(method)
+            self_safe = (method.args.args and method.args.args[0].arg == 'self'
+                         and not any(isinstance(n, ast.Name) and n.id == 'self'
+                                     and isinstance(n.ctx, (ast.Store, ast.Del)) for n in nodes))
+            for node in nodes:
+                if (self_safe and isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and isinstance(node.func.value, ast.Name) and node.func.value.id == 'self'
+                        and node.func.attr in methods and node.func.attr not in rebound):
+                    calls[name].add(node.func.attr)
+                    add('calls', symbol(name), symbol(node.func.attr), node)
+                if isinstance(node, ast.If) and isinstance(node.test, ast.Compare) and len(node.test.ops) == 1 and isinstance(node.test.ops[0], ast.Eq):
+                    test = node.test
+                    if isinstance(test.left, ast.Attribute) and test.left.attr == 'path':
+                        path = literal(test.comparators[0])
+                        # Recognize the actual route branch's direct handler invocation only.
+                        if path and path.startswith('/'):
+                            for statement in node.body:
+                                call = statement.value if isinstance(statement, ast.Expr) else None
+                                if (self_safe and isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                                        and isinstance(call.func.value, ast.Name) and call.func.value.id == 'self'
+                                        and call.func.attr in methods and call.func.attr not in rebound):
+                                    routes.append((path, call.func.attr, node.test))
+                                    add('routes-to', 'endpoint:' + path, symbol(call.func.attr), node.test)
+                if isinstance(node, ast.Return) and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute) and node.value.func.attr == 'encode':
+                    frame = _string_value(node.value.func.value)
+                    match = re.match(r'^event: ([A-Za-z0-9_.-]+)\ndata:', frame or '')
+                    if match:
+                        events.append((name, match[1], node))
+                    elif frame and frame.startswith('event:'):
+                        gaps.append({'status': 'unresolved', 'reason': 'sse-event-name-unresolved', 'start': span(node)[0]})
+        for owner, event, node in events:
+            matched = []
+            for path, handler, route in routes:
+                pending, seen = [handler], set()
+                while pending:
+                    current = pending.pop()
+                    if current in seen:
+                        continue
+                    seen.add(current);pending.extend(calls[current] - seen)
+                if owner in seen:
+                    matched.append((path, route))
+            if len(matched) == 1:
+                path, route = matched[0]
+                # Evidence includes the route declaration and the frame source. It remains a
+                # static local call path, never a proof that a frame reaches a client.
+                start = min(span(node)[0], span(route)[0]);end = max(span(node)[1], span(route)[1])
+                edges.append(_engineering_edge('produces', symbol(owner), 'event:sse:' + path + '#' + event,
+                             start, end, raw[start:end].decode('utf-8'), transport='sse', endpoint=path))
+            else:
+                gaps.append({'status': 'unresolved', 'reason': 'sse-producer-route-ambiguous', 'start': span(node)[0]})
+    return edges, gaps
+
+
+# Lex strings/comments as indivisible tokens so example code is never executable syntax.
+_JS_TOKEN = re.compile(r'''/\*.*?\*/|//[^\n]*|/(?:\\.|[^/\\\n])+/[a-z]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|[A-Za-z_$][\w$]*|>>>=|\*\*=|&&=|\|\|=|\?\?=|<<=|>>=|[+*/%&|^-]=|\+\+|--|=>|===|!==|==|!=|[^\s]''', re.S)
+
+
+def script_engineering_edges(locator, text):
+    tokens = [(m[0], m.start(), m.end()) for m in _JS_TOKEN.finditer(text)
+              if not m[0].startswith(('//', '/*'))]
+    words = [t[0] for t in tokens]
+    offset = _byte_offsets(text)
+    edges, gaps, constants = [], [], {}
+    def string(token):
+        if len(token) >= 2 and token[0] in "\"'`" and token[-1] == token[0] and '\\' not in token and '${' not in token:
+            return token[1:-1]
+    # File-unique declarations only. Duplicate or reassigned identifiers are unsupported.
+    parameters = set()
+    for i, word in enumerate(words):
+        if word == 'import' and words[i+1:i+2] != ['(']:
+            end = i + 1
+            while end < len(words) and words[end] != ';':
+                if re.fullmatch(r'[A-Za-z_$][\w$]*', words[end]):
+                    parameters.add(words[end])
+                end += 1
+        if word == 'function':
+            j = i + 1
+            while j < len(words) and words[j] not in ('(', '{', ';'):
+                j += 1
+            if j < len(words) and words[j] == '(':
+                j += 1
+                while j < len(words) and words[j] != ')':
+                    parameters.add(words[j]);j += 1
+        if word == 'catch' and words[i+1:i+2] == ['(']:
+            parameters.update(words[i+2:i+3])
+        if word == '=>':
+            if i and words[i-1] == ')':
+                j = i - 2
+                while j >= 0 and words[j] != '(':
+                    parameters.add(words[j]);j -= 1
+            elif i:
+                parameters.add(words[i-1])
+    # Object/class method parameters are bindings too. Control-flow parentheses are
+    # expressions, while catch's single binding was handled above.
+    for i, word in enumerate(words):
+        if word != '(' or not i or not re.fullmatch(r'[A-Za-z_$][\w$]*', words[i-1]) or words[i-1] in {'if', 'while', 'for', 'switch', 'with'}:
+            continue
+        j, depth = i + 1, 1
+        while j < len(words) and depth:
+            depth += (words[j] == '(') - (words[j] == ')');j += 1
+        if words[j:j+1] == ['{']:
+            parameters.update(words[i+1:j-1])
+    assignments = {'=', '+=', '-=', '*=', '/=', '%=', '**=', '<<=', '>>=', '>>>=',
+                   '&=', '|=', '^=', '&&=', '||=', '??='}
+    def stores(name):
+        return sum(word == name and i + 1 < len(words) and words[i+1] in assignments
+                   for i, word in enumerate(words))
+    def declarations(name):
+        return sum(words[i] == name and i and words[i-1] in ('const', 'let', 'var', 'class', 'function')
+                   for i in range(len(words)))
+    def mutated(name):
+        increment = any(word == name and (words[i+1:i+2] in (['++'], ['--'])
+                        or i and words[i-1] in ('++', '--')) for i, word in enumerate(words))
+        destructured = any(words[i] == name and words[i+1:i+2] in ([']'], ['}'])
+                           and '=' in words[i+2:i+5] for i in range(len(words)))
+        iteration = any(words[i] == name and words[i+1:i+2] in (['of'], ['in'])
+                        for i in range(len(words)))
+        listener_rebound = any(words[i:i+3] == [name, '.', 'addEventListener']
+                               and words[i+3:i+4] and words[i+3] in assignments
+                               for i in range(len(words)))
+        return increment or destructured or iteration or listener_rebound
+    def unique(name):
+        return stores(name) == 1 and declarations(name) == 1 and name not in parameters and not mutated(name)
+    constructor_safe = 'EventSource' not in parameters and all(
+        word != 'EventSource' or (i and words[i-1] == 'new') or words[i+1:i+2] == ['.']
+        for i, word in enumerate(words))
+    scopes, stack, scope_error = {}, [], False
+    for i, word in enumerate(words):
+        if word == '{':
+            stack.append(i)
+        elif word == '}':
+            if stack:
+                scopes[stack.pop()] = i
+            else:
+                scope_error = True
+    def scope_end(i):
+        enclosing = [end for start, end in scopes.items() if start < i < end]
+        return min(enclosing, default=len(words))
+    def statement(i):
+        # For-loop headers and named function expressions are outside this subset.
+        return i == 0 or words[i-1] in (';', '{', '}', 'export')
+    def visible(declaration, use):
+        return declaration < use < scope_end(declaration)
+    if stack or scope_error:
+        return [], [{'status': 'unresolved', 'reason': 'sse-lexical-scope-unresolved', 'start': 0}]
+    for i in range(len(words) - 4):
+        if statement(i) and words[i] == 'const' and words[i+2] == '=' and words[i+4] == ';' and unique(words[i+1]):
+            value = string(words[i+3])
+            if value is not None:
+                constants[words[i+1]] = (value, i)
+    # A query helper's single conditional return may append only ?query or empty text.
+    query_helpers = {}
+    for i in range(len(words) - 5):
+        if not statement(i) or words[i] != 'function' or words[i+2:i+5] != ['(', ')', '{']:
+            continue
+        depth, end = 1, i + 5
+        while end < len(words) and depth:
+            depth += (words[end] == '{') - (words[end] == '}');end += 1
+        body = words[i+5:end-1]
+        if body.count('return') == 1:
+            tail = body[body.index('return')+1:]
+            # Exact bounded ternary: return identifier ? `?key=${...}` : "";
+            if (len(tail) == 6 and tail[1] == '?' and tail[3] == ':' and tail[5] == ';'
+                    and tail[2].startswith(('"?', "'?", '`?')) and string(tail[4]) == ''):
+                helper = words[i+1]
+                if helper not in parameters and declarations(helper) == 1 and stores(helper) == 0 and not mutated(helper):
+                    query_helpers[helper] = i
+    bindings = {}
+    for i in range(len(words) - 7):
+        if words[i] not in ('const', 'let') or words[i+2:i+6] != ['=', 'new', 'EventSource', '(']:
+            continue
+        receiver = words[i+1]
+        j = i + 6
+        constant = constants.get(words[j])
+        path = string(words[j]) or (constant[0] if constant and visible(constant[1], i) else None)
+        tail = words[j+1:j+6]
+        safe_tail = tail[:2] == [')', ';'] or (len(tail) == 5 and tail[0] == '+' and tail[1] in query_helpers and visible(query_helpers[tail[1]], i) and tail[2:] == ['(', ')', ')'] and words[j+6:j+7] == [';'])
+        safe = statement(i) and constructor_safe and unique(receiver) and path and path.startswith('/') and '{}' not in path and safe_tail
+        if safe:
+            bindings[receiver] = (path, i, scope_end(i))
+        else:
+            gaps.append({'status': 'unresolved', 'reason': 'sse-endpoint-or-receiver-unresolved', 'start': offset(tokens[i][1])})
+    for i in range(len(words) - 5):
+        if words[i+1:i+4] != ['.', 'addEventListener', '(']:
+            continue
+        receiver, event = words[i], string(words[i+4])
+        if receiver not in bindings:
+            continue
+        if not event or words[i+5] != ',':
+            gaps.append({'status': 'unresolved', 'reason': 'sse-event-name-unresolved', 'start': offset(tokens[i][1])});continue
+        path, binding_start, binding_end = bindings[receiver]
+        if not binding_start < i < binding_end:
+            gaps.append({'status': 'unresolved', 'reason': 'sse-receiver-outside-binding-scope', 'start': offset(tokens[i][1])});continue
+        start, end = offset(tokens[i][1]), offset(tokens[i+5][2])
+        # Include the binding and unique constant declarations in the evidence span.
+        edges.append(_engineering_edge('consumes', 'file:' + locator, 'event:sse:' + path + '#' + event,
+                     0, end, text[:tokens[i+5][2]], transport='sse', endpoint=path,
+                     receiver=receiver, event=event))
+    return edges, gaps

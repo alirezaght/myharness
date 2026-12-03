@@ -56,79 +56,122 @@ def pairs(document: dict[str, Any], entity: str = EVENT) -> set[tuple[str, str]]
 
 
 def cite_lines(
-    path: Path, citations: list[dict[str, Any]], assertions: list[dict[str, Any]]
+    path: Path,
+    citations: list[dict[str, Any]],
+    assertions: list[dict[str, Any]],
+    *,
+    superseded: Path | None = None,
+    deleted_locators: frozenset[str] = frozenset(),
 ) -> None:
-    """Check cited source bytes and spans against retained fixture evidence."""
-    root = path
-    while root != root.parent and not (root / ".git").exists():
-        root = root.parent
-    require((root / ".git").exists(), f"no Git fixture found above {path}")
-    checked = 0
-    working_tree = 0
-    unavailable = 0
+    """Resolve whole source versions locally before checking their cited spans."""
+    root = path.resolve()
+    require((root / ".git").exists(), f"no Git fixture at {path}")
+    checked = working_tree = historical = unavailable = 0
+    rows = {row.get("assertion_id"): row for row in assertions}
     for citation in citations:
         locator = citation.get("locator")
-        observation = json.loads(citation.get("observation_json", "{}"))
-        require(isinstance(locator, str), "citation is missing a source locator")
-        if observation.get("mode") == "working-tree":
-            source_path = root / locator
+        require(
+            isinstance(locator, str)
+            and bool(locator)
+            and not Path(locator).is_absolute()
+            and ".." not in Path(locator).parts,
+            "citation is missing a safe source locator",
+        )
+        source_path = root / locator
+        require(source_path.resolve().is_relative_to(root), f"source escapes fixture: {locator}")
+        try:
+            observation = json.loads(citation.get("observation_json", "{}"))
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise AcceptanceError(f"invalid source observation for {locator}") from exc
+        require(isinstance(observation, dict), f"invalid source observation for {locator}")
+        mode = observation.get("mode")
+        require(mode in {"working-tree", "commit", None}, f"unknown source mode for {locator}")
+        result = subprocess.run(
+            ["git", "-C", str(root), "show", f"HEAD:{locator}"],
+            check=False,
+            capture_output=True,
+        )
+        candidates: list[tuple[str, bytes]] = []
+        if mode == "working-tree":
             try:
-                blob = source_path.read_bytes()
-            except OSError:
-                blob = b""
-            if hashlib.sha256(blob).hexdigest() != citation.get("content_sha256"):
-                # Deleted or superseded sources may no longer be present in the
-                # fixture. The immutable bundle can retain the analyser's full
-                # source text; accept it only when its whole hash agrees.
-                row = next(
-                    (
-                        item
-                        for item in assertions
-                        if item.get("assertion_id") == citation.get("assertion_id")
-                    ),
-                    None,
+                candidates.append(("working-tree", source_path.read_bytes()))
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                raise AcceptanceError(f"cannot read fixture source {locator}: {exc}") from exc
+            # Historical working-tree versions may survive in HEAD, a retained
+            # full assertion, or the lifecycle's explicit superseded capture.
+            if result.returncode == 0:
+                candidates.append(("historical", result.stdout))
+            text = rows.get(citation.get("assertion_id"), {}).get("text")
+            if isinstance(text, str):
+                candidates.append(("historical", text.encode("utf-8")))
+            capture = superseded / Path(locator).name if superseded else None
+            if capture is not None and capture.exists():
+                require(
+                    capture.resolve().is_relative_to(superseded.resolve()),
+                    f"superseded source escapes capture directory: {locator}",
                 )
-                text = row.get("text") if row else None
-                if not isinstance(text, str):
-                    unavailable += 1
-                    continue
-                blob = text.encode("utf-8")
-                if hashlib.sha256(blob).hexdigest() != citation.get("content_sha256"):
-                    unavailable += 1
-                    continue
-            working_tree += 1
+                candidates.append(("historical", capture.read_bytes()))
         else:
-            result = subprocess.run(
-                ["git", "-C", str(root), "show", f"HEAD:{locator}"],
-                check=False,
-                capture_output=True,
-            )
             require(result.returncode == 0, f"Git fixture has no HEAD:{locator}")
-            blob = result.stdout
+            candidates.append(("git", result.stdout))
+
+        matched = next(
+            (
+                (kind, blob)
+                for kind, blob in candidates
+                if hashlib.sha256(blob).hexdigest() == citation.get("content_sha256")
+            ),
+            None,
+        )
+        if matched is None:
+            # Missing superseded bytes are an explicit verification limitation,
+            # never a substitute for rejecting a present but corrupted source.
+            if (
+                mode == "working-tree"
+                and locator in deleted_locators
+                and not source_path.exists()
+                and not (superseded and (superseded / Path(locator).name).exists())
+            ):
+                unavailable += 1
+                continue
+            raise AcceptanceError(f"whole-source hash mismatch for {locator}")
+        kind, blob = matched
         start, end = citation.get("start_byte"), citation.get("end_byte")
         require(
-            isinstance(start, int) and isinstance(end, int) and 0 <= start <= end <= len(blob),
+            type(start) is int and type(end) is int and 0 <= start <= end <= len(blob),
             f"invalid byte span for {locator}: {start}:{end}",
         )
         require(
-            hashlib.sha256(blob).hexdigest() == citation.get("content_sha256"),
-            f"whole-source hash mismatch for {locator}",
-        )
-        require(
             hashlib.sha256(blob[start:end]).hexdigest() == citation.get("span_sha256"),
-            f"citation span hash mismatch for Git object {locator}:{start}:{end}",
+            f"citation span hash mismatch for {locator}:{start}:{end}",
         )
-        checked += observation.get("mode") != "working-tree"
-    require(checked + working_tree > 0, "no source citations were checked")
+        checked += kind == "git"
+        working_tree += kind == "working-tree"
+        historical += kind == "historical"
+    require(checked + working_tree + historical > 0, "no source citations were checked")
     print(
-        f"source citations: {checked} immutable Git-object and {working_tree} "
-        "captured working-tree whole/span hashes verified; "
+        f"source citations: {checked} immutable Git-object, {working_tree} "
+        f"working-tree and {historical} historical whole/span hashes verified; "
         f"{unavailable} superseded citations lack captured full bytes"
     )
 
 
 def verify_lifecycle(artifacts: Path) -> None:
     root = artifacts / "58-engineering-lifecycle"
+    repo = root / "install/repo"
+    summary = load_json(root / "summary.json")
+    head = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    require(
+        head.returncode == 0 and head.stdout.strip() == summary.get("corpus_sha"),
+        "lifecycle checkout does not match the retained corpus identity",
+    )
     before = load_json(root / "event.json")
     changed = load_json(root / "changed-before-refresh.json")
     old_event = load_json(root / "changed-old-event.json")
@@ -259,9 +302,11 @@ def verify_lifecycle(artifacts: Path) -> None:
             citations = document.get("citations", [])
             require(citations, f"bundle {document.get('bundle_hash')} has no source citations")
             cite_lines(
-                artifacts / "58-operator-pilot4/install/repo",
+                repo,
                 citations,
                 document.get("assertions", []),
+                superseded=root / "superseded-source",
+                deleted_locators=frozenset({"harness/dashboard/static/app.js"}),
             )
     finally:
         conn.close()
@@ -379,7 +424,19 @@ def source_hashes(artifacts: Path) -> dict[str, str]:
         "tests/test_dashboard_stream.py",
         "tests/test_dashboard_busy.py",
     )
-    return {path: hashlib.sha256((repo / path).read_bytes()).hexdigest() for path in paths}
+    hashes = {
+        f"pilot/{path}": hashlib.sha256((repo / path).read_bytes()).hexdigest() for path in paths
+    }
+    lifecycle = artifacts / "58-engineering-lifecycle"
+    retained = list(lifecycle.glob("*.json")) + [lifecycle / "state.sqlite"]
+    for document in lifecycle.glob("*.json"):
+        for citation in load_json(document).get("citations", []):
+            retained.append(lifecycle / "install/repo" / citation["locator"])
+    retained.extend((lifecycle / "superseded-source").glob("*"))
+    for path in retained:
+        if path.is_file():
+            hashes[str(path.relative_to(lifecycle))] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashes
 
 
 def verify_tampered_receipt_rejected(artifacts: Path) -> None:
@@ -446,7 +503,7 @@ def main() -> int:
             "proof runner modified a public source file",
         )
         print("source mutation check: public source file hashes unchanged")
-    except AcceptanceError as exc:
+    except (AcceptanceError, OSError) as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1
     print("PASS: public engineering-path acceptance artifacts are internally consistent")
