@@ -260,3 +260,17 @@ All routes passed the 21 initial and 36 maintenance external checks. All three r
 Make the published favorites boundary a required maintenance check before approval. Exercise anonymous and authenticated writes, an existing padded ID and both accounts' state. Verify the historically approved bad product is refused, a known-good product passes, and a passing HTTP probe cannot compensate for a failing pinned test suite. A standalone workspace probe must refuse a contract that requires the Git-pinned suite. The native receipt covers the exact workload contract and clean commit.
 
 Compare an ordinary direct Codex writer with the same writer plus one or two independently dispatched Codex reviews. Use two repetitions with reversed launch order, identical fixture and writer settings, and retain every blocked draft, reviewer finding, retry and native token record. Measure build plus maintenance through the appropriate approval endpoint. Treat direct as the denominator. Preserve the existing rollout hold unless the paired median time is within 105% of direct, total tokens are lower and quality is demonstrated.
+
+The historical maintenance product now fails approval with 36 of 37 required cases passing. The known-good control passes all 37. A separate control kept all HTTP probes green but failed the pinned pytest suite and was also refused.
+
+Each cell covers build from scratch plus the subsequent maintenance change through approval, including all refused drafts and retries. The two waves reversed launch order. All model calls used signed-in Codex at the same model and reasoning effort.
+
+| Route | First wave, time / tokens | Second wave, time / tokens | Paired median time vs direct | Paired median tokens vs direct |
+| --- | ---: | ---: | ---: | ---: |
+| Direct Codex | 210.4 s / 429,724 | 195.6 s / 455,153 | 1.00× | 1.00× |
+| One required review | 446.0 s / 1,140,501 | 594.6 s / 1,473,629 | 2.58× | 2.95× |
+| Two required reviews | 506.3 s / 1,286,883 | 451.2 s / 923,159 | 2.36× | 2.51× |
+
+Every final commit passed the required 21 build or 37 maintenance checks. A separate post-approval check demanded the specified JSON error for a large unknown listing ID. Direct passed 0/4 frozen products, one review passed 4/4 and two reviews passed 4/4. The build and maintenance commits within a wave are related. Reviewers identified the route boundary, although the rejected drafts we replayed returned HTML 404 where some reviewers predicted HTTP 500.
+
+On the same direct products, adding only the packaged deterministic checkpoint took 6.0 s and 5.8 s per build-plus-maintenance pair, with zero additional model tokens. This is a separate incremental replay. Cached input is included once in all model totals. The workload and host rollout remains on hold. [Measurements](../benchmarks/native_rollout/public-access-native-reviews-2026-12-03.json) · [Public replay](../benchmarks/native_rollout/public-access-native-reviews-replay-2026-12-03.tar.gz)
