@@ -252,6 +252,20 @@ function renderKnowledgeResults(container, taskId, bundle) {
       article.append(kEl("p", assertion.object ? `Related to ${observation}` : observation));
     }
     article.append(kEl("p", `${assertion.verification} · ${assertion.origin}${assertion.historical ? " · historical" : ""}${assertion.stale ? " · stale" : ""}`));
+    const kind = assertion.applicability?.evidence_kind;
+    if (kind) article.append(kEl("p", `Evidence kind: ${kind}`));
+    if (assertion.predicate === "relevant-test") {
+      article.append(kEl("p", "Test relevance from source; behavioral coverage requires execution evidence."));
+    }
+    if (kind === "declaration") {
+      article.append(kEl("p", "Declared applicability; external references and architectural entailment require source checking."));
+    }
+    if (["produces", "consumes", "routes-to", "calls"].includes(assertion.predicate)) {
+      article.append(kEl("p", "Static source relationship; runtime delivery is not established."));
+    }
+    for (const citation of (bundle.citations || []).filter(item => item.assertion_id === assertion.assertion_id)) {
+      article.append(kEl("p", `${citation.locator} · bytes ${citation.start_byte}–${citation.end_byte}`));
+    }
     const explain = kEl("button", "Explain evidence");
     explain.type = "button";
     const evidence = kEl("div");
@@ -380,7 +394,7 @@ function renderKnowledgeGraph(bundle) {
     line.setAttribute("marker-end", `url(#${markerId})`);
     line.setAttribute("class", "knowledge-arrow");
     const edgeTitle = document.createElementNS(svg.namespaceURI, "title");
-    edgeTitle.textContent = `${edge.predicate} · ${edge.verification} · ${edge.origin}${edge.historical ? " · historical" : ""}`;
+    edgeTitle.textContent = `${edge.subject} ${edge.predicate} ${edge.object} · ${edge.verification} · ${edge.origin}${edge.historical ? " · historical" : ""}`;
     line.append(edgeTitle);
     svg.append(line);
   }
