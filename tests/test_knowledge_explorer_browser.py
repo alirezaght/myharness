@@ -838,25 +838,49 @@ def test_public_dashboard_explorer_reuses_history_and_retains_live_state(tmp_pat
                     "document.getElementById(" + source_article_js + ")===window.__sourceArticle",
                 )
 
-                evaluate(
+                # A bounded public graph can leave only 21px of group overflow.
+                # Expand real content, then measure after focus before choosing offsets.
+                scroll_ranges = evaluate(
                     call,
                     """(() => {
                       const e=document.querySelector('.knowledge-explorer');
                       const zoom=e.querySelector('[aria-label="Graph zoom"]');
                       zoom.value='125';zoom.dispatchEvent(new Event('input',{bubbles:true}));
                       const groups=e.querySelector('.knowledge-component-groups');
-                      groups.scrollTop=24;
-                      const graph=e.querySelector('.knowledge-graph-scroll');
-                      graph.scrollLeft=18;
+                      for(const group of groups.querySelectorAll(':scope > details')){
+                        if(!group.open)group.querySelector('summary').click();
+                      }
                       const summary=e.querySelector('.knowledge-directed-relationships summary');
-                      if(summary)summary.focus();
+                      summary.focus();
+                      const graph=e.querySelector('.knowledge-graph-scroll');
+                      return {
+                        focus:summary.textContent,focused:document.activeElement===summary,
+                        groups:{client:groups.clientHeight,scroll:groups.scrollHeight,
+                          max:groups.scrollHeight-groups.clientHeight},
+                        diagram:{client:graph.clientWidth,scroll:graph.scrollWidth,
+                          max:graph.scrollWidth-graph.clientWidth}
+                      };
                     })()""",
+                )
+                assert scroll_ranges["focused"], scroll_ranges
+                assert scroll_ranges["groups"]["max"] > 0, scroll_ranges
+                assert scroll_ranges["diagram"]["max"] > 0, scroll_ranges
+                group_offset = max(1, scroll_ranges["groups"]["max"] // 2)
+                graph_offset = max(1, scroll_ranges["diagram"]["max"] // 2)
+                evaluate(
+                    call,
+                    f"""(() => {{
+                      const e=document.querySelector('.knowledge-explorer');
+                      e.querySelector('.knowledge-component-groups').scrollTop={group_offset};
+                      e.querySelector('.knowledge-graph-scroll').scrollLeft={graph_offset};
+                    }})()""",
                 )
                 wait(
                     call,
                     "document.querySelector('.knowledge-explorer')._explorerState"
-                    ".scrollOffsets.get('groups')?.[1]===24&&document.querySelector("
-                    "'.knowledge-explorer')._explorerState.scrollOffsets.get('diagram')?.[0]===18",
+                    f".scrollOffsets.get('groups')?.[1]==={group_offset}&&document.querySelector("
+                    "'.knowledge-explorer')._explorerState"
+                    f".scrollOffsets.get('diagram')?.[0]==={graph_offset}",
                 )
                 before = evaluate(
                     call,
@@ -886,17 +910,25 @@ def test_public_dashboard_explorer_reuses_history_and_retains_live_state(tmp_pat
                 assert before["zoom"] == "125"
                 assert before["groupOpen"] and before["sourceOpen"]
                 assert before["pathsOpen"] and before["relationshipOpen"]
-                assert before["groupScroll"] == 24 and before["graphScroll"] == 18
+                assert before["focus"] == scroll_ranges["focus"]
+                assert before["groupScroll"] == group_offset > 0
+                assert before["graphScroll"] == graph_offset > 0
                 assert before["bodyWidth"] <= width and before["viewport"] == width
 
+                event_kind = f"d1.public.explorer.sse.{width}"
+                assert evaluate(call, "workspaceData.task.latest_activity?.kind") != event_kind
                 conn = connect(db_path)
                 try:
                     HarnessController(conn).workspace(later_task).record_event(
-                        "d1.public.explorer.sse", {"viewport": width}
+                        event_kind, {"viewport": width}
                     )
                 finally:
                     conn.close()
-                wait(call, "workspaceData.task.latest_activity?.kind==='d1.public.explorer.sse'")
+                wait(
+                    call,
+                    f"workspaceData.task.id==={json.dumps(later_task)}&&"
+                    f"workspaceData.task.latest_activity?.kind==={json.dumps(event_kind)}",
+                )
                 after = evaluate(
                     call,
                     """(() => {
@@ -983,6 +1015,8 @@ def test_public_dashboard_explorer_reuses_history_and_retains_live_state(tmp_pat
                         "incident_edge": selected_edge["id"],
                         "path_count": len(focused_overview["paths"]),
                         "source_locator": expected_locator,
+                        "scroll_ranges_after_focus": scroll_ranges,
+                        "sse_event_kind": event_kind,
                         "before_sse": before,
                         "after_sse": after,
                         "historical_status": historical_status,
