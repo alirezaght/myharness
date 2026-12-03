@@ -5,10 +5,31 @@ function renderKnowledgeExplorer(taskId) {
   const root = kEl("section");
   root.className = "knowledge-explorer";
   root.setAttribute("aria-label", "Project context explorer");
-  const state = { taskId, sequence: 0, selected: null, expanded: new Set(), zoom: 1, data: null };
+  const state = { taskId, sequence: 0, selected: null, expanded: new Set(), zoom: 1, scrollOffsets: new Map(), data: null };
   const snapshots = new Map();
   let previousSnapshot = "";
   root._explorerState = state;
+  root.addEventListener("scroll", event => {
+    const key = event.target?.dataset?.scrollKey;
+    if (key) state.scrollOffsets.set(key, [event.target.scrollLeft, event.target.scrollTop]);
+  }, true);
+  // The dashboard reuses this panel while replacing its task DOM after SSE.
+  // Moving it between parents clears browser scroll positions, so restore the
+  // last observed offsets once the same Explorer is attached again.
+  const dashboardMain = document.getElementById("main") || document.querySelector("main");
+  const observer = new MutationObserver(records => {
+    if (!records.length) return;
+    if (!root.isConnected) { observer.disconnect(); return; }
+    requestAnimationFrame(() => {
+      if (!root.isConnected) return;
+      for (const [key, [left, top]] of state.scrollOffsets) {
+        const scroller = [...root.querySelectorAll("[data-scroll-key]")]
+          .find(node => node.dataset.scrollKey === key);
+        if (scroller) { scroller.scrollLeft = left; scroller.scrollTop = top; }
+      }
+    });
+  });
+  if (dashboardMain) observer.observe(dashboardMain, { childList: true });
   root.append(kEl("h4", "Explore project context"));
   const form = kEl("form");
   form.className = "knowledge-explorer-controls";
@@ -34,7 +55,7 @@ function renderKnowledgeExplorer(taskId) {
   search.type = "search";
   search.name = "search";
   search.maxLength = 4096;
-  search.placeholder = "Find a component, interface or decision";
+  search.placeholder = "Search project context";
   search.setAttribute("aria-label", "Find project context");
   const submit = kEl("button", "Explore");
   submit.type = "submit";
@@ -47,6 +68,10 @@ function renderKnowledgeExplorer(taskId) {
   status.setAttribute("role", "status");
   status.className = "knowledge-explorer-status";
   root.append(status);
+  const scopeIdentity = kEl("details");
+  scopeIdentity.className = "knowledge-scope-identity";
+  scopeIdentity.append(kEl("summary", "Full project and snapshot identity"));
+  root.append(scopeIdentity);
   const content = kEl("div");
   content.className = "knowledge-explorer-content";
   const context = kEl("div");
@@ -68,7 +93,14 @@ function renderKnowledgeExplorer(taskId) {
       if (!result.res?.ok) throw new Error(result.data?.error || result.netErr || "No response");
       const data = result.data;
       state.data = data;
-      status.textContent = `${data.status} · ${data.repository} · project ${data.project_id} · ${data.historical ? "Historical" : "Current"} snapshot ${data.snapshot_id || "unavailable"}. ${data.coverage_notice || "Refresh to create an index."}`;
+      status.textContent = `${data.status} · ${data.historical ? "Historical" : "Current"} snapshot ${(data.snapshot_id || "unavailable").slice(0, 12)}. ${data.coverage_notice || "Refresh to create an index."}`;
+      scopeIdentity.replaceChildren(
+        kEl("summary", "Full project and snapshot identity"),
+        kEl("p", `Repository: ${data.repository}`),
+        kEl("p", `Project: ${data.project_id}`),
+        kEl("p", `Task: ${taskId}`),
+        kEl("p", `Snapshot: ${data.snapshot_id || "unavailable"}`),
+      );
       // Keep controls and their focus/selection intact; update options only when changed.
       updateKnowledgeOptions(snapshot, [["", "Current snapshot"], ...(data.snapshots || []).map(s => [s.snapshot_id, `${s.created_at} · ${s.snapshot_id.slice(0, 12)}`])]);
       updateKnowledgeOptions(relation, [["", "All relationship types"], ...(data.relations || []).map(r => [r, r])]);
@@ -177,7 +209,9 @@ function renderExplorerContent(container, data, state, select) {
     }
     groups.append(details);
   }
-  fragment.append(groups);
+  // Put the navigable overview before longer coverage and identity evidence so
+  // narrow viewports can reach components without paging through diagnostics.
+  fragment.insertBefore(groups, fragment.firstChild);
   if (data.edges.length) {
     const diagram = renderKnowledgeGraph({ assertions: data.edges });
     diagram.querySelector("h4").textContent = "Logical relationship overview";
@@ -268,6 +302,9 @@ function renderExplorerContent(container, data, state, select) {
   if (focused) [...container.querySelectorAll("[data-explorer-key]")].find(n => n.dataset.explorerKey === focused)?.focus({ preventScroll: true });
   for (const [key, left, top] of scrolls) {
     const node = [...container.querySelectorAll("[data-scroll-key]")].find(n => n.dataset.scrollKey === key);
-    if (node) { node.scrollLeft = left; node.scrollTop = top; }
+    if (node) {
+      node.scrollLeft = left; node.scrollTop = top;
+      state.scrollOffsets.set(key, [left, top]);
+    }
   }
 }

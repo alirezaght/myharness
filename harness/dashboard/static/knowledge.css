@@ -27,3 +27,7 @@
 .knowledge-explorer .knowledge-graph-svg { min-width: 0; height: auto; }
 .knowledge-explorer .knowledge-arrow { cursor: pointer; }
 .knowledge-explorer .knowledge-arrow:focus { stroke-width: 5; opacity: 1; }
+.knowledge-scope-identity { margin-block: .35rem; }
+.knowledge-scope-identity summary { cursor: pointer; }
+.knowledge-scope-identity p { margin-block: .25rem; }
+.knowledge-explorer-controls input[type=search] { min-width: min(100%, 14rem); }

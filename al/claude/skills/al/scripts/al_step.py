@@ -594,7 +594,8 @@ def _writer_body(parent, st, sid, writer, *, extra=""):
         import al_brief
         import al_light
         from al_task_risk import REPAIR_GUIDANCE
-        handoff = body + "\n\n" + REPAIR_GUIDANCE + "\n\n" + al_brief.render(al_brief.brief(st, writer["files"]))
+        from al_writer_handoff import admitted_plan
+        handoff = body + admitted_plan(st) + "\n\n" + REPAIR_GUIDANCE + "\n\n" + al_brief.render(al_brief.brief(st, writer["files"]))
         knowledge = al_light.knowledge_block(st)
         handoff += ("\n\n" + knowledge) if knowledge else ""
         if st.get("classification") == "STANDARD":
