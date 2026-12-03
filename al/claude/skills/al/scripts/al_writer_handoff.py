@@ -101,6 +101,14 @@ def restart_checkpoint(st, sid, files):
     return "\n".join(lines + ["No matching verified setup for these paths and current lock inputs."]), None
 
 
+RECORD_UPDATE_GUIDANCE = (
+    'Implement the assigned behavior and regression tests in the listed paths. For an update by ID, '
+    'exercise a non-first record and read back both the selected and unselected records. '
+    'When one operation updates several IDs, vary each target independently from its usual fixture ID '
+    'and verify the persisted effect on each target and an untouched peer.'
+)
+
+
 def evidence_block(st, sid, writer_id, areas):
     writer = st['writers'][writer_id]
     from al_step import _launcher, _platform
@@ -110,8 +118,7 @@ def evidence_block(st, sid, writer_id, areas):
     lines = [BEGIN, 'EVIDENCE — authoritative writer bindings',
              'Writer: ' + writer_id + ' · role: ' + writer['role'] + ' · phase: ' + writer['phase'],
              'Ownership: ' + json.dumps(writer['files']),
-             'Implement the assigned behavior and regression tests in the listed paths. For an update by ID, '
-             'exercise a non-first record and read back both the selected and unselected records.',
+             RECORD_UPDATE_GUIDANCE,
              'Repository: ' + st['identity']['root'], 'Platform: ' + platform, 'AL session: ' + sid, 'AL run: ' + st['run_id'],
              'Run every reported check through the ledger; never run bare checks and claim evidence.',
              'Native launcher commands (run from the repository root):']

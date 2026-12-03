@@ -622,8 +622,8 @@ def _writer_body(parent, st, sid, writer, *, extra=""):
         import al_brief
         import al_knowledge_context as K
         from al_task_risk import REPAIR_GUIDANCE
-        from al_writer_handoff import admitted_plan
-        handoff = body + admitted_plan(st) + "\n\n" + REPAIR_GUIDANCE + "\n\n" + al_brief.render(al_brief.brief(st, writer["files"]))
+        from al_writer_handoff import RECORD_UPDATE_GUIDANCE, admitted_plan
+        handoff = body + admitted_plan(st) + "\n\n" + RECORD_UPDATE_GUIDANCE + "\n\n" + REPAIR_GUIDANCE + "\n\n" + al_brief.render(al_brief.brief(st, writer["files"]))
         knowledge = K.render(K.assemble(st, role=writer["role"], stage="implementation",
                                         paths=writer["files"], objective=writer["task"]))
         handoff += ("\n\n" + knowledge) if knowledge else ""
