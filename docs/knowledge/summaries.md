@@ -37,10 +37,24 @@ the supplied `62-*.json` files and the public fixture's relative
 check validates report and source identities, citation assertion IDs, claim categories and
 the cited source spans; it does not treat an overall PASS string as evidence.
 
-The paired planning records disclose the number of additional source files their authors
-named, not independently instrumented tool-call or source-read counts. Their input artifact
-byte counts measure the supplied planning packets, not total context or model tokenization.
-Generation cost is unavailable (`null`); the recorded latency is one native generation, not a
-controlled latency comparison. The operator trial and paired plans are bounded to one public
-decision fixture and one task prompt. These observations do not establish general usefulness,
-runtime quality, or cost-effectiveness across repositories.
+The original author-disclosed additional source names are retained separately from the host
+observations. `62-observed-planning.json` exports the exact original trials' public data-read
+receipts. The oracle binds each arm to its protected attempt and revision, reconstructs the
+cat/numbered/search/range outputs from source bytes, and recomputes commands, file accesses,
+distinct files and confirmed emitted bytes. These counts exclude protocol packets, instructions,
+listings and Git status; they do not measure physical filesystem IO or unobserved reasoning.
+Host planning duration includes scheduling and model time.
+
+`62-paired-retrieval.json` retains six alternating raw/summary pairs on disposable copies of the
+same captured database, with every serialized result retained and hashed. The oracle verifies
+that database identity, source/assertion/citation and summary identities, payload hashes and
+sizes, pair order, positive timings and recalculated medians agree. Raw retrieval starts with a
+question and issues a receipt; saved-summary retrieval uses its known identifier and revalidates
+dependencies. Copying, connection setup, one-time generation and model planning are excluded;
+filesystem caches and concurrent host load are uncontrolled. This is a scoped operation
+comparison, not evidence that every summary-enabled assignment is faster.
+
+Planning packet byte counts are not total context or model tokenization. Generation cost remains
+unavailable (`null`), separately from native token usage. The operator trial and paired plans are
+bounded to one public decision fixture and one task prompt. These observations do not establish
+general usefulness, runtime quality, or cost-effectiveness across repositories.

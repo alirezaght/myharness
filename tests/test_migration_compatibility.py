@@ -403,7 +403,8 @@ def test_predecessor_25_upgrades_through_26_and_27_and_divergence_refuses(tmp_pa
             with pytest.raises(RuntimeError, match=f"packaged SQL differs at {name}"):
                 validate_history(conn, changed)
             assert [
-                tuple(row) for row in conn.execute("SELECT * FROM schema_migrations ORDER BY version")
+                tuple(row)
+                for row in conn.execute("SELECT * FROM schema_migrations ORDER BY version")
             ] == ledger_before
             assert [
                 tuple(row) for row in conn.execute("SELECT * FROM main.sqlite_schema ORDER BY name")
