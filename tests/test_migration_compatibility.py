@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 
 from harness.db import _migrations, apply_migrations, connect
-from harness.migration_compatibility import OLD_NAMES, execute_migration
+from harness.migration_compatibility import OLD_NAMES, execute_migration, validate_history
 from harness.planning_session_store import register_session_protocol
 
 
@@ -366,3 +366,48 @@ def test_manifest_generation_is_reproducible_and_binds_exact_sql():
         apply_with.validate_history(conn, changed)
     assert conn.execute("SELECT name FROM sqlite_schema").fetchall() == []
     conn.close()
+
+
+def test_predecessor_25_upgrades_through_26_and_27_and_divergence_refuses(tmp_path):
+    path = tmp_path / "predecessor-25.db"
+    predecessor = old_database(path, main=2, reliability=5)
+    assert dict(predecessor.execute("SELECT version,name FROM schema_migrations")) == {
+        version: name for version, name, _ in _migrations() if version <= 25
+    }
+    predecessor.close()
+
+    conn = connect(path)
+    try:
+        migrations = _migrations()
+        expected = {version: name for version, name, _ in migrations}
+        assert dict(conn.execute("SELECT version,name FROM schema_migrations")) == expected
+        assert [
+            tuple(row)
+            for row in conn.execute(
+                "SELECT name FROM sqlite_schema WHERE name IN "
+                "('knowledge_summaries','knowledge_summary_dependencies') ORDER BY name"
+            )
+        ] == [("knowledge_summaries",), ("knowledge_summary_dependencies",)]
+
+        ledger_before = [
+            tuple(row) for row in conn.execute("SELECT * FROM schema_migrations ORDER BY version")
+        ]
+        schema_before = [
+            tuple(row) for row in conn.execute("SELECT * FROM main.sqlite_schema ORDER BY name")
+        ]
+        for divergent_version in (26, 27):
+            changed = list(migrations)
+            version, name, sql = changed[divergent_version - 1]
+            assert version == divergent_version
+            changed[divergent_version - 1] = (version, name, sql + "\n-- divergent SQL\n")
+            with pytest.raises(RuntimeError, match=f"packaged SQL differs at {name}"):
+                validate_history(conn, changed)
+            assert [
+                tuple(row) for row in conn.execute("SELECT * FROM schema_migrations ORDER BY version")
+            ] == ledger_before
+            assert [
+                tuple(row) for row in conn.execute("SELECT * FROM main.sqlite_schema ORDER BY name")
+            ] == schema_before
+            assert not conn.in_transaction
+    finally:
+        conn.close()
