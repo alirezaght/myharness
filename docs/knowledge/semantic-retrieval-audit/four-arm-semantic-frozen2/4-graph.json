@@ -1,0 +1,169 @@
+{
+  "receipt_id": "3c7ace26a740178b2bfb868729b42537",
+  "snapshot_id": "ff43dedfb653ffeda82fd6df3f041071",
+  "citations": [
+    {
+      "assertion_id": "63945c501deb97536824e1c4e0de8cefe75f569fb6661ff54a1d36aa0b85708f",
+      "content_sha256": "25aa6e38d47b8f5df6e43635e8aafefc09d8db419441109283b7b5ba6d76f603",
+      "end_byte": 1310,
+      "locator": "al/codex/skills/al/tests/test_run_templates.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "4a81ad4f9ca26da2f5aca2cc1c70b5f6ff1160dda37afd9b83811718eb59f890",
+      "start_byte": 434,
+      "version_id": "e0e8f1cdb0685aa24f27af9b9662e1ee1f449d739f5e605f78a026d4004eb361"
+    },
+    {
+      "assertion_id": "b8f19789ea8c352baac44a1320aaeb6cb0b634163714f4d816b2062403c81dea",
+      "content_sha256": "b9832b0087946f57aab67429618475dd06010989f05b23cd80538cd96bd63e4d",
+      "end_byte": 7792,
+      "locator": "al/tests/test_runtime_service_pin_guard.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "649259fcccb784661104b28c01562432039d988e22fe2686df7c9bcddf5b5046",
+      "start_byte": 3191,
+      "version_id": "f3d8bb37b6b63e818dc168239bc8dacbd25632f498a1418e748ff21fe37fed2e"
+    },
+    {
+      "assertion_id": "fdb858bcc4624cd3c06b592f9114a7a381c079acfa837fa82baa5f601e7b9aa9",
+      "content_sha256": "b9832b0087946f57aab67429618475dd06010989f05b23cd80538cd96bd63e4d",
+      "end_byte": 12016,
+      "locator": "al/tests/test_runtime_service_pin_guard.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "e30f8c4f083fbe26043c1577dd6fd99b19e9ae28ff2ce405ab47a6566bbed85b",
+      "start_byte": 10888,
+      "version_id": "f3d8bb37b6b63e818dc168239bc8dacbd25632f498a1418e748ff21fe37fed2e"
+    },
+    {
+      "assertion_id": "42e908103bb4f971555ea5f460b556b11ea4abb8091d82ef263d35379e6622cf",
+      "content_sha256": "0eca0acf641e974c94523ff5f7fea8d8adcd1921258a6f8aa7c0da9599d0e491",
+      "end_byte": 3311,
+      "locator": "al/tests/test_old_pin_dispatch.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "763b263de81845a291768990172e3f56b462604f0adabf85a85d41149f632f0b",
+      "start_byte": 2741,
+      "version_id": "2f8206f1fa3474ec9a3e0c34ba2732a64971df8120cf913927418c093b865ff9"
+    },
+    {
+      "assertion_id": "fa50b237d5cf5eb183ca5077d2d0ea0735c3e3f45b70c82f3ad6bc4a680702fc",
+      "content_sha256": "0ff7b3a304b0e0a7e32c6a69e386e6d8b1309fffcda8ee7bf84447d910714a09",
+      "end_byte": 1507,
+      "locator": "al/codex/skills/al/tests/test_review_window.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "f4980869809149574d96101f73aac5e54865990699b39041bd95a578dbb1590f",
+      "start_byte": 944,
+      "version_id": "6cf2adc4c66ddb8e7edf1c85666aa4f5041eaad68729ad5adaa7e15e1f985a34"
+    },
+    {
+      "assertion_id": "f182f18623a13420bd7dd59236556f2f1e1457e070765bacf7414c2a54449df2",
+      "content_sha256": "25aa6e38d47b8f5df6e43635e8aafefc09d8db419441109283b7b5ba6d76f603",
+      "end_byte": 3772,
+      "locator": "al/codex/skills/al/tests/test_run_templates.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "b80942afe45c6f611cb0ec465d772671390db8396c67fa3eb24945ea8c7a8f28",
+      "start_byte": 3546,
+      "version_id": "e0e8f1cdb0685aa24f27af9b9662e1ee1f449d739f5e605f78a026d4004eb361"
+    },
+    {
+      "assertion_id": "fd350f12e66adb84b41e530d7154f3ec5b8bfef9a036527f003dd8317f378ddb",
+      "content_sha256": "b09c3108316fcf5a58f23ce178346cedc1b7de239ac603d608b75d8f39567a66",
+      "end_byte": 9930,
+      "locator": "tests/test_testplan.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "b77fe7010a7aefb10f72e0e96bc81a662a9f76fe0c8cc8d82f3c745b424b7695",
+      "start_byte": 9022,
+      "version_id": "bb30a59989c39adaa3ace0cfcb98e553da922568d77457f54cc3773a08992008"
+    },
+    {
+      "assertion_id": "0a192bf5a9c868189495fd56811370a33f2d727ee9be119b3dbc8e9567bea197",
+      "content_sha256": "96ddf9ed4d7fa891cc84d4b0308b29285626a18bf4c266045da4383bae61086c",
+      "end_byte": 9829,
+      "locator": "tests/test_knowledge_integration.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "647bb608043a6fe4e01a8fa31c9838a4676453cd0f77e5b3e8cf890cee5e2c13",
+      "start_byte": 8634,
+      "version_id": "7ad05eab4edc389d4ab98c2123afd2cf51c1b1a5244a950ff5c1f8b021a1f49e"
+    },
+    {
+      "assertion_id": "21e315cf4e855441ec23ccd2b07de6ac60d34c4269f651879af6811c207d7ad9",
+      "content_sha256": "0ac14fda587f5728e219257c3d96c9834bf2259ec3d975fae43524c96d260bb5",
+      "end_byte": 21185,
+      "locator": "al/codex/skills/al/tests/test_remote_github.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "1bd3815228c4ced9b2a3e7af90e927432662546abfb53499fc12810d359900b5",
+      "start_byte": 19128,
+      "version_id": "20f9c22372cf1281529ae6befd331d5d4f27ad8b444cab5112878cb91dc4ef9e"
+    },
+    {
+      "assertion_id": "2327b33e14b9071d48c9c4d070943ef1d58dd9448170a5e8de5b6c9f55863971",
+      "content_sha256": "0ff7b3a304b0e0a7e32c6a69e386e6d8b1309fffcda8ee7bf84447d910714a09",
+      "end_byte": 2519,
+      "locator": "al/codex/skills/al/tests/test_review_window.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "5bd30fdfe6adf937c884dfcb70d7976419efcb2202186b49853eb06c5b813eaa",
+      "start_byte": 1509,
+      "version_id": "6cf2adc4c66ddb8e7edf1c85666aa4f5041eaad68729ad5adaa7e15e1f985a34"
+    },
+    {
+      "assertion_id": "33d756ce270ae18d976fd34315f1c9ae183bce2e4e5b7b5218903ad66eccf0a6",
+      "content_sha256": "9ffbbcc099bd76f8ec5dadb118bd078c939356e2368f89544b161875690e4727",
+      "end_byte": 2479,
+      "locator": "al/tests/test_workspace_entrypoint.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "751f4f0151389983aaf8d6b1114b6cf77ec6eac5bafc68274cde61d8c32dc850",
+      "start_byte": 1325,
+      "version_id": "1bb4d06200a7fbb9b94e99bd30a7ba6ba6a324fcbd169c3d21f6d2b458bf704f"
+    },
+    {
+      "assertion_id": "103de8fea022b66b7788d913d61dfd552c468f47b78f57207dd2c4838bf69652",
+      "content_sha256": "1c0ffe1c0694572360f2235847acdd10f97a899e6d5b480b1f8e398661d0f2dd",
+      "end_byte": 2294,
+      "locator": "al/tests/test_doctor.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "8707777943d7f8f199cafd56b2189bad041f697e08069911adf09b7addc02361",
+      "start_byte": 1284,
+      "version_id": "48e3ffb642779eac5abb2090c315ace5e2a6dd0229af7293d2d397bb2147a35d"
+    },
+    {
+      "assertion_id": "65334b5499e84b599a0180026892e5098de3577648324143ab378493fe0a17e5",
+      "content_sha256": "0ff7b3a304b0e0a7e32c6a69e386e6d8b1309fffcda8ee7bf84447d910714a09",
+      "end_byte": 2162,
+      "locator": "al/codex/skills/al/tests/test_review_window.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "caef7b2800d6083a18cf628cdd74627b4dde7152143b74509c9d49589950250b",
+      "start_byte": 1758,
+      "version_id": "6cf2adc4c66ddb8e7edf1c85666aa4f5041eaad68729ad5adaa7e15e1f985a34"
+    },
+    {
+      "assertion_id": "9bf574b088ecc2d53c3d328053edea5d9b3ad14c5fcf7ec7a6c2c08b9397da8c",
+      "content_sha256": "96ddf9ed4d7fa891cc84d4b0308b29285626a18bf4c266045da4383bae61086c",
+      "end_byte": 6270,
+      "locator": "tests/test_knowledge_integration.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "c892e34c7434d5a3182a997bcab4328863301cab76d009433be55e1eb491c387",
+      "start_byte": 5187,
+      "version_id": "7ad05eab4edc389d4ab98c2123afd2cf51c1b1a5244a950ff5c1f8b021a1f49e"
+    },
+    {
+      "assertion_id": "7e708e3c98595e9b070276229160e001215e3a8d8b6985e58fb3dace978ff9f1",
+      "content_sha256": "0f7eb6ca3f2494b33eac7fa077323b4f2f63bf27f946000838c2df9d2fcdd72f",
+      "end_byte": 14404,
+      "locator": "tests/test_runtime_recovery.py",
+      "observation_json": "{\"mode\":\"working-tree\"}",
+      "span_sha256": "b5a4260acc6d7dd44c196b851f556157c9ea046fdd6ca0286ccc822508e389d5",
+      "start_byte": 14244,
+      "version_id": "3ab11e1ae7c5a7b0040fc8d3665ad05f114dca770111785831d3bde8b6b40441"
+    }
+  ],
+  "retrieval": {
+    "availability": "not-requested",
+    "cache_hits": 0,
+    "effective_mode": "graph",
+    "indexed_vector_bytes": 0,
+    "inferred_bytes": 0,
+    "inferred_chunks": 0,
+    "local_compute_cost_usd": null,
+    "model_calls": 0,
+    "partial": false,
+    "remote_cost_usd": 0,
+    "requested_mode": "graph"
+  }
+}

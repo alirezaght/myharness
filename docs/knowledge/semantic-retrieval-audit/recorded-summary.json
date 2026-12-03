@@ -1,0 +1,88 @@
+{
+  "arm_results": {
+    "lexical": {
+      "expected_file_hits": 3,
+      "expected_files_total": 8,
+      "full_span_support_cases": [
+        2
+      ],
+      "partial_span_support_cases": [
+        3,
+        6
+      ],
+      "verified_citations": 96,
+      "median_seconds": 0.11823572899447754,
+      "sum_seconds": 0.7212900399463251,
+      "total_native_bundle_bytes": 193987,
+      "model_calls_in_six_queries": 0
+    },
+    "graph": {
+      "expected_file_hits": 3,
+      "expected_files_total": 8,
+      "full_span_support_cases": [
+        2
+      ],
+      "partial_span_support_cases": [
+        3,
+        6
+      ],
+      "verified_citations": 96,
+      "median_seconds": 0.28654989606002346,
+      "sum_seconds": 1.7320427511585876,
+      "total_native_bundle_bytes": 194197,
+      "model_calls_in_six_queries": 0
+    },
+    "semantic": {
+      "expected_file_hits": 7,
+      "expected_files_total": 8,
+      "full_span_support_cases": [
+        1,
+        2,
+        3,
+        5,
+        6
+      ],
+      "partial_span_support_cases": [
+        4
+      ],
+      "verified_citations": 82,
+      "median_seconds": 0.27788508345838636,
+      "sum_seconds": 1.655360625940375,
+      "total_native_bundle_bytes": 186854,
+      "model_calls_in_six_queries": 6
+    },
+    "hybrid": {
+      "expected_file_hits": 6,
+      "expected_files_total": 8,
+      "full_span_support_cases": [
+        1,
+        2,
+        3,
+        6
+      ],
+      "partial_span_support_cases": [
+        4
+      ],
+      "verified_citations": 85,
+      "median_seconds": 0.40831708343466744,
+      "sum_seconds": 2.5080830819206312,
+      "total_native_bundle_bytes": 193295,
+      "model_calls_in_six_queries": 6
+    }
+  },
+  "warmup": {
+    "queries": 28,
+    "seconds": 26.873595878249034,
+    "vectors": 1227,
+    "logical_vector_bytes": 1884672,
+    "sources_marked": 83,
+    "db_bytes": 12673024
+  },
+  "decision": "Proposal only. No human approval recorded.",
+  "limitations": [
+    "Frozen source corpus and fixed optional model only. Source-file hits do not establish that the answer is present in the returned span.",
+    "The held-out six did not cover all possible cross-service and ambiguous terms. Keep scenario-level qualifiers; use separate, non-tuning direct regression cases where necessary.",
+    "The delivery test uses a native fixture to authenticate registration. Actual planning use has a separate protected report. Neither proves unseen model context or discretionary actions.",
+    "Remote model charge zero. Local hardware cost and dollar savings unmeasured."
+  ]
+}

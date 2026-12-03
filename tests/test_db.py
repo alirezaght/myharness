@@ -90,7 +90,7 @@ def test_state_survives_process_restart(tmp_path):
     assert (state["latest"]["phase"], state["latest"]["payload"]) == ("interview", {"open": 1})
 
 
-def test_existing_0001_database_upgrades_keeping_rows(tmp_path):
+def test_existing_0001_database_upgrades_keeping_rows(tmp_path, expected_migration_names):
     db = tmp_path / "old.db"
     raw = sqlite3.connect(db, autocommit=True)
     raw.executescript((MIGRATIONS_DIR / "0001_tasks.sql").read_text(encoding="utf-8"))
@@ -106,33 +106,7 @@ def test_existing_0001_database_upgrades_keeping_rows(tmp_path):
     conn = connect(db)
     try:
         names = [r[0] for r in conn.execute("SELECT name FROM schema_migrations ORDER BY version")]
-        assert names == [
-            "0001_tasks.sql",
-            "0002_workspace.sql",
-            "0003_interview.sql",
-            "0004_design.sql",
-            "0005_decision_changes.sql",
-            "0006_spec_versions.sql",
-            "0007_test_plan.sql",
-            "0008_approvals.sql",
-            "0009_diagram_versions.sql",
-            "0010_comments.sql",
-            "0011_executions.sql",
-            "0012_delivery.sql",
-            "0013_browser_validation.sql",
-            "0014_execution_epochs.sql",
-            "0015_knowledge.sql",
-            "0016_knowledge_index.sql",
-            "0017_workspace_proposals.sql",
-            "0018_authoring.sql",
-            "0019_investigation_sources.sql",
-            "0020_planning_sessions.sql",
-            "0021_reliability_observations.sql",
-            "0022_reliability_timeline.sql",
-            "0023_runtime_policy.sql",
-            "0024_dependency_launch_fencing.sql",
-            "0025_incident_catalog.sql",
-        ]
+        assert names == expected_migration_names
         controller = HarnessController(conn)
         assert controller.get_task("t-old00001").request == "Old task"
         cp = controller.workspace("t-old00001").checkpoint("after upgrade")
@@ -141,7 +115,7 @@ def test_existing_0001_database_upgrades_keeping_rows(tmp_path):
         conn.close()
 
 
-def test_upgrade_applies_only_the_new_migration(tmp_path, monkeypatch):
+def test_upgrade_applies_only_the_new_migration(tmp_path, monkeypatch, expected_migration_names):
     from harness import db as db_module
 
     db = tmp_path / "old.db"
@@ -151,32 +125,7 @@ def test_upgrade_applies_only_the_new_migration(tmp_path, monkeypatch):
     monkeypatch.undo()
     raw = sqlite3.connect(db, autocommit=True)
     try:
-        assert db_module.apply_migrations(raw) == [
-            "0002_workspace.sql",
-            "0003_interview.sql",
-            "0004_design.sql",
-            "0005_decision_changes.sql",
-            "0006_spec_versions.sql",
-            "0007_test_plan.sql",
-            "0008_approvals.sql",
-            "0009_diagram_versions.sql",
-            "0010_comments.sql",
-            "0011_executions.sql",
-            "0012_delivery.sql",
-            "0013_browser_validation.sql",
-            "0014_execution_epochs.sql",
-            "0015_knowledge.sql",
-            "0016_knowledge_index.sql",
-            "0017_workspace_proposals.sql",
-            "0018_authoring.sql",
-            "0019_investigation_sources.sql",
-            "0020_planning_sessions.sql",
-            "0021_reliability_observations.sql",
-            "0022_reliability_timeline.sql",
-            "0023_runtime_policy.sql",
-            "0024_dependency_launch_fencing.sql",
-            "0025_incident_catalog.sql",
-        ]
+        assert db_module.apply_migrations(raw) == expected_migration_names[1:]
     finally:
         raw.close()
 
@@ -223,7 +172,9 @@ def test_state_files_are_git_ignored(name):
     assert result.returncode == 0
 
 
-def test_0002_database_upgrades_questions_with_interview_columns(tmp_path, monkeypatch):
+def test_0002_database_upgrades_questions_with_interview_columns(
+    tmp_path, monkeypatch, expected_migration_names
+):
     from harness import db as db_module
 
     db = tmp_path / "old.db"
@@ -242,33 +193,7 @@ def test_0002_database_upgrades_questions_with_interview_columns(tmp_path, monke
     conn = connect(db)
     try:
         names = [r[0] for r in conn.execute("SELECT name FROM schema_migrations ORDER BY version")]
-        assert names == [
-            "0001_tasks.sql",
-            "0002_workspace.sql",
-            "0003_interview.sql",
-            "0004_design.sql",
-            "0005_decision_changes.sql",
-            "0006_spec_versions.sql",
-            "0007_test_plan.sql",
-            "0008_approvals.sql",
-            "0009_diagram_versions.sql",
-            "0010_comments.sql",
-            "0011_executions.sql",
-            "0012_delivery.sql",
-            "0013_browser_validation.sql",
-            "0014_execution_epochs.sql",
-            "0015_knowledge.sql",
-            "0016_knowledge_index.sql",
-            "0017_workspace_proposals.sql",
-            "0018_authoring.sql",
-            "0019_investigation_sources.sql",
-            "0020_planning_sessions.sql",
-            "0021_reliability_observations.sql",
-            "0022_reliability_timeline.sql",
-            "0023_runtime_policy.sql",
-            "0024_dependency_launch_fencing.sql",
-            "0025_incident_catalog.sql",
-        ]
+        assert names == expected_migration_names
         upgraded = HarnessController(conn).workspace(task.id).question(question_id)
         assert (upgraded.kind, upgraded.asked_at, upgraded.skip_source) == ("question", None, None)
         assert upgraded.catalogue_key is None and upgraded.text == "Which formats?"
@@ -276,7 +201,9 @@ def test_0002_database_upgrades_questions_with_interview_columns(tmp_path, monke
         conn.close()
 
 
-def test_0003_database_upgrades_with_design_entries(tmp_path, monkeypatch):
+def test_0003_database_upgrades_with_design_entries(
+    tmp_path, monkeypatch, expected_migration_names
+):
     from harness import db as db_module
 
     db = tmp_path / "old.db"
@@ -296,7 +223,7 @@ def test_0003_database_upgrades_with_design_entries(tmp_path, monkeypatch):
     try:
         assert db_module.apply_migrations(conn) == []
         names = [r[0] for r in conn.execute("SELECT name FROM schema_migrations ORDER BY version")]
-        assert names[-1] == "0025_incident_catalog.sql"
+        assert names == expected_migration_names
         ws = HarnessController(conn).workspace(task.id)
         assert ws.question(question.id).text == "Which formats?"
         assert ws.design_entries() == []
@@ -344,7 +271,7 @@ def test_0004_database_upgrades_with_decision_changes(tmp_path, monkeypatch):
         conn.close()
 
 
-def test_0005_database_upgrades_with_spec_versions(tmp_path, monkeypatch):
+def test_0005_database_upgrades_with_spec_versions(tmp_path, monkeypatch, expected_migration_names):
     from harness import db as db_module
 
     db = tmp_path / "old.db"
@@ -363,7 +290,7 @@ def test_0005_database_upgrades_with_spec_versions(tmp_path, monkeypatch):
     conn = connect(db)
     try:
         names = [r[0] for r in conn.execute("SELECT name FROM schema_migrations ORDER BY version")]
-        assert names[-1] == "0025_incident_catalog.sql"
+        assert names == expected_migration_names
         ws = HarnessController(conn).workspace(task.id)
         assert ws.decision_change(change.id) == change
         assert ws.spec_versions() == [] and ws.current_spec_version() is None
@@ -374,7 +301,7 @@ def test_0005_database_upgrades_with_spec_versions(tmp_path, monkeypatch):
         conn.close()
 
 
-def test_0006_database_upgrades_with_test_plan(tmp_path, monkeypatch):
+def test_0006_database_upgrades_with_test_plan(tmp_path, monkeypatch, expected_migration_names):
     from harness import db as db_module
 
     db = tmp_path / "old.db"
@@ -394,7 +321,7 @@ def test_0006_database_upgrades_with_test_plan(tmp_path, monkeypatch):
     conn = connect(db)
     try:
         names = [r[0] for r in conn.execute("SELECT name FROM schema_migrations ORDER BY version")]
-        assert names[-1] == "0025_incident_catalog.sql"
+        assert names == expected_migration_names
         ws = HarnessController(conn).workspace(task.id)
         assert HarnessController(conn).get_task(task.id).request == "Old task"
         assert ws.current_spec_version() == row
@@ -406,7 +333,7 @@ def test_0006_database_upgrades_with_test_plan(tmp_path, monkeypatch):
         conn.close()
 
 
-def test_0007_database_upgrades_with_approvals(tmp_path, monkeypatch):
+def test_0007_database_upgrades_with_approvals(tmp_path, monkeypatch, expected_migration_names):
     from harness import db as db_module
 
     db = tmp_path / "old.db"
@@ -423,7 +350,7 @@ def test_0007_database_upgrades_with_approvals(tmp_path, monkeypatch):
     conn = connect(db)
     try:
         names = [r[0] for r in conn.execute("SELECT name FROM schema_migrations ORDER BY version")]
-        assert names[-1] == "0025_incident_catalog.sql"
+        assert names == expected_migration_names
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         ws = HarnessController(conn).workspace(task.id)
         assert ws.current_spec_version() == row
@@ -441,7 +368,9 @@ def test_0007_database_upgrades_with_approvals(tmp_path, monkeypatch):
         conn.close()
 
 
-def test_0008_database_upgrades_with_diagram_versions(tmp_path, monkeypatch):
+def test_0008_database_upgrades_with_diagram_versions(
+    tmp_path, monkeypatch, expected_migration_names
+):
     from harness import db as db_module
 
     db = tmp_path / "old.db"
@@ -460,7 +389,7 @@ def test_0008_database_upgrades_with_diagram_versions(tmp_path, monkeypatch):
     conn = connect(db)
     try:
         names = [r[0] for r in conn.execute("SELECT name FROM schema_migrations ORDER BY version")]
-        assert names[-1] == "0025_incident_catalog.sql"
+        assert names == expected_migration_names
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
         ws = HarnessController(conn).workspace(task.id)
         assert ws.design_entries() == [entry]
@@ -481,7 +410,7 @@ def test_0008_database_upgrades_with_diagram_versions(tmp_path, monkeypatch):
         conn.close()
 
 
-def test_0009_database_upgrades_with_comments(tmp_path, monkeypatch):
+def test_0009_database_upgrades_with_comments(tmp_path, monkeypatch, expected_migration_names):
     from harness import db as db_module
 
     db = tmp_path / "old.db"
@@ -497,7 +426,7 @@ def test_0009_database_upgrades_with_comments(tmp_path, monkeypatch):
     conn = connect(db)
     try:
         names = [r[0] for r in conn.execute("SELECT name FROM schema_migrations ORDER BY version")]
-        assert names[-1] == "0025_incident_catalog.sql"
+        assert names == expected_migration_names
         ws = HarnessController(conn).workspace(task.id)
         assert ws.diagram_versions() == [version] and ws.comments() == []
         comment = ws.insert_comment(1, "component:a", "correction", "wrong", "req-00000001")
@@ -541,3 +470,78 @@ def test_deferred_commit_failure_rolls_back_and_connection_remains_usable(conn):
         conn.execute("INSERT INTO deferred_parent VALUES (1)")
         conn.execute("INSERT INTO deferred_child VALUES (1)")
     assert conn.execute("SELECT count(*) FROM deferred_child").fetchone()[0] == 1
+
+
+def test_knowledge_extensions_upgrade_without_backfill(
+    tmp_path, monkeypatch, expected_migration_names
+):
+    from harness import db
+
+    migrations = db._migrations()
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "_migrations", lambda: [m for m in migrations if m[0] <= 25])
+        conn = connect(tmp_path / "schema25.db")
+    try:
+        task = HarnessController(conn).create_task("Retain knowledge on upgrade")
+        conn.execute("INSERT INTO knowledge_projects VALUES ('p', 'repo', NULL, 0)")
+        conn.execute("INSERT INTO knowledge_sources VALUES ('s', 'p', 'a.py', 'file', 'public')")
+        conn.execute(
+            "INSERT INTO knowledge_source_versions VALUES "
+            "('v', 's', 'hash', 'python', '1', '{}', 'complete')"
+        )
+        conn.execute("INSERT INTO knowledge_entities VALUES ('e', 'p', 'component', 'module')")
+        conn.execute(
+            "INSERT INTO knowledge_assertions VALUES "
+            "('a', 'p', 'e', 'has', NULL, '{}', '{}', 'source', 'verified', 1, 'fact')"
+        )
+        factual_before = tuple(conn.execute("SELECT * FROM knowledge_assertions").fetchone())
+        assert db.apply_migrations(conn) == expected_migration_names[25:]
+        assert HarnessController(conn).get_task(task.id) == task
+        assert (
+            tuple(conn.execute("SELECT * FROM knowledge_assertions").fetchone()) == factual_before
+        )
+        assert conn.execute("SELECT count(*) FROM knowledge_semantic_vectors").fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM knowledge_semantic_progress").fetchone()[0] == 0
+        conn.execute(
+            "INSERT INTO knowledge_semantic_vectors "
+            "(chunk_id,project_id,version_id,content_sha256,start_byte,end_byte,span_sha256,"
+            "extractor,chunker,model_id,model_json,dimension,vector,observation_json) "
+            "VALUES ('chunk','p','v','hash',0,4,'span','python','bytes','model','{}',1,?,'{}')",
+            (b"\x00\x00\x80\x3f",),
+        )
+        conn.execute("INSERT INTO knowledge_semantic_progress VALUES ('p','v','model','bytes',1)")
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+            conn.execute("UPDATE knowledge_semantic_progress SET complete=2")
+        with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+            conn.execute("UPDATE knowledge_semantic_vectors SET version_id='missing'")
+        if expected_migration_names[-1] == "0027_knowledge_summaries.sql":
+            assert conn.execute("SELECT count(*) FROM knowledge_summaries").fetchone()[0] == 0
+            assert (
+                conn.execute("SELECT count(*) FROM knowledge_summary_dependencies").fetchone()[0]
+                == 0
+            )
+            conn.execute(
+                "INSERT INTO knowledge_snapshots VALUES ('snap','p',NULL,'{}',1,'{}','then')"
+            )
+            conn.execute(
+                "INSERT INTO knowledge_summaries "
+                "(summary_id,project_id,kind,subject,snapshot_id,cache_key,scope_json,"
+                "evidence_json,generation_json,payload,created_at) "
+                "VALUES ('sum','p','project','repo','snap','cache','{}','{}','{}','text','then')"
+            )
+            conn.execute("INSERT INTO knowledge_summary_dependencies VALUES ('sum','a','v')")
+            with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+                conn.execute("UPDATE knowledge_summaries SET kind='unsupported'")
+            with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+                conn.execute("UPDATE knowledge_summary_dependencies SET assertion_id='missing'")
+            assert conn.execute("SELECT payload FROM knowledge_summaries").fetchone()[0] == "text"
+        assert db.apply_migrations(conn) == []
+        assert conn.execute("SELECT vector FROM knowledge_semantic_vectors").fetchone()[0] == (
+            b"\x00\x00\x80\x3f"
+        )
+        assert conn.execute("SELECT complete FROM knowledge_semantic_progress").fetchone()[0] == 1
+        assert (
+            tuple(conn.execute("SELECT * FROM knowledge_assertions").fetchone()) == factual_before
+        )
+    finally:
+        conn.close()
