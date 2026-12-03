@@ -196,6 +196,9 @@ def retain(conn, scope, *, now=None, limit=500):
     if now.tzinfo is None:
         raise ValueError("retention requires timezone-aware time")
     cutoff = (now - timedelta(days=30)).isoformat()
+    from harness.knowledge.refresh_metrics import history_counts, sqlite_space
+
+    before = sqlite_space(conn)
     with transaction(conn):
         require_operator(conn, scope)
         bundles = [
@@ -210,4 +213,33 @@ def retain(conn, scope, *, now=None, limit=500):
             )
         ]
         invalidate(conn, bundles, "expired", "30-day-retention")
-    return {"status": "expired", "bundles": len(bundles), "cutoff": cutoff}
+    remaining = conn.execute(
+        "SELECT count(*),coalesce(sum(length(CAST(b.payload AS BLOB))),0) "
+        "FROM knowledge_bundles b WHERE b.project_id=? AND b.payload IS NOT NULL "
+        "AND julianday(b.created_at)<julianday(?) AND NOT EXISTS "
+        "(SELECT 1 FROM knowledge_bundle_pins p WHERE p.bundle_hash=b.bundle_hash)",
+        (scope.project_id, cutoff),
+    ).fetchone()
+    protected = conn.execute(
+        "SELECT count(*),coalesce(sum(length(CAST(b.payload AS BLOB))),0) "
+        "FROM knowledge_bundles b WHERE b.project_id=? AND b.payload IS NOT NULL "
+        "AND EXISTS (SELECT 1 FROM knowledge_bundle_pins p WHERE p.bundle_hash=b.bundle_hash)",
+        (scope.project_id,),
+    ).fetchone()
+    return {
+        "status": "expired",
+        "bundles": len(bundles),
+        "cutoff": cutoff,
+        "limit": limit,
+        "eligible_remaining": remaining[0],
+        "eligible_payload_bytes": remaining[1],
+        "protected_bundles": protected[0],
+        "protected_payload_bytes": protected[1],
+        "history": history_counts(conn, scope.project_id),
+        "storage_before": before,
+        "storage_after": sqlite_space(conn),
+        "compaction": "payload expiry only; SQLite may reuse pages; no VACUUM or history deletion",
+        "retained_history": (
+            "all snapshot, version and evidence metadata; active snapshots and pins preserved"
+        ),
+    }
