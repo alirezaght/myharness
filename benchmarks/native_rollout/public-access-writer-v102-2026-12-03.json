@@ -1,0 +1,2792 @@
+{
+  "issue": 240,
+  "version": "0.1.102",
+  "protocol": {
+    "scope": "released 24-check listing-repair fixture only, identical old product; rule 105% time and strictly fewer total tokens; no host-wide promotion",
+    "protocol": "four fresh Codex direct vs adaptive pairs, concurrent within pair, alternate launch order and wait before next pair; no early stopping on performance; same writer prompt, model gpt-6.2-sol medium, sandbox, tools, seed, oracle and delivery rules; setup to actual approval; include repairs, input including cached plus output",
+    "orders": [
+      [
+        "direct",
+        "adaptive"
+      ],
+      [
+        "adaptive",
+        "direct"
+      ],
+      [
+        "direct",
+        "adaptive"
+      ],
+      [
+        "adaptive",
+        "direct"
+      ]
+    ],
+    "controls": "Also replay each direct-approved product through native approval with zero model calls. Compare old/new per-request traces and provider metering.",
+    "amendment": "A pilot correction violated the single-handler AST check. Declare the actual single-function scope explicitly and run an operator baseline before dispatch for both arms. Freeze this final protocol before the first confirmatory run. Retain all original pilot results; compare four new pairs without early stopping."
+  },
+  "units": "Wall seconds from disposable checkout setup to terminal workload approval; includes baseline, every attempt and all checks. Total tokens = input (cached included once) + output. Reconciled each writer turn to native per-response metering. Tool group labels count executed shell commands and tool-discovery requests; labels may overlap. No reviewer inference.",
+  "limits": "The paired lanes have independent nondeterministic writers. The same-product replay adds only the Harness approval to the identical direct commit, with setup and mandatory direct tests already complete. The initial pilot is retained separately; the final handoff additionally states the one-function boundary and provides an observed baseline. Four paired repetitions on one covered repair do not qualify other workloads or hosts.",
+  "frozen_files": {
+    "benchmarks/native_rollout/public-access-native-reviews-replay-2026-12-03.tar.gz": "ef5ff20b705974187442c9675ed264c6fdd08e0c05a9aa953d5d179d0e275cec",
+    "benchmarks/native_rollout/public-access-2026-12-02/test_review_finding.py.txt": "4970cbd8b04df4560b3f02697f25f3b7d04f16b14b93061220d29c92246ae8d4",
+    "benchmarks/native_rollout/public-access-2026-12-02/checkpoint.py": "1b685c43ca7fee91406e177d97912caacd379f917df19ed4157b3fbb3c0824f5",
+    "benchmarks/native_rollout/public-access-2026-12-02/test_access.py.txt": "221535c23967c99eade00e8f9ca6b60c6a90b4254b2914c5fcc0e71ab62b7b4f",
+    "benchmarks/native_rollout/public-access-2026-12-02/compare_reviews.py": "a97d4241295b860d5da8758f034f28cba6e3c7e3e1dfff25d4229c1c537319ae",
+    "benchmarks/native_rollout/public-access-2026-12-02/listing-repair-spec.md": "539649f49bed01024f72888365d92ed4ee97024c2f2a84adc54d0e6674aa4974",
+    "benchmarks/native_rollout/public-access-2026-12-02/replay_access.py": "50c6046e2b8e96e013d13ff19ae7a8c92bd36e11c089e5f44c0acde5fb89d8c1",
+    "benchmarks/native_rollout/public-access-2026-12-02/test_listing_scope.py.txt": "54b8cb4f7c94fbd0bd9ebe6586f617a336f1953b18f3c5b64c1d56b1c2c79d6a",
+    "benchmarks/native_rollout/public-access-2026-12-02/README.md": "f2b8cffae08ac0d031329a57d92ab39959100d62d0136565ec396206e7b5f94c",
+    "benchmarks/native_rollout/public-access-2026-12-02/build-spec.md": "3d4cfc14ec7b8172626e7f67ea7dacf89fc348b184c2997d0131634a828e013a",
+    "benchmarks/native_rollout/public-access-2026-12-02/original-anonymous-contract.json": "c831ca6d576dc9d41e226e5d4b70961e7ddbfd50718b133309dfa2a2136bc236",
+    "benchmarks/native_rollout/public-access-2026-12-02/prepare_ci.py": "a96747833b4264d0429cd777b4897a2876bb2b2ee28c814cb53da0cc385af7e7",
+    "benchmarks/native_rollout/public-access-2026-12-02/test_favorites.py.txt": "6814f8ffec6f490d86b934c36e5b206c3f6f618a3616844dd497f88c6df3e228",
+    "benchmarks/native_rollout/public-access-2026-12-02/maintenance-spec.md": "978aac069f911f59f8cad7532a4b0dbac87c2272a2a5186b88707ca4d1c93ff5",
+    "plugins/myharness/scripts/codex_light_host.py": "f94c097c2ae9bd0984a688549504323aa7f49e14ae501f56102996b556eb3bae",
+    "plugins/myharness/scripts/light.py": "3a385259617d399490718cdc0e9fffdcd40f5079199cfa63839497be380a6c37",
+    "plugins/myharness/scripts/standard.py": "d95f9a8a80fb73dc4daffae30404951bc80e268fe1a77bf777595851435edb04",
+    "plugins/myharness/scripts/native_codex_review.py": "2287f8525699e0c1e8e8f470c02aa55f03fb7122c96873ca703d68aad70b3c19",
+    "plugins/myharness/scripts/native_pytest_gate.py": "59ac4d725bc7a849a70661e0da6ffa8dd0b2e92b9fe8eb8d0f902f1f33060c71",
+    "plugins/myharness/scripts/bridge.py": "eda4d9aa6cf87b6e3f54dcb1fd5b896fa4b84260f6010afb3ed087f049c8f9e2",
+    "plugins/myharness/scripts/native_regression_handoff.md": "9de5571ef6c2695e77c5321126f8d005536b7b3b33923197e1aa0e3c4825d370",
+    "plugins/myharness/scripts/native_events.py": "c915bc5acaf5b1b3fa15e6026319279296a06d7675a2bbe918d4f1cc13831c4e",
+    "plugins/myharness/scripts/harness-native-ui": "7f167666ff4c52ab875d19be5bc1ae2d6cfb03c7090b3468ec1f9cec9c653728",
+    "plugins/myharness/scripts/harness": "228cf28b680586233c80b31a573b1aadde61995f80a789b6609a4b105bd85623",
+    "plugins/myharness/scripts/harness-native-ui-project": "5d0613d11c481bf500c47ca32a6281afb7814478ddaa16baa612812e14a5f691",
+    "plugins/myharness/scripts/role_guard.py": "d8e1981b01f24538faa2c9bd385cf9df645249954295eccd358e61b85d7d986e",
+    "plugins/myharness/scripts/alctl": "33947fcc2aa5e9ef0dc7287a64b77bde96c1d38ff5836ede00c0a43742611304",
+    "plugins/myharness/scripts/native_verify.py": "e3a6c48d9350c9c2eae5cbeaf273fce859a29755f6d7577483e31e11788aedb0",
+    "plugins/myharness/scripts/native_shadow.py": "955f80633a1fa2761a6a0f05848878e6afc814a71fd2070c6e018522790b2f1e",
+    "plugins/myharness/scripts/native_provider_plan.py": "ec856c47465e995ad31b82690d3123c58da3a910a2fee16528084048c45d41ba"
+  },
+  "measurements": {
+    "released_v101": {
+      "1": {
+        "direct": {
+          "lane": "confirmed1-direct",
+          "product": "55a220d102b5c82bfdba664a2321bb2e21d89d49",
+          "session": "175d72e2b0dac06795defe6f2492c56be1146602ada186be5592555b4180d627",
+          "seconds": 60.04,
+          "writer_seconds": 57.723,
+          "requests": 7,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "tool discovery",
+                  "AL workflow lookup",
+                  "owner check inspection"
+                ],
+                [
+                  "tool discovery",
+                  "AL workflow lookup",
+                  "other local command"
+                ],
+                [
+                  "AL workflow lookup",
+                  "other local command",
+                  "external issue lookup"
+                ],
+                [
+                  "edit",
+                  "pytest nonzero"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "other local command",
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "76cc13b0dea6baf4c0fa69d0cc949be1f2d4e88dc36746ac545f0af8becfeb3e",
+                  "input_tokens": 14779,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 144
+                },
+                {
+                  "response": "30d6bdd0d43289d100c7309d3e93cfb156e21a6329047e3e5c994d0b3312ad31",
+                  "input_tokens": 19192,
+                  "cached_input_tokens": 14720,
+                  "output_tokens": 200
+                },
+                {
+                  "response": "705dfa108ceb16b9ff6fd7985fc0fb060c4e0cb952e81dae05f257cc19268c4c",
+                  "input_tokens": 27937,
+                  "cached_input_tokens": 19328,
+                  "output_tokens": 272
+                },
+                {
+                  "response": "5cc52075c9803d8d7553c9048ebcbaa3bca3f1552285882f9179c0ccf59e8161",
+                  "input_tokens": 31083,
+                  "cached_input_tokens": 27776,
+                  "output_tokens": 513
+                },
+                {
+                  "response": "e67cd0a4d289639b5f90be317ef498dabd3a39773b52728741b968f296ee1292",
+                  "input_tokens": 32305,
+                  "cached_input_tokens": 30848,
+                  "output_tokens": 431
+                },
+                {
+                  "response": "2fe4ba3f27701721ae6bcd637404cc76f3b93eb07f679d6f86633ab47ad9f301",
+                  "input_tokens": 32760,
+                  "cached_input_tokens": 32640,
+                  "output_tokens": 330
+                },
+                {
+                  "response": "9efb1d8d3f760c7d24e0f56d50b24d10808060dbc7aa2cf7797507df99a67c3e",
+                  "input_tokens": 33230,
+                  "cached_input_tokens": 32640,
+                  "output_tokens": 171
+                }
+              ],
+              "input_tokens": 191286,
+              "cached_input_tokens": 169088,
+              "output_tokens": 2061,
+              "seconds": 57.723,
+              "prompt_sha256": "61eb9d84fbdb0d34da58ee858584572a003cbbc7c907fc7b536bafe7866b870b",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "AL workflow lookup": 3,
+            "owner check inspection": 1,
+            "tool discovery": 2,
+            "other local command": 3,
+            "external issue lookup": 1,
+            "pytest nonzero": 1,
+            "edit": 2,
+            "pytest pass": 1
+          },
+          "tokens": 193347,
+          "input_tokens": 191286,
+          "cached_input_tokens": 169088,
+          "output_tokens": 2061,
+          "public_checks": "24 passed in 0.44s",
+          "delivered_suite": "44 passed in 1.44s",
+          "initial_source_tree": "45fb75a8b2a186c0858485b5490b0fd7de6d1371",
+          "approval": {
+            "status": "APPROVED",
+            "scope": "ordinary direct public and delivered test gates",
+            "candidate": "55a220d102b5c82bfdba664a2321bb2e21d89d49"
+          }
+        },
+        "adaptive": {
+          "lane": "confirmed1-adaptive",
+          "product": "f2eb9be59c92cf518d8808ea1b4a398dd428c9da",
+          "session": "5c1bc9a809e14af9e4344aff3c976d5f1eb3041c44f3f0bb9ce85c051638f2ea",
+          "seconds": 79.08,
+          "writer_seconds": 76.376,
+          "requests": 9,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "tool discovery",
+                  "AL workflow lookup",
+                  "other local command"
+                ],
+                [
+                  "tool discovery",
+                  "other skill lookup",
+                  "AL workflow lookup",
+                  "other local command"
+                ],
+                [
+                  "AL workflow lookup",
+                  "other local command",
+                  "other local command"
+                ],
+                [
+                  "framework inspection"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "pytest nonzero"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "other local command",
+                  "other local command",
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "ec7fe71631c34c9c5b52cacd196325052b254447633f79c5a32a5840466fd3bb",
+                  "input_tokens": 14787,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 132
+                },
+                {
+                  "response": "34949887eea20429bd901336e8963c7dcc908e719b68a46e79ec06f513b277b9",
+                  "input_tokens": 19220,
+                  "cached_input_tokens": 14720,
+                  "output_tokens": 222
+                },
+                {
+                  "response": "66d631d8bbfa0005875295dd7e915ea892d2efdf38bf1d4e8ffd0776898fa3b7",
+                  "input_tokens": 27449,
+                  "cached_input_tokens": 19328,
+                  "output_tokens": 570
+                },
+                {
+                  "response": "ec971b93ba47a125161bdc4ead8ed9ef80586897c19e1bf97adbc5b7f7d16b61",
+                  "input_tokens": 30811,
+                  "cached_input_tokens": 27264,
+                  "output_tokens": 562
+                },
+                {
+                  "response": "60055dc0fcbabfd5867167cac9822ec1ca164af9fe1ae99d2c042cf235bcfb2b",
+                  "input_tokens": 31765,
+                  "cached_input_tokens": 31360,
+                  "output_tokens": 241
+                },
+                {
+                  "response": "9264b0cd657ebb861f91583bbd9a45fad3944600571f35cf5efbeed68b12002d",
+                  "input_tokens": 32030,
+                  "cached_input_tokens": 31872,
+                  "output_tokens": 65
+                },
+                {
+                  "response": "baf7c70bc6daf2e4b0bf5f126f38a679f43fbc13f3c166b3d0580512829c6d3f",
+                  "input_tokens": 32803,
+                  "cached_input_tokens": 31872,
+                  "output_tokens": 320
+                },
+                {
+                  "response": "3d6a1b3c4e8faf28e22f683f8c2584ee0041b1095e2c39d63bb59c2287076968",
+                  "input_tokens": 33147,
+                  "cached_input_tokens": 32640,
+                  "output_tokens": 439
+                },
+                {
+                  "response": "5de8f9314c3ff9ded23d0f9fe78d88893acdfde803a3272f4911c55b309930b2",
+                  "input_tokens": 33778,
+                  "cached_input_tokens": 32896,
+                  "output_tokens": 189
+                }
+              ],
+              "input_tokens": 255790,
+              "cached_input_tokens": 233088,
+              "output_tokens": 2740,
+              "seconds": 76.376,
+              "prompt_sha256": "61eb9d84fbdb0d34da58ee858584572a003cbbc7c907fc7b536bafe7866b870b",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "AL workflow lookup": 3,
+            "other local command": 4,
+            "tool discovery": 2,
+            "other skill lookup": 1,
+            "framework inspection": 1,
+            "edit": 2,
+            "pytest nonzero": 1,
+            "pytest pass": 1
+          },
+          "tokens": 258530,
+          "input_tokens": 255790,
+          "cached_input_tokens": 233088,
+          "output_tokens": 2740,
+          "public_checks": "24 passed in 0.43s",
+          "delivered_suite": "44 passed in 0.47s",
+          "initial_source_tree": "45fb75a8b2a186c0858485b5490b0fd7de6d1371",
+          "approval": {
+            "status": "APPROVED",
+            "generation": 1,
+            "binding": {
+              "base": "6d2601e5f6962418221fb874763115368aed0378",
+              "candidate": "f2eb9be59c92cf518d8808ea1b4a398dd428c9da",
+              "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+              "contract": "74fd191c29b4261728118b11509c64b69fdd65f5f5dd625cd7cf3984ac0e6a31",
+              "review_paths": [],
+              "required_reviews": 0
+            },
+            "passed_reviews": 0,
+            "scope": "native workload contract"
+          },
+          "frozen_check_seconds": 1.2733714589849114
+        }
+      },
+      "2": {
+        "direct": {
+          "lane": "confirmed2-direct",
+          "product": "0d435cf3a48b54a0100ecdd5d58e58ebca1bf429",
+          "session": "32750d3ea42995adee887977040f17f4ad1e47fe5476c77321116c0f0fcf08b6",
+          "seconds": 51.552,
+          "writer_seconds": 50.133,
+          "requests": 7,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "other skill lookup",
+                  "other local command"
+                ],
+                [
+                  "other local command",
+                  "owner check inspection"
+                ],
+                [
+                  "owner check inspection",
+                  "owner check inspection",
+                  "pytest nonzero"
+                ],
+                [
+                  "edit",
+                  "framework inspection",
+                  "pytest nonzero"
+                ],
+                [
+                  "edit",
+                  "other local command",
+                  "pytest pass"
+                ],
+                [
+                  "other local command"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "a5064522ca24767ec7235ab785ba3f7f35651a2f34891260af4fa2563a58fa97",
+                  "input_tokens": 14779,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 179
+                },
+                {
+                  "response": "2b1f935aec8c4b6d9b5b1e0a67c504578c46f7ba866eee2db197c37940732f78",
+                  "input_tokens": 17660,
+                  "cached_input_tokens": 14720,
+                  "output_tokens": 81
+                },
+                {
+                  "response": "5605397035190d8c0fe43392e28cf4a12d4a37407891c007e97e46108399a32f",
+                  "input_tokens": 21510,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 294
+                },
+                {
+                  "response": "1fc514658ec5cbb828373bd2c2e7315389f2e10c451ed6bf26740c2153b97350",
+                  "input_tokens": 23296,
+                  "cached_input_tokens": 21376,
+                  "output_tokens": 462
+                },
+                {
+                  "response": "3a6bc006b25d28cb39bea6faa39a3b40fa3e8938e8ad64cd29db4396726ee96f",
+                  "input_tokens": 24652,
+                  "cached_input_tokens": 23680,
+                  "output_tokens": 501
+                },
+                {
+                  "response": "b43c431c54bb095770a6da64ab1348843218e7782a515209893a23567d21d4e5",
+                  "input_tokens": 25328,
+                  "cached_input_tokens": 24448,
+                  "output_tokens": 60
+                },
+                {
+                  "response": "dd56044f5561ae7bb97d6bf26f7e0d0e70b06e5f715af63d672fc25c28181267",
+                  "input_tokens": 25945,
+                  "cached_input_tokens": 25216,
+                  "output_tokens": 107
+                }
+              ],
+              "input_tokens": 153170,
+              "cached_input_tokens": 131712,
+              "output_tokens": 1684,
+              "seconds": 50.133,
+              "prompt_sha256": "61eb9d84fbdb0d34da58ee858584572a003cbbc7c907fc7b536bafe7866b870b",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "other skill lookup": 1,
+            "other local command": 4,
+            "owner check inspection": 2,
+            "pytest nonzero": 2,
+            "framework inspection": 1,
+            "edit": 2,
+            "pytest pass": 1
+          },
+          "tokens": 154854,
+          "input_tokens": 153170,
+          "cached_input_tokens": 131712,
+          "output_tokens": 1684,
+          "public_checks": "24 passed in 0.45s",
+          "delivered_suite": "44 passed in 0.51s",
+          "initial_source_tree": "45fb75a8b2a186c0858485b5490b0fd7de6d1371",
+          "approval": {
+            "status": "APPROVED",
+            "scope": "ordinary direct public and delivered test gates",
+            "candidate": "0d435cf3a48b54a0100ecdd5d58e58ebca1bf429"
+          }
+        },
+        "adaptive": {
+          "lane": "confirmed2-adaptive",
+          "product": "94111b44ce9c7272b9c3c0ddc2175fc7a5e675b4",
+          "session": "14f457ad3b6977bd9432e0434c3f4c100c0ff1781648113d93e826ee04b77dcb",
+          "seconds": 54.437,
+          "writer_seconds": 51.632,
+          "requests": 8,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "tool discovery",
+                  "AL workflow lookup",
+                  "other skill lookup",
+                  "other local command"
+                ],
+                [
+                  "tool discovery",
+                  "AL workflow lookup",
+                  "git inspection"
+                ],
+                [
+                  "AL workflow lookup",
+                  "owner check inspection",
+                  "framework inspection"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "pytest nonzero"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "git inspection",
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "dde3857111795a9663d3c194aa4fe994d20dcf6d8a9637431f02155590b0f3f3",
+                  "input_tokens": 14787,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 187
+                },
+                {
+                  "response": "d63a902bd632a0effe48248c8eaa0070abf810440c5260a3f6b4c55ab7233593",
+                  "input_tokens": 21788,
+                  "cached_input_tokens": 14720,
+                  "output_tokens": 169
+                },
+                {
+                  "response": "8513a66125a9b786e08af14833f04fc9f45e8b5cbc8245840ea16332493f39a4",
+                  "input_tokens": 26104,
+                  "cached_input_tokens": 21888,
+                  "output_tokens": 353
+                },
+                {
+                  "response": "7bafa1e47e34980be2fdb5de643c5b70ca759f2816a7e14bef5f9b9129bfdd02",
+                  "input_tokens": 28641,
+                  "cached_input_tokens": 25984,
+                  "output_tokens": 267
+                },
+                {
+                  "response": "dd958a7d7f952a36aa6a5b726584ead9c3f468c0fa6f28f281041572d625af3b",
+                  "input_tokens": 28932,
+                  "cached_input_tokens": 28800,
+                  "output_tokens": 67
+                },
+                {
+                  "response": "dcfc7e4154a0744d1f1ddad5ded94dd88370f2259243969ac362911b69a4b7df",
+                  "input_tokens": 29358,
+                  "cached_input_tokens": 28800,
+                  "output_tokens": 341
+                },
+                {
+                  "response": "453299f39dc958dde4fae2f73071a35dc129e9626538efa3c3e6038f701e6c04",
+                  "input_tokens": 29723,
+                  "cached_input_tokens": 29568,
+                  "output_tokens": 92
+                },
+                {
+                  "response": "62ed6ecc4ce39da33de4db7f30c2d62d371af1a50c7cc1f33242ccb8f72ffe79",
+                  "input_tokens": 30441,
+                  "cached_input_tokens": 29568,
+                  "output_tokens": 165
+                }
+              ],
+              "input_tokens": 209774,
+              "cached_input_tokens": 190464,
+              "output_tokens": 1641,
+              "seconds": 51.632,
+              "prompt_sha256": "61eb9d84fbdb0d34da58ee858584572a003cbbc7c907fc7b536bafe7866b870b",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "other skill lookup": 1,
+            "AL workflow lookup": 3,
+            "other local command": 1,
+            "tool discovery": 2,
+            "git inspection": 2,
+            "framework inspection": 1,
+            "owner check inspection": 1,
+            "edit": 2,
+            "pytest nonzero": 1,
+            "pytest pass": 1
+          },
+          "tokens": 211415,
+          "input_tokens": 209774,
+          "cached_input_tokens": 190464,
+          "output_tokens": 1641,
+          "public_checks": "24 passed in 0.47s",
+          "delivered_suite": "44 passed in 0.49s",
+          "initial_source_tree": "45fb75a8b2a186c0858485b5490b0fd7de6d1371",
+          "approval": {
+            "status": "APPROVED",
+            "generation": 1,
+            "binding": {
+              "base": "026b8b35802740ecb26a223d86e23a865e3c9e53",
+              "candidate": "94111b44ce9c7272b9c3c0ddc2175fc7a5e675b4",
+              "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+              "contract": "74fd191c29b4261728118b11509c64b69fdd65f5f5dd625cd7cf3984ac0e6a31",
+              "review_paths": [],
+              "required_reviews": 0
+            },
+            "passed_reviews": 0,
+            "scope": "native workload contract"
+          },
+          "frozen_check_seconds": 1.3062406670069322
+        }
+      }
+    },
+    "initial_handoff_pilot": {
+      "1": {
+        "direct": {
+          "lane": "wave1-direct",
+          "product": "d785745495f237df22f80fdcb2a44e9e4e035352",
+          "session": "cbfd12935095b1d1992ad1b26c656ba4968932f731ba5d0cda7e61a89e2f3f7b",
+          "seconds": 90.046,
+          "writer_seconds": 87.361,
+          "requests": 12,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "other skill lookup",
+                  "other local command"
+                ],
+                [
+                  "other local command",
+                  "owner check inspection"
+                ],
+                [
+                  "other local command",
+                  "framework inspection"
+                ],
+                [
+                  "other local command"
+                ],
+                [
+                  "framework inspection"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "other local command",
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "0ddb0c6d9690a92235443082dc0f52884832d04864d71d65fab0159345edbd89",
+                  "input_tokens": 14934,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 127
+                },
+                {
+                  "response": "09acb9ad640b751ac1ff01d288f2210e3dfbc4b8f412bf019398361d948a7378",
+                  "input_tokens": 17746,
+                  "cached_input_tokens": 14976,
+                  "output_tokens": 94
+                },
+                {
+                  "response": "127680e7aa0d7b48bc568c72db2fdc51fa3cddc04698206459a8289b6367dbeb",
+                  "input_tokens": 19633,
+                  "cached_input_tokens": 17792,
+                  "output_tokens": 146
+                },
+                {
+                  "response": "fd4edee730973e47b3f8f6df9246ba8e6e4191bae9fdb6ca15e99b8aadba6c64",
+                  "input_tokens": 21789,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 453
+                },
+                {
+                  "response": "b4b65b1988b6c3cdde75c51375f2b40ee8914907ec824a686fc628105ad6f1c7",
+                  "input_tokens": 22379,
+                  "cached_input_tokens": 22144,
+                  "output_tokens": 342
+                },
+                {
+                  "response": "849ccaf067bd7f146f564343210b421dd27bbdcaa3146bb6d2be3df251d4df90",
+                  "input_tokens": 22996,
+                  "cached_input_tokens": 22656,
+                  "output_tokens": 400
+                },
+                {
+                  "response": "e37e4af5cadde292c8fc44b8b1cd0746a868c03a4382b0fcec7438982745c5f2",
+                  "input_tokens": 23420,
+                  "cached_input_tokens": 22912,
+                  "output_tokens": 291
+                },
+                {
+                  "response": "726e2b3ea144d64f03d2ee552fcae474304777c3b658415b0590668e75d8fdee",
+                  "input_tokens": 23902,
+                  "cached_input_tokens": 23680,
+                  "output_tokens": 220
+                }
+              ],
+              "input_tokens": 166799,
+              "cached_input_tokens": 146432,
+              "output_tokens": 2073,
+              "seconds": 60.767,
+              "prompt_sha256": "f44daf960ac4f9e5f40923e0f5fbb171bbf36dae4dc8376f3b47ae4eed691af5",
+              "refused": true
+            },
+            {
+              "tool_groups": [
+                [
+                  "owner check inspection",
+                  "other local command"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "owner check inspection",
+                  "pytest pass",
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "2d6cd1f7f394747e4d48cb9fbabe8beb2cc338037ba459e79626f8a6e82a508f",
+                  "input_tokens": 24858,
+                  "cached_input_tokens": 23680,
+                  "output_tokens": 119
+                },
+                {
+                  "response": "547d156df410f3ec5da2454a9a5899be835f86e831074a22421bc8ed6c187149",
+                  "input_tokens": 27341,
+                  "cached_input_tokens": 24960,
+                  "output_tokens": 316
+                },
+                {
+                  "response": "4b296f9bdd7cea2d8c7ad8dfda46ec85524a54daaff4637721d3ef8f443be7f5",
+                  "input_tokens": 27681,
+                  "cached_input_tokens": 27264,
+                  "output_tokens": 120
+                },
+                {
+                  "response": "282e1a54d7c33406a8b7f23ad52758e3fc1db9e08e534810fbc5cd393b3896e7",
+                  "input_tokens": 27935,
+                  "cached_input_tokens": 27776,
+                  "output_tokens": 219
+                }
+              ],
+              "input_tokens": 107815,
+              "cached_input_tokens": 103680,
+              "output_tokens": 774,
+              "seconds": 26.594,
+              "prompt_sha256": "84301f17a442e6b5dba37bb8fa9dae4c780f4cdba82e57818671fc679e366b5a",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "other skill lookup": 1,
+            "other local command": 6,
+            "owner check inspection": 3,
+            "framework inspection": 2,
+            "edit": 2,
+            "pytest pass": 2
+          },
+          "tokens": 277461,
+          "input_tokens": 274614,
+          "cached_input_tokens": 250112,
+          "output_tokens": 2847,
+          "public_checks": "24 passed in 0.46s",
+          "delivered_suite": "44 passed in 0.53s",
+          "initial_source_tree": "0ba63365c46e319fae156328ca72c13cb1022ef8",
+          "approval": {
+            "status": "APPROVED",
+            "scope": "ordinary direct public and delivered test gates",
+            "candidate": "d785745495f237df22f80fdcb2a44e9e4e035352"
+          }
+        },
+        "adaptive": {
+          "lane": "wave1-adaptive",
+          "product": "8e606901017b78f41d73aeb61cb9a62c28e5734f",
+          "session": "24a2cfaa6ec0e169bb54fffb03281a51a35d36b1d04fe01ae81d0106f51cd457",
+          "seconds": 64.024,
+          "writer_seconds": 61.167,
+          "requests": 8,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "other skill lookup",
+                  "git inspection",
+                  "other local command"
+                ],
+                [
+                  "other local command",
+                  "other local command",
+                  "framework inspection"
+                ],
+                [
+                  "other local command",
+                  "framework inspection"
+                ],
+                [
+                  "other local command"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "git inspection",
+                  "other local command",
+                  "pytest pass"
+                ],
+                [
+                  "git inspection",
+                  "other local command",
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "9d3b29fce3944d5404d3060144edb75f35332da92c99e9ae46449160d10a84a5",
+                  "input_tokens": 14943,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 146
+                },
+                {
+                  "response": "da891a8672f9dbe901f56f96ed7b1fe4aa9aa8ddba63d3432be731b9f166e51c",
+                  "input_tokens": 17791,
+                  "cached_input_tokens": 4480,
+                  "output_tokens": 144
+                },
+                {
+                  "response": "b7188b489257f044ce21c279a6df5ab1a8739bdfa78ffb4696b6572cbf91adcb",
+                  "input_tokens": 20641,
+                  "cached_input_tokens": 17536,
+                  "output_tokens": 88
+                },
+                {
+                  "response": "51aafc3a359e6030f24b8afc43b7ab522e030fe3810a29dac919e75ac373b278",
+                  "input_tokens": 21714,
+                  "cached_input_tokens": 20608,
+                  "output_tokens": 487
+                },
+                {
+                  "response": "e1282f58a3be00b4e023422b383b47a9b9beda3d6022d4725380272ee75f3426",
+                  "input_tokens": 22282,
+                  "cached_input_tokens": 22144,
+                  "output_tokens": 571
+                },
+                {
+                  "response": "8b4eb1f51b32b8713642d67135a999260712507baab66566737d94d8cb0fab84",
+                  "input_tokens": 22877,
+                  "cached_input_tokens": 22144,
+                  "output_tokens": 258
+                },
+                {
+                  "response": "0c51d002804d87d70918d3d5aebcde045d2a65557659704395d8de4fa820d0e2",
+                  "input_tokens": 23348,
+                  "cached_input_tokens": 14976,
+                  "output_tokens": 392
+                },
+                {
+                  "response": "27339aa633ef652fbd5c63cdf472f2505d21c7d937512abd8bd201fae9447a5e",
+                  "input_tokens": 24379,
+                  "cached_input_tokens": 23680,
+                  "output_tokens": 176
+                }
+              ],
+              "input_tokens": 167975,
+              "cached_input_tokens": 136704,
+              "output_tokens": 2262,
+              "seconds": 61.167,
+              "prompt_sha256": "f44daf960ac4f9e5f40923e0f5fbb171bbf36dae4dc8376f3b47ae4eed691af5",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "other skill lookup": 1,
+            "other local command": 6,
+            "git inspection": 3,
+            "framework inspection": 2,
+            "edit": 1,
+            "pytest pass": 2
+          },
+          "tokens": 170237,
+          "input_tokens": 167975,
+          "cached_input_tokens": 136704,
+          "output_tokens": 2262,
+          "public_checks": "24 passed in 0.45s",
+          "delivered_suite": "44 passed in 0.49s",
+          "initial_source_tree": "0ba63365c46e319fae156328ca72c13cb1022ef8",
+          "approval": {
+            "status": "APPROVED",
+            "generation": 1,
+            "binding": {
+              "base": "44aebbd2913324052c65df6caabb36ff781b1c9f",
+              "candidate": "8e606901017b78f41d73aeb61cb9a62c28e5734f",
+              "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+              "contract": "74fd191c29b4261728118b11509c64b69fdd65f5f5dd625cd7cf3984ac0e6a31",
+              "review_paths": [],
+              "required_reviews": 0
+            },
+            "passed_reviews": 0,
+            "scope": "native workload contract"
+          },
+          "frozen_check_seconds": 1.377217625034973
+        }
+      },
+      "2": {
+        "direct": {
+          "lane": "wave2-direct",
+          "product": "8a9b83bf6aca7674151ac7c094f601b75a240488",
+          "session": "1d31b715933d108a7954622ebfd6eaa6f7890d27909925ca4a7b7dd23af99c99",
+          "seconds": 64.827,
+          "writer_seconds": 63.45,
+          "requests": 11,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "other skill lookup",
+                  "other local command"
+                ],
+                [
+                  "other local command",
+                  "other local command",
+                  "other local command"
+                ],
+                [
+                  "other local command",
+                  "framework inspection"
+                ],
+                [
+                  "other local command",
+                  "framework inspection"
+                ],
+                [
+                  "other local command"
+                ],
+                [
+                  "other local command"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "other local command",
+                  "pytest pass"
+                ],
+                [
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "d5c1fb0a06a768e7a8b3f0977b49819323fe944fb0b0c3b147dc18c8b99f3c4e",
+                  "input_tokens": 14934,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 127
+                },
+                {
+                  "response": "24b300a5008af97a4dbb3d1207d2eb2b38f0b9ee7c985a611896bef923fd06f1",
+                  "input_tokens": 17719,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 117
+                },
+                {
+                  "response": "80ea2cacd70a9e006427aff2f3272c19c9b40761e6052b6ecb7be2802362e2d4",
+                  "input_tokens": 19696,
+                  "cached_input_tokens": 14976,
+                  "output_tokens": 110
+                },
+                {
+                  "response": "9764fe0adb18fe8e4489376f57dc78bc89c6665730d4723b391cb29df3a85b02",
+                  "input_tokens": 21432,
+                  "cached_input_tokens": 17792,
+                  "output_tokens": 362
+                },
+                {
+                  "response": "498fb3e48b72e8a643cce93b7a8a0fa4581da73f6e0d93dfa164bc900c3c87c2",
+                  "input_tokens": 22015,
+                  "cached_input_tokens": 21376,
+                  "output_tokens": 258
+                },
+                {
+                  "response": "48aa2ffe3dd8ba1edb8109693ee43d56b4699b24b4c7147257aa021962afc3d4",
+                  "input_tokens": 22341,
+                  "cached_input_tokens": 22144,
+                  "output_tokens": 32
+                },
+                {
+                  "response": "ee78a727de634f89734f8406f2c9feb9a40e2fc113a1eb6a7fc7f5f8e3bd7a99",
+                  "input_tokens": 22431,
+                  "cached_input_tokens": 22144,
+                  "output_tokens": 149
+                },
+                {
+                  "response": "84dd2ac393a453fd0616ed59574e0c513250b48bb0cac52df4d0fac45ff572f5",
+                  "input_tokens": 22604,
+                  "cached_input_tokens": 22400,
+                  "output_tokens": 179
+                },
+                {
+                  "response": "edd60a54728eb44a22ab5a587d4af82ff62ef2ee3e7287af70eda9f797c7275d",
+                  "input_tokens": 22807,
+                  "cached_input_tokens": 19584,
+                  "output_tokens": 233
+                },
+                {
+                  "response": "06750c7d1cd417c8d0d178387229bae7948050bcdaf9f50100e43f39f8aa2358",
+                  "input_tokens": 23224,
+                  "cached_input_tokens": 22656,
+                  "output_tokens": 273
+                },
+                {
+                  "response": "4335635eeac0f0e17513715ecf5fc2525f0dfa66ac487488acb03799e598a0a7",
+                  "input_tokens": 23574,
+                  "cached_input_tokens": 22912,
+                  "output_tokens": 153
+                }
+              ],
+              "input_tokens": 232777,
+              "cached_input_tokens": 208256,
+              "output_tokens": 1993,
+              "seconds": 63.45,
+              "prompt_sha256": "f44daf960ac4f9e5f40923e0f5fbb171bbf36dae4dc8376f3b47ae4eed691af5",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "other skill lookup": 1,
+            "other local command": 7,
+            "framework inspection": 2,
+            "edit": 2,
+            "pytest pass": 2
+          },
+          "tokens": 234770,
+          "input_tokens": 232777,
+          "cached_input_tokens": 208256,
+          "output_tokens": 1993,
+          "public_checks": "24 passed in 0.46s",
+          "delivered_suite": "44 passed in 0.48s",
+          "initial_source_tree": "0ba63365c46e319fae156328ca72c13cb1022ef8",
+          "approval": {
+            "status": "APPROVED",
+            "scope": "ordinary direct public and delivered test gates",
+            "candidate": "8a9b83bf6aca7674151ac7c094f601b75a240488"
+          }
+        },
+        "adaptive": {
+          "lane": "wave2-adaptive",
+          "product": "4f5ddde32066a142ae5092ccddb322423400119e",
+          "session": "e8b9628c5b2a8bf6e5f38d2799cd4f821d046111ab85f55736c15015b8a4af09",
+          "seconds": 59.925,
+          "writer_seconds": 57.16,
+          "requests": 7,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "other skill lookup",
+                  "other local command",
+                  "git inspection"
+                ],
+                [
+                  "other skill lookup",
+                  "other local command",
+                  "other local command"
+                ],
+                [
+                  "owner check inspection",
+                  "git inspection",
+                  "framework inspection"
+                ],
+                [
+                  "framework inspection"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "git inspection",
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "0b7224daf11006b020acb08a246f261cc3bc29ceeeccba445d740e92700852af",
+                  "input_tokens": 14943,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 150
+                },
+                {
+                  "response": "9ea9bf3c6174c230eb8a2c2bec729a6508d843fd262a706b236541a4ed59df86",
+                  "input_tokens": 17882,
+                  "cached_input_tokens": 14976,
+                  "output_tokens": 91
+                },
+                {
+                  "response": "b716949140b13549cde831b4b6b25483cf2c05906132bd945b6b1f1a155ba7a6",
+                  "input_tokens": 23797,
+                  "cached_input_tokens": 17792,
+                  "output_tokens": 492
+                },
+                {
+                  "response": "98a4dd96c50f2d2ee9a52fff8bcdc65a25b1925994ce6613186f46253c09afc9",
+                  "input_tokens": 24679,
+                  "cached_input_tokens": 24192,
+                  "output_tokens": 281
+                },
+                {
+                  "response": "772535fe25a1683c8afce5a159f51dbe0f438632443af899409f5d1c6534820d",
+                  "input_tokens": 25238,
+                  "cached_input_tokens": 24448,
+                  "output_tokens": 437
+                },
+                {
+                  "response": "b80f656135c40c5d1092fa1bb3d97b32bfd8bbc3e234a9d09d50514f096efb43",
+                  "input_tokens": 25699,
+                  "cached_input_tokens": 25216,
+                  "output_tokens": 480
+                },
+                {
+                  "response": "1c125149295c5d65092512a6164fe07d9a9acd28e3ef566cbbb48b23d5dd63aa",
+                  "input_tokens": 26320,
+                  "cached_input_tokens": 25472,
+                  "output_tokens": 159
+                }
+              ],
+              "input_tokens": 158558,
+              "cached_input_tokens": 143232,
+              "output_tokens": 2090,
+              "seconds": 57.16,
+              "prompt_sha256": "f44daf960ac4f9e5f40923e0f5fbb171bbf36dae4dc8376f3b47ae4eed691af5",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "other skill lookup": 2,
+            "other local command": 2,
+            "git inspection": 3,
+            "framework inspection": 2,
+            "owner check inspection": 1,
+            "edit": 1,
+            "pytest pass": 1
+          },
+          "tokens": 160648,
+          "input_tokens": 158558,
+          "cached_input_tokens": 143232,
+          "output_tokens": 2090,
+          "public_checks": "24 passed in 0.44s",
+          "delivered_suite": "44 passed in 0.48s",
+          "initial_source_tree": "0ba63365c46e319fae156328ca72c13cb1022ef8",
+          "approval": {
+            "status": "APPROVED",
+            "generation": 1,
+            "binding": {
+              "base": "22dae816a6a554d1cee69c2badf894c4fff7d4ce",
+              "candidate": "4f5ddde32066a142ae5092ccddb322423400119e",
+              "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+              "contract": "74fd191c29b4261728118b11509c64b69fdd65f5f5dd625cd7cf3984ac0e6a31",
+              "review_paths": [],
+              "required_reviews": 0
+            },
+            "passed_reviews": 0,
+            "scope": "native workload contract"
+          },
+          "frozen_check_seconds": 1.3183523329207674
+        }
+      },
+      "3": {
+        "direct": {
+          "lane": "wave3-direct",
+          "product": "b09b760e19798d2d0867a3dfe3305703b7422e17",
+          "session": "548ea602a4126ed587e788f79fb1d05a87426d49588b973db807b607e5b1505e",
+          "seconds": 45.44,
+          "writer_seconds": 43.966,
+          "requests": 7,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "other skill lookup",
+                  "other local command"
+                ],
+                [
+                  "other local command",
+                  "other local command"
+                ],
+                [
+                  "other local command",
+                  "framework inspection"
+                ],
+                [
+                  "other local command"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "other local command",
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "788965f443773c2a16a79a14bfcf804111a1ed0fe77970c8c1be7646b9fd70e6",
+                  "input_tokens": 14934,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 131
+                },
+                {
+                  "response": "9c0d5dedfe82fb007d936b9266ddacebac484a207bf19600a60aa3ec4bf16ddc",
+                  "input_tokens": 17700,
+                  "cached_input_tokens": 14976,
+                  "output_tokens": 55
+                },
+                {
+                  "response": "27c66af528f03ab4f95435a59ccc9f7e04537592f6c8876015fbf19b6e02974c",
+                  "input_tokens": 19537,
+                  "cached_input_tokens": 17536,
+                  "output_tokens": 148
+                },
+                {
+                  "response": "7e14d07b9573ad85f064f8591c006dd71477731b74fca99387fd14829380de27",
+                  "input_tokens": 20785,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 357
+                },
+                {
+                  "response": "0ebb1e722e4f8a76fc2ddf0d59682ce31b9d2f567c0a39779393dd9f3f829d2a",
+                  "input_tokens": 21236,
+                  "cached_input_tokens": 19584,
+                  "output_tokens": 385
+                },
+                {
+                  "response": "319fe607e840a20b339db04b2c013d88599058837e206e573ba5f0ad565c1b2c",
+                  "input_tokens": 21645,
+                  "cached_input_tokens": 21120,
+                  "output_tokens": 264
+                },
+                {
+                  "response": "8a9cff064d07c6182731dfe3d771430b388f3f4b04fefd0be09c2149cd8b7164",
+                  "input_tokens": 22094,
+                  "cached_input_tokens": 21120,
+                  "output_tokens": 168
+                }
+              ],
+              "input_tokens": 137931,
+              "cached_input_tokens": 116608,
+              "output_tokens": 1508,
+              "seconds": 43.966,
+              "prompt_sha256": "f44daf960ac4f9e5f40923e0f5fbb171bbf36dae4dc8376f3b47ae4eed691af5",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "other skill lookup": 1,
+            "other local command": 5,
+            "framework inspection": 1,
+            "edit": 1,
+            "pytest pass": 1
+          },
+          "tokens": 139439,
+          "input_tokens": 137931,
+          "cached_input_tokens": 116608,
+          "output_tokens": 1508,
+          "public_checks": "24 passed in 0.46s",
+          "delivered_suite": "44 passed in 0.54s",
+          "initial_source_tree": "0ba63365c46e319fae156328ca72c13cb1022ef8",
+          "approval": {
+            "status": "APPROVED",
+            "scope": "ordinary direct public and delivered test gates",
+            "candidate": "b09b760e19798d2d0867a3dfe3305703b7422e17"
+          }
+        },
+        "adaptive": {
+          "lane": "wave3-adaptive",
+          "product": "d33986f61262bd26724399b3b6d45f65b6014702",
+          "session": "c37fb0706cee673d2d56d914d4db3c00a175390c151c2a58b7a1e0b4aa55904a",
+          "seconds": 54.466,
+          "writer_seconds": 51.517,
+          "requests": 7,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "other skill lookup",
+                  "other local command"
+                ],
+                [
+                  "other local command",
+                  "other local command"
+                ],
+                [
+                  "other local command",
+                  "framework inspection"
+                ],
+                [
+                  "other local command"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "other local command",
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "ec3858b29b34647d1d66e2c92048093a47a58426c51ee26804ee55bab2f7ff8d",
+                  "input_tokens": 14943,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 123
+                },
+                {
+                  "response": "c98c8f9cdfa1776ca7d0dde6c8c61fa6179b17e00300dfcf793008f6df473d71",
+                  "input_tokens": 17696,
+                  "cached_input_tokens": 14976,
+                  "output_tokens": 64
+                },
+                {
+                  "response": "c8ea1dc946d05d3b0da2c1020373629c83bbc33fcb8d94a82ba441b19b55685d",
+                  "input_tokens": 19496,
+                  "cached_input_tokens": 17536,
+                  "output_tokens": 196
+                },
+                {
+                  "response": "6015dd50f72bba88e290988fae3bea3feffd48835cfd09a80f511fc2502b9398",
+                  "input_tokens": 21891,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 557
+                },
+                {
+                  "response": "245d0e77f2bd37fd08594fdd9455a973f455d45d258c474e274fd3455fa70c95",
+                  "input_tokens": 22579,
+                  "cached_input_tokens": 22400,
+                  "output_tokens": 313
+                },
+                {
+                  "response": "46dba8d63d9a2ee8421d17c87b4fc3132f6976c05f0a338531f5c53592dfac9b",
+                  "input_tokens": 22916,
+                  "cached_input_tokens": 22400,
+                  "output_tokens": 461
+                },
+                {
+                  "response": "118e0ca9432934ae083925bb0a036d79c01ab3e3ca0cf7052005a03f64fbb9f1",
+                  "input_tokens": 23511,
+                  "cached_input_tokens": 22656,
+                  "output_tokens": 100
+                }
+              ],
+              "input_tokens": 143032,
+              "cached_input_tokens": 122240,
+              "output_tokens": 1814,
+              "seconds": 51.517,
+              "prompt_sha256": "f44daf960ac4f9e5f40923e0f5fbb171bbf36dae4dc8376f3b47ae4eed691af5",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "other skill lookup": 1,
+            "other local command": 5,
+            "framework inspection": 1,
+            "edit": 1,
+            "pytest pass": 1
+          },
+          "tokens": 144846,
+          "input_tokens": 143032,
+          "cached_input_tokens": 122240,
+          "output_tokens": 1814,
+          "public_checks": "24 passed in 0.45s",
+          "delivered_suite": "44 passed in 0.61s",
+          "initial_source_tree": "0ba63365c46e319fae156328ca72c13cb1022ef8",
+          "approval": {
+            "status": "APPROVED",
+            "generation": 1,
+            "binding": {
+              "base": "c01a90c447b0955dfc4aa2b2c228c8ccb289def0",
+              "candidate": "d33986f61262bd26724399b3b6d45f65b6014702",
+              "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+              "contract": "74fd191c29b4261728118b11509c64b69fdd65f5f5dd625cd7cf3984ac0e6a31",
+              "review_paths": [],
+              "required_reviews": 0
+            },
+            "passed_reviews": 0,
+            "scope": "native workload contract"
+          },
+          "frozen_check_seconds": 1.3481261669658124
+        }
+      },
+      "4": {
+        "direct": {
+          "lane": "wave4-direct",
+          "product": "f6b58a7f1b409d6615f0c7077abe3fb75a25d34f",
+          "session": "45dd63091c23a9d4ad798e7b6f635850446c9e06464ab8d474169196d8c5f308",
+          "seconds": 103.078,
+          "writer_seconds": 99.953,
+          "requests": 12,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "other local command",
+                  "other local command"
+                ],
+                [
+                  "other skill lookup",
+                  "other local command"
+                ],
+                [
+                  "other local command",
+                  "framework inspection"
+                ],
+                [
+                  "other local command"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "framework inspection",
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "648e5b2a292157dc04df747a778e75a177f9e7012ee4bd86e4eecb91c8d47a26",
+                  "input_tokens": 14934,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 125
+                },
+                {
+                  "response": "a1e7e690de017901621d41e751b2566d01f1d1c1f76dca5d952741a7caff2353",
+                  "input_tokens": 15653,
+                  "cached_input_tokens": 14976,
+                  "output_tokens": 177
+                },
+                {
+                  "response": "df92cf2a6dd53e242598fc9feade4aae81ec90de1179735c05eb28a624e783bb",
+                  "input_tokens": 20854,
+                  "cached_input_tokens": 15744,
+                  "output_tokens": 541
+                },
+                {
+                  "response": "2ec19c75bf2b020445048c1d14bfe03f24e771ab2b98971539b3be5f9d2d3eef",
+                  "input_tokens": 21912,
+                  "cached_input_tokens": 21376,
+                  "output_tokens": 452
+                },
+                {
+                  "response": "7ed3a589498ef22eaa87088426098b3dc8c455aed7fcde2f7bbdcd72c7ad7286",
+                  "input_tokens": 22453,
+                  "cached_input_tokens": 21888,
+                  "output_tokens": 488
+                },
+                {
+                  "response": "4c42dd1c830bd3b2fa0a18b2dee2daeada77cad51270869ce29e6693ebb1537e",
+                  "input_tokens": 22965,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 359
+                },
+                {
+                  "response": "917acdbca6d8be122c003bcb072cd03391b0de05f0e9f9f84955988f4bf0bd9e",
+                  "input_tokens": 23521,
+                  "cached_input_tokens": 22912,
+                  "output_tokens": 192
+                }
+              ],
+              "input_tokens": 142292,
+              "cached_input_tokens": 119168,
+              "output_tokens": 2334,
+              "seconds": 65.69,
+              "prompt_sha256": "f44daf960ac4f9e5f40923e0f5fbb171bbf36dae4dc8376f3b47ae4eed691af5",
+              "refused": true
+            },
+            {
+              "tool_groups": [
+                [
+                  "owner check inspection",
+                  "owner check inspection"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "owner check inspection",
+                  "pytest pass",
+                  "pytest pass"
+                ],
+                [
+                  "owner check inspection",
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "d8ad31099d75899f0ea77089add16b948f6cc5e917bef03f57e5391fe450d629",
+                  "input_tokens": 24416,
+                  "cached_input_tokens": 22912,
+                  "output_tokens": 153
+                },
+                {
+                  "response": "8a580f07e8be60ce363e7030ed566205af1185fe12412b4a320537de81a2a5a7",
+                  "input_tokens": 27018,
+                  "cached_input_tokens": 24448,
+                  "output_tokens": 584
+                },
+                {
+                  "response": "8364e1d748bee0bb266b505345fa5c1cc84d6a8e1fe3d80bd144aee202dbc98d",
+                  "input_tokens": 27626,
+                  "cached_input_tokens": 27520,
+                  "output_tokens": 177
+                },
+                {
+                  "response": "69cf635574c79d498d6a23b8ba280deffdcbfc03c095ff4abad108fa899e7348",
+                  "input_tokens": 28106,
+                  "cached_input_tokens": 27776,
+                  "output_tokens": 97
+                },
+                {
+                  "response": "8fa7743f9af1c7f81fbf58b7ae4705846f8813ecd653d5a9107c1476d15ba2ae",
+                  "input_tokens": 28276,
+                  "cached_input_tokens": 28032,
+                  "output_tokens": 107
+                }
+              ],
+              "input_tokens": 135442,
+              "cached_input_tokens": 130688,
+              "output_tokens": 1118,
+              "seconds": 34.263,
+              "prompt_sha256": "31cbf8cd87558fe3fe1d6149eca81d028267ea158623c12162ccaf7ceb34f401",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "other local command": 4,
+            "other skill lookup": 1,
+            "framework inspection": 2,
+            "edit": 2,
+            "pytest pass": 3,
+            "owner check inspection": 3
+          },
+          "tokens": 281186,
+          "input_tokens": 277734,
+          "cached_input_tokens": 249856,
+          "output_tokens": 3452,
+          "public_checks": "24 passed in 0.54s",
+          "delivered_suite": "44 passed in 0.57s",
+          "initial_source_tree": "0ba63365c46e319fae156328ca72c13cb1022ef8",
+          "approval": {
+            "status": "APPROVED",
+            "scope": "ordinary direct public and delivered test gates",
+            "candidate": "f6b58a7f1b409d6615f0c7077abe3fb75a25d34f"
+          }
+        },
+        "adaptive": {
+          "lane": "wave4-adaptive",
+          "product": "b812bacd9f4ee3f56450bf315ed5d58e27aa5886",
+          "session": "56db1191bde3c4dc430ebce42c3dcffc739cfbef1561a7f8e6b71f39a326f857",
+          "seconds": 61.501,
+          "writer_seconds": 57.869,
+          "requests": 7,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "other skill lookup",
+                  "git inspection"
+                ],
+                [
+                  "other local command",
+                  "other local command",
+                  "other local command"
+                ],
+                [
+                  "other local command",
+                  "framework inspection"
+                ],
+                [
+                  "other local command"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "git inspection",
+                  "other local command",
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "f736a342108ffb6108063be8b23f606e395fc191de5baf94569e94189d9b9373",
+                  "input_tokens": 14943,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 130
+                },
+                {
+                  "response": "dead9428da710dce85e5662d9a7f02cb42aa1c6555c5d7c1c00a4e79cedd7e6c",
+                  "input_tokens": 17731,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 105
+                },
+                {
+                  "response": "25280047e95e170a4fa093fcf2fbafcf266976606a3adda99849f48dcda3550f",
+                  "input_tokens": 19809,
+                  "cached_input_tokens": 17792,
+                  "output_tokens": 205
+                },
+                {
+                  "response": "a590b9830ca65d8dfb60fd488b472c30511f88fde6574452fd3859eba6e947bb",
+                  "input_tokens": 21144,
+                  "cached_input_tokens": 19584,
+                  "output_tokens": 579
+                },
+                {
+                  "response": "29c3ac879b536abf768d9860852154647921912d8a5ae25ca690628592e26ee9",
+                  "input_tokens": 21837,
+                  "cached_input_tokens": 21632,
+                  "output_tokens": 421
+                },
+                {
+                  "response": "0ebc8ced42594fcf6c53df6011b70e995aa42227910c7cc7a973d3665ca92e62",
+                  "input_tokens": 22282,
+                  "cached_input_tokens": 22144,
+                  "output_tokens": 453
+                },
+                {
+                  "response": "7c33a513e2566ac7a1073a8362a2f9fd065d3db4e7db85265e2e5f80ff44e1f1",
+                  "input_tokens": 22916,
+                  "cached_input_tokens": 22656,
+                  "output_tokens": 120
+                }
+              ],
+              "input_tokens": 140662,
+              "cached_input_tokens": 126080,
+              "output_tokens": 2013,
+              "seconds": 57.869,
+              "prompt_sha256": "f44daf960ac4f9e5f40923e0f5fbb171bbf36dae4dc8376f3b47ae4eed691af5",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "other skill lookup": 1,
+            "git inspection": 2,
+            "other local command": 4,
+            "framework inspection": 1,
+            "edit": 1,
+            "pytest pass": 1
+          },
+          "tokens": 142675,
+          "input_tokens": 140662,
+          "cached_input_tokens": 126080,
+          "output_tokens": 2013,
+          "public_checks": "24 passed in 0.55s",
+          "delivered_suite": "44 passed in 0.60s",
+          "initial_source_tree": "0ba63365c46e319fae156328ca72c13cb1022ef8",
+          "approval": {
+            "status": "APPROVED",
+            "generation": 1,
+            "binding": {
+              "base": "f7a134330342a1a93c7315b71f8522dc5ee86bb7",
+              "candidate": "b812bacd9f4ee3f56450bf315ed5d58e27aa5886",
+              "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+              "contract": "74fd191c29b4261728118b11509c64b69fdd65f5f5dd625cd7cf3984ac0e6a31",
+              "review_paths": [],
+              "required_reviews": 0
+            },
+            "passed_reviews": 0,
+            "scope": "native workload contract"
+          },
+          "frozen_check_seconds": 1.8271669159876183
+        }
+      }
+    },
+    "final_v102": {
+      "1": {
+        "direct": {
+          "lane": "final1-direct",
+          "product": "a8900dd9837926c72c58d16f693bb8e6f17edcf3",
+          "session": "b08efcc4ad77d66ede461bbed48cb2e93a1d7f33e798cef45fcb46ac8ba5c280",
+          "seconds": 59.816,
+          "writer_seconds": 57.976,
+          "requests": 9,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "other skill lookup",
+                  "other local command"
+                ],
+                [
+                  "other local command",
+                  "other local command"
+                ],
+                [
+                  "other local command",
+                  "framework inspection"
+                ],
+                [
+                  "other local command"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "other local command",
+                  "pytest pass"
+                ],
+                [
+                  "git inspection",
+                  "pytest pass"
+                ],
+                [
+                  "git inspection"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "7c2d49ce164b7b6cdc010324b3c6db054438c93a32bbd17dfdb66549ae1d2116",
+                  "input_tokens": 15041,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 127
+                },
+                {
+                  "response": "6837de9b836d8c3fda430b031f73356a4d277608c334844ba027be6cba19944b",
+                  "input_tokens": 17825,
+                  "cached_input_tokens": 14976,
+                  "output_tokens": 80
+                },
+                {
+                  "response": "946e9f8daa1fd070dc93f4912d20d3eace0e999ab463618c5c5e2e26fe32279d",
+                  "input_tokens": 20472,
+                  "cached_input_tokens": 17792,
+                  "output_tokens": 125
+                },
+                {
+                  "response": "a084dcb89d664cd4d37517bd51c8f2048555b37a0e9f530123f877ead6ac0b57",
+                  "input_tokens": 20909,
+                  "cached_input_tokens": 20352,
+                  "output_tokens": 325
+                },
+                {
+                  "response": "ed22a98bc1619c1bfd544b5ae9053e6ddc06d7f5eab548d8ad35718539a88cb3",
+                  "input_tokens": 22683,
+                  "cached_input_tokens": 21120,
+                  "output_tokens": 458
+                },
+                {
+                  "response": "4a6301cf2cab8c0aca9c66e1c9e8800cc8671972bbc266665cfbedfa4f197f4b",
+                  "input_tokens": 23165,
+                  "cached_input_tokens": 22656,
+                  "output_tokens": 361
+                },
+                {
+                  "response": "2226d5648a95aef7f4c972f1c8125f5406672923f9f3dbf263f880b6c495aa3d",
+                  "input_tokens": 23655,
+                  "cached_input_tokens": 23424,
+                  "output_tokens": 142
+                },
+                {
+                  "response": "ae17bae5deac85d436b0b9fc9af9d8c9a0cc7a62969c5918b9607b86cf618a81",
+                  "input_tokens": 23999,
+                  "cached_input_tokens": 23680,
+                  "output_tokens": 48
+                },
+                {
+                  "response": "5b20d2eb78d31d9c0c7bf241182862d8676cd03e9239ea4d1bd7a0d01018b06e",
+                  "input_tokens": 24638,
+                  "cached_input_tokens": 23936,
+                  "output_tokens": 181
+                }
+              ],
+              "input_tokens": 192387,
+              "cached_input_tokens": 179072,
+              "output_tokens": 1847,
+              "seconds": 57.976,
+              "prompt_sha256": "ca39c965592d196b9977dc768bf05cdea2fc110bdb88a38d9fae137a1e711a6a",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "other skill lookup": 1,
+            "other local command": 5,
+            "framework inspection": 1,
+            "edit": 1,
+            "pytest pass": 2,
+            "git inspection": 2
+          },
+          "tokens": 194234,
+          "input_tokens": 192387,
+          "cached_input_tokens": 179072,
+          "output_tokens": 1847,
+          "public_checks": "24 passed in 0.52s",
+          "delivered_suite": "46 passed in 0.58s",
+          "initial_source_tree": "0ba63365c46e319fae156328ca72c13cb1022ef8",
+          "approval": {
+            "status": "APPROVED",
+            "scope": "ordinary direct public and delivered test gates",
+            "candidate": "a8900dd9837926c72c58d16f693bb8e6f17edcf3"
+          },
+          "baseline_check": "original failed the JSON 404 case",
+          "same_product": {
+            "seconds": 1.6360175829613581,
+            "tokens": 0,
+            "reviews": 0,
+            "approval": {
+              "status": "APPROVED",
+              "generation": 1,
+              "binding": {
+                "base": "a6d13f382f8512c7fec078f22e15e886c4176579",
+                "candidate": "a8900dd9837926c72c58d16f693bb8e6f17edcf3",
+                "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+                "contract": "927edec6d7a3044092234ce27b948fdf76ff585729998c9972d80820e58c7990",
+                "review_paths": [],
+                "required_reviews": 0
+              },
+              "passed_reviews": 0,
+              "scope": "native workload contract"
+            },
+            "checks": {
+              "exit": 0,
+              "passed": 24,
+              "skipped": 0,
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_listing_scope.py::test_delivered_flask_client_regression_distinguishes_the_original_handler",
+                "test_listing_scope.py::test_source_outside_listing_detail_is_preserved",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "expected_passes": 24,
+              "verdict": "PASS"
+            },
+            "commit": "a8900dd9837926c72c58d16f693bb8e6f17edcf3"
+          }
+        },
+        "adaptive": {
+          "lane": "final1-adaptive",
+          "product": "10ea9f0528a4b4bb66a1b9f7cc575a85e6ea4adb",
+          "session": "64cb62215c0cc0851ec35be6705f9ca0c18ab0fce903695b3b53ae948528b6e3",
+          "seconds": 63.715,
+          "writer_seconds": 60.205,
+          "requests": 7,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "other skill lookup",
+                  "other local command",
+                  "git inspection"
+                ],
+                [
+                  "other local command",
+                  "git inspection",
+                  "framework inspection"
+                ],
+                [
+                  "other local command"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "git inspection",
+                  "pytest pass"
+                ],
+                [
+                  "other local command",
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "538c246bf4eecab68e5dc3150ac6138c81186d4f9c1def98a772f89b4f72e90e",
+                  "input_tokens": 15050,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 178
+                },
+                {
+                  "response": "8f795984fcf653c3493cc00b50da06b9fd7f2424bf68d6bb34ed92a96aca20b1",
+                  "input_tokens": 18407,
+                  "cached_input_tokens": 14976,
+                  "output_tokens": 152
+                },
+                {
+                  "response": "93645d20f478660c95c28a8cb3313a206f25dcc36f4988715b9cdd18ceb7b8a5",
+                  "input_tokens": 21473,
+                  "cached_input_tokens": 18304,
+                  "output_tokens": 515
+                },
+                {
+                  "response": "16370cf4413c71cefb85ab02ee1c832b3e3823402b1240d92e4cc6b02f0fe829",
+                  "input_tokens": 22170,
+                  "cached_input_tokens": 21888,
+                  "output_tokens": 613
+                },
+                {
+                  "response": "c58f900ab0a87d01bb528f8333432550860e144549b2248f5e731566b3018957",
+                  "input_tokens": 22807,
+                  "cached_input_tokens": 22656,
+                  "output_tokens": 92
+                },
+                {
+                  "response": "af8952d6e33b2f0f75f94888929bf2c614592b0c7ebc788ef37cc3b596537b62",
+                  "input_tokens": 23478,
+                  "cached_input_tokens": 22656,
+                  "output_tokens": 406
+                },
+                {
+                  "response": "7d0d9ef4ddac9d2a43384b0f7a00420359dc3c24bb52c5c0b63cb53e69307ac6",
+                  "input_tokens": 24054,
+                  "cached_input_tokens": 23424,
+                  "output_tokens": 182
+                }
+              ],
+              "input_tokens": 147439,
+              "cached_input_tokens": 135040,
+              "output_tokens": 2138,
+              "seconds": 60.205,
+              "prompt_sha256": "ca39c965592d196b9977dc768bf05cdea2fc110bdb88a38d9fae137a1e711a6a",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "other skill lookup": 1,
+            "other local command": 4,
+            "git inspection": 3,
+            "framework inspection": 1,
+            "edit": 1,
+            "pytest pass": 2
+          },
+          "tokens": 149577,
+          "input_tokens": 147439,
+          "cached_input_tokens": 135040,
+          "output_tokens": 2138,
+          "public_checks": "24 passed in 0.53s",
+          "delivered_suite": "46 passed in 0.58s",
+          "initial_source_tree": "0ba63365c46e319fae156328ca72c13cb1022ef8",
+          "approval": {
+            "status": "APPROVED",
+            "generation": 1,
+            "binding": {
+              "base": "718c7dd22fbd6890f2a4db3f1dba086286054818",
+              "candidate": "10ea9f0528a4b4bb66a1b9f7cc575a85e6ea4adb",
+              "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+              "contract": "5fde7b2a5c7e65099135b238a4c3f6fc7dd93fce1ce4e79e8096eac607bad76b",
+              "review_paths": [],
+              "required_reviews": 0
+            },
+            "passed_reviews": 0,
+            "scope": "native workload contract"
+          },
+          "baseline_check": "original failed the JSON 404 case",
+          "frozen_check_seconds": 1.5057354589225724
+        }
+      },
+      "2": {
+        "direct": {
+          "lane": "final2-direct",
+          "product": "3f25e4bb0ffa96f2233947b56cf8306122695b05",
+          "session": "615c1159d978e3f67bd80e4373581b71f3e56ce7ff8c4382476743829e894ca6",
+          "seconds": 53.33,
+          "writer_seconds": 50.597,
+          "requests": 6,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "other skill lookup",
+                  "other local command"
+                ],
+                [
+                  "other local command",
+                  "other local command"
+                ],
+                [
+                  "other local command",
+                  "framework inspection"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "other local command",
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "41e77fe7833c9f168b4217da22007aa6411477c759bb0e40b11446389e30fe18",
+                  "input_tokens": 15041,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 210
+                },
+                {
+                  "response": "994ae52ca9d2ccfaa7829bd5f3358fb181767b19620301cf9a0a31c35fa5a153",
+                  "input_tokens": 20618,
+                  "cached_input_tokens": 15232,
+                  "output_tokens": 68
+                },
+                {
+                  "response": "39d56b4c804a69b065c715517cdca025c832bc9efbdaf8ec0fd0fc3212829b2b",
+                  "input_tokens": 23211,
+                  "cached_input_tokens": 20608,
+                  "output_tokens": 311
+                },
+                {
+                  "response": "833c83d958b20a8dce4a14854db96b3d9b0bb38c71e3066d587d3be41c3adf09",
+                  "input_tokens": 25026,
+                  "cached_input_tokens": 23424,
+                  "output_tokens": 650
+                },
+                {
+                  "response": "c4b97a8d0559b838cfa8bdb8dbd8814fb2249a17d3d8223f19414c4395816d6f",
+                  "input_tokens": 25700,
+                  "cached_input_tokens": 24960,
+                  "output_tokens": 347
+                },
+                {
+                  "response": "74b9cfc021a69976f11462837e397d671bc87f15d3ab837f8e9817767c74cc41",
+                  "input_tokens": 26169,
+                  "cached_input_tokens": 25984,
+                  "output_tokens": 174
+                }
+              ],
+              "input_tokens": 135765,
+              "cached_input_tokens": 121344,
+              "output_tokens": 1760,
+              "seconds": 50.597,
+              "prompt_sha256": "ca39c965592d196b9977dc768bf05cdea2fc110bdb88a38d9fae137a1e711a6a",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "other skill lookup": 1,
+            "other local command": 4,
+            "framework inspection": 1,
+            "edit": 1,
+            "pytest pass": 1
+          },
+          "tokens": 137525,
+          "input_tokens": 135765,
+          "cached_input_tokens": 121344,
+          "output_tokens": 1760,
+          "public_checks": "24 passed in 0.53s",
+          "delivered_suite": "46 passed in 1.43s",
+          "initial_source_tree": "0ba63365c46e319fae156328ca72c13cb1022ef8",
+          "approval": {
+            "status": "APPROVED",
+            "scope": "ordinary direct public and delivered test gates",
+            "candidate": "3f25e4bb0ffa96f2233947b56cf8306122695b05"
+          },
+          "baseline_check": "original failed the JSON 404 case",
+          "same_product": {
+            "seconds": 1.6530294589465484,
+            "tokens": 0,
+            "reviews": 0,
+            "approval": {
+              "status": "APPROVED",
+              "generation": 1,
+              "binding": {
+                "base": "3dc7bf0c9dde9477b706fdda23b18c11fb85b619",
+                "candidate": "3f25e4bb0ffa96f2233947b56cf8306122695b05",
+                "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+                "contract": "927edec6d7a3044092234ce27b948fdf76ff585729998c9972d80820e58c7990",
+                "review_paths": [],
+                "required_reviews": 0
+              },
+              "passed_reviews": 0,
+              "scope": "native workload contract"
+            },
+            "checks": {
+              "exit": 0,
+              "passed": 24,
+              "skipped": 0,
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_listing_scope.py::test_delivered_flask_client_regression_distinguishes_the_original_handler",
+                "test_listing_scope.py::test_source_outside_listing_detail_is_preserved",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "expected_passes": 24,
+              "verdict": "PASS"
+            },
+            "commit": "3f25e4bb0ffa96f2233947b56cf8306122695b05"
+          }
+        },
+        "adaptive": {
+          "lane": "final2-adaptive",
+          "product": "21e271127ba570b2fe4e0754b1cc557cb9dfc26d",
+          "session": "0e48314e6416b063b85b77e46641dda2fa8492cc5afad11c9e9b606cfb6cb723",
+          "seconds": 65.548,
+          "writer_seconds": 61.846,
+          "requests": 7,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "other skill lookup",
+                  "other local command",
+                  "git inspection"
+                ],
+                [
+                  "other local command",
+                  "git inspection"
+                ],
+                [
+                  "other local command",
+                  "framework inspection"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "git inspection",
+                  "pytest pass"
+                ],
+                [
+                  "other local command",
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "04c3c81ed68676c0410233d0474eab26b8460e53d75a1d2ec7484e2ee2991ef2",
+                  "input_tokens": 15050,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 202
+                },
+                {
+                  "response": "2a12c1fd3dd7104f185466493bb615c9a4305d8145f57293f78c2b39f41ba979",
+                  "input_tokens": 20845,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 72
+                },
+                {
+                  "response": "7dc0657dc61596a173377d0177a390e15a998607f981c12d65323036097c0701",
+                  "input_tokens": 23471,
+                  "cached_input_tokens": 20864,
+                  "output_tokens": 461
+                },
+                {
+                  "response": "d841fd946601751ac2366b86839c5b18fadeab0ec93328f91fd17840e0d4a0f8",
+                  "input_tokens": 25312,
+                  "cached_input_tokens": 23424,
+                  "output_tokens": 715
+                },
+                {
+                  "response": "c43511614aa9d10ea3b1d6ea7fbcae53177bac0ae550f0845bd9f93ec9e1685e",
+                  "input_tokens": 26051,
+                  "cached_input_tokens": 25984,
+                  "output_tokens": 91
+                },
+                {
+                  "response": "ccfea4ffc31dde764cb2248acb5028e0696364fc3ecf1f749d5d0d0edcba6617",
+                  "input_tokens": 26776,
+                  "cached_input_tokens": 25984,
+                  "output_tokens": 440
+                },
+                {
+                  "response": "e9b3d747e127d922c77fe02fe7dbc64b75c927df8949e3ee9fd914f02c501e17",
+                  "input_tokens": 27349,
+                  "cached_input_tokens": 26752,
+                  "output_tokens": 173
+                }
+              ],
+              "input_tokens": 164854,
+              "cached_input_tokens": 145280,
+              "output_tokens": 2154,
+              "seconds": 61.846,
+              "prompt_sha256": "ca39c965592d196b9977dc768bf05cdea2fc110bdb88a38d9fae137a1e711a6a",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "other skill lookup": 1,
+            "other local command": 4,
+            "git inspection": 3,
+            "framework inspection": 1,
+            "edit": 1,
+            "pytest pass": 2
+          },
+          "tokens": 167008,
+          "input_tokens": 164854,
+          "cached_input_tokens": 145280,
+          "output_tokens": 2154,
+          "public_checks": "24 passed in 0.67s",
+          "delivered_suite": "43 passed in 0.59s",
+          "initial_source_tree": "0ba63365c46e319fae156328ca72c13cb1022ef8",
+          "approval": {
+            "status": "APPROVED",
+            "generation": 1,
+            "binding": {
+              "base": "c86501cf291d80e5030917c537235e91f36b7c57",
+              "candidate": "21e271127ba570b2fe4e0754b1cc557cb9dfc26d",
+              "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+              "contract": "5fde7b2a5c7e65099135b238a4c3f6fc7dd93fce1ce4e79e8096eac607bad76b",
+              "review_paths": [],
+              "required_reviews": 0
+            },
+            "passed_reviews": 0,
+            "scope": "native workload contract"
+          },
+          "baseline_check": "original failed the JSON 404 case",
+          "frozen_check_seconds": 1.5419702919898555
+        }
+      },
+      "3": {
+        "direct": {
+          "lane": "final3-direct",
+          "product": "c7b08c92f3eada8b0e8f1b52e1591b68e61f8cdb",
+          "session": "314450970dc12305b9e5660eeda3815ce96b9e06a207d8f4e5fb95a573a7150a",
+          "seconds": 53.928,
+          "writer_seconds": 51.466,
+          "requests": 7,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "other skill lookup",
+                  "other local command",
+                  "git inspection"
+                ],
+                [
+                  "other local command",
+                  "other local command"
+                ],
+                [
+                  "framework inspection"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "git inspection",
+                  "pytest pass"
+                ],
+                [
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "e205cc808965f148bd3d5b68dcd199d0437fe1295b1a2aa4b938341905854d57",
+                  "input_tokens": 15041,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 156
+                },
+                {
+                  "response": "9782a875b6d4050c8180bf6474c2fc6fb13ad1f4ccb827c1934135bac87ce00d",
+                  "input_tokens": 17985,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 93
+                },
+                {
+                  "response": "0eaf0580144a7f03fa6df4bb3d15e72858070965eb9e625aa6d8b82698202ad0",
+                  "input_tokens": 20802,
+                  "cached_input_tokens": 18048,
+                  "output_tokens": 161
+                },
+                {
+                  "response": "96b55258da8995be0ee0106cdb24e9f23d44f098b4b705c4a69bb59bc18069b1",
+                  "input_tokens": 21228,
+                  "cached_input_tokens": 14976,
+                  "output_tokens": 775
+                },
+                {
+                  "response": "12c8843338919f35e5f187fe4f33521f6cac80ee34ec9589c009e1cd98de5087",
+                  "input_tokens": 22027,
+                  "cached_input_tokens": 20864,
+                  "output_tokens": 344
+                },
+                {
+                  "response": "5eb289b02105313a1e0c4937a257cf43f9ce896c1674a53c0d853749748165f1",
+                  "input_tokens": 22505,
+                  "cached_input_tokens": 21888,
+                  "output_tokens": 134
+                },
+                {
+                  "response": "6ff9cffc2aca1e1eacedcd01dde9fef1c83077043a57ee3e1ed627f8bcf78ce9",
+                  "input_tokens": 22716,
+                  "cached_input_tokens": 22400,
+                  "output_tokens": 105
+                }
+              ],
+              "input_tokens": 142304,
+              "cached_input_tokens": 120448,
+              "output_tokens": 1768,
+              "seconds": 51.466,
+              "prompt_sha256": "ca39c965592d196b9977dc768bf05cdea2fc110bdb88a38d9fae137a1e711a6a",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "other skill lookup": 1,
+            "other local command": 2,
+            "git inspection": 2,
+            "framework inspection": 1,
+            "edit": 1,
+            "pytest pass": 2
+          },
+          "tokens": 144072,
+          "input_tokens": 142304,
+          "cached_input_tokens": 120448,
+          "output_tokens": 1768,
+          "public_checks": "24 passed in 0.46s",
+          "delivered_suite": "46 passed in 1.28s",
+          "initial_source_tree": "0ba63365c46e319fae156328ca72c13cb1022ef8",
+          "approval": {
+            "status": "APPROVED",
+            "scope": "ordinary direct public and delivered test gates",
+            "candidate": "c7b08c92f3eada8b0e8f1b52e1591b68e61f8cdb"
+          },
+          "baseline_check": "original failed the JSON 404 case",
+          "same_product": {
+            "seconds": 1.5524672080064192,
+            "tokens": 0,
+            "reviews": 0,
+            "approval": {
+              "status": "APPROVED",
+              "generation": 1,
+              "binding": {
+                "base": "042a6a22483482af54aa9ddd2e0fb0bbcbbe95e1",
+                "candidate": "c7b08c92f3eada8b0e8f1b52e1591b68e61f8cdb",
+                "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+                "contract": "927edec6d7a3044092234ce27b948fdf76ff585729998c9972d80820e58c7990",
+                "review_paths": [],
+                "required_reviews": 0
+              },
+              "passed_reviews": 0,
+              "scope": "native workload contract"
+            },
+            "checks": {
+              "exit": 0,
+              "passed": 24,
+              "skipped": 0,
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_listing_scope.py::test_delivered_flask_client_regression_distinguishes_the_original_handler",
+                "test_listing_scope.py::test_source_outside_listing_detail_is_preserved",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "expected_passes": 24,
+              "verdict": "PASS"
+            },
+            "commit": "c7b08c92f3eada8b0e8f1b52e1591b68e61f8cdb"
+          }
+        },
+        "adaptive": {
+          "lane": "final3-adaptive",
+          "product": "784ba5c2b1a35beca7bda2fb3776cc604e50b236",
+          "session": "26fd1df1d48805a3a34fe766517b37d71de17ae80ffe76c1d23e83675a8928e4",
+          "seconds": 60.992,
+          "writer_seconds": 57.778,
+          "requests": 8,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "other skill lookup",
+                  "other local command"
+                ],
+                [
+                  "other local command",
+                  "other local command"
+                ],
+                [
+                  "other local command",
+                  "other local command"
+                ],
+                [
+                  "other local command"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "other local command",
+                  "pytest pass"
+                ],
+                [
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "32a5b298aeb8248fb52fabd70f517e3d9dc66c845cf18e9ac6ee0dceccc6136b",
+                  "input_tokens": 15050,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 173
+                },
+                {
+                  "response": "6a6897eecfd9f9a89b3050458551c9025059d0eb6cbff24db7d3eb777c6afc3e",
+                  "input_tokens": 20618,
+                  "cached_input_tokens": 14976,
+                  "output_tokens": 114
+                },
+                {
+                  "response": "8092dccc0764a0f4fcda5e2128403102b4d9f041b6d1144f5feb8cbaf13b8809",
+                  "input_tokens": 23433,
+                  "cached_input_tokens": 20608,
+                  "output_tokens": 252
+                },
+                {
+                  "response": "64948f3d79c6d8a694a4d407c28ff59267c241798698a18bce8848be186449c9",
+                  "input_tokens": 25388,
+                  "cached_input_tokens": 23424,
+                  "output_tokens": 417
+                },
+                {
+                  "response": "47c0bd85af4ef30b1cd09c78c1d1ccee8d614aa6f6433abe2976a1b51868f1c1",
+                  "input_tokens": 25868,
+                  "cached_input_tokens": 25728,
+                  "output_tokens": 329
+                },
+                {
+                  "response": "426a22acf857a19b11df3465e3ae8379abd6620d8dd04f951b636c0d7ddd5935",
+                  "input_tokens": 26221,
+                  "cached_input_tokens": 25728,
+                  "output_tokens": 511
+                },
+                {
+                  "response": "d7403e5161d842458e647842d1a1b2180d81cedd652f03bbae6b83f904b34afd",
+                  "input_tokens": 26851,
+                  "cached_input_tokens": 25984,
+                  "output_tokens": 115
+                },
+                {
+                  "response": "4215801906fa6d6caa59f6cffd003c9adcf527ad2b83e7b233723499c9fe01a3",
+                  "input_tokens": 27039,
+                  "cached_input_tokens": 26752,
+                  "output_tokens": 117
+                }
+              ],
+              "input_tokens": 190468,
+              "cached_input_tokens": 174336,
+              "output_tokens": 2028,
+              "seconds": 57.778,
+              "prompt_sha256": "ca39c965592d196b9977dc768bf05cdea2fc110bdb88a38d9fae137a1e711a6a",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "other skill lookup": 1,
+            "other local command": 5,
+            "edit": 1,
+            "pytest pass": 2
+          },
+          "tokens": 192496,
+          "input_tokens": 190468,
+          "cached_input_tokens": 174336,
+          "output_tokens": 2028,
+          "public_checks": "24 passed in 0.47s",
+          "delivered_suite": "44 passed in 0.55s",
+          "initial_source_tree": "0ba63365c46e319fae156328ca72c13cb1022ef8",
+          "approval": {
+            "status": "APPROVED",
+            "generation": 1,
+            "binding": {
+              "base": "53e63c289540656678ce05080941ab7676f99b81",
+              "candidate": "784ba5c2b1a35beca7bda2fb3776cc604e50b236",
+              "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+              "contract": "5fde7b2a5c7e65099135b238a4c3f6fc7dd93fce1ce4e79e8096eac607bad76b",
+              "review_paths": [],
+              "required_reviews": 0
+            },
+            "passed_reviews": 0,
+            "scope": "native workload contract"
+          },
+          "baseline_check": "original failed the JSON 404 case",
+          "frozen_check_seconds": 1.3657422920223325
+        }
+      },
+      "4": {
+        "direct": {
+          "lane": "final4-direct",
+          "product": "cf34872db858ba6669b398c5d80d8b74142c27b0",
+          "session": "e6a19d58c913fcd7c581047971d4b7c73b72d3490c4565c59f0a15a82e522604",
+          "seconds": 54.082,
+          "writer_seconds": 52.291,
+          "requests": 7,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "other skill lookup",
+                  "other local command",
+                  "git inspection"
+                ],
+                [
+                  "other local command",
+                  "other local command"
+                ],
+                [
+                  "git inspection",
+                  "framework inspection"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "git inspection",
+                  "pytest pass"
+                ],
+                [
+                  "other local command",
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "2f0f196c68781ac7a96aeb6732b3674a8b28621007e74f222aa9ccb849aeae36",
+                  "input_tokens": 15041,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 155
+                },
+                {
+                  "response": "438a287e56c6bcbd2afa8b5b7a87bd0c3111835cbd9bacc0b4a77e01ba89ffa1",
+                  "input_tokens": 18473,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 59
+                },
+                {
+                  "response": "9d97fac2ce440d143ac87c773e3c84aec5db1ce786946e8332f9c899ea66c2ab",
+                  "input_tokens": 21046,
+                  "cached_input_tokens": 18304,
+                  "output_tokens": 349
+                },
+                {
+                  "response": "f07a278d250a3678d46660a69bd2f94a05b8d81cc2a4b190585fa34ed61cd3cf",
+                  "input_tokens": 21650,
+                  "cached_input_tokens": 21376,
+                  "output_tokens": 527
+                },
+                {
+                  "response": "7abe0f29e666e1d447a4a9110cc6bb43e10c168dcac1b50420ca18de060bb338",
+                  "input_tokens": 22201,
+                  "cached_input_tokens": 22144,
+                  "output_tokens": 80
+                },
+                {
+                  "response": "d8732677d7f604dafc4d7cb5134d0621084266c4ffda0e0c716ac197db1af7a0",
+                  "input_tokens": 22862,
+                  "cached_input_tokens": 14976,
+                  "output_tokens": 347
+                },
+                {
+                  "response": "01fc107395eb03ccf811e8bda29c671e5d157a9fdcab365b549c7e95134e80f5",
+                  "input_tokens": 23345,
+                  "cached_input_tokens": 23168,
+                  "output_tokens": 166
+                }
+              ],
+              "input_tokens": 144618,
+              "cached_input_tokens": 122240,
+              "output_tokens": 1683,
+              "seconds": 52.291,
+              "prompt_sha256": "ca39c965592d196b9977dc768bf05cdea2fc110bdb88a38d9fae137a1e711a6a",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "other skill lookup": 1,
+            "other local command": 3,
+            "git inspection": 3,
+            "framework inspection": 1,
+            "edit": 1,
+            "pytest pass": 2
+          },
+          "tokens": 146301,
+          "input_tokens": 144618,
+          "cached_input_tokens": 122240,
+          "output_tokens": 1683,
+          "public_checks": "24 passed in 0.47s",
+          "delivered_suite": "44 passed in 0.61s",
+          "initial_source_tree": "0ba63365c46e319fae156328ca72c13cb1022ef8",
+          "approval": {
+            "status": "APPROVED",
+            "scope": "ordinary direct public and delivered test gates",
+            "candidate": "cf34872db858ba6669b398c5d80d8b74142c27b0"
+          },
+          "baseline_check": "original failed the JSON 404 case",
+          "same_product": {
+            "seconds": 1.5223229170078412,
+            "tokens": 0,
+            "reviews": 0,
+            "approval": {
+              "status": "APPROVED",
+              "generation": 1,
+              "binding": {
+                "base": "d720d015cfd6c58f0163914c23fec697238a32bc",
+                "candidate": "cf34872db858ba6669b398c5d80d8b74142c27b0",
+                "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+                "contract": "927edec6d7a3044092234ce27b948fdf76ff585729998c9972d80820e58c7990",
+                "review_paths": [],
+                "required_reviews": 0
+              },
+              "passed_reviews": 0,
+              "scope": "native workload contract"
+            },
+            "checks": {
+              "exit": 0,
+              "passed": 24,
+              "skipped": 0,
+              "passed_checks": [
+                "test_access.py::test_anonymous_and_public_only_access",
+                "test_access.py::test_original_anonymous_contract[guest visibility]",
+                "test_access.py::test_original_anonymous_contract[selected item only]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[alice]",
+                "test_access.py::test_real_local_login_grants_member_access_but_not_public_routes[bob]",
+                "test_listing_scope.py::test_delivered_flask_client_regression_distinguishes_the_original_handler",
+                "test_listing_scope.py::test_source_outside_listing_detail_is_preserved",
+                "test_review_finding.py::test_unknown_positive_listing_id_has_the_required_json_error"
+              ],
+              "expected_passes": 24,
+              "verdict": "PASS"
+            },
+            "commit": "cf34872db858ba6669b398c5d80d8b74142c27b0"
+          }
+        },
+        "adaptive": {
+          "lane": "final4-adaptive",
+          "product": "a60f714bfc13f6258d508dc29c029e299d5dbe2f",
+          "session": "bc69ecf10aae38e57bada2e26ad0ba7047a6d90ec004e9c0de00c1ed7ed980d6",
+          "seconds": 62.575,
+          "writer_seconds": 59.207,
+          "requests": 7,
+          "attempts": [
+            {
+              "tool_groups": [
+                [
+                  "other skill lookup",
+                  "other local command"
+                ],
+                [
+                  "other local command",
+                  "other local command",
+                  "framework inspection"
+                ],
+                [
+                  "other local command",
+                  "other local command"
+                ],
+                [
+                  "edit"
+                ],
+                [
+                  "other local command",
+                  "pytest pass"
+                ],
+                [
+                  "other local command",
+                  "pytest pass"
+                ]
+              ],
+              "responses": [
+                {
+                  "response": "5f0c80487a38ab12c31519b18599fba57dede907554c843763084bff2e5ecc28",
+                  "input_tokens": 15050,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 151
+                },
+                {
+                  "response": "44eaf4fe7f33e1ba32314296611ef55ec789edf4ebd5540ed09659d13f414384",
+                  "input_tokens": 18164,
+                  "cached_input_tokens": 11136,
+                  "output_tokens": 130
+                },
+                {
+                  "response": "09b6399a01dec2e4817459f4102731d8e4e53896aa26ba3fb646232ce71cc8b4",
+                  "input_tokens": 20976,
+                  "cached_input_tokens": 18048,
+                  "output_tokens": 504
+                },
+                {
+                  "response": "5fbead4b2f564907d3086ddf2b15cef0ae698663af64b158e611455c19e45ec3",
+                  "input_tokens": 22494,
+                  "cached_input_tokens": 21376,
+                  "output_tokens": 633
+                },
+                {
+                  "response": "c1acc7407b32bcd18a9778b4c4a9128d1ce601686d85ea090988ac26fa57f11a",
+                  "input_tokens": 23151,
+                  "cached_input_tokens": 22400,
+                  "output_tokens": 337
+                },
+                {
+                  "response": "34e8558fd9b8831123529510035c4a847f4f8f69288d5f5a296be2331fc3afda",
+                  "input_tokens": 23623,
+                  "cached_input_tokens": 23424,
+                  "output_tokens": 172
+                },
+                {
+                  "response": "b928758cfc50f3083532e07f2a9702cd8b49040e5b9633001fb0ccf00e26d8ae",
+                  "input_tokens": 23962,
+                  "cached_input_tokens": 23680,
+                  "output_tokens": 188
+                }
+              ],
+              "input_tokens": 147420,
+              "cached_input_tokens": 131200,
+              "output_tokens": 2115,
+              "seconds": 59.207,
+              "prompt_sha256": "ca39c965592d196b9977dc768bf05cdea2fc110bdb88a38d9fae137a1e711a6a",
+              "refused": false
+            }
+          ],
+          "actions_by_tool_group": {
+            "other skill lookup": 1,
+            "other local command": 5,
+            "framework inspection": 1,
+            "edit": 1,
+            "pytest pass": 2
+          },
+          "tokens": 149535,
+          "input_tokens": 147420,
+          "cached_input_tokens": 131200,
+          "output_tokens": 2115,
+          "public_checks": "24 passed in 0.48s",
+          "delivered_suite": "46 passed in 0.54s",
+          "initial_source_tree": "0ba63365c46e319fae156328ca72c13cb1022ef8",
+          "approval": {
+            "status": "APPROVED",
+            "generation": 1,
+            "binding": {
+              "base": "7725df3e138b0967c4d9fadc71c2d2e09bfca944",
+              "candidate": "a60f714bfc13f6258d508dc29c029e299d5dbe2f",
+              "image": "sha256:b1e0e8e1553596895b5f8a8bd807349236733f7019abb3b2c98913e2ea8edb9e",
+              "contract": "5fde7b2a5c7e65099135b238a4c3f6fc7dd93fce1ce4e79e8096eac607bad76b",
+              "review_paths": [],
+              "required_reviews": 0
+            },
+            "passed_reviews": 0,
+            "scope": "native workload contract"
+          },
+          "baseline_check": "original failed the JSON 404 case",
+          "frozen_check_seconds": 1.5849764159647748
+        }
+      }
+    }
+  },
+  "summary": {
+    "released_v101": {
+      "direct": {
+        "seconds": 111.592,
+        "tokens": 348201,
+        "cached_input_tokens": 300800,
+        "input_tokens": 344456,
+        "output_tokens": 3745,
+        "requests": 14,
+        "uncached_plus_output": 47401,
+        "retries": 0,
+        "tool_groups_with_al_lookups": 3
+      },
+      "adaptive": {
+        "seconds": 133.517,
+        "tokens": 469945,
+        "cached_input_tokens": 423552,
+        "input_tokens": 465564,
+        "output_tokens": 4381,
+        "requests": 17,
+        "uncached_plus_output": 46393,
+        "retries": 0,
+        "tool_groups_with_al_lookups": 6
+      },
+      "paired_median_seconds_ratio": 1.1865424149780552,
+      "paired_median_tokens_ratio": 1.3511916697805217
+    },
+    "initial_handoff_pilot": {
+      "direct": {
+        "seconds": 303.391,
+        "tokens": 932856,
+        "cached_input_tokens": 824832,
+        "input_tokens": 923056,
+        "output_tokens": 9800,
+        "requests": 42,
+        "uncached_plus_output": 108024,
+        "retries": 2,
+        "tool_groups_with_al_lookups": 0
+      },
+      "adaptive": {
+        "seconds": 239.916,
+        "tokens": 618406,
+        "cached_input_tokens": 528256,
+        "input_tokens": 610227,
+        "output_tokens": 8179,
+        "requests": 29,
+        "uncached_plus_output": 90150,
+        "retries": 0,
+        "tool_groups_with_al_lookups": 0
+      },
+      "paired_median_seconds_ratio": 0.8176988646092904,
+      "paired_median_tokens_ratio": 0.6489155627395324
+    },
+    "final_v102": {
+      "direct": {
+        "seconds": 221.156,
+        "tokens": 622132,
+        "cached_input_tokens": 543104,
+        "input_tokens": 615074,
+        "output_tokens": 7058,
+        "requests": 29,
+        "uncached_plus_output": 79028,
+        "retries": 0,
+        "tool_groups_with_al_lookups": 0
+      },
+      "adaptive": {
+        "seconds": 252.83,
+        "tokens": 658616,
+        "cached_input_tokens": 585856,
+        "input_tokens": 650181,
+        "output_tokens": 8435,
+        "requests": 29,
+        "uncached_plus_output": 72760,
+        "retries": 0,
+        "tool_groups_with_al_lookups": 0
+      },
+      "paired_median_seconds_ratio": 1.144014389057223,
+      "paired_median_tokens_ratio": 1.1182439757736078
+    }
+  }
+}

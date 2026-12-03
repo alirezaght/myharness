@@ -300,3 +300,18 @@ The historical HTML 404 and the favorites 401/404 products were refused. Control
 Reconcile the two v0.1.101 covered-repair pairs to provider response records. Compare prompts, AL or tool discovery, grouped edits and test executions, cached input, output and retries. Put the operator's single-writer assignment in the disposable fixture, preserve existing project instructions, and assign the delivered regression's mandatory two-version replay to the operator. Give both routes the precise editable boundary, original failing assertion and same focused local test command. Keep all 24 independent checks and verify that the packaged handoff leaves writer-owned verification available for jobs without a mandatory operator replay.
 
 Measure four fresh counterbalanced direct/Harness pairs from setup through actual approval. Retain the earlier pilot, including rework, and replay the four exact direct commits through native acceptance with zero additional model calls. Keep the rollout on hold unless the existing performance and quality criteria are met.
+
+The v0.1.101 result was a writer-context effect. Direct and Harness received identical user prompt hashes and both routes had zero reviews. Harness made 17 model requests versus 14 for direct. Its extra 121,744 total tokens included 122,752 extra cached input tokens. Uncached input plus output was 1,008 lower in aggregate. The two Harness writers put their red test in a separate tool call. Both direct writers also ran the red test and grouped it with other work. Three of the four writers looked up AL, and one direct writer queried external issues for a disposable fixture.
+
+v0.1.102 gives both routes the same single-writer assignment, live baseline failure and exact function boundary. A writer runs focused local tests, and the operator proves that the delivered regression fails the original handler and passes the fix before approval. The packaged handoff applies only when the operator owns a mandatory two-version replay. Existing project instructions are preserved.
+
+| Pair | Direct time / tokens | Harness time / tokens |
+| --- | ---: | ---: |
+| 1 | 59.8 s / 194,234 | 63.7 s / 149,577 |
+| 2 | 53.3 s / 137,525 | 65.5 s / 167,008 |
+| 3 | 53.9 s / 144,072 | 61.0 s / 192,496 |
+| 4 | 54.1 s / 146,301 | 62.6 s / 149,535 |
+
+The paired median ratios were 1.144× direct time and 1.118× direct tokens. This covered repair missed its timing and token screen. Each of the eight frozen products passed all 24 checks. The eight writers made 29 direct and 29 Harness model requests. AL lookups occurred in 0 direct and 0 Harness tool groups. The independent replays added 1.52–1.65 seconds to approve each exact direct commit, with zero additional model tokens.
+
+All elapsed times include checkout setup, the baseline check, repairs and approval. The two routes use independently sampled writers. The same-product measurement isolates incremental gate cost from that variance. The four earlier pilot pairs are preserved separately, including 2 direct and 0 Harness corrections. The stricter final preflight also refuses skipped and unrelated error cases; every timed baseline had exactly one expected failure and 21 passes. The host-wide rollout remains unqualified. No Claude credits were used. [Measurements](../benchmarks/native_rollout/public-access-writer-v102-2026-12-03.json)
