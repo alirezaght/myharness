@@ -215,3 +215,36 @@ def test_focused_word_overlap_beats_long_scattered_text_without_matching_await()
         )
         assert lexical_relevance(exact, ContextRequest(identifier, stage="implementation")) > 0
         assert lexical_relevance(exact, ContextRequest("cache expiry", stage="implementation")) > 0
+
+
+def test_source_diversity_keeps_named_checks_ahead_of_other_sources_boilerplate():
+    from harness.knowledge.context_ranking import ranked_candidates
+
+    request = ContextRequest(
+        "cache expiry",
+        stage="verification",
+        objective="find regression tests",
+        affected_entities=("file:cache.py",),
+    )
+    facts = {
+        "expiry": row("expiry", object="symbol:checks:test_cache_expiry", text="check"),
+        "cache": row("cache", object="symbol:checks:test_cache", text="check"),
+        "prose": row("prose", predicate="described-by", text="cache expiry"),
+        "helper": row("helper", object="symbol:cache:helper", text="cache expiry"),
+        "implementation": row(
+            "implementation", object="symbol:cache:expire", text="def expire(): pass"
+        ),
+    }
+    located = {
+        "expiry": ["tests/test_cache.py"],
+        "cache": ["tests/test_cache.py"],
+        "prose": ["tests/test_other.py"],
+        "helper": ["cache.py"],
+        "implementation": ["cache.py"],
+    }
+    ordered = ranked_candidates(facts, request, located)
+    assert ordered[:3] == ["expiry", "cache", "implementation"]
+    assert ordered.index("prose") > ordered.index("cache")
+    assert ordered.index("helper") > ordered.index("implementation")
+    # Insertion order cannot change ties or source selection under a bounded pack.
+    assert ranked_candidates(dict(reversed(list(facts.items()))), request, located) == ordered

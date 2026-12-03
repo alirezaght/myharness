@@ -248,6 +248,8 @@ def rank_key(row, request, locators=()):
         -int("exact-affected-source" in why),
         -int("recorded-approved-decision-objective" in why),
         -int("implementation-source-candidate" in why),
+        # A check's own name is more specific than repeated module/body vocabulary.
+        -name_relevance(row, request) if _intent(request) & TEST_WORDS else 0,
         -lexical_relevance(row, request),
         -name_relevance(row, request),
         -int(request.stage == "implementation" and row.get("_approved_decision", False)),
@@ -289,7 +291,11 @@ def ranked_candidates(rows, request, located, exclusions=None):
     # A test objective needs both check evidence and the affected implementation.
     # Reserve no assertions: alternate bounded candidates, leaving normal packing intact.
     if tests and support:
-        tests = diverse_sources(tests, located)
+        # Diversify within relevance tiers so another source's boilerplate cannot
+        # displace a named check from a source that already contributed one.
+        named = [aid for aid in tests if name_relevance(rows[aid], request)]
+        unnamed = [aid for aid in tests if not name_relevance(rows[aid], request)]
+        tests = diverse_sources(named, located) + diverse_sources(unnamed, located)
         mixed = []
         while tests or support:
             mixed.extend(tests[:2])
