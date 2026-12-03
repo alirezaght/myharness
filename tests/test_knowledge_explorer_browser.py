@@ -174,16 +174,20 @@ def test_explorer_keeps_scope_identity_accessible_without_dominating_overview(tm
             assert "snapshot-" + "b" * 64 in identity_text
 
 
+@pytest.mark.parametrize(("import_module", "import_symbol", "assertion"), [
+    ("demo.export", "export_rows", 'export_rows([["a"]]) == ["a"]'),
+    ("demo.api.routes", "ROUTES", '"/items" in ROUTES'),
+])
 def test_knowledge_edge_labels_keep_readable_halo_in_both_color_schemes(
-    db_path, sample_repo, tmp_path
+    db_path, sample_repo, tmp_path, import_module, import_symbol, assertion
 ):
     from harness.dashboard.knowledge_view import knowledge_action
     from tests.test_dashboard import serve
     from tests.test_knowledge_dashboard import _task
 
     (sample_repo / "tests/test_export.py").write_text(
-        "from demo.export import export_rows\n\n"
-        'def test_rows():\n    assert export_rows([["a"]]) == ["a"]\n',
+        f"from {import_module} import {import_symbol}\n\n"
+        f"def test_rows():\n    assert {assertion}\n",
         encoding="utf-8",
     )
     task_id = _task(db_path, sample_repo)
@@ -191,14 +195,29 @@ def test_knowledge_edge_labels_keep_readable_halo_in_both_color_schemes(
     assert status == 200 and refreshed["status"] in {"published", "published-partial"}
     status, public_graph = knowledge_action(
         db_path,
-        json.dumps({"task": task_id, "view": "code", "relation": "imports"}).encode(),
+        # The overview is byte-bounded before relation filtering. Search the real source
+        # module so unrelated evidence cannot evict this contrast target.
+        json.dumps({
+            "task": task_id, "view": "code", "search": "tests.test_export",
+            "relation": "imports",
+        }).encode(),
         "explore",
     )
     assert status == 200
-    assert any(edge["predicate"] == "imports" for edge in public_graph["edges"])
+    target = next(edge for edge in public_graph["edges"] if (
+        edge["predicate"] == "imports"
+        and edge["subject"] == "module:tests.test_export"
+        and edge["object"] == f"module:{import_module}"
+    ))
+    assert target["origin"] == "static-analysis"
+    assert target["verification"] == "source-backed"
+    assert target["citations"]
+    assert all(citation["locator"] == "tests/test_export.py"
+               for citation in target["citations"])
 
     artifacts = Path(os.environ.get("HARNESS_EXPLORER_ARTIFACTS", tmp_path / "artifacts"))
     artifacts.mkdir(parents=True, exist_ok=True)
+    artifacts = Path(tempfile.mkdtemp(prefix=f"mounted-import-{import_module}-", dir=artifacts))
     observations = []
     with serve(db_path, task_id) as server:
         for scheme in ("light", "dark"):
@@ -232,8 +251,18 @@ def test_knowledge_edge_labels_keep_readable_halo_in_both_color_schemes(
                     )
                     wait(
                         call,
+                        "document.querySelector('.knowledge-explorer')?._explorerState.data?.view==='code'",
+                    )
+                    evaluate(
+                        call,
+                        "(() => {const e=document.querySelector('.knowledge-explorer');"
+                        "e.querySelector('[name=search]').value='tests.test_export';"
+                        "e.querySelector('form').requestSubmit();})()",
+                    )
+                    wait(
+                        call,
                         "document.querySelector('.knowledge-explorer')?._explorerState.data?.edges"
-                        ".some(edge=>edge.predicate==='imports')",
+                        f".some(edge=>edge.assertion_id==={json.dumps(target['assertion_id'])})",
                     )
                     evaluate(
                         call,
@@ -329,7 +358,8 @@ def test_knowledge_edge_labels_keep_readable_halo_in_both_color_schemes(
                     assert metrics["knowledgeCss"]
                     assert metrics["dashboardPath"] == "/"
                     assert metrics["text"] == "imports"
-                    assert metrics["subject"] and metrics["object"]
+                    assert metrics["subject"] == target["subject"]
+                    assert metrics["object"] == target["object"]
                     assert metrics["origin"] == "static-analysis"
                     assert metrics["verification"] == "source-backed"
                     assert metrics["directed"]
@@ -344,11 +374,54 @@ def test_knowledge_edge_labels_keep_readable_halo_in_both_color_schemes(
                     image_bytes = base64.b64decode(shot["data"])
                     screenshot_path = artifacts / f"mounted-halo-{scheme}-{width}.png"
                     screenshot_path.write_bytes(image_bytes)
+                    navigation = evaluate(call, """(() => {
+                      const e=document.querySelector('.knowledge-explorer');
+                      const edge=e._explorerState.data.edges.find(x=>x.predicate==='imports');
+                      const scroller=e.querySelector('.knowledge-graph-scroll');
+                      const endpoints=[edge.subject,edge.object].map(id=>{
+                        const node=[...e.querySelectorAll('[data-knowledge-node]')]
+                          .find(n=>n.dataset.knowledgeNode===id);
+                        const text=node.querySelector('text');
+                        const r=text.getBoundingClientRect(),v=scroller.getBoundingClientRect();
+                        scroller.scrollLeft+=(r.left+r.right-v.left-v.right)/2;
+                        const visible=text.getBoundingClientRect();
+                        return {id,readable:visible.left>=v.left&&visible.right<=v.right,
+                          accessible:node.getAttribute('tabindex')==='0'
+                            &&node.getAttribute('aria-label').includes(id)
+                            &&node.querySelector('title').textContent===id};
+                      });
+                      e.querySelector('[data-knowledge-edge]').focus();
+                      return endpoints;
+                    })()""")
+                    assert len(navigation) == 2
+                    assert all(endpoint["readable"] and endpoint["accessible"]
+                               for endpoint in navigation)
+                    call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter"})
+                    call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter"})
+                    details = evaluate(call, """(() => {
+                      const detail=document.activeElement.closest('[data-relationship]');
+                      return {open:detail?.open,text:detail?.innerText};
+                    })()""")
+                    assert details["open"]
+                    for value in (target["subject"], target["object"], "tests/test_export.py",
+                                  "source-backed", "static-analysis", "source sha256"):
+                        assert value in details["text"]
+                    for endpoint in navigation:
+                        evaluate(call,
+                                 "[...document.querySelectorAll('[data-knowledge-node]')]"
+                                 f".find(n=>n.dataset.knowledgeNode==={json.dumps(endpoint['id'])}).focus()")
+                        call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter"})
+                        call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter"})
+                        wait(call,
+                             "document.querySelector('.knowledge-explorer')?._explorerState.data?.focus"
+                             f"==={json.dumps(endpoint['id'])}")
                     observations.append(
                         {
                             "scheme": scheme,
                             "width": width,
                             "metrics": metrics,
+                            "endpoints": navigation,
+                            "keyboard_details": details,
                             "screenshot": str(screenshot_path),
                             "sha256": hashlib.sha256(image_bytes).hexdigest(),
                         }
