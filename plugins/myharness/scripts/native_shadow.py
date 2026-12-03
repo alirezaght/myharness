@@ -227,12 +227,25 @@ def audit(repo, base, candidate, contract, image, *, before_case=None):
             dest.write_bytes(content)
             dest.chmod(0o755 if name in executable else 0o644)
         trusted = directory / "contract.json"
-        if set(spec["sources"]) != current.keys():
-            data_for_run = json.dumps(dict(spec, sources=sorted(current))).encode()
+        if "pytest_gate" in spec or set(spec["sources"]) != current.keys():
+            http_spec = dict(spec, sources=sorted(current))
+            http_spec.pop("pytest_gate", None)
+            data_for_run = json.dumps(http_spec).encode()
         else:
             data_for_run = data
         trusted.write_bytes(data_for_run)
         receipt = verifier.verify(frozen, trusted, image, profile=True, before_case=before_case)
+        if "pytest_gate" in spec:
+            import native_pytest_gate
+
+            if before_case:
+                before_case()
+            result = native_pytest_gate.run(
+                repo, base, candidate, frozen, directory / "oracle", spec["pytest_gate"], image
+            )
+            receipt["pytest_gate"] = result
+            if result["verdict"] != "PASS" and receipt["verdict"] == "PASS":
+                receipt["verdict"] = "FAIL"
     return {
         **receipt,
         "reference_verdict": receipt["verdict"],

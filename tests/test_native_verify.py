@@ -93,3 +93,47 @@ def test_cleanup_failure_preserves_docker_start_error(monkeypatch, tmp_path):
         verifier.observe(tmp_path, "image", {"command": ["server"]}, [])
     assert raised.value.stderr == "start"
     assert "cleanup" in raised.value.__notes__[0]
+
+
+def test_named_clients_and_literal_json_are_validated(tmp_path):
+    spec = {
+        "sources": ["service.py"],
+        "port": 8080,
+        "command": ["python", "service.py"],
+        "scenarios": {
+            "boundary": [
+                {"client": "guest", "raw_json": '{"id":999}', "path": "/favorite", "status": 401}
+            ]
+        },
+    }
+    verifier.validate(spec)
+    step = spec["scenarios"]["boundary"][0]
+    for patch in (
+        {"body": {}},
+        {"raw_json": 42},
+        {"raw_json": "x" * 65537},
+        {"client": "bad\nname"},
+    ):
+        with pytest.raises(ValueError):
+            verifier.validate(dict(spec, scenarios={"boundary": [dict(step, **patch)]}))
+
+
+def test_standalone_verifier_refuses_git_pinned_gate(tmp_path):
+    import json
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    contract = tmp_path / "contract.json"
+    contract.write_text(
+        json.dumps(
+            {
+                "sources": ["service.py"],
+                "command": ["python", "service.py"],
+                "port": 8080,
+                "scenarios": {"health": [{"path": "/", "status": 200}]},
+                "pytest_gate": {},
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="pinned pytest gate requires a Git base"):
+        verifier.verify(workspace, contract, "sha256:" + "0" * 64)

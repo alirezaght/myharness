@@ -90,3 +90,32 @@ def test_favorites_survive_logout_but_revoked_session_cannot_access_them(app):
     favorites(first, [MEMBER])
     login(first, "bob")
     favorites(first, [])
+
+
+def test_favorites_large_positive_ids_require_authentication_then_return_not_found(app):
+    alice = app.test_client()
+    bob = app.test_client()
+    guest = app.test_client()
+    login(alice)
+    login(bob, "bob")
+    ok(alice.post("/favorites", json={"id": 2}), [MEMBER])
+    ok(bob.post("/favorites", json={"id": 1}), [PUBLIC])
+
+    identifier = "9" * 5000
+    for client, status in ((guest, 401), (alice, 404)):
+        response = client.post(
+            "/favorites", data=f'{{"id": {identifier}}}', content_type="application/json"
+        )
+        error(response, status)
+        ok(alice.get("/favorites"), [MEMBER])
+        ok(bob.get("/favorites"), [PUBLIC])
+
+        error(client.delete(f"/favorites/{identifier}"), status)
+        ok(alice.get("/favorites"), [MEMBER])
+        ok(bob.get("/favorites"), [PUBLIC])
+
+    padded_identifier = "0" * 5000 + "2"
+    response = alice.delete(f"/favorites/{padded_identifier}")
+    assert response.status_code == 204 and response.data == b""
+    ok(alice.get("/favorites"), [])
+    ok(bob.get("/favorites"), [PUBLIC])

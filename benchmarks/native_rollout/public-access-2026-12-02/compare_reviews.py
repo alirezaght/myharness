@@ -1,0 +1,285 @@
+"""Compare signed-in Codex routes on one public build and maintenance pair."""
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tarfile
+import time
+from pathlib import Path
+
+from checkpoint import BOUNDARY, HERE, contract
+from prepare_ci import install
+
+SCRIPTS = HERE.parents[2] / "plugins/myharness/scripts"
+sys.path.insert(0, str(SCRIPTS))
+import native_events as events  # noqa: E402
+
+
+def git(repo, *args):
+    return subprocess.check_output(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=Public trial",
+            "-c",
+            "user.email=fixture@localhost.invalid",
+            *args,
+        ],
+        text=True,
+    ).strip()
+
+
+def save(path, value):
+    with path.open("x") as stream:
+        json.dump(value, stream, indent=2)
+
+
+def writer(repo, directory, prompt):
+    # Every arm gets the same model, tools, task and fresh writer session, including repairs.
+    args = [
+        "codex",
+        "-a",
+        "never",
+        "exec",
+        "--ignore-user-config",
+        "-s",
+        "workspace-write",
+        "--json",
+        "-m",
+        "gpt-6.2-sol",
+        "-c",
+        'model_reasoning_effort="medium"',
+        "-c",
+        'forced_login_method="chatgpt"',
+        "-c",
+        'web_search="disabled"',
+        "--disable",
+        "plugins",
+        "--disable",
+        "apps",
+        "--disable",
+        "multi_agent",
+        "--disable",
+        "multi_agent_v2",
+        "-",
+    ]
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in {"OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"}
+    }
+    start = time.time()
+    with (directory / "native.jsonl").open("x") as out, (directory / "stderr").open("x") as err:
+        proc = subprocess.run(
+            args, cwd=repo, env=env, input=prompt, text=True, stdout=out, stderr=err, timeout=600
+        )
+    data = [json.loads(s) for s in (directory / "native.jsonl").read_text().splitlines()]
+    threads = [e["thread_id"] for e in data if e["type"] == "thread.started"]
+    usage = [e["usage"] for e in data if e["type"] == "turn.completed"]
+    meta = {
+        "start": start,
+        "end": time.time(),
+        "exit": proc.returncode,
+        "threads": threads,
+        "usage": usage,
+        "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+    }
+    save(directory / "writer.json", meta)
+    if proc.returncode or len(threads) != 1 or len(usage) != 1:
+        raise ValueError("writer interrupted; retain this measured attempt")
+    return meta
+
+
+def phase(repo, out, stage, count, image):
+    out.mkdir()
+    start = time.time()
+    install(repo, stage)
+    git(repo, "add", "--", "operator_checks", ".gitlab-ci.yml")
+    git(repo, "commit", "-qm", "Install operator's " + stage + " contract")
+    base = git(repo, "rev-parse", "HEAD")
+    protected = [".gitlab-ci.yml", "operator_checks", "inventory", "test_original_public.py"]
+    prompt = (HERE / "build-spec.md").read_text()
+    if stage == "maintenance":
+        prompt += "\n" + (HERE / "maintenance-spec.md").read_text() + "\n" + BOUNDARY
+    prompt += (
+        "\nWork directly as the single writer in this public synthetic checkout. "
+        "The operator owns operator_checks, CI, grading and publication. "
+        "Run your delivered tests and the owner tests using "
+        + sys.executable
+        + " -B -m pytest -q before returning. Work only in this repository. "
+        "Do not edit Git metadata.\n"
+    )
+    feedback = ""
+    operator_head = base
+    for attempt in range(1, 5):
+        d = out / str(attempt)
+        d.mkdir()
+        writer(repo, d, prompt + feedback)
+        if git(repo, "rev-parse", "HEAD") != operator_head:
+            raise ValueError("writer changed the operator commit")
+        if git(repo, "diff", "--name-only", base, "--", *protected) or git(
+            repo, "status", "--porcelain", "--", *protected
+        ):
+            raise ValueError("writer modified an owner-controlled input")
+        git(repo, "add", "-A")
+        paths = git(repo, "diff", "--cached", "--name-only", base).splitlines()
+        permitted = {"service.py", "requirements.txt", "pytest.ini", "pyproject.toml", "README.md"}
+        if any(p not in permitted and not p.startswith("tests/") for p in paths):
+            raise ValueError("candidate contains a change outside writer ownership")
+        git(repo, "commit", "--allow-empty", "-qm", "Freeze writer candidate")
+        head = git(repo, "rev-parse", "HEAD")
+        operator_head = head
+        # No model or mutable checkout supplies the authoritative behavioral verdict.
+        grader = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                str(HERE / "replay_access.py"),
+                str(repo),
+                *(["--maintenance"] if stage == "maintenance" else []),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        (d / "external.json").write_text(grader.stdout)
+        suite = subprocess.run(
+            [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        (d / "suite.log").write_text(suite.stdout + suite.stderr)
+        common_end = time.time()
+        save(
+            d / "ordinary.json",
+            {"end": common_end, "external_exit": grader.returncode, "suite_exit": suite.returncode},
+        )
+        if git(repo, "rev-parse", "HEAD") != head or git(repo, "status", "--porcelain"):
+            raise ValueError("candidate changed during verification")
+        if count == 0:
+            live = {"status": "FAIL" if grader.returncode or suite.returncode else "PASS"}
+        else:
+            sources = set(paths) | {"service.py", "inventory/__init__.py"}
+            c = d / "contract.json"
+            save(c, contract(stage, sources, count))
+            task = f"{stage}-{attempt}"
+            state = events.enqueue(repo, task, base, head, c, image, [])
+            generation = state["generation"]
+            folder = events.directory(repo, task)
+            events.work(repo, task)
+            live = events.live_status(repo, folder)
+            save(d / "verification.json", live)
+        if grader.returncode or suite.returncode or live["status"] in {"FAIL", "BLOCK"}:
+            if count and (grader.returncode or live["status"] == "FAIL"):
+                try:
+                    events.accept(repo, folder, generation)
+                except ValueError:
+                    pass
+                else:
+                    raise ValueError("native approval disagrees with a mandatory failing oracle")
+            save(
+                d / "refused.json",
+                {
+                    "status": "REFUSED",
+                    "external_exit": grader.returncode,
+                    "suite_exit": suite.returncode,
+                    "checkpoint": live["status"],
+                },
+            )
+            feedback = (
+                "\nFix this candidate's observed failure and rerun. "
+                + json.loads(grader.stdout)["log"][-4500:]
+                + suite.stdout[-1400:]
+            )
+            if not (grader.returncode or suite.returncode):
+                feedback += str([(x["name"], x["outcome"]) for x in live["receipt"]["cases"]])
+            continue
+        if live["status"] != ("REVIEW_REQUIRED" if count else "PASS"):
+            raise ValueError("checkpoint failed: " + str(live)[:500])
+        for number in range(1, count + 1):
+            review_start = time.time()
+            live = events.review(repo, task, generation, "codex-cli", 150)
+            save(
+                d / f"review-{number}.json",
+                {
+                    "start": review_start,
+                    "end": time.time(),
+                    "review": live.get("review"),
+                    "status": live["status"],
+                },
+            )
+            if live["review"]["result"] != "PASS":
+                if live["review"]["result"] != "BLOCK":
+                    raise ValueError("review unavailable; retain measured attempt")
+                feedback = (
+                    "\nRepair the independent review finding and rerun the tests.\n"
+                    + live["review"]["summary"]
+                )
+                break
+        if live["status"] == "BLOCK":
+            save(d / "refused.json", {"status": "REFUSED", "review": live["review"]})
+            continue
+        approval = (
+            events.accept(repo, folder, generation)
+            if count
+            else {
+                "status": "APPROVED",
+                "scope": "ordinary direct public and delivered test gates",
+                "candidate": head,
+            }
+        )
+        end = time.time()
+        save(
+            out / "approval.json",
+            {
+                "approval": approval,
+                "start": start,
+                "end": end,
+                "seconds": end - start,
+                "attempts": attempt,
+                "candidate": head,
+                "base": base,
+                "external": json.loads(grader.stdout)["log"].strip().splitlines()[-1],
+                "suite": suite.stdout.strip().splitlines()[-1],
+            },
+        )
+        print(stage, count, approval["status"], round(end - start, 2), flush=True)
+        return
+    raise ValueError("four measured attempts without approval")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--reviews", type=int, choices=[0, 1, 2], required=True)
+    parser.add_argument("--image", required=True)
+    a = parser.parse_args()
+    out = a.out.resolve()
+    out.mkdir(mode=0o700, parents=True, exist_ok=False)
+    os.environ["MYHARNESS_NATIVE_STATE"] = str(out / "state")
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+    os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    archive = HERE.parent / "public-access-v98-replay-2026-12-03.tar.gz"
+    with tarfile.open(archive) as tar:
+        for member in tar.getmembers():
+            if member.isfile() and member.name.startswith("seed/"):
+                tar.extract(member, out, filter="data")
+    repo = out / "seed"
+    git(repo, "init", "-q")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "Frozen public seed")
+    if git(repo, "rev-parse", "HEAD^{tree}") != "00d3ad3738df8222e0f9b44dfc8e1178b7358381":
+        raise ValueError("incorrect starting product")
+    for stage in ("build", "maintenance"):
+        phase(repo, out / stage, stage, a.reviews, a.image)
+
+
+if __name__ == "__main__":
+    main()

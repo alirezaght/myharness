@@ -16,6 +16,8 @@ from pathlib import Path
 # Run from the immutable image with isolated Python. Expectations stay on the host.
 PROBE = """
 import http.client, json, signal, socket, sys, time
+from http.cookiejar import CookieJar
+from urllib.request import Request
 port = int(sys.argv[1])
 requests = json.load(sys.stdin)
 class BudgetExpired(Exception):
@@ -25,6 +27,7 @@ def stop(signum, frame):
     raise BudgetExpired()
 
 responses = []
+clients = {}
 signal.signal(signal.SIGALRM, stop)
 try:
     signal.setitimer(signal.ITIMER_REAL, float(sys.argv[2]))
@@ -43,8 +46,19 @@ try:
         try:
             body = json.dumps(step['body']) if 'body' in step else None
             headers = {'Content-Type': 'application/json'}
+            if 'raw_json' in step:
+                body = step['raw_json'].encode('utf-8')
+            client = step.get('client')
+            if client is not None:
+                jar = clients.setdefault(client, CookieJar())
+                request = Request('http://127.0.0.1:%s%s' % (port, step['path']))
+                jar.add_cookie_header(request)
+                if request.has_header('Cookie'):
+                    headers['Cookie'] = request.get_header('Cookie')
             conn.request(step.get('method', 'GET'), step['path'], body, headers)
             response = conn.getresponse()
+            if client is not None:
+                jar.extract_cookies(response, request)
             data = response.read(65537)
             if len(data) > 65536: raise ValueError('oversized response')
             responses.append([response.status, data.decode('utf-8')])
@@ -113,8 +127,29 @@ def validate(spec):
         if not isinstance(steps, list) or not 1 <= len(steps) <= 64:
             raise ValueError("expected 1–64 requests per scenario")
         for step in steps:
-            if set(step) - {"method", "path", "body", "status", "fields", "absent_text", "json"}:
+            if set(step) - {
+                "method",
+                "path",
+                "body",
+                "raw_json",
+                "client",
+                "status",
+                "fields",
+                "absent_text",
+                "json",
+            }:
                 raise ValueError("unknown contract assertion")
+            if "client" in step and (
+                not isinstance(step["client"], str)
+                or not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", step["client"])
+            ):
+                raise ValueError("invalid scenario client")
+            if "raw_json" in step and (
+                "body" in step
+                or not isinstance(step["raw_json"], str)
+                or len(step["raw_json"].encode()) > 65536
+            ):
+                raise ValueError("raw_json requires a bounded string and excludes body")
             if not re.fullmatch(r"/(?!/)[!-~]*", step["path"]) or not 100 <= step["status"] <= 599:
                 raise ValueError("invalid path or expected status")
             if "fields" in step and not isinstance(step["fields"], dict):
@@ -202,7 +237,10 @@ def observe(directory, image, spec, steps, metrics=None):
         docker("start", name)
         if metrics is not None:
             metrics.update(container_starts=1, setup_seconds=time.monotonic() - started)
-        requests = [{k: s[k] for k in ("method", "path", "body") if k in s} for s in steps]
+        requests = [
+            {k: s[k] for k in ("method", "path", "body", "raw_json", "client") if k in s}
+            for s in steps
+        ]
         return json.loads(
             docker(
                 "exec",
@@ -244,6 +282,10 @@ def verify(workspace, contract, image, *, profile=False, before_case=None):
     data = contract.read_bytes()
     spec = json.loads(data)
     validate(spec)
+    if "pytest_gate" in spec:
+        raise ValueError(
+            "pinned pytest gate requires a Git base and candidate; use the native checkpoint"
+        )
     with tempfile.TemporaryDirectory() as temp:
         directory = Path(temp).resolve() / "snapshot"
         directory.mkdir()

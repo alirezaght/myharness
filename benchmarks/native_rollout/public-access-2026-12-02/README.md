@@ -12,3 +12,10 @@ Use Python with Flask 3.1.3 and pytest 9.1.1 installed. Extract the public repla
 The grader imports only the selected public candidate, uses real Flask clients, strips application credentials from its child environment, disables application networking and executes the original frozen check bytes. Build has 21 cases; maintenance preserves them and adds 15, for 36 unique cases. The original seed intentionally has no login feature.
 
 The public replay archive contains source and tests only: five seed files, six files in each direct snapshot and the governed build, and seven in governed maintenance because it adds tests/test_favorites.py. It contains no Git data, runtime files, logs or keys. The JSON summary records failed admissions, actual AL status, timing and accounting.
+
+
+## Direct and independent-review comparison for #240
+
+The December 3 comparison promotes the observed favorites 401/404 failure into the required maintenance suite. The current fixture has 21 build cases and 37 maintenance cases. Use the grader inside an archived release to reproduce its historical count.
+
+Run `compare_reviews.py OUTPUT --reviews N --image IMAGE_ID` in an environment with the fixture dependencies and signed-in Codex. Use a fresh output directory for each arm. Zero reviews runs direct Codex and requires the ordinary delivered tests and public fixture checks to pass. One and two add the native Git checkpoint and the requested independent reviews. The runner records each writer and review attempt and measures from stage setup through approval. A second stage extends the first approved product. The frozen Docker image used by reviewed arms must include the same application dependencies and pytest. Raw provider transcripts stay in the operator's private output directory.

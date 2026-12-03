@@ -272,3 +272,100 @@ def test_claude_batch_runs_the_test_after_edit_and_exposes_each_failure(job, mon
     unavailable = invoke(newfile("note.txt", ["changed"]))
     assert unavailable.returncode != 0 and "notification failed" in unavailable.stderr
     assert "OK" in unavailable.stderr and (repo / "note.txt").read_text() == "changed\n"
+
+
+def test_pinned_workload_refuses_until_both_fresh_reviews_and_current_suite_pass(job, monkeypatch):
+    import native_codex_review
+
+    events, shadow, repo, enqueue, candidate = job
+    base = enqueue()["binding"]["base"]
+    folder = events.directory(repo, "task")
+    spec = json.loads((folder / "1.contract").read_bytes())
+    spec.update(
+        required_reviews=2,
+        pytest_gate={"files": {"oracle/test_owner.py": "a" * 64}, "expected_passes": 37},
+    )
+    contract = folder.parent / "required.json"
+    contract.write_text(json.dumps(spec))
+    checkpoint = events.enqueue(repo, "task", base, candidate, contract, IMAGE, [])
+    g = checkpoint["generation"]
+    passed = {"exit": 0, "passed": 37, "skipped": 0, "expected_passes": 37, "verdict": "PASS"}
+
+    def audit(repo, base, candidate, trusted, image, before_case):
+        before_case()
+        return {
+            "operator_contract_sha256": checkpoint["binding"]["contract"],
+            "base_commit": base,
+            "candidate_commit": candidate,
+            "image": image,
+            "changed_paths": ["demo/export.py"],
+            "verdict": "PASS",
+            "reference_verdict": "PASS",
+            "pytest_gate": passed,
+        }
+
+    monkeypatch.setattr(shadow, "audit", audit)
+    assert events.work(repo, "task")["status"] == "REVIEW_REQUIRED"
+    ids = iter(["first", "first", "second"])
+    monkeypatch.setattr(
+        native_codex_review, "packet", lambda *args: ("PASS", {"thread_id": next(ids)})
+    )
+    assert events.review(repo, "task", g, "codex-cli", 2)["status"] == "REVIEW_REQUIRED"
+    with pytest.raises(ValueError, match="outstanding"):
+        events.accept(repo, folder, g)
+    with pytest.raises(ValueError, match="already used"):
+        events.review(repo, "task", g, "codex-cli", 2)
+    assert events.review(repo, "task", g, "codex-cli", 2)["status"] == "REVIEWED"
+    assert events.accept(repo, folder, g)["passed_reviews"] == 2
+    receipt = folder / f"{g}.receipt.json"
+    good = json.loads(receipt.read_bytes())
+    for replacement in [
+        dict(good, image="sha256:" + "f" * 64),
+        dict(good, pytest_gate=dict(passed, passed=36)),
+        dict(good, reference_verdict="FAIL"),
+        dict(good, candidate_commit=base),
+    ]:
+        events.save(receipt, replacement)
+        with pytest.raises(ValueError):
+            events.accept(repo, folder, g)
+    events.save(receipt, good)
+    with pytest.raises(ValueError):
+        events.accept(repo, folder, g - 1)
+    (repo / "later.txt").write_text("candidate changed")
+    with pytest.raises(ValueError):
+        events.accept(repo, folder, g)
+
+
+def test_cli_review_requires_tool_free_completion_and_valid_meter(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    import native_codex_review as adapter
+
+    tid = "12345678-0000-4000-8000-0123456789ab"
+    usage = {"input_tokens": 43, "cached_input_tokens": 19, "output_tokens": 5}
+
+    def invoke(usage, extra):
+        rows = [
+            {"type": "thread.started", "thread_id": tid},
+            *extra,
+            {"type": "item.completed", "item": {"type": "agent_message", "text": "PASS"}},
+            {"type": "turn.completed", "usage": usage},
+        ]
+        monkeypatch.setattr(
+            subprocess,
+            "run",
+            lambda *args, **kwargs: subprocess.CompletedProcess(
+                [], 0, "\n".join(map(json.dumps, rows)), ""
+            ),
+        )
+        return adapter.packet("review", 2, tmp_path)
+
+    warn = {
+        "type": "item.completed",
+        "item": {"type": "error", "message": "Ignoring malformed agent role definition: fixture"},
+    }
+    assert invoke(usage, [warn])[0] == "PASS"
+    assert invoke(dict(usage, cached_input_tokens=44), [])[0] == ""
+    answer, receipt = invoke(
+        usage, [{"type": "item.started", "item": {"type": "command_execution"}}]
+    )
+    assert answer == "" and receipt["thread_id"] == tid and receipt["turns"] == [usage]
