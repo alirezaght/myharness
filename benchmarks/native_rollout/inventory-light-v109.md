@@ -23,3 +23,13 @@ Both initial products passed all 45 external checks. The independent reviewer fo
 Both maintenance candidates passed 45 external checks and 30 transfer checks. The reviewer found that every successful transfer debited item 1, leaving a wrong-source debit undetected. The operator approved a correction requiring a transfer from item 2 to item 3 and readback of all three balances. After gate rediscovery and a separate builder handoff, the restarted benchmark driver lacked the original writer's authenticated launcher. The runtime stopped at D4. The candidate has no final approval or completed maintenance time. This run measures the cost of the interrupted path and demonstrates a gap in the benchmark driver's handling of operational handoffs.
 
 These measurements cover one pair per stage. The separate active-writer benchmark in this directory measures a different workflow.
+
+## Completed maintenance repeat on v0.1.110
+
+The repeat started at the same approved initial commit with the frozen maintenance specification and plan. The protected host dispatched one engineer (175.74 s), ran verification, and dispatched one independent reviewer (83.37 s). Review approved the candidate on the first attempt. No operator handoff occurred in this sample, so the repeat did not exercise the modified driver's operational-handoff branch.
+
+Total elapsed time was 282.16 s versus 123.27 s direct (2.29×). LIGHT used 1,555,739 raw tokens versus 375,060 direct (4.15×). The engineer and its launcher alone exceeded the entire 2× maintenance allowance. The recorded native usage includes cached reads. Sandbox approval-review usage is unavailable separately.
+
+The approved LIGHT product passed 88 delivered tests and the direct product passed 98. Each passed all 45 external inventory checks and all 30 transfer checks. In an isolated copy of each commit, replacing the transfer debit storage key with the constant 1 left **both delivered suites green**. The first maintenance reviewer had identified this risk. The reviewer on the repeat approved a suite that missed it. The benchmark therefore shows inconsistent detection across runs.
+
+[Initial and interrupted maintenance role measurements](inventory-light-v109-meter.json) · [Approved maintenance role measurements](inventory-light-v110-maintenance-meter.json)
