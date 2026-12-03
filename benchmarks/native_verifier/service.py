@@ -1,4 +1,5 @@
 """Public catalog fixture alongside the frozen inventory API."""
+
 from flask import abort, jsonify
 from inventory import create_app
 
