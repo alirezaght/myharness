@@ -35,6 +35,7 @@ def test_public_handoff_injects_evidence_without_manual_block(cli, tmp_path, rep
     before = state(cli)
     _, prompt, _ = invoke(cli, 'writer', 'handoff', '--id', 'worker', '--body-file', str(body))
     assert prompt.startswith(body.read_bytes().decode())
+    assert 'admitted Architect planning report' not in prompt  # degraded pending writer
     assert 'EVIDENCE' in prompt and '<planned-area>' not in prompt
     commands = [shlex.split(line) for line in prompt.splitlines() if ' run --repository ' in line]
     assert [c[-1] for c in commands] == ['other', 'unit']
@@ -54,6 +55,22 @@ def test_public_handoff_injects_evidence_without_manual_block(cli, tmp_path, rep
     assert context['snapshot_id'] in prompt
     assert after['evidence'] == before['evidence']
     assert after['writers']['worker']['state'] == 'ACTIVE'
+
+
+def test_public_handoff_points_to_admitted_report(run_state, cli, tmp_path):
+    run_state("implemented")
+    invoke(cli, 'writer', 'start', '--id', 'worker', '--role', 'al-engineer', '--files', 'svc/app.py')
+    invoke(cli, 'evidence', 'plan', '--area', 'unit', '--tier', 'focused', '--scope', 'svc/app.py',
+           '--', sys.executable, '-m', 'pytest')
+    body = tmp_path / 'assignment.md'
+    body.write_text('Implement the assigned change.')
+    _, prompt, _ = invoke(cli, 'writer', 'handoff', '--id', 'worker', '--body-file', str(body))
+    current = state(cli)
+    report = current['proof_admission']['report']
+    captured = A.read(current['writers']['worker']['handoffs'][-1]['artifact']).decode()
+    assert captured == prompt
+    assert report['stored_path'] in captured and report['sha256'] in captured
+    assert A.digest(Path(report['stored_path']).read_bytes()) == report['sha256']
 
 
 def test_selection_repeat_generation_and_harness_route(cli, tmp_path, repo, state_file):

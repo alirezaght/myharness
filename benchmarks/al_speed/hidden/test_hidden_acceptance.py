@@ -3,8 +3,8 @@
 Run against the delivered repository with that repository first on sys.path (the benchmark runner
 does this); each test states one rule of task/spec.md.
 """
-import pytest
 
+import pytest
 from inventory import create_app
 
 
@@ -42,8 +42,10 @@ def test_invalid_quantity_is_400(client, quantity):
     assert "error" in response.get_json()
 
 
-@pytest.mark.parametrize("price", [True, "abc", "NaN", "Infinity", "1e400", 0, "0.001", 100000.01,
-                                   "12.345", 10**400, None])
+@pytest.mark.parametrize(
+    "price",
+    [True, "abc", "NaN", "Infinity", "1e400", 0, "0.001", 100000.01, "12.345", 10**400, None],
+)
 def test_invalid_price_is_400(client, price):
     response = create(client, price=price)
     assert response.status_code == 400
@@ -63,11 +65,13 @@ def test_invalid_name_is_400(client, name):
 
 
 def test_body_must_be_a_json_object_with_exact_fields(client):
-    for response in (client.post("/items", data="not json", content_type="application/json"),
-                     client.post("/items", data="name=a", content_type="application/x-www-form-urlencoded"),
-                     client.post("/items", json=[1, 2]),
-                     client.post("/items", json={"name": "a", "quantity": 1}),
-                     create(client, extra=1)):
+    for response in (
+        client.post("/items", data="not json", content_type="application/json"),
+        client.post("/items", data="name=a", content_type="application/x-www-form-urlencoded"),
+        client.post("/items", json=[1, 2]),
+        client.post("/items", json={"name": "a", "quantity": 1}),
+        create(client, extra=1),
+    ):
         assert response.status_code == 400
         assert "error" in (response.get_json(silent=True) or {})
 
@@ -75,8 +79,10 @@ def test_body_must_be_a_json_object_with_exact_fields(client):
 def test_deeply_nested_body_is_400_not_500(client):
     create(client)
     nested = "[" * 100000 + "]" * 100000
-    for response in (client.post("/items", data=nested, content_type="application/json"),
-                     client.patch("/items/1/quantity", data=nested, content_type="application/json")):
+    for response in (
+        client.post("/items", data=nested, content_type="application/json"),
+        client.patch("/items/1/quantity", data=nested, content_type="application/json"),
+    ):
         assert response.status_code == 400
         assert "error" in (response.get_json(silent=True) or {})
 

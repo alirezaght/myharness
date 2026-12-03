@@ -111,7 +111,9 @@ def test_every_common_prefix_upgrades(tmp_path, common):
     path = tmp_path / "prefix.db"
     old_database(path, common=common).close()
     with connect(path) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 25
+        assert conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == len(
+            _migrations()
+        )
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
@@ -286,7 +288,7 @@ def test_unrelated_extension_objects_remain_allowed(tmp_path):
     conn.execute("CREATE TEMP TABLE extension_temp(value TEXT)")
     conn.execute("INSERT INTO extension_notes VALUES ('preserve')")
     before = [tuple(r) for r in conn.execute("SELECT * FROM extension_notes")]
-    assert len(apply_migrations(conn)) == 7
+    assert len(apply_migrations(conn)) == sum(version > 18 for version, _, _ in _migrations())
     assert [tuple(r) for r in conn.execute("SELECT * FROM extension_notes")] == before
     conn.close()
 
@@ -300,7 +302,7 @@ def test_absent_and_empty_canonical_ledger_are_fresh():
                 "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, "
                 "name TEXT NOT NULL, applied_at TEXT NOT NULL)"
             )
-        assert len(apply_migrations(conn)) == 25
+        assert len(apply_migrations(conn)) == len(_migrations())
         conn.close()
 
 
