@@ -22,7 +22,7 @@
 }
 
 .knowledge-arrow-inferred { stroke-dasharray: 6 4; }
-.knowledge-edge-label { font-size: 11px; fill: currentColor; paint-order: stroke; stroke: var(--surface, #fff); stroke-width: 3px; }
+.knowledge-edge-label { font-size: 11px; fill: currentColor; paint-order: stroke; stroke: Canvas; stroke-width: 3px; }
 
 .knowledge-explorer .knowledge-graph-svg { min-width: 0; height: auto; }
 .knowledge-explorer .knowledge-arrow { cursor: pointer; }
