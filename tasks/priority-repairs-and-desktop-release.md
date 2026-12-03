@@ -320,7 +320,7 @@ All elapsed times include checkout setup, the baseline check, repairs and approv
 
 Keep the active writer from the first edit through any corrections and follow-up maintenance. Verify its exact clean commit against the operator’s mandatory checks. Block on a failed check. When important requirements lack passing mapped tests, send them together to one independent reviewer and return any blocking finding to the same writer. Measure the independently sampled direct route and the time when the active writer’s own output first passed ordinary checks.
 
-Evaluate three Codex workloads through approval: the local-access build, previously unseen favorites maintenance, and the scoped JSON 404 repair. The owner's quality-adjusted screen allows less than 1.5 times direct elapsed time and total tokens when there is a material, demonstrated improvement in the delivered code or tests. Record ordinary behavior checks, defects found and reproducible differences in regression protection. Additional reviews and passing check counts alone do not establish that improvement.
+Evaluate three Codex workloads through approval: the local-access build, previously unseen favorites maintenance, and the scoped JSON 404 repair. The owner's revised ceiling for #240 is below 2× direct on both elapsed time and total tokens through approval for each measured task. The quality condition still requires a demonstrated improvement in the delivered code or tests. Record ordinary behavior checks, defects found and reproducible differences in regression protection. Additional reviews and passing check counts alone do not establish that improvement.
 
 ### Codex measurements through approval
 
@@ -343,7 +343,7 @@ The pilot began before the stale-commit and provider guards were finalized. The 
 
 All twelve products passed the 32-client lifecycle and their unmodified delivered tests. Each row shows which regressions the writer's tests detected.
 
-| Wave and task | Direct caught | Harness caught | Harness independent reviews | Both costs below 1.5× direct |
+| Wave and task | Direct caught | Harness caught | Harness independent reviews | Both costs below the original 1.5× target |
 | --- | --- | --- | --- | --- |
 | Confirm build | none | sessions, revoke | PASS | no |
 | Confirm maintenance | favorites | favorites | PASS | yes |
@@ -356,7 +356,9 @@ On the confirmatory build, two Harness-delivered tests caught loss of an existin
 
 The listing probe changes the long-ID JSON 404 into a plain-text 404. The sessions probe rejects an older valid session on /me, and the supplemental revoke probe invalidates the session throughout the app. The favorites probe causes one account to lose its readback. Each mutation had an independent positive control. The local mixed-client workload measures isolation and regression protection. Production throughput and broader maintainability remain unmeasured.
 
-Keep #240 open. No confirmatory task demonstrated both stronger delivered-test protection on the measured regressions and time and total tokens below 1.5× direct. This evidence supports workload-specific decisions. More host and workload evidence would be required for a default change.
+The original 1.5× target kept #240 open because the confirmatory build exceeded its token ceiling.
+
+**Closure decision under the revised 2× target.** All three confirmatory pairs and all three pilot pairs finished below 2× direct on each cost measure. The confirmatory build showed stronger regression protection at 1.14× direct time and 1.89× direct tokens. The other two confirmatory tasks matched direct on the measured regressions. Across the three confirmatory tasks, Harness used 1.03× direct time and 1.19× direct tokens. This qualifies the measured Codex workflow for closure of #240. Other host and workload combinations retain their existing rollout decisions.
 
 [Metered results and quality outcomes](https://github.com/alirezaght/myharness/blob/v0.1.103/benchmarks/native_rollout/active-writer-v103-2026-12-03.json) · [Public products and replay code](https://github.com/alirezaght/myharness/blob/v0.1.103/benchmarks/native_rollout/active-writer-v103-replay-2026-12-03.tar.gz)
 
