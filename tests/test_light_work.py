@@ -80,6 +80,23 @@ def test_only_successful_unfiltered_native_pytest_is_reported(job):
     ]
 
 
+def test_writer_bytecode_flag_preserves_executor_evidence(job):
+    lw, _, _ = job
+    command = "/bin/zsh -lc '/bench/venv/bin/python -B -m pytest -p no:cacheprovider'"
+    event = {
+        "type": "item.completed",
+        "item": {
+            "type": "command_execution",
+            "status": "completed",
+            "exit_code": 0,
+            "command": command,
+        },
+    }
+    assert lw.light_writer.pytest_invocations([event]) == [
+        ["/bench/venv/bin/python", "-B", "-m", "pytest", "-p", "no:cacheprovider"]
+    ]
+
+
 def test_writer_preview_bounds_serialized_source(job):
     lw, _, _ = job
     assert lw.writer_preview({"ordinary": b"small"})

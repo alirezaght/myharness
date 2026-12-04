@@ -59,12 +59,12 @@ def pytest_invocations(events):
         if len(shell) != 3 or shell[:2] not in (["/bin/zsh", "-lc"], ["/bin/bash", "-lc"]):
             continue
         match = re.fullmatch(
-            r"(?:PYTHONDONTWRITEBYTECODE=1 )?(/[a-zA-Z0-9_./-]+/python[0-9.]*) -m pytest"
+            r"(?:PYTHONDONTWRITEBYTECODE=1 )?(/[a-zA-Z0-9_./-]+/python[0-9.]*)( -B)? -m pytest"
             r"((?: (?:-q|-v|-p no:cacheprovider))*)",
             shell[2],
         )
         if match:
-            argv = [match[1], "-m", "pytest", *match[2].split()]
+            argv = [match[1], *(match[2] or "").split(), "-m", "pytest", *match[3].split()]
             if argv not in found:
                 found.append(argv)
     return found[-4:]
