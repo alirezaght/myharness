@@ -91,3 +91,18 @@ The installed Codex plugin completed the frozen maintenance task in four authent
 The correction launcher reused its original verified policy, going directly to the authenticated follow-up. It used 192,327 tokens across six responses, versus 401,951 across eleven in v0.1.115. The entire v0.1.117 route used **3,062,194 raw tokens, 14.84×** the matched direct control. Its two writers and two reviewers alone consumed 2,244,215 tokens. The final reviewer alone used more than four times the entire direct control. A lighter launcher alone cannot achieve the 2× target on this workload.
 
 Recorded wall time was 17,631.67 seconds. macOS power logs recorded repeated maintenance sleeps and provider streams disconnected. This run supports a usage comparison; its elapsed time cannot establish an execution-speed improvement. Separate operator and sandbox-approval token receipts remain unavailable. [Matched per-dispatch usage](inventory-light-prepared-meter.json) · [Native response and action trace for straight-through and correction runs](inventory-light-wake-trace.json)
+
+## Authenticated writer and fresh review on v0.1.118
+
+On the frozen inventory maintenance task, LIGHT used **375,273 raw tokens (1.82× direct)** and **143.07 seconds (1.56× direct)**. The direct baseline used 206,329 raw tokens and took 91.96 seconds. Both arms used the same starting commit and Codex model. Raw usage includes cached input and output and counts each provider response once, including responses on the resumed thread.
+
+| Model invocation | Reason | Raw tokens | Cached input | Seconds |
+| --- | --- | ---: | ---: | ---: |
+| Writer | Implement the accepted transfer contract | 176,665 | 156,160 | 92.02 |
+| Fresh reviewer | Block on missing peer-preservation assertions for conflicts | 65,418 | 42,112 | 15.95 |
+| Original writer | Correct the tests on the same thread | 113,352 | 111,360 | 20.81 |
+| Fresh reviewer | Approve the corrected candidate and its verification evidence | 19,838 | 10,368 | 7.67 |
+
+The host dispatched each role and ran the pinned verifier. There was no supervisor invocation or interactive approval in this run. Separate infrastructure approval token telemetry is unavailable. Writer timings cover the CLI process. Reviewer timings cover its recorded model task. Wall time runs from creation of the task state directory to the approval output. An earlier setup trial stopped after a second review block because its verifier contract omitted the delivered test suite. Its costs are outside this paired measurement.
+
+Both products passed all 45 original external checks and 30 transfer checks. LIGHT passed 89 delivered tests and direct passed 88. Direct's tests caught both incorrect fixed-key write mutations. LIGHT's tests missed both. At 32 threads, median checked transfers per second over six samples were 11,920 for LIGHT and 11,727 for direct. The samples overlap. This pair establishes the usage and time thresholds on this task, with mixed quality evidence and no broad scalability or security conclusion. [Per-role usage, correctness results and throughput samples](inventory-light-v118.json)

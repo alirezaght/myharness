@@ -89,6 +89,10 @@ sequenceDiagram
 
 On a full route the fresh reviewer assesses the actual change before seeing the plan or the writer’s account. A separate comparison invocation then checks the approved design and prior findings. AL records which checks ran, which results it reused on matching inputs, and which checks remain unverified. The runtime records approval when its required evidence and review conditions are satisfied. [Review contract](al/codex/skills/al/reference/review.md) · [Check discovery and evidence](al/codex/skills/al/reference/gates.md)
 
+### LIGHT
+
+For a fully specified service change, use the plugin’s LIGHT skill. One signed-in writer implements the task. The host verifies the candidate and a fresh independent reviewer assesses it. [LIGHT guide](plugins/myharness/skills/light/SKILL.md)
+
 ### Optional native-work workflow
 
 The plugin also ships an opt-in `native-work` workflow for an active writer and an independent local verifier. The shipped rollout policy keeps the existing workflow as the default. [Native-work guide](plugins/myharness/codex-skills/native-work/SKILL.md) · [Rollout policy](plugins/myharness/native-rollout.json)

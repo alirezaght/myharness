@@ -83,7 +83,7 @@ def validate(policy):
                 )
             ):
                 raise ValueError("invalid requirement or pytest node ID")
-        if len(json.dumps(sorted(selected_checks(policy))).encode()) > 32768:
+        if len(json.dumps(sorted(selected_checks(policy)) if policy else []).encode()) > 32768:
             raise ValueError("requirement test mapping exceeds checkpoint budget")
 
 
@@ -108,7 +108,6 @@ def review_gaps(policy, result):
 
 def run(repo, base, candidate, frozen, destination, policy, image):
     import native_shadow
-    from native_verify import docker
 
     validate(policy)
     paths = list(policy["files"])
@@ -122,6 +121,40 @@ def run(repo, base, candidate, frozen, destination, policy, image):
     for path, data in original.items():
         (destination / Path(path).name).write_bytes(data)
         (destination / Path(path).name).chmod(0o644)
+    return _run_container(frozen, destination, policy, image)
+
+
+def delivered(repo, candidate, frozen, directory, image):
+    """Run the complete declared candidate suite independently of the pinned operator oracle."""
+    import native_shadow
+
+    if not isinstance(directory, str) or not re.fullmatch(
+        r"[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*", directory
+    ):
+        raise ValueError("invalid candidate pytest directory")
+    entries = native_shadow.git(
+        repo,
+        "--literal-pathspecs",
+        "ls-tree",
+        "-r",
+        "--name-only",
+        "-z",
+        candidate,
+        "--",
+        directory,
+    )
+    paths = [path.decode() for path in entries.split(b"\0") if path]
+    files, _ = native_shadow.read_tree(repo, candidate, paths)
+    for name, data in files.items():
+        path = frozen / name
+        if not path.is_file() or path.read_bytes() != data:
+            raise ValueError("candidate test file missing from frozen contract sources: " + name)
+    return _run_container(frozen, frozen / directory, None, image)
+
+
+def _run_container(frozen, destination, policy, image):
+    from native_verify import docker
+
     name = "myharness-pytest-" + uuid.uuid4().hex
     docker(
         "create",
@@ -161,7 +194,7 @@ def run(repo, base, candidate, frozen, destination, policy, image):
         "-B",
         "-c",
         RUN,
-        json.dumps(sorted(selected_checks(policy))),
+        json.dumps(sorted(selected_checks(policy)) if policy else []),
     )
     try:
         result = json.loads(docker("start", "-a", name))
@@ -171,7 +204,8 @@ def run(repo, base, candidate, frozen, destination, policy, image):
         docker("rm", "-f", name)
     if not isinstance(result, dict):
         raise ValueError("invalid pytest verifier result")
-    review_gaps(policy, result)
+    if policy is not None:
+        review_gaps(policy, result)
     observed = result.pop("passed_checks", None)
     if (
         not isinstance(result, dict)
@@ -179,6 +213,9 @@ def run(repo, base, candidate, frozen, destination, policy, image):
         or any(type(v) is not int or v < 0 for v in result.values())
     ):
         raise ValueError("invalid pytest verifier result")
+    if policy is None:
+        ok = result["exit"] == 0 and result["passed"] > 0 and result["skipped"] == 0
+        return dict(result, verdict="PASS" if ok else "FAIL")
     ok = result == {"exit": 0, "passed": policy["expected_passes"], "skipped": 0}
     if observed is not None:
         result["passed_checks"] = observed

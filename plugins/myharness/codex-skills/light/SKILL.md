@@ -1,0 +1,18 @@
+---
+name: light
+description: Implement a small, agreed service change with one signed-in writer, pinned host checks and a fresh independent reviewer. Reuse the same writer for a correction.
+---
+
+# LIGHT
+
+Use LIGHT for a local service change with an accepted specification and a known implementation path. If state ownership, durability or timing matters, establish which component owns the operation and when it has enough information to act. Resolve material scope choices with the owner before launching a writer. Use STANDARD for work requiring a plan and COMPLEX for work requiring a new algorithm, invariant or protocol design.
+
+Use the installed plugin's `scripts/light.py work` entry point. The host launches the writer and reviewer. The task requires a clean branch, the full accepted base commit, an external specification, an operator-owned verifier contract and a pinned Docker image. Bind the actual mandatory checks to that contract. For Python services, `delivered_pytest` names a candidate test directory; declare all its tracked files in `sources`. Keep external acceptance checks separate from the writer's tests. The contract must specify `required_reviews: 1`. Limit `--writer-path` to the files the owner has authorized.
+
+```sh
+python3 "$PLUGIN/scripts/light.py" work --session "$TASK_ID" --platform "$HOST" \
+  --repository "$REPO" --base "$BASE" --spec "$SPEC" --contract "$CONTRACT" \
+  --image "$IMAGE" --writer-path "$SOURCE_FILE" --writer-path "$TEST_FILE"
+```
+
+The host commits only scoped changes to the task branch. It runs the contract on that candidate. A reviewer receives the accepted requirements, changed code and host evidence. A failed check or blocking finding goes to the original writer, followed by checks and a fresh independent review. A second block returns to the owner. For an interrupted run, repeat the same command with the original inputs. Inspect a pending native launch or interrupted Git publication if recovery cannot establish completion. Report the exact final status, candidate, measured usage and any unavailable evidence.

@@ -183,7 +183,11 @@ Qualify its review judgment with an oversized defect and a matched clean control
 Global Harness and AL installs stay. Remove them with `uv tool uninstall harness` and the `alctl` commands in
 `al/INSTALL.md`. The plugin's private launchers live in `~/.local/state/myharness-plugin/` and can be deleted.
 
-### Routine LIGHT handoffs on Claude
+### LIGHT for new service tasks
+
+The plugin's `light` skill and `scripts/light.py work` command use one signed-in writer and a fresh independent reviewer per candidate. The host runs the pinned checks, stores native receipts and captures only authorized changes. One correction goes to the original writer. [Command and contract](skills/light/SKILL.md)
+
+### Existing protected LIGHT sessions on Claude
 
 After starting a protected Claude LIGHT run, the plugin can drive routine
 Engineer and independent Architect handoffs through Claude Code's named-agent
@@ -198,7 +202,7 @@ the dispatch, including reported token usage. A repeated or interrupted launch
 requires inspection before it is resumed. Saved result files alone do not
 authenticate an independent review. This command supports the Claude host.
 
-### Routine LIGHT handoffs on Codex
+### Existing protected LIGHT sessions on Codex
 
 Start a Codex LIGHT run with `step --start --host-dispatch` to bind the Engineer’s
 final JSON to its native completion. The host can then deliver the result even

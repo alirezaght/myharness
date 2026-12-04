@@ -226,6 +226,10 @@ def step_launcher(platform, root, session):
 
 
 def main():
+    if sys.argv[1:2] == ["work"]:
+        host_plugin()
+        import light_work
+        return light_work.main(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--session", required=True, help="existing protected run")
     parser.add_argument("--platform", choices=("claude", "codex"), default="claude")

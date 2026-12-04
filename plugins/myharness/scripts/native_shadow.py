@@ -235,6 +235,17 @@ def audit(repo, base, candidate, contract, image, *, before_case=None):
             data_for_run = data
         trusted.write_bytes(data_for_run)
         receipt = verifier.verify(frozen, trusted, image, profile=True, before_case=before_case)
+        if "delivered_pytest" in spec:
+            import native_pytest_gate
+
+            if before_case:
+                before_case()
+            result = native_pytest_gate.delivered(
+                repo, candidate, frozen, spec["delivered_pytest"], image
+            )
+            receipt["delivered_pytest"] = result
+            if result["verdict"] != "PASS":
+                receipt["verdict"] = "FAIL"
         if "pytest_gate" in spec:
             import native_pytest_gate
 
