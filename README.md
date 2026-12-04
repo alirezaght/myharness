@@ -1,9 +1,19 @@
 # myharness
 
-Use the plugin’s **work** skill for native implementation. SMALL goes directly to the active writer. The host prepares STANDARD and COMPLEX tasks from the accepted specification and current repository. Select LIGHT for host-run pytest and fresh independent review. Explicit protected workflows remain available through AL.
-
-
 myharness helps you take a change from a request to a reviewed implementation in Codex or Claude Code. **Harness** works with you on what to build and how to tell whether it works. **AL** takes that specification, assigns implementation to scoped agents, runs checks, and obtains independent code review. Harness shows the run in the same task workspace and can follow an authorized candidate through delivery and staging.
+
+Use the plugin’s **work** skill for native implementation. In Claude Code invoke `/myharness:work`; in Codex select the plugin’s work skill. Choose **SMALL** for a known local change, **STANDARD** when several components or consumers need a plan, and **COMPLEX** for an algorithm or protocol with an invariant to verify. Use **LIGHT** when a service change needs pinned host checks and fresh independent review.
+
+## Native route benchmark
+
+| Route | Tokens vs. direct | Delivery seconds, direct → plugin |
+|---|---:|---:|
+| SMALL | 0.84× | 40.3 → 42.3 |
+| STANDARD | 0.68× | 40.3 → 39.7 |
+| COMPLEX | 0.81× | 76.3 → 98.0 |
+| LIGHT | 1.32× | 96.7 → 182.4 |
+
+SMALL and STANDARD both handled a valid 5,000-digit input that direct rejected. STANDARD also recorded the accepted specification and starting revision. LIGHT’s independent review prompted a correction, and the resulting tests caught four wrong-record substitutions versus two for direct. COMPLEX compared hot-path designs on a replicated-map task. The figures come from one matched run per route, including required reviews and corrections. [Quality, merge timings and latency breakdown](benchmarks/native_rollout/route-value-v124.md)
 
 ## Start in your coding session
 
@@ -16,7 +26,7 @@ Install the plugin for the host you use.
 
 For example, start Harness with “Add a CSV export to the orders page.” It can inspect the existing page and export code, then ask whether the export should include every order matching the filter or just the current page. Your answer becomes a requirement that both the writer and reviewer can check.
 
-Claude Code uses the plugin’s bundled skills, agents and launcher. On Codex, trust the plugin’s SessionStart hook once so its bridge can install Harness and AL globally. AL requires Git and Python 3.11 or later. Harness requires Python 3.13 or later with supported SQLite, and the Codex installation also uses `uv`. [Plugin setup and updates](plugins/myharness/README.md) · [SQLite prerequisites](docs/harness-cli-reference.md#command-reference)
+Claude Code uses the plugin’s bundled skills, agents and launcher. On Codex, trust the plugin’s SessionStart hook once. Native routes run through the plugin; plugin-only mode disables global installation and updates. AL requires Git and Python 3.11 or later. Harness requires Python 3.13 or later with supported SQLite, and the Codex installation also uses `uv`. [Plugin setup and updates](plugins/myharness/README.md) · [SQLite prerequisites](docs/harness-cli-reference.md#command-reference)
 
 ## How Harness works
 

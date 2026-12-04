@@ -42,10 +42,16 @@ def test_preparation_preserves_inputs_and_current_tree(checkout, tmp_path):
     ]
     result = json.loads(subprocess.check_output([*cmd, "--route", "STANDARD"], text=True))
     packet = json.loads(Path(result["packet"]).read_bytes())
+    assert result["dirty"] is True
+    assert result["accepted_spec"] == packet["accepted_spec"]
     assert packet["accepted_spec"].encode() == spec.read_bytes()
     assert packet["base"] == git("rev-parse", "HEAD") and packet["dirty"]
     assert packet["tracked_path_sample"] == ["service.py"]
     assert (repo / "service.py").read_text() == "value = 3\n"
+    spec.write_text("é" * 2049)
+    large = json.loads(subprocess.check_output([*cmd, "--route", "STANDARD"], text=True))
+    assert "accepted_spec" not in large
+    assert json.loads(Path(large["packet"]).read_bytes())["accepted_spec"] == spec.read_text()
     prepare = importlib.import_module("prepare_task").prepare
     with pytest.raises(ValueError, match="name the algorithm"):
         prepare("COMPLEX", spec, repo)

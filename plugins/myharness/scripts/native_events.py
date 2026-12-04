@@ -422,6 +422,7 @@ def run_review(repo, folder, expected, provider, timeout):
             "working directory or test selection evidence. Cite each for its own execution. "
             "Cite only listed IDs when a list is incomplete. Use the supplied packet only, "
             "without tools. "
+            "Lead with findings and cite each decisive check once. Keep the verdict concise. "
             "Keep static conclusions and missing execution evidence explicit. "
             "If evidence is insufficient, BLOCK and name what is missing. Return concrete "
             "findings and finish with PASS or BLOCK on its own line.\n"

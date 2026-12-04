@@ -63,6 +63,12 @@ def main():
                 "packet": str(path),
                 "route": args.route,
                 "base": packet["base"],
+                "dirty": packet["dirty"],
+                **(
+                    {"accepted_spec": packet["accepted_spec"]}
+                    if len(packet["accepted_spec"].encode()) <= 4096
+                    else {}
+                ),
                 "tracked_path_sample": packet["tracked_path_sample"],
             }
         )
