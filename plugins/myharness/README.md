@@ -233,3 +233,15 @@ or an interrupted launch, continue through the issued native handoff and retaine
 For a service, add `--startup-contract <absolute-contract-path> --startup-image sha256:<image-id>` to `--drive-work`. Keep the contract outside the writer checkout. Use the existing HTTP verifier contract format with one bodyless GET or HEAD and an expected 2xx status. The driver snapshots the listed source files and runs that probe in disposable Docker after the Engineer returns, before review. Each attempt writes a separate `D*-startup-*.json` receipt beside the dispatch prompt. A failed delivery retains its original error and gets a diagnostic probe when the listed sources exist.
 
 After a startup failure, the handback includes `recheck_argv` to repeat the HTTP probe without a model call. Before submitting a recovered writer result, the supervisor must reconcile the full candidate (including tests and unlisted files) and authenticate the original completion.
+
+### Host handoffs during a marketplace update
+
+LIGHT and STANDARD retain the running plugin under the plugin's private version directory. A driver prints `AL retained plugin host VERSION DIGEST` at startup. An update can replace the marketplace copy while that process continues to use its original launcher, skill and role profiles.
+
+After a host process exits, use the currently installed plugin to verify the **version and digest printed by the original host** before loading its driver. From the original repository, with the original session ID and driver arguments, run:
+
+```sh
+python3 -I -B "$PLUGIN/scripts/host_payload.py" "$VERSION" "$DIGEST" light --platform codex --repository "$PWD" --session "$AL_SESSION"
+```
+
+Set `PLUGIN` to the current marketplace plugin directory. Use `standard` for the STANDARD driver. Recovery preserves the protected runtime's existing requirements for original writer identity, authenticated warm handoffs and recorded results.

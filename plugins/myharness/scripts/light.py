@@ -13,8 +13,10 @@ from pathlib import Path
 # The installed plugin is an immutable payload.
 sys.dont_write_bytecode = True
 PLUGIN = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PLUGIN / "scripts"))
 sys.path.insert(0, str(PLUGIN / "skills/al/scripts"))
 from al_step_host import drive_light  # noqa: E402 (loaded from the installed plugin above)
+from host_payload import retained_plugin  # noqa: E402
 
 
 class HostStop(Exception):
@@ -61,7 +63,8 @@ def parse_report(text):
 
 
 class ClaudeHost:
-    def __init__(self, executable, root):
+    def __init__(self, executable, root, plugin=PLUGIN):
+        self.plugin = plugin
         self.executable = executable
         self.root = root
         self.completed = {}
@@ -102,7 +105,7 @@ class ClaudeHost:
             "--output-format",
             "json",
             "--plugin-dir",
-            str(PLUGIN),
+            str(self.plugin),
             "--agent",
             "myharness:" + role,
             "--strict-mcp-config",
@@ -183,21 +186,31 @@ class ClaudeHost:
         return identity, str(result) if result.is_file() else None
 
 
+def host_plugin():
+    plugin = retained_plugin(PLUGIN)
+    scripts = str(plugin / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    return plugin
+
+
 def native_host(platform, root, session_id=None):
     executable = shutil.which(platform)
     if not executable:
         raise HostStop(f"{platform} CLI is required")
+    plugin = host_plugin()
+    print(f"AL retained plugin host {plugin.parent.parent.name} {plugin.name}", file=sys.stderr)
     if platform == "codex":
         from codex_light_host import CodexHost
 
-        return CodexHost(executable, root, PLUGIN, parse_report, session_id=session_id)
-    return ClaudeHost(executable, root)
+        return CodexHost(executable, root, plugin, parse_report, session_id=session_id)
+    return ClaudeHost(executable, root, plugin)
 
 
 def step_launcher(platform, root, session):
     return [
         sys.executable,
-        str(PLUGIN / "scripts/alctl"),
+        str(host_plugin() / "scripts/alctl"),
         "run",
         "--repository",
         str(root),

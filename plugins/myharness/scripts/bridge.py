@@ -810,6 +810,7 @@ def hook(host):
             lines.extend(problems)
         if os.environ.get("MYHARNESS_NATIVE_TASK"):
             with contextlib.suppress(OSError, ValueError, ImportError, subprocess.SubprocessError):
+                sys.dont_write_bytecode = True  # Leave the retained plugin payload intact.
                 from native_events import notice
 
                 checkpoint = notice(Path.cwd().resolve(), host)
