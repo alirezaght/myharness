@@ -45,3 +45,14 @@ LIGHT required 357.79 seconds and 2,127,513 raw tokens, versus 123.27 seconds an
 The standalone AL and Harness installation was absent. The installed Codex plugin registered the named Engineer and independent Architect for their respective launcher processes. Both delivered authenticated child receipts. The protected runtime approved the maintenance product after two dispatches. The v0.1.112 attempt had stopped before creating its Engineer because the native host did not advertise a role selected by profile path alone.
 
 The v0.1.113 product passed 82 delivered checks and all 75 external checks. In isolated copies of the approved commit its own tests caught both a fixed source ID and a fixed destination ID. The direct suite missed both changes. LIGHT consumed 1,299,767 raw tokens and 321.21 seconds versus 375,060 and 123.27 seconds for the frozen direct maintenance control (3.47× tokens and 2.61× elapsed time). This repeat used the same seed, specification and direct control as the preceding repeats. The active-writer benchmark ran concurrently, which can affect wall time. [Native per-role receipts](inventory-light-v113-maintenance-meter.json)
+
+## Prepared-environment maintenance on v0.1.114
+
+Both writers started at inventory commit `71dce4d6698f36f7326dc41dd942bd2e1d79697f` and received the path to the same installed Flask and pytest interpreter. The direct control was generated afresh. Each candidate passed its 88 delivered tests and all 75 external checks. Both delivered suites caught a transfer that always debited item 1 and a transfer that always credited item 2. The earlier direct sample missed both. These repetitions do not establish a consistent test-quality advantage for either route.
+
+| Route | Elapsed seconds | Raw input + output tokens | Time / direct | Tokens / direct |
+| --- | ---: | ---: | ---: | ---: |
+| Direct | 91.96 | 206,329 | 1.00× | 1.00× |
+| LIGHT v0.1.114 | 560.99 | 2,234,732 | 6.10× | 10.83× |
+
+The first independent review requested a correction to positive-ID validation. The original Engineer corrected it and a fresh review approved the result. Updating the marketplace plugin while the correction was running evicted the old host wrapper. Wall time includes that interruption, the operator decision and recovery using the original version's private launcher. Counts include cached inputs, the correction and both native role launchers and children. Separate token receipts for operator judgment and sandbox approval review were unavailable, so the LIGHT figure is a lower bound. This fixture grades inventory behavior and test sensitivity. It supplies no 32-thread throughput or general maintainability score. [Dispatch, launcher, cache and mutation measurements](inventory-light-prepared-meter.json)

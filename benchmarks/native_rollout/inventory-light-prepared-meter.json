@@ -1,0 +1,143 @@
+{
+  "seed": "71dce4d6698f36f7326dc41dd942bd2e1d79697f",
+  "direct": {
+    "input_tokens": 202371,
+    "cached_input_tokens": 178688,
+    "output_tokens": 3958,
+    "uncached_input_tokens": 23683,
+    "responses": 6,
+    "seconds": 91.95972108840942,
+    "tests_passed": {
+      "delivered": 88,
+      "external": 45,
+      "transfer": 30
+    },
+    "mutations": {
+      "commit": "bf59703c3c1eda3e5bad0644032740c91b82849d",
+      "source": {
+        "caught": true,
+        "summary": "1 failed, 87 passed in 0.16s"
+      },
+      "destination": {
+        "caught": true,
+        "summary": "2 failed, 86 passed in 0.17s"
+      }
+    }
+  },
+  "light": {
+    "114": {
+      "status": "APPROVED",
+      "elapsed": 560.9913501739502,
+      "dispatches": [
+        {
+          "dispatch": "D1",
+          "role": "al-engineer",
+          "stage": "writer",
+          "retry_of": null,
+          "status": "consumed",
+          "seconds": 132.58523604192305,
+          "role_usage": {
+            "input_tokens": 464466,
+            "cached_input_tokens": 424960,
+            "output_tokens": 4801,
+            "uncached_input_tokens": 39506,
+            "responses": 12
+          },
+          "launcher_usage": {
+            "input_tokens": 177297,
+            "cached_input_tokens": 130304,
+            "output_tokens": 359,
+            "uncached_input_tokens": 46993,
+            "responses": 6
+          }
+        },
+        {
+          "dispatch": "D2",
+          "role": "al-architect",
+          "stage": "review-light",
+          "retry_of": null,
+          "status": "consumed",
+          "seconds": 98.20058012497611,
+          "role_usage": {
+            "input_tokens": 252577,
+            "cached_input_tokens": 202112,
+            "output_tokens": 3196,
+            "uncached_input_tokens": 50465,
+            "responses": 6
+          },
+          "launcher_usage": {
+            "input_tokens": 146640,
+            "cached_input_tokens": 120704,
+            "output_tokens": 327,
+            "uncached_input_tokens": 25936,
+            "responses": 5
+          }
+        },
+        {
+          "dispatch": "D3",
+          "role": "al-engineer",
+          "stage": "writer",
+          "retry_of": null,
+          "status": "consumed",
+          "seconds": 105.77907808299642,
+          "role_usage": {
+            "input_tokens": 584678,
+            "cached_input_tokens": 569856,
+            "output_tokens": 3308,
+            "uncached_input_tokens": 14822,
+            "responses": 10
+          },
+          "launcher_usage": {
+            "input_tokens": 214717,
+            "cached_input_tokens": 201984,
+            "output_tokens": 346,
+            "uncached_input_tokens": 12733,
+            "responses": 6
+          }
+        },
+        {
+          "dispatch": "D4",
+          "role": "al-architect",
+          "stage": "review-light",
+          "retry_of": null,
+          "status": "consumed",
+          "seconds": 96.36252533295192,
+          "role_usage": {
+            "input_tokens": 231523,
+            "cached_input_tokens": 180608,
+            "output_tokens": 3483,
+            "uncached_input_tokens": 50915,
+            "responses": 6
+          },
+          "launcher_usage": {
+            "input_tokens": 146717,
+            "cached_input_tokens": 120704,
+            "output_tokens": 297,
+            "uncached_input_tokens": 26013,
+            "responses": 5
+          }
+        }
+      ],
+      "time_basis": "Initial start through recovered driver completion. Includes operator and interrupted handoff time.",
+      "raw_tokens": 2234732,
+      "raw_token_ratio": 10.830915673511722,
+      "time_ratio": 6.100402910472261,
+      "tests_passed": {
+        "delivered": 88,
+        "external": 45,
+        "transfer": 30
+      },
+      "mutations": {
+        "commit": "670566b2e8afc4247280c56d8e1414111bc4fa9c",
+        "source": {
+          "caught": true,
+          "summary": "5 failed, 83 passed in 0.18s"
+        },
+        "destination": {
+          "caught": true,
+          "summary": "5 failed, 83 passed in 0.20s"
+        }
+      }
+    }
+  }
+}
