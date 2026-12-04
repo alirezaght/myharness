@@ -251,6 +251,119 @@
           "summary": "2 failed, 94 passed in 0.19s"
         }
       }
+    },
+    "117": {
+      "status": "APPROVED",
+      "elapsed": 17631.6676568985,
+      "dispatches": [
+        {
+          "dispatch": "D1",
+          "role": "al-engineer",
+          "stage": "writer",
+          "retry_of": null,
+          "status": "consumed",
+          "seconds": 294.0655324170366,
+          "role_usage": {
+            "input_tokens": 416574,
+            "cached_input_tokens": 320128,
+            "output_tokens": 4649,
+            "uncached_input_tokens": 96446,
+            "responses": 11
+          },
+          "launcher_usage": {
+            "input_tokens": 208268,
+            "cached_input_tokens": 160896,
+            "output_tokens": 391,
+            "uncached_input_tokens": 47372,
+            "responses": 7
+          }
+        },
+        {
+          "dispatch": "D2",
+          "role": "al-architect",
+          "stage": "review-light",
+          "retry_of": null,
+          "status": "consumed",
+          "seconds": 119.56398512492888,
+          "role_usage": {
+            "input_tokens": 215338,
+            "cached_input_tokens": 175616,
+            "output_tokens": 3464,
+            "uncached_input_tokens": 39722,
+            "responses": 5
+          },
+          "launcher_usage": {
+            "input_tokens": 117355,
+            "cached_input_tokens": 91904,
+            "output_tokens": 329,
+            "uncached_input_tokens": 25451,
+            "responses": 4
+          }
+        },
+        {
+          "dispatch": "D3",
+          "role": "al-engineer",
+          "stage": "writer",
+          "retry_of": null,
+          "status": "consumed",
+          "seconds": 436.02564312506,
+          "role_usage": {
+            "input_tokens": 616360,
+            "cached_input_tokens": 547840,
+            "output_tokens": 2920,
+            "uncached_input_tokens": 68520,
+            "responses": 11
+          },
+          "launcher_usage": {
+            "input_tokens": 192081,
+            "cached_input_tokens": 141312,
+            "output_tokens": 246,
+            "uncached_input_tokens": 50769,
+            "responses": 6
+          }
+        },
+        {
+          "dispatch": "D4",
+          "role": "al-architect",
+          "stage": "review-light",
+          "retry_of": null,
+          "status": "consumed",
+          "seconds": 803.9821755420417,
+          "role_usage": {
+            "input_tokens": 980113,
+            "cached_input_tokens": 920448,
+            "output_tokens": 4797,
+            "uncached_input_tokens": 59665,
+            "responses": 19
+          },
+          "launcher_usage": {
+            "input_tokens": 298814,
+            "cached_input_tokens": 249088,
+            "output_tokens": 495,
+            "uncached_input_tokens": 49726,
+            "responses": 10
+          }
+        }
+      ],
+      "raw_tokens": 3062194,
+      "raw_token_ratio": 14.841316538150236,
+      "time_ratio": 191.73250471200905,
+      "tests_passed": {
+        "delivered": 94,
+        "external": 45,
+        "transfer": 30
+      },
+      "mutations": {
+        "commit": "63fe782eeeefced4aed39a8e9d934ee1fac32e9e",
+        "source": {
+          "caught": true,
+          "summary": "4 failed, 90 passed in 0.20s"
+        },
+        "destination": {
+          "caught": true,
+          "summary": "6 failed, 88 passed in 0.19s"
+        }
+      }
     }
   }
 }

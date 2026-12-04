@@ -76,3 +76,18 @@ Six rotating samples per product and thread count each ran 1,024 in-process tran
 | 32 | 12,768 | 12,788 | 12,957 |
 
 The v0.1.115 median at 32 threads was 1.5% above direct on this machine. All products also returned 404 for the reviewed large positive missing ID. The operator decision interval, already included in wall time, was 41.15 seconds for v0.1.114 and 44.36 seconds for v0.1.115. [Raw timing samples](inventory-light-prepared-scaling.json) · [Workload](inventory_transfer_scaling.py)
+
+## Authenticated warm handoff on v0.1.117
+
+The installed Codex plugin completed the frozen maintenance task in four authenticated dispatches. The reviewer found a valid large missing inventory ID received 400 instead of 404. The original writer corrected the behavior, and a fresh independent reviewer approved the product. It passed 94 delivered tests and all 75 external checks. Both the matched direct and plugin suites detected the two incorrect write targets.
+
+| Dispatch | Role raw tokens | Launcher raw tokens | Role responses | Launcher responses |
+| --- | ---: | ---: | ---: | ---: |
+| Initial writer | 421,223 | 208,659 | 11 | 7 |
+| Independent review | 218,802 | 117,684 | 5 | 4 |
+| Resumed writer | 619,280 | 192,327 | 11 | 6 |
+| Independent re-review | 984,910 | 299,309 | 19 | 10 |
+
+The correction launcher reused its original verified policy, going directly to the authenticated follow-up. It used 192,327 tokens across six responses, versus 401,951 across eleven in v0.1.115. The entire v0.1.117 route used **3,062,194 raw tokens, 14.84×** the matched direct control. Its two writers and two reviewers alone consumed 2,244,215 tokens. The final reviewer alone used more than four times the entire direct control. A lighter launcher alone cannot achieve the 2× target on this workload.
+
+Recorded wall time was 17,631.67 seconds. macOS power logs recorded repeated maintenance sleeps and provider streams disconnected. This run supports a usage comparison; its elapsed time cannot establish an execution-speed improvement. Separate operator and sandbox-approval token receipts remain unavailable. [Matched per-dispatch usage](inventory-light-prepared-meter.json) · [Native response and action trace for straight-through and correction runs](inventory-light-wake-trace.json)

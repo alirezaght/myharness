@@ -1,0 +1,1687 @@
+{
+  "113": [
+    {
+      "dispatch": "D1",
+      "role": "al-engineer",
+      "stage": "writer",
+      "launcher": [
+        {
+          "seconds_from_launch": 13.343,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 25261,
+          "cached_input_tokens": 7296,
+          "output_tokens": 125
+        },
+        {
+          "seconds_from_launch": 17.224,
+          "actions": [
+            "spawn_agent"
+          ],
+          "input_tokens": 30103,
+          "cached_input_tokens": 25216,
+          "output_tokens": 101
+        },
+        {
+          "seconds_from_launch": 18.824,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 30225,
+          "cached_input_tokens": 30080,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 37.963,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 30384,
+          "cached_input_tokens": 30080,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 62.055,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 30513,
+          "cached_input_tokens": 30336,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 123.398,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 30555,
+          "cached_input_tokens": 30336,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 151.378,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 30709,
+          "cached_input_tokens": 30336,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 205.708,
+          "actions": [],
+          "input_tokens": 31144,
+          "cached_input_tokens": 30592,
+          "output_tokens": 62
+        }
+      ],
+      "child": [
+        {
+          "seconds_from_launch": 22.379,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 26602,
+          "cached_input_tokens": 6784,
+          "output_tokens": 102
+        },
+        {
+          "seconds_from_launch": 27.573,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 29104,
+          "cached_input_tokens": 26496,
+          "output_tokens": 199
+        },
+        {
+          "seconds_from_launch": 32.401,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 35659,
+          "cached_input_tokens": 29056,
+          "output_tokens": 186
+        },
+        {
+          "seconds_from_launch": 36.604,
+          "actions": [
+            "send_message"
+          ],
+          "input_tokens": 38778,
+          "cached_input_tokens": 35712,
+          "output_tokens": 123
+        },
+        {
+          "seconds_from_launch": 40.816,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 38913,
+          "cached_input_tokens": 38784,
+          "output_tokens": 153
+        },
+        {
+          "seconds_from_launch": 46.326,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 40459,
+          "cached_input_tokens": 39040,
+          "output_tokens": 191
+        },
+        {
+          "seconds_from_launch": 60.311,
+          "actions": [
+            "send_message"
+          ],
+          "input_tokens": 48611,
+          "cached_input_tokens": 40576,
+          "output_tokens": 630
+        },
+        {
+          "seconds_from_launch": 75.861,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 49253,
+          "cached_input_tokens": 48512,
+          "output_tokens": 708
+        },
+        {
+          "seconds_from_launch": 96.361,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 50671,
+          "cached_input_tokens": 49024,
+          "output_tokens": 969
+        },
+        {
+          "seconds_from_launch": 141.916,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 51664,
+          "cached_input_tokens": 51584,
+          "output_tokens": 2221
+        },
+        {
+          "seconds_from_launch": 146.464,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 53909,
+          "cached_input_tokens": 51584,
+          "output_tokens": 153
+        },
+        {
+          "seconds_from_launch": 149.79,
+          "actions": [
+            "send_message"
+          ],
+          "input_tokens": 55615,
+          "cached_input_tokens": 53888,
+          "output_tokens": 115
+        },
+        {
+          "seconds_from_launch": 173.201,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 55742,
+          "cached_input_tokens": 55680,
+          "output_tokens": 1047
+        },
+        {
+          "seconds_from_launch": 188.607,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 56813,
+          "cached_input_tokens": 56704,
+          "output_tokens": 675
+        },
+        {
+          "seconds_from_launch": 192.076,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 57512,
+          "cached_input_tokens": 57472,
+          "output_tokens": 109
+        },
+        {
+          "seconds_from_launch": 202.774,
+          "actions": [],
+          "input_tokens": 58240,
+          "cached_input_tokens": 57472,
+          "output_tokens": 471
+        }
+      ]
+    },
+    {
+      "dispatch": "D2",
+      "role": "al-architect",
+      "stage": "review-light",
+      "launcher": [
+        {
+          "seconds_from_launch": 6.364,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 24822,
+          "cached_input_tokens": 7296,
+          "output_tokens": 96
+        },
+        {
+          "seconds_from_launch": 10.409,
+          "actions": [
+            "spawn_agent"
+          ],
+          "input_tokens": 29635,
+          "cached_input_tokens": 24704,
+          "output_tokens": 102
+        },
+        {
+          "seconds_from_launch": 12.164,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 29758,
+          "cached_input_tokens": 29568,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 73.896,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 29804,
+          "cached_input_tokens": 29568,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 90.02,
+          "actions": [],
+          "input_tokens": 32596,
+          "cached_input_tokens": 29568,
+          "output_tokens": 85
+        }
+      ],
+      "child": [
+        {
+          "seconds_from_launch": 16.689,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 28742,
+          "cached_input_tokens": 6912,
+          "output_tokens": 101
+        },
+        {
+          "seconds_from_launch": 21.012,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 30441,
+          "cached_input_tokens": 28800,
+          "output_tokens": 46
+        },
+        {
+          "seconds_from_launch": 26.407,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 42666,
+          "cached_input_tokens": 30464,
+          "output_tokens": 166
+        },
+        {
+          "seconds_from_launch": 86.941,
+          "actions": [],
+          "input_tokens": 53064,
+          "cached_input_tokens": 42752,
+          "output_tokens": 2725
+        }
+      ]
+    }
+  ],
+  "115": [
+    {
+      "dispatch": "D1",
+      "role": "al-engineer",
+      "stage": "writer",
+      "launcher": [
+        {
+          "seconds_from_launch": 6.667,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 25279,
+          "cached_input_tokens": 7296,
+          "output_tokens": 131
+        },
+        {
+          "seconds_from_launch": 9.79,
+          "actions": [
+            "spawn_agent"
+          ],
+          "input_tokens": 30129,
+          "cached_input_tokens": 25216,
+          "output_tokens": 101
+        },
+        {
+          "seconds_from_launch": 11.196,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 30251,
+          "cached_input_tokens": 30080,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 67.968,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 30405,
+          "cached_input_tokens": 30080,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 129.895,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 30447,
+          "cached_input_tokens": 30336,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 149.01,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 30585,
+          "cached_input_tokens": 30336,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 159.679,
+          "actions": [],
+          "input_tokens": 30988,
+          "cached_input_tokens": 30592,
+          "output_tokens": 82
+        }
+      ],
+      "child": [
+        {
+          "seconds_from_launch": 15.611,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 26763,
+          "cached_input_tokens": 6784,
+          "output_tokens": 109
+        },
+        {
+          "seconds_from_launch": 21.681,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 29347,
+          "cached_input_tokens": 26752,
+          "output_tokens": 225
+        },
+        {
+          "seconds_from_launch": 26.142,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 32399,
+          "cached_input_tokens": 29312,
+          "output_tokens": 164
+        },
+        {
+          "seconds_from_launch": 35.944,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 38779,
+          "cached_input_tokens": 32384,
+          "output_tokens": 247
+        },
+        {
+          "seconds_from_launch": 43.466,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 40897,
+          "cached_input_tokens": 38528,
+          "output_tokens": 114
+        },
+        {
+          "seconds_from_launch": 59.303,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 42308,
+          "cached_input_tokens": 40832,
+          "output_tokens": 528
+        },
+        {
+          "seconds_from_launch": 64.931,
+          "actions": [
+            "send_message"
+          ],
+          "input_tokens": 43884,
+          "cached_input_tokens": 42112,
+          "output_tokens": 98
+        },
+        {
+          "seconds_from_launch": 83.653,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 43994,
+          "cached_input_tokens": 43904,
+          "output_tokens": 795
+        },
+        {
+          "seconds_from_launch": 129.047,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 44813,
+          "cached_input_tokens": 44672,
+          "output_tokens": 2203
+        },
+        {
+          "seconds_from_launch": 140.802,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 47040,
+          "cached_input_tokens": 46976,
+          "output_tokens": 484
+        },
+        {
+          "seconds_from_launch": 147.272,
+          "actions": [
+            "send_message"
+          ],
+          "input_tokens": 50432,
+          "cached_input_tokens": 47488,
+          "output_tokens": 176
+        },
+        {
+          "seconds_from_launch": 155.889,
+          "actions": [],
+          "input_tokens": 50620,
+          "cached_input_tokens": 50560,
+          "output_tokens": 341
+        }
+      ]
+    },
+    {
+      "dispatch": "D2",
+      "role": "al-architect",
+      "stage": "review-light",
+      "launcher": [
+        {
+          "seconds_from_launch": 8.058,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 24822,
+          "cached_input_tokens": 7296,
+          "output_tokens": 96
+        },
+        {
+          "seconds_from_launch": 12.595,
+          "actions": [
+            "spawn_agent"
+          ],
+          "input_tokens": 29635,
+          "cached_input_tokens": 24704,
+          "output_tokens": 102
+        },
+        {
+          "seconds_from_launch": 14.414,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 29758,
+          "cached_input_tokens": 29568,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 76.826,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 29804,
+          "cached_input_tokens": 29568,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 111.914,
+          "actions": [],
+          "input_tokens": 32748,
+          "cached_input_tokens": 7296,
+          "output_tokens": 59
+        }
+      ],
+      "child": [
+        {
+          "seconds_from_launch": 19.349,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 28742,
+          "cached_input_tokens": 6912,
+          "output_tokens": 100
+        },
+        {
+          "seconds_from_launch": 24.317,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 30441,
+          "cached_input_tokens": 28800,
+          "output_tokens": 46
+        },
+        {
+          "seconds_from_launch": 30.552,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 42159,
+          "cached_input_tokens": 30464,
+          "output_tokens": 185
+        },
+        {
+          "seconds_from_launch": 44.666,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 50848,
+          "cached_input_tokens": 42240,
+          "output_tokens": 322
+        },
+        {
+          "seconds_from_launch": 109.113,
+          "actions": [],
+          "input_tokens": 56742,
+          "cached_input_tokens": 51072,
+          "output_tokens": 2880
+        }
+      ]
+    },
+    {
+      "dispatch": "D3",
+      "role": "al-engineer",
+      "stage": "writer",
+      "launcher": [
+        {
+          "seconds_from_launch": 6.657,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 31684,
+          "cached_input_tokens": 0,
+          "output_tokens": 132
+        },
+        {
+          "seconds_from_launch": 9.539,
+          "actions": [
+            "followup_task"
+          ],
+          "input_tokens": 36535,
+          "cached_input_tokens": 31616,
+          "output_tokens": 73
+        },
+        {
+          "seconds_from_launch": 11.132,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 36621,
+          "cached_input_tokens": 36480,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 59.205,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 36816,
+          "cached_input_tokens": 36480,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 212.864,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 36858,
+          "cached_input_tokens": 30848,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 274.101,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 36904,
+          "cached_input_tokens": 36736,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 335.407,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 36946,
+          "cached_input_tokens": 36736,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 396.94,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 36992,
+          "cached_input_tokens": 36736,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 440.816,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 37140,
+          "cached_input_tokens": 36992,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 501.119,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 37296,
+          "cached_input_tokens": 36992,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 514.964,
+          "actions": [],
+          "input_tokens": 37710,
+          "cached_input_tokens": 37248,
+          "output_tokens": 86
+        }
+      ],
+      "child": [
+        {
+          "seconds_from_launch": 15.225,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 51045,
+          "cached_input_tokens": 6784,
+          "output_tokens": 102
+        },
+        {
+          "seconds_from_launch": 29.998,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 54226,
+          "cached_input_tokens": 51072,
+          "output_tokens": 664
+        },
+        {
+          "seconds_from_launch": 36.422,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 60887,
+          "cached_input_tokens": 54144,
+          "output_tokens": 212
+        },
+        {
+          "seconds_from_launch": 57.784,
+          "actions": [
+            "send_message"
+          ],
+          "input_tokens": 61242,
+          "cached_input_tokens": 61056,
+          "output_tokens": 973
+        },
+        {
+          "seconds_from_launch": 393.436,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 62815,
+          "cached_input_tokens": 50560,
+          "output_tokens": 518
+        },
+        {
+          "seconds_from_launch": 397.944,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 63357,
+          "cached_input_tokens": 62592,
+          "output_tokens": 180
+        },
+        {
+          "seconds_from_launch": 403.118,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 63687,
+          "cached_input_tokens": 63104,
+          "output_tokens": 175
+        },
+        {
+          "seconds_from_launch": 439.059,
+          "actions": [
+            "send_message"
+          ],
+          "input_tokens": 63892,
+          "cached_input_tokens": 63616,
+          "output_tokens": 124
+        },
+        {
+          "seconds_from_launch": 441.05,
+          "actions": [
+            "wait"
+          ],
+          "input_tokens": 64028,
+          "cached_input_tokens": 63872,
+          "output_tokens": 28
+        },
+        {
+          "seconds_from_launch": 450.06,
+          "actions": [
+            "wait"
+          ],
+          "input_tokens": 64086,
+          "cached_input_tokens": 63872,
+          "output_tokens": 333
+        },
+        {
+          "seconds_from_launch": 454.298,
+          "actions": [
+            "wait"
+          ],
+          "input_tokens": 64449,
+          "cached_input_tokens": 64384,
+          "output_tokens": 105
+        },
+        {
+          "seconds_from_launch": 457.804,
+          "actions": [
+            "wait"
+          ],
+          "input_tokens": 64584,
+          "cached_input_tokens": 64384,
+          "output_tokens": 76
+        },
+        {
+          "seconds_from_launch": 464.432,
+          "actions": [
+            "wait"
+          ],
+          "input_tokens": 64690,
+          "cached_input_tokens": 64640,
+          "output_tokens": 220
+        },
+        {
+          "seconds_from_launch": 469.312,
+          "actions": [
+            "wait"
+          ],
+          "input_tokens": 64940,
+          "cached_input_tokens": 64896,
+          "output_tokens": 125
+        },
+        {
+          "seconds_from_launch": 473.724,
+          "actions": [
+            "wait"
+          ],
+          "input_tokens": 65095,
+          "cached_input_tokens": 64896,
+          "output_tokens": 83
+        },
+        {
+          "seconds_from_launch": 476.861,
+          "actions": [
+            "wait"
+          ],
+          "input_tokens": 65208,
+          "cached_input_tokens": 65152,
+          "output_tokens": 59
+        },
+        {
+          "seconds_from_launch": 485.285,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 66524,
+          "cached_input_tokens": 65152,
+          "output_tokens": 369
+        },
+        {
+          "seconds_from_launch": 491.337,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 66917,
+          "cached_input_tokens": 66432,
+          "output_tokens": 239
+        },
+        {
+          "seconds_from_launch": 495.429,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 67671,
+          "cached_input_tokens": 66688,
+          "output_tokens": 149
+        },
+        {
+          "seconds_from_launch": 499.745,
+          "actions": [
+            "send_message"
+          ],
+          "input_tokens": 67850,
+          "cached_input_tokens": 67712,
+          "output_tokens": 100
+        },
+        {
+          "seconds_from_launch": 503.561,
+          "actions": [
+            "wait"
+          ],
+          "input_tokens": 67962,
+          "cached_input_tokens": 67712,
+          "output_tokens": 130
+        },
+        {
+          "seconds_from_launch": 511.668,
+          "actions": [],
+          "input_tokens": 68747,
+          "cached_input_tokens": 67968,
+          "output_tokens": 346
+        }
+      ]
+    },
+    {
+      "dispatch": "D4",
+      "role": "al-architect",
+      "stage": "review-light",
+      "launcher": [
+        {
+          "seconds_from_launch": 5.896,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 24822,
+          "cached_input_tokens": 7296,
+          "output_tokens": 91
+        },
+        {
+          "seconds_from_launch": 9.825,
+          "actions": [
+            "spawn_agent"
+          ],
+          "input_tokens": 29632,
+          "cached_input_tokens": 24704,
+          "output_tokens": 102
+        },
+        {
+          "seconds_from_launch": 11.403,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 29755,
+          "cached_input_tokens": 29568,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 73.296,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 29797,
+          "cached_input_tokens": 29568,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 114.739,
+          "actions": [],
+          "input_tokens": 32687,
+          "cached_input_tokens": 29568,
+          "output_tokens": 54
+        }
+      ],
+      "child": [
+        {
+          "seconds_from_launch": 16.271,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 28757,
+          "cached_input_tokens": 0,
+          "output_tokens": 101
+        },
+        {
+          "seconds_from_launch": 19.344,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 30519,
+          "cached_input_tokens": 28800,
+          "output_tokens": 46
+        },
+        {
+          "seconds_from_launch": 25.297,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 42936,
+          "cached_input_tokens": 30464,
+          "output_tokens": 143
+        },
+        {
+          "seconds_from_launch": 34.137,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 50452,
+          "cached_input_tokens": 43008,
+          "output_tokens": 218
+        },
+        {
+          "seconds_from_launch": 43.142,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 58418,
+          "cached_input_tokens": 50560,
+          "output_tokens": 127
+        },
+        {
+          "seconds_from_launch": 49.65,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 61568,
+          "cached_input_tokens": 58496,
+          "output_tokens": 196
+        },
+        {
+          "seconds_from_launch": 54.008,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 64867,
+          "cached_input_tokens": 61696,
+          "output_tokens": 67
+        },
+        {
+          "seconds_from_launch": 112.353,
+          "actions": [],
+          "input_tokens": 65117,
+          "cached_input_tokens": 64896,
+          "output_tokens": 2821
+        }
+      ]
+    }
+  ],
+  "117": [
+    {
+      "dispatch": "D1",
+      "role": "al-engineer",
+      "stage": "writer",
+      "launcher": [
+        {
+          "seconds_from_launch": 9.365,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 25285,
+          "cached_input_tokens": 7296,
+          "output_tokens": 141
+        },
+        {
+          "seconds_from_launch": 16.793,
+          "actions": [
+            "spawn_agent"
+          ],
+          "input_tokens": 30144,
+          "cached_input_tokens": 25216,
+          "output_tokens": 101
+        },
+        {
+          "seconds_from_launch": 21.627,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 30266,
+          "cached_input_tokens": 30080,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 70.773,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 30420,
+          "cached_input_tokens": 30080,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 1036.818,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 30462,
+          "cached_input_tokens": 30336,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 3687.574,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 30620,
+          "cached_input_tokens": 7296,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 4611.325,
+          "actions": [],
+          "input_tokens": 31071,
+          "cached_input_tokens": 30592,
+          "output_tokens": 69
+        }
+      ],
+      "child": [
+        {
+          "seconds_from_launch": 22.07,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 26748,
+          "cached_input_tokens": 6784,
+          "output_tokens": 104
+        },
+        {
+          "seconds_from_launch": 29.322,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 29324,
+          "cached_input_tokens": 0,
+          "output_tokens": 270
+        },
+        {
+          "seconds_from_launch": 35.679,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 31927,
+          "cached_input_tokens": 29568,
+          "output_tokens": 211
+        },
+        {
+          "seconds_from_launch": 40.467,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 35963,
+          "cached_input_tokens": 32128,
+          "output_tokens": 156
+        },
+        {
+          "seconds_from_launch": 58.456,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 38520,
+          "cached_input_tokens": 0,
+          "output_tokens": 702
+        },
+        {
+          "seconds_from_launch": 65.614,
+          "actions": [
+            "send_message"
+          ],
+          "input_tokens": 39617,
+          "cached_input_tokens": 38272,
+          "output_tokens": 136
+        },
+        {
+          "seconds_from_launch": 83.232,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 39765,
+          "cached_input_tokens": 39552,
+          "output_tokens": 656
+        },
+        {
+          "seconds_from_launch": 2924.456,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 40815,
+          "cached_input_tokens": 40320,
+          "output_tokens": 1630
+        },
+        {
+          "seconds_from_launch": 2931.638,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 42469,
+          "cached_input_tokens": 42368,
+          "output_tokens": 188
+        },
+        {
+          "seconds_from_launch": 3685.804,
+          "actions": [
+            "send_message"
+          ],
+          "input_tokens": 45530,
+          "cached_input_tokens": 45440,
+          "output_tokens": 222
+        },
+        {
+          "seconds_from_launch": 4608.123,
+          "actions": [],
+          "input_tokens": 45896,
+          "cached_input_tokens": 45696,
+          "output_tokens": 374
+        }
+      ]
+    },
+    {
+      "dispatch": "D2",
+      "role": "al-architect",
+      "stage": "review-light",
+      "launcher": [
+        {
+          "seconds_from_launch": 7.24,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 24904,
+          "cached_input_tokens": 7296,
+          "output_tokens": 125
+        },
+        {
+          "seconds_from_launch": 10.418,
+          "actions": [
+            "spawn_agent"
+          ],
+          "input_tokens": 29746,
+          "cached_input_tokens": 24960,
+          "output_tokens": 102
+        },
+        {
+          "seconds_from_launch": 12.053,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 29869,
+          "cached_input_tokens": 29824,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 1019.109,
+          "actions": [],
+          "input_tokens": 32836,
+          "cached_input_tokens": 29824,
+          "output_tokens": 81
+        }
+      ],
+      "child": [
+        {
+          "seconds_from_launch": 17.093,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 28742,
+          "cached_input_tokens": 6912,
+          "output_tokens": 102
+        },
+        {
+          "seconds_from_launch": 19.88,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 30434,
+          "cached_input_tokens": 28800,
+          "output_tokens": 46
+        },
+        {
+          "seconds_from_launch": 945.88,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 42276,
+          "cached_input_tokens": 42240,
+          "output_tokens": 194
+        },
+        {
+          "seconds_from_launch": 954.389,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 55140,
+          "cached_input_tokens": 42368,
+          "output_tokens": 232
+        },
+        {
+          "seconds_from_launch": 1016.067,
+          "actions": [],
+          "input_tokens": 58746,
+          "cached_input_tokens": 55296,
+          "output_tokens": 2890
+        }
+      ]
+    },
+    {
+      "dispatch": "D3",
+      "role": "al-engineer",
+      "stage": "writer",
+      "launcher": [
+        {
+          "seconds_from_launch": 5.328,
+          "actions": [
+            "followup_task"
+          ],
+          "input_tokens": 31573,
+          "cached_input_tokens": 31104,
+          "output_tokens": 97
+        },
+        {
+          "seconds_from_launch": 7.345,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 31752,
+          "cached_input_tokens": 7296,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 963.685,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 31942,
+          "cached_input_tokens": 31616,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 1890.242,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 32097,
+          "cached_input_tokens": 31872,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 4227.052,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 32139,
+          "cached_input_tokens": 7296,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 6557.982,
+          "actions": [],
+          "input_tokens": 32578,
+          "cached_input_tokens": 32128,
+          "output_tokens": 69
+        }
+      ],
+      "child": [
+        {
+          "seconds_from_launch": 11.731,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 46354,
+          "cached_input_tokens": 46208,
+          "output_tokens": 109
+        },
+        {
+          "seconds_from_launch": 953.17,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 50052,
+          "cached_input_tokens": 49280,
+          "output_tokens": 649
+        },
+        {
+          "seconds_from_launch": 961.812,
+          "actions": [
+            "send_message"
+          ],
+          "input_tokens": 56025,
+          "cached_input_tokens": 49792,
+          "output_tokens": 376
+        },
+        {
+          "seconds_from_launch": 1854.946,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 56695,
+          "cached_input_tokens": 56192,
+          "output_tokens": 311
+        },
+        {
+          "seconds_from_launch": 1865.679,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 57030,
+          "cached_input_tokens": 56960,
+          "output_tokens": 476
+        },
+        {
+          "seconds_from_launch": 1870.046,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 57530,
+          "cached_input_tokens": 57472,
+          "output_tokens": 153
+        },
+        {
+          "seconds_from_launch": 1874.268,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 57828,
+          "cached_input_tokens": 57472,
+          "output_tokens": 142
+        },
+        {
+          "seconds_from_launch": 1884.037,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 58029,
+          "cached_input_tokens": 57728,
+          "output_tokens": 33
+        },
+        {
+          "seconds_from_launch": 1888.031,
+          "actions": [
+            "send_message"
+          ],
+          "input_tokens": 58723,
+          "cached_input_tokens": 57984,
+          "output_tokens": 130
+        },
+        {
+          "seconds_from_launch": 1891.049,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 58865,
+          "cached_input_tokens": 58752,
+          "output_tokens": 92
+        },
+        {
+          "seconds_from_launch": 6554.15,
+          "actions": [],
+          "input_tokens": 59229,
+          "cached_input_tokens": 0,
+          "output_tokens": 449
+        }
+      ]
+    },
+    {
+      "dispatch": "D4",
+      "role": "al-architect",
+      "stage": "review-light",
+      "launcher": [
+        {
+          "seconds_from_launch": 7.225,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 24904,
+          "cached_input_tokens": 7296,
+          "output_tokens": 136
+        },
+        {
+          "seconds_from_launch": 12.573,
+          "actions": [
+            "spawn_agent"
+          ],
+          "input_tokens": 29758,
+          "cached_input_tokens": 7296,
+          "output_tokens": 102
+        },
+        {
+          "seconds_from_launch": 14.529,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 29881,
+          "cached_input_tokens": 29824,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 77.418,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 30019,
+          "cached_input_tokens": 29824,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 1040.734,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 30061,
+          "cached_input_tokens": 29824,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 1653.844,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 30165,
+          "cached_input_tokens": 29824,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 2794.145,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 30207,
+          "cached_input_tokens": 30080,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 4561.261,
+          "actions": [
+            "sleep"
+          ],
+          "input_tokens": 30253,
+          "cached_input_tokens": 30080,
+          "output_tokens": 19
+        },
+        {
+          "seconds_from_launch": 5181.598,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 30295,
+          "cached_input_tokens": 30080,
+          "output_tokens": 21
+        },
+        {
+          "seconds_from_launch": 5354.482,
+          "actions": [],
+          "input_tokens": 33271,
+          "cached_input_tokens": 24960,
+          "output_tokens": 116
+        }
+      ],
+      "child": [
+        {
+          "seconds_from_launch": 17.861,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 28742,
+          "cached_input_tokens": 0,
+          "output_tokens": 101
+        },
+        {
+          "seconds_from_launch": 28.108,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 30493,
+          "cached_input_tokens": 28800,
+          "output_tokens": 85
+        },
+        {
+          "seconds_from_launch": 33.412,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 31022,
+          "cached_input_tokens": 30464,
+          "output_tokens": 111
+        },
+        {
+          "seconds_from_launch": 38.098,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 40080,
+          "cached_input_tokens": 31104,
+          "output_tokens": 102
+        },
+        {
+          "seconds_from_launch": 44.237,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 47334,
+          "cached_input_tokens": 40064,
+          "output_tokens": 103
+        },
+        {
+          "seconds_from_launch": 51.384,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 51541,
+          "cached_input_tokens": 47360,
+          "output_tokens": 203
+        },
+        {
+          "seconds_from_launch": 61.375,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 52926,
+          "cached_input_tokens": 51712,
+          "output_tokens": 153
+        },
+        {
+          "seconds_from_launch": 75.373,
+          "actions": [
+            "send_message"
+          ],
+          "input_tokens": 53411,
+          "cached_input_tokens": 52992,
+          "output_tokens": 109
+        },
+        {
+          "seconds_from_launch": 85.232,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 53532,
+          "cached_input_tokens": 53504,
+          "output_tokens": 105
+        },
+        {
+          "seconds_from_launch": 101.861,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 58021,
+          "cached_input_tokens": 53504,
+          "output_tokens": 81
+        },
+        {
+          "seconds_from_launch": 119.434,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 58148,
+          "cached_input_tokens": 57984,
+          "output_tokens": 213
+        },
+        {
+          "seconds_from_launch": 1647.795,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 58384,
+          "cached_input_tokens": 58368,
+          "output_tokens": 196
+        },
+        {
+          "seconds_from_launch": 1651.935,
+          "actions": [
+            "send_message"
+          ],
+          "input_tokens": 58827,
+          "cached_input_tokens": 58496,
+          "output_tokens": 64
+        },
+        {
+          "seconds_from_launch": 1657.572,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 58903,
+          "cached_input_tokens": 58880,
+          "output_tokens": 98
+        },
+        {
+          "seconds_from_launch": 1660.869,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 59346,
+          "cached_input_tokens": 58880,
+          "output_tokens": 34
+        },
+        {
+          "seconds_from_launch": 2578.894,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 59405,
+          "cached_input_tokens": 59264,
+          "output_tokens": 59
+        },
+        {
+          "seconds_from_launch": 2583.49,
+          "actions": [
+            "exec"
+          ],
+          "input_tokens": 59516,
+          "cached_input_tokens": 59392,
+          "output_tokens": 47
+        },
+        {
+          "seconds_from_launch": 2587.614,
+          "actions": [
+            "wait_agent"
+          ],
+          "input_tokens": 60207,
+          "cached_input_tokens": 59520,
+          "output_tokens": 34
+        },
+        {
+          "seconds_from_launch": 5351.009,
+          "actions": [],
+          "input_tokens": 60275,
+          "cached_input_tokens": 60160,
+          "output_tokens": 2899
+        }
+      ]
+    }
+  ]
+}
