@@ -54,6 +54,20 @@ class CodexHost:
             )
         self.continuations = {}
 
+    @staticmethod
+    def _issued_policy(delivery):
+        if delivery is None:
+            return None
+        return tuple(
+            delivery[key]
+            for key in (
+                "skill_path",
+                "skill_sha256",
+                "role_profile_path",
+                "role_profile_sha256",
+            )
+        )
+
     def _policy_paths(self, dispatch):
         delivery = dispatch.get("delivery")
         if not delivery:
@@ -155,14 +169,29 @@ class CodexHost:
             "-c",
             f"agents.{role}.config_file=" + json.dumps(str(profile_path)),
             "-c",
-            f"agents.{role}.description=" + json.dumps(f"Named {role} for this protected AL dispatch."),
+            f"agents.{role}.description="
+            + json.dumps(f"Named {role} for this protected AL dispatch."),
         ]
         if role != "al-engineer":
             args.extend(["-c", 'approval_policy="never"'])
         previous_parent = target = None
         offset = 0
+        delivery = dispatch.get("delivery")
+        policy = self._issued_policy(delivery)
+        skill_instruction = (
+            f"Use the installed myharness AL skill at {skill}. "
+            f"Load it using this exact native tool input:\n{expected_al_skill_read(skill)}"
+        )
         if warm:
-            previous_parent, _, target = self.continuations[warm]
+            previous_parent, _, target, previous_policy = self.continuations[warm]
+            if previous_policy is not None and policy != previous_policy:
+                raise CodexDeliveryError(
+                    "issued policy changed for the authenticated warm launcher"
+                )
+            if previous_policy is not None:
+                skill_instruction = (
+                    "Continue under the same packaged AL skill already loaded by this launcher. "
+                )
             offset = len(native_transcript(self.sessions, previous_parent))
             args.extend(["resume", previous_parent])
             launch = (
@@ -180,15 +209,13 @@ class CodexHost:
         request = (
             "$al\n"
             f"Continue the existing protected run {self.session_id} in {self.root}. "
-            "Use the installed myharness AL skill at "
-            f"{skill}. Load it using this exact native tool input:\n"
-            f"{expected_al_skill_read(skill)}"
+            f"{skill_instruction}"
             "Do not start a new run or generate a new plan. "
             f"The exact issued dispatch is {identifier}; {launch}"
             "Keep this launcher alive until the actual role finishes, "
             "then report its child identity. "
             "Prefer native completion notifications where available. Do not query list_agents. "
-            "If a blocking wait is required, use collaboration.wait_agent with timeout_ms=60000. "
+            "If a blocking wait is required, use collaboration.wait_agent with timeout_ms=300000. Native updates wake it early. "
             "A progress message or wait timeout is not completion: do not immediately re-wait. "
             "Use clock.sleep with duration_ms=60000 to await native notifications before another "
             "blocking wait. On a completion notification, finish without another wait "
@@ -388,8 +415,6 @@ class CodexHost:
         )
         child_meta = native_transcript(self.sessions, child)[0]["payload"]
         agent_path = child_meta["source"]["subagent"]["thread_spawn"].get("agent_path")
-        if isinstance(agent_path, str) and agent_path.startswith("/root/"):
-            self.continuations[child] = (parents[0], role, agent_path)
         data = {
             "agent_id": child,
             "parent_id": parents[0],
@@ -422,4 +447,10 @@ class CodexHost:
         if not receipt.exists() or not recover:
             with receipt.open("x", encoding="utf-8") as output:
                 json.dump(data, output, indent=2)
+        if isinstance(agent_path, str) and agent_path.startswith("/root/"):
+            if warm:
+                policy = self.continuations[warm][3]
+            else:
+                policy = None if recover else self._issued_policy(dispatch.get("delivery"))
+            self.continuations[child] = (parents[0], role, agent_path, policy)
         return child, str(result) if result.is_file() else None

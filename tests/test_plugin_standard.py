@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("plugin_host_home")
+
 
 @pytest.mark.parametrize("platform", ["claude", "codex"])
 @pytest.mark.parametrize("ready", [True, False])

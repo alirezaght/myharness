@@ -3,6 +3,18 @@ import os
 import pytest
 
 
+@pytest.fixture(scope="session")
+def plugin_host_storage(tmp_path_factory):
+    return tmp_path_factory.mktemp("plugin-host-home").resolve()
+
+
+@pytest.fixture
+def plugin_host_home(monkeypatch, plugin_host_storage):
+    """Keep host payloads and native sessions outside each disposable repository."""
+    monkeypatch.setenv("HOME", str(plugin_host_storage))
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+
+
 @pytest.fixture
 def launched(tmp_path_factory):
     from al.tests.runtime_run_helpers import launched as isolated_launcher

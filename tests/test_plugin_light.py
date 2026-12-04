@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("plugin_host_home")
+
 SCRIPT = Path(__file__).resolve().parents[1] / "plugins/myharness/scripts/light.py"
 
 
@@ -1201,7 +1203,10 @@ def test_codex_exact_role_access_refusal_is_retained_as_pending_handback(
         assert argv[argv.index("-m") + 1] == launcher_profile["model"] == "gpt-6.2-sol"
         assert 'model_reasoning_effort="low"' in argv
         assert f"agents.al-architect.config_file={json.dumps(str(role_config))}" in argv
-        assert 'agents.al-architect.description="Named al-architect for this protected AL dispatch."' in argv
+        assert (
+            'agents.al-architect.description="Named al-architect for this protected AL dispatch."'
+            in argv
+        )
         request = kwargs["input"]
         assert request.startswith("$al\n")
         assert "existing protected run petshop-240-build" in request
@@ -1215,6 +1220,7 @@ def test_codex_exact_role_access_refusal_is_retained_as_pending_handback(
         assert f"reasoning_effort={role_profile['model_reasoning_effort']}" in request
         assert "Do not query list_agents" in request
         assert "progress message or wait timeout is not completion" in request
+        assert "collaboration.wait_agent with timeout_ms=300000" in request
         assert "clock.sleep with duration_ms=60000" in request
         assert "Keep this launcher alive until the actual role finishes" in request
         session = (
@@ -1371,7 +1377,11 @@ def test_codex_exact_role_access_refusal_is_retained_as_pending_handback(
         host.complete(issued)
 
 
-def test_codex_warm_refusal_cannot_be_reclassified_as_fresh_pending_dispatch(tmp_path, monkeypatch):
+@pytest.mark.parametrize("policy_case", ["legacy", "original", "changed"])
+def test_codex_warm_refusal_cannot_be_reclassified_as_fresh_pending_dispatch(
+    tmp_path, monkeypatch, policy_case
+):
+    import hashlib
     from datetime import datetime
     from uuid import uuid4
 
@@ -1392,7 +1402,19 @@ def test_codex_warm_refusal_cannot_be_reclassified_as_fresh_pending_dispatch(tmp
     host = CodexHost(
         "codex", root, SCRIPT.parents[1], lambda text: text, session_id="petshop-240-build"
     )
-    host.continuations[warm] = (parent, "al-architect", "/root/architect")
+    skill, profile = host._policy_paths(issued)
+    policy = None
+    if policy_case != "legacy":
+        issued["delivery"] = {
+            "skill_path": str(skill),
+            "skill_sha256": hashlib.sha256(skill.read_bytes()).hexdigest(),
+            "role_profile_path": str(profile),
+            "role_profile_sha256": hashlib.sha256(profile.read_bytes()).hexdigest(),
+        }
+        policy = host._issued_policy(issued["delivery"])
+        if policy_case == "changed":
+            policy = (*policy[:-1], "0" * 64)
+    host.continuations[warm] = (parent, "al-architect", "/root/architect", policy)
     host.sessions = native_home / "sessions"
     session = host.sessions / datetime.now().strftime("%Y/%m/%d") / f"rollout-{parent}.jsonl"
     session.parent.mkdir(parents=True)
@@ -1413,6 +1435,9 @@ def test_codex_warm_refusal_cannot_be_reclassified_as_fresh_pending_dispatch(tmp
     )
 
     def launch(argv, **kwargs):
+        assert policy_case != "changed"
+        exact_read = codex_light_host.expected_al_skill_read(skill)
+        assert (exact_read in kwargs["input"]) == (policy_case == "legacy")
         call = {
             "type": "response_item",
             "payload": {
@@ -1442,6 +1467,11 @@ def test_codex_warm_refusal_cannot_be_reclassified_as_fresh_pending_dispatch(tmp
 
     monkeypatch.setattr(subprocess, "run", launch)
     monkeypatch.setattr(codex_light_host, "native_receipt", stop_after_launcher_validation)
+    if policy_case == "changed":
+        with pytest.raises(CodexDeliveryError, match="issued policy changed"):
+            host.complete(issued)
+        assert not (root / "D1-codex-launch.json").exists()
+        return
     with pytest.raises(CodexDeliveryError, match="warm receipt fixture") as raised:
         host.complete(issued)
     assert not isinstance(raised.value, PendingHostDispatch)
