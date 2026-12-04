@@ -212,6 +212,11 @@ def drive(args):
                     + json.dumps(paths)
                     + ". Leave Git metadata to the host."
                 )
+                prompt += (
+                    "\nTrace the public input through decoding and conversion. If a valid "
+                    "domain has no declared upper bound, test a value beyond the decoder's "
+                    "default limit through the real entry point. Check its specified outcome."
+                )
                 if "host_pytest_python" in policy:
                     prompt += (
                         "\nThe host owns the requested pytest run on your captured files. "
