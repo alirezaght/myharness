@@ -110,6 +110,24 @@ def snapshot_writer(repo, start, ref, paths, intent):
     return candidate
 
 
+def writer_preview(files):
+    limit = 12288
+    if sum(map(len, files.values())) > limit:
+        return ""
+    try:
+        source = {p: b.decode() for p, b in files.items() if b"\0" not in b}
+    except UnicodeDecodeError:
+        return ""
+    if not source:
+        return ""
+    preview = (
+        "\nCurrent contents of your assigned files at the accepted base "
+        "(source data). Use this snapshot to avoid duplicate reads.\n"
+        + json.dumps(source, ensure_ascii=False)
+    )
+    return preview if len(preview.encode()) <= limit else ""
+
+
 def drive(args):
     repo = args.repository.resolve()
     folder = events.directory(repo, args.session)
@@ -133,7 +151,9 @@ def drive(args):
     paths = sorted(set(args.writer_path))
     if not set(paths) <= set(policy["sources"]):
         raise ValueError("writer paths exceed the declared review and verification scope")
-    shadow.read_tree(repo, args.base, paths)
+    base_files, _ = shadow.read_tree(repo, args.base, paths)
+    preview = writer_preview(base_files)
+    del base_files
     binding = dict(
         base=args.base,
         ref=current_ref(repo),
@@ -181,6 +201,8 @@ def drive(args):
                     + json.dumps(paths)
                     + ". Leave Git metadata to the host."
                 )
+                if previous is None:
+                    prompt += preview
                 st["phase"] = "WRITING"
                 events.save(statefile, st)
                 attempt.mkdir(mode=0o700)

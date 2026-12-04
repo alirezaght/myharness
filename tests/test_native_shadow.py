@@ -95,3 +95,55 @@ def test_pinned_commits_delete_sources_preserve_mode_and_grade_the_whole_suite(
     assert report["reference_verdict"] == "PASS" and report["verdict"] == "INCOMPLETE"
     assert report["unmaterialized_changed_paths"] == ["config.json"]
     assert report["shadow"]["mode"] == "full_fallback" and len(called) == 4
+
+
+def test_delivered_observations_only_name_tests_that_ran(shadow, tmp_path, monkeypatch):
+    import os
+    import sys
+
+    import native_pytest_gate as gate
+    import native_verify
+
+    suite = tmp_path / "tests"
+    suite.mkdir()
+    (suite / "test_stock.py").write_text(
+        "import pytest\n"
+        "@pytest.mark.parametrize('value', ['x' * 600])\n"
+        "def test_long(value): assert value\n"
+        "def test_selected(): assert True\ndef test_deselected(): assert False\n"
+    )
+    (suite / "conftest.py").write_text(
+        "def pytest_collection_modifyitems(config, items):\n"
+        "    excluded = [item for item in items if item.name == 'test_deselected']\n"
+        "    items[:] = [item for item in items if item not in excluded]\n"
+        "    config.hook.pytest_deselected(items=excluded)\n"
+    )
+    command = []
+
+    def docker(*args):
+        if args[0] == "create":
+            # Run the production verifier with its container mount paths translated locally.
+            runner = args[-2].replace("/oracle", str(suite)).replace("/work", str(tmp_path))
+            runner = runner.replace("/tmp/test.log", str(tmp_path / "test.log"))
+            command.extend([sys.executable, "-B", "-c", runner, args[-1]])
+        elif args[0] == "start":
+            return subprocess.check_output(
+                command,
+                cwd=suite,
+                text=True,
+                env={**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+            )
+        elif args[0] == "inspect":
+            return "0"
+        return ""
+
+    monkeypatch.setattr(native_verify, "docker", docker)
+    receipt = gate._run_container(tmp_path, suite, None, "test-image")
+    assert receipt == dict(
+        exit=0,
+        passed=2,
+        skipped=0,
+        delivered_checks_complete=False,
+        delivered_checks=["test_stock.py::test_selected"],
+        verdict="PASS",
+    )

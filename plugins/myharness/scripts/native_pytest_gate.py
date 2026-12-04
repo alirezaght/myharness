@@ -14,13 +14,24 @@ class Count:
     def __init__(self):
         self.passed = self.skipped = 0
         self.observed = set()
+        self.observed_bytes = 0
+        self.truncated = False
     def pytest_runtest_logreport(self, report):
         xfailed = hasattr(report, 'wasxfail')
-        if report.when == "call" and report.passed and not xfailed and report.nodeid in wanted:
-            self.observed.add(report.nodeid)
+        if report.when == "call" and report.passed and not xfailed:
+            if wanted is None and report.nodeid not in self.observed:
+                size = len(json.dumps(report.nodeid)) + 2
+                if size > 512 or self.observed_bytes + size > 16384:
+                    self.truncated = True
+                else:
+                    self.observed_bytes += size
+                    self.observed.add(report.nodeid)
+            elif wanted is not None and report.nodeid in wanted:
+                self.observed.add(report.nodeid)
         self.passed += int(report.when == 'call' and report.passed and not xfailed)
         self.skipped += int(report.skipped or hasattr(report, 'wasxfail'))
-wanted = set(json.loads(sys.argv[1]))
+selection = json.loads(sys.argv[1])
+wanted = None if selection is None else set(selection)
 counts = Count()
 sys.path.insert(0, '/work')
 output = os.dup(1)
@@ -33,6 +44,9 @@ with open('/tmp/test.log','w') as log:
     sys.stdout.flush()
 with os.fdopen(output, 'w') as stream:
     summary = dict(exit=result, passed=counts.passed, skipped=counts.skipped)
+    if wanted is None:
+        summary['delivered_checks'] = sorted(counts.observed)
+        summary['delivered_checks_complete'] = not counts.truncated
     if wanted:
         summary['passed_checks'] = sorted(counts.observed)
     print(json.dumps(summary),file=stream)
@@ -194,7 +208,7 @@ def _run_container(frozen, destination, policy, image):
         "-B",
         "-c",
         RUN,
-        json.dumps(sorted(selected_checks(policy)) if policy else []),
+        json.dumps(sorted(selected_checks(policy)) if policy is not None else None),
     )
     try:
         result = json.loads(docker("start", "-a", name))
@@ -206,6 +220,8 @@ def _run_container(frozen, destination, policy, image):
         raise ValueError("invalid pytest verifier result")
     if policy is not None:
         review_gaps(policy, result)
+    delivered_checks = result.pop("delivered_checks") if policy is None else None
+    complete = result.pop("delivered_checks_complete") if policy is None else None
     observed = result.pop("passed_checks", None)
     if (
         not isinstance(result, dict)
@@ -215,7 +231,21 @@ def _run_container(frozen, destination, policy, image):
         raise ValueError("invalid pytest verifier result")
     if policy is None:
         ok = result["exit"] == 0 and result["passed"] > 0 and result["skipped"] == 0
-        return dict(result, verdict="PASS" if ok else "FAIL")
+        if (
+            type(complete) is not bool
+            or not isinstance(delivered_checks, list)
+            or any(not isinstance(node, str) or not node for node in delivered_checks)
+            or len(delivered_checks) != len(set(delivered_checks))
+            or len(delivered_checks) > result["passed"]
+            or len(json.dumps(delivered_checks)) > 16386
+        ):
+            raise ValueError("invalid delivered test observations")
+        return dict(
+            result,
+            delivered_checks=delivered_checks,
+            delivered_checks_complete=complete,
+            verdict="PASS" if ok else "FAIL",
+        )
     ok = result == {"exit": 0, "passed": policy["expected_passes"], "skipped": 0}
     if observed is not None:
         result["passed_checks"] = observed

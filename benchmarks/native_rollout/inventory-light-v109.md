@@ -106,3 +106,35 @@ On the frozen inventory maintenance task, LIGHT used **375,273 raw tokens (1.82�
 The host dispatched each role and ran the pinned verifier. There was no supervisor invocation or interactive approval in this run. Separate infrastructure approval token telemetry is unavailable. Writer timings cover the CLI process. Reviewer timings cover its recorded model task. Wall time runs from creation of the task state directory to the approval output. An earlier setup trial stopped after a second review block because its verifier contract omitted the delivered test suite. Its costs are outside this paired measurement.
 
 Both products passed all 45 original external checks and 30 transfer checks. LIGHT passed 89 delivered tests and direct passed 88. Direct's tests caught both incorrect fixed-key write mutations. LIGHT's tests missed both. At 32 threads, median checked transfers per second over six samples were 11,920 for LIGHT and 11,727 for direct. The samples overlap. This pair establishes the usage and time thresholds on this task, with mixed quality evidence and no broad scalability or security conclusion. [Per-role usage, correctness results and throughput samples](inventory-light-v118.json)
+
+## LIGHT write-target review on v0.1.119
+
+The v0.1.118 suite used the same two IDs for every successful transfer. A fixed source of 1 or destination of 2 was indistinguishable from the selected record. The reviewer now checks each persisted target against a distinguishing input, a readback and unaffected records. The verifier reports observed passing pytest node IDs, including whether the list fits the evidence budget.
+
+All runs started from the same inventory commit and used the same frozen task, operator contract, Docker image and matched direct baseline (206,329 raw tokens, 91.96 seconds). Raw usage includes cached tokens. Repeated writer turns are measured from distinct native responses. Elapsed time spans creation of task state to driver output.
+
+| Trial | Final state | Raw tokens | Direct ratio | Wall seconds | Direct ratio |
+|---|---|---:|---:|---:|---:|
+| Scenario evidence | BLOCKED | 342,289 | 1.66× | 150.85 | 1.64× |
+| All-or-nothing test IDs | BLOCKED | 326,563 | 1.58× | 143.36 | 1.56× |
+| Bounded test IDs | APPROVED | 374,771 | 1.82× | 206.35 | 2.24× |
+| Writer preview, provider interruption | BLOCKED | 357,427 | 1.73× | 6104.76 | 66.39× |
+| Final uninterrupted run | APPROVED | 355,703 | 1.72× | 148.39 | 1.61× |
+
+The interrupted trial includes the interval after the provider reported exhausted workspace credits. Its resumed reviewer confirmed the wrong-write fixes but could not verify the specified host interpreter from the Docker evidence. The trial remains blocked.
+
+| Final run | Raw tokens | Cached input | Seconds |
+|---|---:|---:|---:|
+| Original writer | 189,531 | 171,264 | 80.93 |
+| Independent review | 24,298 | 10,368 | 13.44 |
+| Writer correction | 118,753 | 113,920 | 34.87 |
+| Fresh re-review | 23,121 | 10,368 | 11.57 |
+
+The corrected LIGHT product had 88 passed delivered tests, direct had 88 passed. Both passed all 45 original external checks and 30 transfer checks. Each of the two wrong-key substitutions was applied independently to archived product code and graded with that product’s delivered suite.
+
+| Mutation | Initial LIGHT suite | Corrected LIGHT suite | Direct suite |
+|---|---|---|---|
+| Force source write to record 1 | 87 passed | 1 failed, 87 passed | 1 failed, 87 passed |
+| Force destination write to record 2 | 1 failed, 86 passed | 2 failed, 86 passed | 2 failed, 86 passed |
+
+At 32 threads, six alternating samples gave medians of 11,201 checked transfers/s for LIGHT and 11,338 for direct. This single paired workload cannot establish a general throughput or security advantage. [Complete run evidence](inventory-light-v119.json)

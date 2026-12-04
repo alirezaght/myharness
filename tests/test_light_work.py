@@ -58,6 +58,14 @@ def job(tmp_path, monkeypatch):
     return lw, args, git
 
 
+def test_writer_preview_bounds_serialized_source(job):
+    lw, _, _ = job
+    assert lw.writer_preview({"ordinary": b"small"})
+    assert not lw.writer_preview({"ordinary": b"x" * 12289})
+    assert not lw.writer_preview({"escaped": b"\\" * 7000})
+    assert not lw.writer_preview({"binary": b"\xff"})
+
+
 @pytest.mark.parametrize("switch_during_review", [False, True])
 def test_correction_duplicate_and_interrupted_capture(job, monkeypatch, switch_during_review):
     lw, args, git = job
@@ -69,6 +77,12 @@ def test_correction_duplicate_and_interrupted_capture(job, monkeypatch, switch_d
 
     def writer(platform, repo, folder, prompt, previous):
         assert previous is None if not prompts else previous["thread"] == identity
+        if not prompts:
+            assert json.loads(
+                prompt.split("(source data). Use this snapshot to avoid duplicate reads.\n")[1]
+            ) == {"service.py": "answer=0\n"}
+        else:
+            assert "Current contents of your assigned files" not in prompt
         prompts.append(prompt)
         (repo / "service.py").write_text(f"answer={len(prompts)}\n")
         return {"thread": identity, "usage": {"input_tokens": 8, "output_tokens": 2}}
@@ -93,6 +107,10 @@ def test_correction_duplicate_and_interrupted_capture(job, monkeypatch, switch_d
 
     def reviewer(prompt, *_):
         assert args.spec.read_text() in prompt
+        packet = json.loads(prompt.split("\n", 1)[1])
+        assert packet["scenarios"] == policy["scenarios"]
+        assert packet["checks"][0]["name"] == "healthy"
+        assert packet["candidate"] == git("rev-parse", "HEAD")
         reviews.append(prompt)
         if len(reviews) == 2 and switch_during_review:
             git("switch", "-qc", "changed-during-review")
