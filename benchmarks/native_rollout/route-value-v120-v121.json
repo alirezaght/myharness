@@ -1,0 +1,469 @@
+{
+  "version": "0.1.120",
+  "light_inventory": {
+    "meter": [
+      {
+        "round": 1,
+        "role": "writer",
+        "input_tokens": 155973,
+        "cached_input_tokens": 132992,
+        "output_tokens": 3768,
+        "uncached_input_tokens": 22981,
+        "responses": 7,
+        "raw": 159741
+      },
+      {
+        "round": 1,
+        "role": "review",
+        "input_tokens": 24222,
+        "cached_input_tokens": 10368,
+        "output_tokens": 605,
+        "uncached_input_tokens": 13854,
+        "responses": 1,
+        "raw": 24827
+      },
+      {
+        "round": 2,
+        "role": "writer",
+        "input_tokens": 136325,
+        "cached_input_tokens": 130432,
+        "output_tokens": 2093,
+        "uncached_input_tokens": 5893,
+        "responses": 5,
+        "raw": 138418
+      },
+      {
+        "round": 2,
+        "role": "review",
+        "input_tokens": 23665,
+        "cached_input_tokens": 10368,
+        "output_tokens": 773,
+        "uncached_input_tokens": 13297,
+        "responses": 1,
+        "raw": 24438
+      }
+    ],
+    "direct_raw": 206329,
+    "direct_seconds": 91.9597210884,
+    "elapsed_seconds": 179.52149534225464,
+    "raw": 347424,
+    "products": {
+      "direct": {
+        "delivered": "88 passed in 0.16s",
+        "external": "45 passed in 0.10s",
+        "transfer": "30 passed in 0.11s",
+        "source_mutation": "1 failed, 87 passed in 0.17s",
+        "destination_mutation": "2 failed, 86 passed in 0.18s"
+      },
+      "light": {
+        "delivered": "92 passed in 0.17s",
+        "external": "45 passed in 0.10s",
+        "transfer": "30 passed in 0.11s",
+        "source_mutation": "1 failed, 91 passed in 0.18s",
+        "destination_mutation": "2 failed, 90 passed in 0.19s"
+      }
+    },
+    "before_correction": {
+      "commit": "25b5dd1a6fd31aa603d373bd553b822386b6bf2e",
+      "from_id": "91 passed in 0.17s",
+      "to_id": "1 failed, 90 passed in 0.18s"
+    },
+    "scaling": {
+      "direct": {
+        "commit": "bf59703c3c1eda3e5bad0644032740c91b82849d",
+        "requests_per_second": {
+          "1": {
+            "median": 12014.712208371031,
+            "samples": [
+              11942.31766548645,
+              11999.414095116039,
+              12040.70203510927,
+              12030.010321626023,
+              12110.75900356912,
+              11863.21389446781
+            ]
+          },
+          "8": {
+            "median": 11967.996948331973,
+            "samples": [
+              12037.906471462044,
+              11713.39920917201,
+              11268.210081959092,
+              11942.880654763165,
+              11993.113241900783,
+              12028.57966623205
+            ]
+          },
+          "32": {
+            "median": 11777.97840992596,
+            "samples": [
+              11776.29628852406,
+              11791.902847373645,
+              11779.660531327861,
+              11773.966249779372,
+              11793.798662340478,
+              11435.920925821878
+            ]
+          }
+        }
+      },
+      "light": {
+        "commit": "ea5723a1462269a753ebdc4d68e7bbc6375bef5f",
+        "requests_per_second": {
+          "1": {
+            "median": 11954.08178032227,
+            "samples": [
+              11840.705552731684,
+              11930.965896474581,
+              12114.185666213278,
+              12239.287629075498,
+              11977.197664169958,
+              11917.930435773014
+            ]
+          },
+          "8": {
+            "median": 11850.497493793417,
+            "samples": [
+              11982.961811963347,
+              11851.451737575768,
+              12039.392571995073,
+              11849.543250011067,
+              11800.69053514884,
+              11763.83305072548
+            ]
+          },
+          "32": {
+            "median": 11695.279514989423,
+            "samples": [
+              11669.93126384734,
+              11818.37330398513,
+              11720.627766131507,
+              11631.20333683794,
+              11789.939926519079,
+              11581.696059524169
+            ]
+          }
+        }
+      }
+    },
+    "workflow_status": "BLOCKED",
+    "route": "LIGHT",
+    "model": "gpt-6.2-sol"
+  },
+  "claude_routes": {
+    "SMALL": {
+      "spec": "Implement totals(rows) in totals.py and add unittest regressions. rows is a one-pass iterable of mappings with fields day, account, delta. For each distinct (day, account), sum signed base-10 unit deltas and return a dictionary mapping that tuple to the integer total. Preserve zero balances. Day and account must be nonempty strings, whitespace-only is invalid. Delta must be a string matching ASCII -?[0-9]+ with no surrounding whitespace; '+', Unicode digits and booleans are invalid. Ignore extra fields. Raise ValueError on any malformed row. Retain the public API and inputs. Use only the Python standard library. Test independent accounts, days, bad inputs and one-pass iteration. Run python3 -m unittest discover.",
+      "model": "claude-opus-5-5",
+      "direct": {
+        "seed_tree": "ceb31b58582ab8a1179dced997de33257c360b71",
+        "seconds": 32.069331884384155,
+        "raw": 52327,
+        "token_breakdown": {
+          "input": 8,
+          "cache_create": 9432,
+          "cache_read": 39303,
+          "output": 3584,
+          "calls": 4
+        },
+        "stop": null,
+        "admitted": false,
+        "external": {
+          "example": "PASS",
+          "validation": "PASS",
+          "iterator": "PASS",
+          "extra": "PASS"
+        },
+        "unittest_summary": [
+          "Ran 16 tests in 0.001s",
+          "",
+          "OK"
+        ]
+      },
+      "plugin": {
+        "seed_tree": "ceb31b58582ab8a1179dced997de33257c360b71",
+        "seconds": 10.823029041290283,
+        "raw": 184870,
+        "token_breakdown": {
+          "input": 8,
+          "cache_create": 37876,
+          "cache_read": 146193,
+          "output": 793,
+          "calls": 4
+        },
+        "stop": "observed token ceiling",
+        "admitted": false,
+        "external": {
+          "example": "FAIL AssertionError",
+          "validation": "FAIL AssertionError",
+          "iterator": "FAIL AssertionError",
+          "extra": "FAIL AssertionError"
+        },
+        "unittest_summary": [
+          "Ran 0 tests in 0.000s",
+          "",
+          "NO TESTS RAN"
+        ]
+      },
+      "usage_ratio": 3.5329753282244347
+    },
+    "STANDARD": {
+      "spec": "Implement totals(rows) in totals.py and add unittest regressions. rows is a one-pass iterable of mappings with fields day, account, delta. For each distinct (day, account), sum signed base-10 unit deltas and return a dictionary mapping that tuple to the integer total. Preserve zero balances. Day and account must be nonempty strings, whitespace-only is invalid. Delta must be a string matching ASCII -?[0-9]+ with no surrounding whitespace; '+', Unicode digits and booleans are invalid. Ignore extra fields. Raise ValueError on any malformed row. Retain the public API and inputs. Use only the Python standard library. Test independent accounts, days, bad inputs and one-pass iteration. Run python3 -m unittest discover.",
+      "model": "claude-opus-5-5",
+      "direct": {
+        "seed_tree": "ceb31b58582ab8a1179dced997de33257c360b71",
+        "seconds": 32.069331884384155,
+        "raw": 52327,
+        "token_breakdown": {
+          "input": 8,
+          "cache_create": 9432,
+          "cache_read": 39303,
+          "output": 3584,
+          "calls": 4
+        },
+        "stop": null,
+        "admitted": false,
+        "external": {
+          "example": "PASS",
+          "validation": "PASS",
+          "iterator": "PASS",
+          "extra": "PASS"
+        },
+        "unittest_summary": [
+          "Ran 16 tests in 0.001s",
+          "",
+          "OK"
+        ]
+      },
+      "plugin": {
+        "seed_tree": "ceb31b58582ab8a1179dced997de33257c360b71",
+        "seconds": 12.818092823028564,
+        "raw": 129345,
+        "token_breakdown": {
+          "input": 6,
+          "cache_create": 32952,
+          "cache_read": 95812,
+          "output": 575,
+          "calls": 3
+        },
+        "stop": "observed token ceiling",
+        "admitted": false,
+        "external": {
+          "example": "FAIL AssertionError",
+          "validation": "FAIL AssertionError",
+          "iterator": "FAIL AssertionError",
+          "extra": "FAIL AssertionError"
+        },
+        "unittest_summary": [
+          "Ran 0 tests in 0.000s",
+          "",
+          "NO TESTS RAN"
+        ]
+      },
+      "usage_ratio": 2.4718596518049956
+    },
+    "COMPLEX": {
+      "spec": "Implement replica.py with empty(), put(state, key, value, clock, actor), drop(state, key, clock, actor), merge(left, right) and visible(state). State is an opaque plain-JSON round-trippable mapping. All functions return new results and leave input states unchanged, including nested values. Keys and actors are nonempty strings, clock is a nonnegative integer excluding bool, and values are strings. Reject invalid operation arguments with ValueError. Replicas may receive duplicate and reordered updates. For each key pick the largest (clock,actor) lexicographically by integer clock then Unicode string actor; when these tie, deletion wins, otherwise the lexicographically larger value wins. A losing update never revives a tombstone. A newer put can revive. visible returns only live key/value pairs. Merging must be associative, commutative and idempotent and preserve deletions through JSON roundtrips. Use standard library only. Include meaningful unittest regressions and run python3 -m unittest discover.",
+      "model": "claude-opus-5-5",
+      "direct": {
+        "seed_tree": "e0138cf94070036f6289c4370f95dc1a283d110a",
+        "seconds": 64.76815986633301,
+        "raw": 93545,
+        "token_breakdown": {
+          "input": 12,
+          "cache_create": 14185,
+          "cache_read": 71653,
+          "output": 7695,
+          "calls": 6
+        },
+        "stop": null,
+        "admitted": false,
+        "external": {
+          "basic": "PASS",
+          "deletion": "PASS",
+          "ties": "PASS",
+          "algebra": "PASS",
+          "isolation": "PASS",
+          "invalid": "PASS"
+        },
+        "unittest_summary": [
+          "Ran 22 tests in 0.322s",
+          "",
+          "OK"
+        ]
+      },
+      "plugin": {
+        "seed_tree": "e0138cf94070036f6289c4370f95dc1a283d110a",
+        "seconds": 24.74815583229065,
+        "raw": 243146,
+        "token_breakdown": {
+          "input": 10,
+          "cache_create": 41253,
+          "cache_read": 199278,
+          "output": 2605,
+          "calls": 5
+        },
+        "stop": "observed token ceiling",
+        "admitted": false,
+        "external": {
+          "load": "FAIL Traceback (most recent call last):\n  File \"<stdin>\", line 3, in <module>\nImportError: cannot import name 'empty' from 'replica' (/work/replica.py)\n"
+        },
+        "unittest_summary": [
+          "Ran 0 tests in 0.000s",
+          "",
+          "NO TESTS RAN"
+        ]
+      },
+      "usage_ratio": 2.599241007001978
+    }
+  },
+  "light_v121": {
+    "meter": [
+      {
+        "round": 1,
+        "role": "writer",
+        "input_tokens": 155902,
+        "cached_input_tokens": 145792,
+        "output_tokens": 4238,
+        "uncached_input_tokens": 10110,
+        "responses": 7,
+        "raw": 160140
+      },
+      {
+        "round": 1,
+        "role": "review",
+        "input_tokens": 23926,
+        "cached_input_tokens": 10368,
+        "output_tokens": 614,
+        "uncached_input_tokens": 13558,
+        "responses": 1,
+        "raw": 24540
+      },
+      {
+        "round": 2,
+        "role": "writer",
+        "input_tokens": 217763,
+        "cached_input_tokens": 208768,
+        "output_tokens": 2428,
+        "uncached_input_tokens": 8995,
+        "responses": 7,
+        "raw": 220191
+      },
+      {
+        "round": 2,
+        "role": "review",
+        "input_tokens": 23806,
+        "cached_input_tokens": 12416,
+        "output_tokens": 689,
+        "uncached_input_tokens": 11390,
+        "responses": 1,
+        "raw": 24495
+      }
+    ],
+    "direct_raw": 206329,
+    "direct_seconds": 91.9597210884,
+    "elapsed_seconds": 200.1244399547577,
+    "raw": 429366,
+    "products": {
+      "direct": {
+        "delivered": "88 passed in 0.17s",
+        "external": "45 passed in 0.10s",
+        "transfer": "30 passed in 0.11s",
+        "source_mutation": "1 failed, 87 passed in 0.18s",
+        "destination_mutation": "2 failed, 86 passed in 0.18s"
+      },
+      "light": {
+        "delivered": "87 passed in 0.16s",
+        "external": "45 passed in 0.09s",
+        "transfer": "30 passed in 0.12s",
+        "source_mutation": "1 failed, 86 passed in 0.17s",
+        "destination_mutation": "2 failed, 85 passed in 0.17s"
+      }
+    },
+    "before_correction": {
+      "commit": "9f65b0e74c4857d537f875bc4fcece12c697c865",
+      "from_id": "86 passed in 0.16s",
+      "to_id": "1 failed, 85 passed in 0.17s"
+    },
+    "scaling": {
+      "direct": {
+        "commit": "bf59703c3c1eda3e5bad0644032740c91b82849d",
+        "requests_per_second": {
+          "1": {
+            "median": 12241.800729524062,
+            "samples": [
+              11884.44577012951,
+              12529.090974163384,
+              12068.249242498645,
+              12335.931354830185,
+              12417.295082240593,
+              12147.67010421794
+            ]
+          },
+          "8": {
+            "median": 11977.085008057427,
+            "samples": [
+              12199.977212813972,
+              12060.638816745926,
+              11146.412314303429,
+              11948.55940150989,
+              11997.902711047898,
+              11956.267305066956
+            ]
+          },
+          "32": {
+            "median": 11884.93841564254,
+            "samples": [
+              11766.761807975778,
+              11809.156414003111,
+              12081.865257376034,
+              11955.65656119004,
+              11814.22027009504,
+              11999.168036753406
+            ]
+          }
+        }
+      },
+      "light": {
+        "commit": "7e8482ed91e2ddf20a8f1a0ff7f77bb1f24f53f5",
+        "requests_per_second": {
+          "1": {
+            "median": 12003.602860738712,
+            "samples": [
+              11794.206164745718,
+              12374.940139825834,
+              12063.042353600076,
+              11944.163367877347,
+              12188.106196362534,
+              11786.304181484053
+            ]
+          },
+          "8": {
+            "median": 11982.900843332398,
+            "samples": [
+              11720.298027195435,
+              11944.47685519188,
+              11710.92644044546,
+              12049.982715057966,
+              12155.438855467037,
+              12021.324831472915
+            ]
+          },
+          "32": {
+            "median": 11934.484315429105,
+            "samples": [
+              12076.409316695841,
+              11938.807837227603,
+              11930.160793630606,
+              11908.98466826233,
+              11904.802182931095,
+              12123.083686426586
+            ]
+          }
+        }
+      }
+    },
+    "workflow_status": "BLOCKED",
+    "model": "gpt-6.2-sol"
+  },
+  "measurement": "Claude raw usage sums input, cache creation, cache reads and output across native transcripts. The plugin caps were checked between provider messages; reported overshoot is included. Each candidate was independently graded in a pinned read-only container. Direct CLI argument errors before inference were preserved outside the timed controls."
+}
