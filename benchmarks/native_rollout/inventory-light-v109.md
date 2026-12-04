@@ -64,3 +64,15 @@ The changed Engineer instructions clarify which checks the host runs at handback
 A fresh reviewer found that a valid missing inventory ID could receive 400 instead of 404. The original Engineer corrected it and a second independent review approved the product. It passed 96 delivered tests, 45 external inventory checks and 30 external transfer checks. Its tests caught both incorrect write targets, as did the matched direct control. A larger delivered test count alone does not demonstrate improved maintainability.
 
 The approved LIGHT run consumed **3,429,263 raw tokens in 981.68 seconds**. Relative to the same 206,329-token, 91.96-second direct control, that is **16.62× tokens and 10.68× elapsed time**. The wall time includes the operator handoff and a provider stream timeout during correction. No delay or retry was subtracted. One direct sample is shared between these two version comparisons. The separate active-writer benchmark uses another task and workflow. [Per-dispatch cache and usage totals for both releases](inventory-light-prepared-meter.json)
+
+## Throughput of the matched maintenance products
+
+Six rotating samples per product and thread count each ran 1,024 in-process transfers. Separate clients shared one Flask app. Every response identified the expected source and destination and preserved the combined balance, and the final balances matched the starting quantities.
+
+| Threads | Direct transfers/s | v0.1.114 LIGHT | v0.1.115 LIGHT |
+| ---: | ---: | ---: | ---: |
+| 1 | 13,103 | 13,148 | 13,202 |
+| 8 | 12,936 | 12,942 | 13,001 |
+| 32 | 12,768 | 12,788 | 12,957 |
+
+The v0.1.115 median at 32 threads was 1.5% above direct on this machine. All products also returned 404 for the reviewed large positive missing ID. The operator decision interval, already included in wall time, was 41.15 seconds for v0.1.114 and 44.36 seconds for v0.1.115. [Raw timing samples](inventory-light-prepared-scaling.json) · [Workload](inventory_transfer_scaling.py)
