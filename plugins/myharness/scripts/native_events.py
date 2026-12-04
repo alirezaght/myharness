@@ -58,6 +58,7 @@ def enqueue(
     *,
     launch=False,
     require_coverage=False,
+    host_pytest_python=None,
 ):
     import native_shadow as shadow
     import native_verify as verifier
@@ -71,6 +72,9 @@ def enqueue(
     if len(raw) > 1024**2:
         raise ValueError("contract exceeds checkpoint budget")
     spec = json.loads(raw)
+    import light_pytest
+
+    light_pytest.check_opt_in(spec, host_pytest_python)
     verifier.validate(spec)
     if "pytest_gate" in spec:
         import native_pytest_gate
@@ -88,6 +92,8 @@ def enqueue(
         contract=verifier.digest(raw),
         review_paths=sorted(set(policy) | set(review_paths)),
     )
+    if host_pytest_python is not None:
+        binding["host_pytest_python"] = host_pytest_python
     adaptive = "important_requirements" in spec.get("pytest_gate", {})
     if require_coverage and not adaptive:
         raise ValueError("finish requires an operator mapping of important requirements")
@@ -185,6 +191,11 @@ def work(repo, task):
                     contract,
                     binding["image"],
                     before_case=current,
+                    **(
+                        {"host_pytest_python": binding["host_pytest_python"]}
+                        if "host_pytest_python" in binding
+                        else {}
+                    ),
                 )
                 if receipt["operator_contract_sha256"] != binding["contract"]:
                     raise ValueError("checkpoint contract changed during verification")
@@ -401,6 +412,8 @@ def run_review(repo, folder, expected, provider, timeout):
             "each role, read back the selected records and check unaffected peers. BLOCK if "
             "any target is indistinguishable. A response alone cannot prove persistence. "
             "Cite a named host scenario or a node ID from delivered_checks for execution claims. "
+            "When host_pytest is present, the host owns the requested local pytest run. Use "
+            "its candidate, executable, selected path and exit as the authoritative receipt. "
             "Writer commands with exit zero precede candidate capture. The pinned verifier "
             "independently tests the captured tree. Writer argv alone gives no local version, "
             "working directory or test selection evidence. Cite each for its own execution. "
@@ -420,6 +433,7 @@ def run_review(repo, folder, expected, provider, timeout):
                     "scenarios": spec["scenarios"],
                     "checks": evidence["cases"],
                     "pytest_gate": evidence.get("pytest_gate"),
+                    "host_pytest": evidence.get("host_pytest"),
                     "writer_pytest_before_capture": context.get("writer_pytest_before_capture"),
                     "verifier_image": binding["image"],
                     "delivered_pytest": evidence.get("delivered_pytest"),
@@ -556,6 +570,24 @@ def accept(repo, folder, expected):
         if hashlib.sha256(raw).hexdigest() != binding["contract"]:
             raise ValueError("operator contract changed")
         spec = json.loads(raw)
+        import light_pytest
+
+        light_pytest.check_opt_in(spec, binding.get("host_pytest_python"))
+        if "host_pytest_python" in spec:
+            result = receipt.get("host_pytest", {})
+            selection = spec["delivered_pytest"]
+            argv = light_pytest.command(binding["host_pytest_python"], selection)
+            if (
+                not isinstance(result, dict)
+                or result.get("candidate") != binding["candidate"]
+                or result.get("argv") != argv
+                or result.get("selection") != selection
+                or type(result.get("exit")) is not int
+                or result["exit"] != 0
+                or result.get("verdict") != "PASS"
+                or not result.get("cwd")
+            ):
+                raise ValueError("approval requires a passing candidate-bound host pytest receipt")
         if "delivered_pytest" in spec:
             summary = receipt.get("delivered_pytest")
             if (

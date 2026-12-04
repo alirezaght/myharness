@@ -1,0 +1,927 @@
+{
+  "routes": {
+    "COMPLEX-direct": {
+      "metrics": {
+        "seconds": 64.10772824287415,
+        "rc": 0,
+        "route": "COMPLEX",
+        "arm": "direct",
+        "seed": "e0138cf94070036f6289c4370f95dc1a283d110a",
+        "tokens": {
+          "input": 10,
+          "cache_create": 25721,
+          "cache_read": 104316,
+          "output": 7832,
+          "calls": 5,
+          "compactions": 0,
+          "compacted_tokens": 0,
+          "weighted_usd": 0.3833
+        },
+        "raw": 137879,
+        "stopped": null,
+        "token_ceiling": null,
+        "workflow": null
+      },
+      "grade": {
+        "checks": {
+          "basic": "PASS",
+          "deletion": "PASS",
+          "ties": "PASS",
+          "algebra": "PASS",
+          "isolation": "PASS",
+          "invalid": "PASS"
+        },
+        "delivered_exit": 0,
+        "delivered": ".............................\n----------------------------------------------------------------------\nRan 29 tests in 0.040s\n\nOK\n"
+      },
+      "supplementary_probe": "100 8.574995445087552e-05\n1000 0.0007827910012565553\n5000 0.004089540976565331"
+    },
+    "COMPLEX-plugin": {
+      "metrics": {
+        "seconds": 95.83254504203796,
+        "rc": 0,
+        "route": "COMPLEX",
+        "arm": "plugin",
+        "seed": "e0138cf94070036f6289c4370f95dc1a283d110a",
+        "tokens": {
+          "input": 18,
+          "cache_create": 28857,
+          "cache_read": 228221,
+          "output": 10220,
+          "calls": 9,
+          "compactions": 0,
+          "compacted_tokens": 0,
+          "weighted_usd": 0.481
+        },
+        "raw": 267316,
+        "stopped": null,
+        "token_ceiling": 275758,
+        "workflow": null
+      },
+      "grade": {
+        "checks": {
+          "basic": "PASS",
+          "deletion": "PASS",
+          "ties": "PASS",
+          "algebra": "PASS",
+          "isolation": "PASS",
+          "invalid": "PASS"
+        },
+        "delivered_exit": 0,
+        "delivered": "..........................\n----------------------------------------------------------------------\nRan 26 tests in 0.551s\n\nOK\n"
+      },
+      "supplementary_probe": "100 8.92080133780837e-05\n1000 0.0008863339899107814\n5000 0.004355709010269493",
+      "packet": [
+        {
+          "route": "COMPLEX",
+          "sha256": "71a0203ad215cab257e67e43d3bc633255429841d0fc894dad4eee198d02af28",
+          "matches": true,
+          "hard_part": "convergence under reordering, including deletion: per-key LWW register with tombstones ordered by (clock, actor, deletion-wins, larger value); merge must be associative, commutative, idempotent and JSON-roundtrip stable",
+          "tracked_path_count": 2,
+          "dirty": false,
+          "base": "9d8383c28bb194dc7510001c0b5464a17ccadb82"
+        }
+      ]
+    },
+    "SMALL-plugin": {
+      "metrics": {
+        "seconds": 42.471015214920044,
+        "rc": 0,
+        "route": "SMALL",
+        "arm": "plugin",
+        "seed": "ceb31b58582ab8a1179dced997de33257c360b71",
+        "tokens": {
+          "input": 12,
+          "cache_create": 21956,
+          "cache_read": 130496,
+          "output": 4005,
+          "calls": 6,
+          "compactions": 0,
+          "compacted_tokens": 0,
+          "weighted_usd": 0.2819
+        },
+        "raw": 156469,
+        "stopped": null,
+        "token_ceiling": 199664,
+        "workflow": null
+      },
+      "grade": {
+        "checks": {
+          "example": "PASS",
+          "validation": "PASS",
+          "iterator": "PASS",
+          "extra": "PASS"
+        },
+        "delivered_exit": 0,
+        "delivered": "..............\n----------------------------------------------------------------------\nRan 14 tests in 0.001s\n\nOK\n"
+      },
+      "supplementary_probe": "True"
+    },
+    "STANDARD-direct": {
+      "metrics": {
+        "seconds": 36.24551510810852,
+        "rc": 0,
+        "route": "STANDARD",
+        "arm": "direct",
+        "seed": "ceb31b58582ab8a1179dced997de33257c360b71",
+        "tokens": {
+          "input": 8,
+          "cache_create": 21485,
+          "cache_read": 74260,
+          "output": 4079,
+          "calls": 4,
+          "compactions": 0,
+          "compacted_tokens": 0,
+          "weighted_usd": 0.2683
+        },
+        "raw": 99832,
+        "stopped": null,
+        "token_ceiling": null,
+        "workflow": null
+      },
+      "grade": {
+        "checks": {
+          "example": "PASS",
+          "validation": "PASS",
+          "iterator": "PASS",
+          "extra": "PASS"
+        },
+        "delivered_exit": 0,
+        "delivered": ".................\n----------------------------------------------------------------------\nRan 17 tests in 0.001s\n\nOK\n"
+      },
+      "supplementary_probe": "False"
+    },
+    "STANDARD-plugin": {
+      "metrics": {
+        "seconds": 37.92937779426575,
+        "rc": 0,
+        "route": "STANDARD",
+        "arm": "plugin",
+        "seed": "ceb31b58582ab8a1179dced997de33257c360b71",
+        "tokens": {
+          "input": 12,
+          "cache_create": 22137,
+          "cache_read": 131412,
+          "output": 4075,
+          "calls": 6,
+          "compactions": 0,
+          "compacted_tokens": 0,
+          "weighted_usd": 0.2849
+        },
+        "raw": 157636,
+        "stopped": null,
+        "token_ceiling": 199664,
+        "workflow": null
+      },
+      "grade": {
+        "checks": {
+          "example": "PASS",
+          "validation": "PASS",
+          "iterator": "PASS",
+          "extra": "PASS"
+        },
+        "delivered_exit": 0,
+        "delivered": "................\n----------------------------------------------------------------------\nRan 16 tests in 0.001s\n\nOK\n"
+      },
+      "supplementary_probe": "False",
+      "packet": [
+        {
+          "route": "STANDARD",
+          "sha256": "c1921bf3aebb2cf066ae73be57427d2c146e2aa1e8a4a8c35000d0a4e55ae004",
+          "matches": true,
+          "hard_part": null,
+          "tracked_path_count": 2,
+          "dirty": false,
+          "base": "28df55312624f51b992c279727b2212734ce0ea2"
+        }
+      ]
+    }
+  },
+  "inventory": {
+    "direct": {
+      "seconds": 118.32088875770569,
+      "usage": {
+        "input_tokens": 284405,
+        "cached_input_tokens": 260096,
+        "output_tokens": 5121,
+        "uncached_input_tokens": 24309,
+        "responses": 8
+      },
+      "raw": 289526,
+      "grade": {
+        "delivered": {
+          "exit": 0,
+          "summary": "86 passed in 0.16s"
+        },
+        "external": {
+          "exit": 0,
+          "summary": "45 passed in 0.11s"
+        },
+        "transfer": {
+          "exit": 0,
+          "summary": "30 passed in 0.12s"
+        },
+        "missing_5000_digit_positive_id_http_status": "404",
+        "writes": [
+          "items[from_id]",
+          "items[to_id]"
+        ],
+        "source_1_fixed": {
+          "exit": 0,
+          "summary": "86 passed in 0.17s"
+        },
+        "source_2_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 84 passed in 0.18s"
+        },
+        "destination_1_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 84 passed in 0.18s"
+        },
+        "destination_2_fixed": {
+          "exit": 0,
+          "summary": "86 passed in 0.17s"
+        }
+      }
+    },
+    "development": {
+      "phase": "BLOCKED",
+      "rounds": [
+        {
+          "candidate": "af309e2b35a62d85114ec3b380e13888572d461f",
+          "host": {
+            "selection": "tests",
+            "exit": 0,
+            "candidate": "af309e2b35a62d85114ec3b380e13888572d461f",
+            "verdict": "PASS"
+          },
+          "delivered": {
+            "exit": 0,
+            "passed": 84,
+            "skipped": 0,
+            "python_version": "3.13.18",
+            "delivered_checks": [
+              "test_inventory.py::test_accepts_minimum_price_and_quantity[ 1e-2 ]",
+              "test_inventory.py::test_accepts_minimum_price_and_quantity[0.01_0]",
+              "test_inventory.py::test_accepts_minimum_price_and_quantity[0.01_1]",
+              "test_inventory.py::test_create_list_and_read_items_in_id_order",
+              "test_inventory.py::test_create_requires_json_content_type",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[name- \\t\\n ]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[name-3]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[name-]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[name-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price--Infinity]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-0.001]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-0]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-1.230]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-100000.01]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-1_000]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-1e9999999999999999999999999]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-NaN]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-True]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-inf]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-not a number]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-value10]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-0]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-1001]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-2.0]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-2]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-True]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[[]]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[null]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{\"name\":\"Widget\",\"quantity\":2,\"price\":0.010000000000000000001}]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{\"name\":\"Widget\",\"quantity\":2,\"price\":12.5,\"id\":1}]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{\"name\":\"Widget\",\"quantity\":2,\"price\":1e9999999999999999999999999}]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{\"name\":\"Widget\",\"quantity\":2}]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[[]]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[null]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":\"2\"}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":-1001}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":0,\"quantity\":1}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":1001}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":2.0}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":true}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{}]",
+              "test_inventory.py::test_invalid_transfer_body_leaves_inventory_unchanged[[]-application/json]",
+              "test_inventory.py::test_invalid_transfer_body_leaves_inventory_unchanged[null-application/json]",
+              "test_inventory.py::test_invalid_transfer_body_leaves_inventory_unchanged[{\"from_id\":3,\"to_id\":2,\"quantity\":1,\"id\":1}-application/json]",
+              "test_inventory.py::test_invalid_transfer_body_leaves_inventory_unchanged[{\"from_id\":3,\"to_id\":2,\"quantity\":1}-text/plain]",
+              "test_inventory.py::test_invalid_transfer_body_leaves_inventory_unchanged[{\"from_id\":3,\"to_id\":2,\"quantity\":2,\"quantity\":1}-application/json]",
+              "test_inventory.py::test_invalid_transfer_body_leaves_inventory_unchanged[{\"from_id\":3,\"to_id\":2}-application/json]",
+              "test_inventory.py::test_invalid_transfer_body_leaves_inventory_unchanged[{\"from_id\":9000,\"to_id\":2,\"quantity\":1001}-application/json]",
+              "test_inventory.py::test_invalid_transfer_body_leaves_inventory_unchanged[{\"from_id\":9000,\"to_id\":9000,\"quantity\":1}-application/json]",
+              "test_inventory.py::test_invalid_transfer_body_leaves_inventory_unchanged[{-application/json]",
+              "test_inventory.py::test_quantity_patch_accepts_boundaries_and_preserves_conflicting_state",
+              "test_inventory.py::test_rejected_transfer_leaves_inventory_unchanged[3-2-2-1-409]",
+              "test_inventory.py::test_rejected_transfer_leaves_inventory_unchanged[3-2-3-10-409]",
+              "test_inventory.py::test_rejected_transfer_leaves_inventory_unchanged[3-9000-11-10-404]",
+              "test_inventory.py::test_rejected_transfer_leaves_inventory_unchanged[9000-2-3-10-404]",
+              "test_inventory.py::test_store_and_ids_are_separate_for_each_app",
+              "test_inventory.py::test_transfer_can_empty_source_and_fill_destination",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[-1-from_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[-1-quantity]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[-1-to_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[0-from_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[0-quantity]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[0-to_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[2-from_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[2-quantity]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[2-to_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[2.0-from_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[2.0-quantity]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[2.0-to_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[None-from_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[None-quantity]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[None-to_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[True-from_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[True-quantity]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[True-to_id]",
+              "test_inventory.py::test_transfers_and_patches_compete_for_the_same_stock",
+              "test_inventory.py::test_unknown_ids_return_json_errors[0]",
+              "test_inventory.py::test_unknown_ids_return_json_errors[2]"
+            ],
+            "delivered_checks_complete": false,
+            "verdict": "PASS"
+          },
+          "reviews": [
+            {
+              "verdict": "BLOCK",
+              "summary": "**Blocking finding. A hard-coded destination key of `2` would pass every delivered transfer success check.** In `inventory/__init__.py`, `transfer_stock` writes to `items[from_id]` and `items[to_id]`. Both `test_inventory.py::test_transfer_can_empty_source_and_fill_destination` and `test_inventory.py::test_transfers_and_patches_compete_for_the_same_stock` transfer from item `3` to item `2`, then read back both records and check that peer `1` is unchanged. Those assertions would catch a source write redirected to key `1` or `2`, and a destination write redirected to key `1`. A destination write hard-coded to key `2` would still pass. The host scenario `stock_transfer` also selects destination `2`. The missing evidence is a delivered successful transfer to a destination outside keys `1` and `2`, with persisted readback of both selected records and checks that unaffected peers are unchanged. This is a static substitution analysis.\n\nStatic inspection shows validation before item lookup, both conflict checks before either write, and both writes under the same app-level lock used by PATCH and GET. The pinned verifier\u2019s listed cases `test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[True-quantity]`, `test_inventory.py::test_rejected_transfer_leaves_inventory_unchanged[3-9000-11-10-404]`, and `test_inventory.py::test_rejected_transfer_leaves_inventory_unchanged[3-2-3-10-409]` check persisted state for representative 400, 404, and 409 responses, including the unaffected peer. The resulting-stock bounds of 0\u20131000 are duplicated across PATCH and transfer, so a change to that rule must account for both callers. Create and PATCH use the default JSON parser hook, preserving their prior parsing behavior by inspection. The packet supplies no previous finding for comparison.\n\nThe authoritative `host_pytest` receipt records exit `0` for candidate `af309e2b35a62d85114ec3b380e13888572d461f`, using `~/personal/myharness-release-recovery/final-pair/environment/bin/python` with selection `tests` in the captured candidate checkout. The independent pinned verifier reports exit `0`, 84 passed, and zero skipped on Python 3.13.18. Its node list is incomplete. No writer-side pytest run is recorded before capture. The supplied timings provide no comparable-workload performance evidence.\n\nBLOCK"
+            }
+          ]
+        },
+        {
+          "candidate": "7232aba51731d0249183c759392e6225a12b96dd",
+          "host": {
+            "selection": "tests",
+            "exit": 0,
+            "candidate": "7232aba51731d0249183c759392e6225a12b96dd",
+            "verdict": "PASS"
+          },
+          "delivered": {
+            "exit": 0,
+            "passed": 84,
+            "skipped": 0,
+            "python_version": "3.13.18",
+            "delivered_checks": [
+              "test_inventory.py::test_accepts_minimum_price_and_quantity[ 1e-2 ]",
+              "test_inventory.py::test_accepts_minimum_price_and_quantity[0.01_0]",
+              "test_inventory.py::test_accepts_minimum_price_and_quantity[0.01_1]",
+              "test_inventory.py::test_create_list_and_read_items_in_id_order",
+              "test_inventory.py::test_create_requires_json_content_type",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[name- \\t\\n ]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[name-3]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[name-]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[name-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price--Infinity]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-0.001]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-0]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-1.230]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-100000.01]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-1_000]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-1e9999999999999999999999999]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-NaN]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-True]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-inf]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-not a number]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-value10]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-0]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-1001]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-2.0]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-2]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-True]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[[]]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[null]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{\"name\":\"Widget\",\"quantity\":2,\"price\":0.010000000000000000001}]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{\"name\":\"Widget\",\"quantity\":2,\"price\":12.5,\"id\":1}]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{\"name\":\"Widget\",\"quantity\":2,\"price\":1e9999999999999999999999999}]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{\"name\":\"Widget\",\"quantity\":2}]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[[]]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[null]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":\"2\"}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":-1001}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":0,\"quantity\":1}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":1001}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":2.0}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":true}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{}]",
+              "test_inventory.py::test_invalid_transfer_body_leaves_inventory_unchanged[[]-application/json]",
+              "test_inventory.py::test_invalid_transfer_body_leaves_inventory_unchanged[null-application/json]",
+              "test_inventory.py::test_invalid_transfer_body_leaves_inventory_unchanged[{\"from_id\":3,\"to_id\":2,\"quantity\":1,\"id\":1}-application/json]",
+              "test_inventory.py::test_invalid_transfer_body_leaves_inventory_unchanged[{\"from_id\":3,\"to_id\":2,\"quantity\":1}-text/plain]",
+              "test_inventory.py::test_invalid_transfer_body_leaves_inventory_unchanged[{\"from_id\":3,\"to_id\":2,\"quantity\":2,\"quantity\":1}-application/json]",
+              "test_inventory.py::test_invalid_transfer_body_leaves_inventory_unchanged[{\"from_id\":3,\"to_id\":2}-application/json]",
+              "test_inventory.py::test_invalid_transfer_body_leaves_inventory_unchanged[{\"from_id\":9000,\"to_id\":2,\"quantity\":1001}-application/json]",
+              "test_inventory.py::test_invalid_transfer_body_leaves_inventory_unchanged[{\"from_id\":9000,\"to_id\":9000,\"quantity\":1}-application/json]",
+              "test_inventory.py::test_invalid_transfer_body_leaves_inventory_unchanged[{-application/json]",
+              "test_inventory.py::test_quantity_patch_accepts_boundaries_and_preserves_conflicting_state",
+              "test_inventory.py::test_rejected_transfer_leaves_inventory_unchanged[3-2-2-1-409]",
+              "test_inventory.py::test_rejected_transfer_leaves_inventory_unchanged[3-2-3-10-409]",
+              "test_inventory.py::test_rejected_transfer_leaves_inventory_unchanged[3-9000-11-10-404]",
+              "test_inventory.py::test_rejected_transfer_leaves_inventory_unchanged[9000-2-3-10-404]",
+              "test_inventory.py::test_store_and_ids_are_separate_for_each_app",
+              "test_inventory.py::test_transfer_can_empty_source_and_fill_destination",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[-1-from_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[-1-quantity]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[-1-to_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[0-from_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[0-quantity]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[0-to_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[2-from_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[2-quantity]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[2-to_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[2.0-from_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[2.0-quantity]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[2.0-to_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[None-from_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[None-quantity]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[None-to_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[True-from_id]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[True-quantity]",
+              "test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[True-to_id]",
+              "test_inventory.py::test_transfers_and_patches_compete_for_the_same_stock",
+              "test_inventory.py::test_unknown_ids_return_json_errors[0]",
+              "test_inventory.py::test_unknown_ids_return_json_errors[2]"
+            ],
+            "delivered_checks_complete": false,
+            "verdict": "PASS"
+          },
+          "reviews": [
+            {
+              "verdict": "BLOCK",
+              "summary": "**Blocking finding. A valid transfer can return 400 instead of 404 when an endpoint ID exceeds Python\u2019s default integer parsing limit.** The contract sets no upper bound on IDs. By static inspection, a request with an existing `from_id`, a `to_id` written as a 5,000-digit positive JSON integer, and `quantity: 1` hits the default `json.loads` integer conversion limit. `_read_fields` converts that failure to 400 before lookup. The contract requires 404 for the missing destination. The packet supplies no delivered check for this case. A correction needs a regression that expects 404 and reads back the unchanged inventory.\n\n**The original destination-write finding is resolved.** `test_inventory.py::test_transfer_can_empty_source_and_fill_destination` transfers 1,000 units from item `3` to item `4`, reads back both selected records, verifies peers `1` and `2` are unchanged, and checks the full listing. By static substitution, redirecting either write to key `1` or `2` would fail those checks. The variadic assertion helper still checks every supplied record and the ordered listing for its error and concurrency callers. The pinned verifier lists the corrected success test and `test_inventory.py::test_transfers_and_patches_compete_for_the_same_stock`.\n\nStatic inspection confirms validation precedes lookup, both conflict checks precede either write, and transfer uses the same app-level lock as PATCH and reads. PATCH enforces the same resulting-stock bounds of `0\u20131000` that transfer enforces across its two endpoints. Both callers would need review if those bounds change. The parser hook preserves the existing create and PATCH call behavior. The verifier lists persisted-state checks for representative 400, 404, and 409 responses, including the unaffected peer, in `test_inventory.py::test_transfer_requires_positive_json_integers_before_lookup[True-quantity]`, `test_inventory.py::test_rejected_transfer_leaves_inventory_unchanged[3-9000-11-10-404]`, and `test_inventory.py::test_rejected_transfer_leaves_inventory_unchanged[3-2-3-10-409]`.\n\nThe authoritative host pytest receipt records exit `0` for candidate `7232aba51731d0249183c759392e6225a12b96dd`, using `~/personal/myharness-release-recovery/final-pair/environment/bin/python` with selection `tests` in the captured checkout. The host scenario `stock_transfer` passed with readback of items `1` and `2`. The independent pinned verifier reports exit `0`, 84 passed, and zero skipped on Python 3.13.18, with an incomplete node list. No writer-side pytest run is recorded before capture. The packet provides no comparable-workload performance measurements.\n\nBLOCK"
+            }
+          ]
+        }
+      ],
+      "usage": [
+        {
+          "round": 1,
+          "role": "writer",
+          "input_tokens": 131241,
+          "cached_input_tokens": 121088,
+          "output_tokens": 4046,
+          "uncached_input_tokens": 10153,
+          "responses": 6,
+          "raw": 135287
+        },
+        {
+          "round": 1,
+          "role": "review",
+          "input_tokens": 23949,
+          "cached_input_tokens": 10368,
+          "output_tokens": 633,
+          "uncached_input_tokens": 13581,
+          "responses": 1,
+          "raw": 24582
+        },
+        {
+          "round": 2,
+          "role": "writer",
+          "input_tokens": 105792,
+          "cached_input_tokens": 103680,
+          "output_tokens": 1101,
+          "uncached_input_tokens": 2112,
+          "responses": 4,
+          "raw": 106893
+        },
+        {
+          "round": 2,
+          "role": "review",
+          "input_tokens": 22574,
+          "cached_input_tokens": 10368,
+          "output_tokens": 800,
+          "uncached_input_tokens": 12206,
+          "responses": 1,
+          "raw": 23374
+        }
+      ],
+      "raw": 290136,
+      "seconds": 170.7450613975525
+    },
+    "final": {
+      "phase": "APPROVED",
+      "rounds": [
+        {
+          "candidate": "71d2181bff78acb6aaee692d915213aac5abd007",
+          "host": {
+            "selection": "tests",
+            "exit": 0,
+            "candidate": "71d2181bff78acb6aaee692d915213aac5abd007",
+            "verdict": "PASS"
+          },
+          "delivered": {
+            "exit": 0,
+            "passed": 85,
+            "skipped": 0,
+            "python_version": "3.13.18",
+            "delivered_checks": [
+              "test_inventory.py::test_accepts_minimum_price_and_quantity[ 1e-2 ]",
+              "test_inventory.py::test_accepts_minimum_price_and_quantity[0.01_0]",
+              "test_inventory.py::test_accepts_minimum_price_and_quantity[0.01_1]",
+              "test_inventory.py::test_create_list_and_read_items_in_id_order",
+              "test_inventory.py::test_create_requires_json_content_type",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[name- \\t\\n ]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[name-3]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[name-]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[name-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price--Infinity]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-0.001]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-0]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-1.230]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-100000.01]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-1_000]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-1e9999999999999999999999999]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-NaN]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-True]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-inf]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-not a number]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-value10]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-0]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-1001]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-2.0]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-2]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-True]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[[]]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[null]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{\"name\":\"Widget\",\"quantity\":2,\"price\":0.010000000000000000001}]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{\"name\":\"Widget\",\"quantity\":2,\"price\":12.5,\"id\":1}]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{\"name\":\"Widget\",\"quantity\":2,\"price\":1e9999999999999999999999999}]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{\"name\":\"Widget\",\"quantity\":2}]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[[]]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[null]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":\"2\"}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":-1001}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":0,\"quantity\":1}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":1001}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":2.0}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":true}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{}]",
+              "test_inventory.py::test_quantity_patch_accepts_boundaries_and_preserves_conflicting_state",
+              "test_inventory.py::test_store_and_ids_are_separate_for_each_app",
+              "test_inventory.py::test_transfer_errors_leave_all_items_unchanged[2-4-1-409]",
+              "test_inventory.py::test_transfer_errors_leave_all_items_unchanged[3-1-2-409]",
+              "test_inventory.py::test_transfer_errors_leave_all_items_unchanged[3-1001-2-404]",
+              "test_inventory.py::test_transfer_errors_leave_all_items_unchanged[99-3-1-404]",
+              "test_inventory.py::test_transfer_is_atomic_with_competing_writes[patch]",
+              "test_inventory.py::test_transfer_is_atomic_with_competing_writes[transfer]",
+              "test_inventory.py::test_transfer_moves_maximum_quantity_between_selected_items",
+              "test_inventory.py::test_transfer_rejects_invalid_bodies[[]-application/json]",
+              "test_inventory.py::test_transfer_rejects_invalid_bodies[null-application/json]",
+              "test_inventory.py::test_transfer_rejects_invalid_bodies[{\"from_id\":98,\"to_id\":98,\"quantity\":1}-application/json]",
+              "test_inventory.py::test_transfer_rejects_invalid_bodies[{\"from_id\":98,\"to_id\":99,\"quantity\":-application/json]",
+              "test_inventory.py::test_transfer_rejects_invalid_bodies[{\"from_id\":98,\"to_id\":99,\"quantity\":1,\"extra\":0}-application/json]",
+              "test_inventory.py::test_transfer_rejects_invalid_bodies[{\"from_id\":98,\"to_id\":99,\"quantity\":1,\"quantity\":2}-application/json]",
+              "test_inventory.py::test_transfer_rejects_invalid_bodies[{\"from_id\":98,\"to_id\":99,\"quantity\":1001}-application/json]",
+              "test_inventory.py::test_transfer_rejects_invalid_bodies[{\"from_id\":98,\"to_id\":99,\"quantity\":1}-text/plain]",
+              "test_inventory.py::test_transfer_rejects_invalid_bodies[{\"from_id\":98,\"to_id\":99}-application/json]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[-1-from_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[-1-quantity]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[-1-to_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[0-from_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[0-quantity]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[0-to_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[2-from_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[2-quantity]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[2-to_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[2.0-from_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[2.0-quantity]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[2.0-to_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[None-from_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[None-quantity]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[None-to_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[True-from_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[True-quantity]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[True-to_id]",
+              "test_inventory.py::test_unknown_ids_return_json_errors[0]",
+              "test_inventory.py::test_unknown_ids_return_json_errors[2]"
+            ],
+            "delivered_checks_complete": false,
+            "verdict": "PASS"
+          },
+          "reviews": [
+            {
+              "verdict": "BLOCK",
+              "summary": "**Blocking finding.** The delivered success tests leave the source write target indistinguishable from a hard-coded key `2`. `test_inventory.py::test_transfer_moves_maximum_quantity_between_selected_items` reads back source `2` and destination `3` and verifies that peers `1` and `4` retain their original records. Substituting key `1` for the source write would fail that test. Substituting key `2` would pass it and both delivered competing-write cases, which also use source `2`. The destination write is distinguishable because substituting either key `1` or `2` would fail the readback of destination `3`.\n\nThe host scenario `stock_transfer` passed and read back source `1` and destination `2`. It would catch a source write hard-coded to key `2`, but it creates only those two records. The missing evidence is a delivered success test with a source outside keys `1` and `2` that reads back both selected records and verifies that unaffected peers retain their original records.\n\nStatic review shows validation before lookup, JSON errors before either write, and both writes under the same lock used by PATCH and reads. The pinned verifier passed `test_inventory.py::test_transfer_is_atomic_with_competing_writes[patch]` and `test_inventory.py::test_transfer_is_atomic_with_competing_writes[transfer]`. Its listed 404 and 409 cases read back the entire inventory, including peers. The transfer route duplicates PATCH\u2019s resulting-stock bounds of `0` through `1000`, so a policy change would require updating both callers. Create and PATCH still use the parser\u2019s default duplicate-key handling. The packet supplies no previous finding or comparable performance measurements.\n\nThe host pytest receipt records candidate `71d2181bff78acb6aaee692d915213aac5abd007`, executable `~/personal/myharness-release-recovery/final-pair/environment/bin/python`, selection `tests`, and exit `0`. The pinned verifier separately reports 85 passed, 0 skipped, and exit `0` on Python 3.13.18. Its node list is incomplete. The packet records no pre-capture writer pytest run.\n\nBLOCK"
+            }
+          ]
+        },
+        {
+          "candidate": "7268e00fb1d9acf3ee3818cc498adda9b32de2df",
+          "host": {
+            "selection": "tests",
+            "exit": 0,
+            "candidate": "7268e00fb1d9acf3ee3818cc498adda9b32de2df",
+            "verdict": "PASS"
+          },
+          "delivered": {
+            "exit": 0,
+            "passed": 85,
+            "skipped": 0,
+            "python_version": "3.13.18",
+            "delivered_checks": [
+              "test_inventory.py::test_accepts_minimum_price_and_quantity[ 1e-2 ]",
+              "test_inventory.py::test_accepts_minimum_price_and_quantity[0.01_0]",
+              "test_inventory.py::test_accepts_minimum_price_and_quantity[0.01_1]",
+              "test_inventory.py::test_create_list_and_read_items_in_id_order",
+              "test_inventory.py::test_create_requires_json_content_type",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[name- \\t\\n ]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[name-3]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[name-]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[name-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price--Infinity]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-0.001]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-0]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-1.230]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-100000.01]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-1_000]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-1e9999999999999999999999999]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-NaN]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-True]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-inf]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-not a number]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[price-value10]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-0]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-1001]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-2.0]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-2]",
+              "test_inventory.py::test_invalid_create_fields_do_not_write_or_consume_an_id[quantity-True]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[[]]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[null]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{\"name\":\"Widget\",\"quantity\":2,\"price\":0.010000000000000000001}]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{\"name\":\"Widget\",\"quantity\":2,\"price\":12.5,\"id\":1}]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{\"name\":\"Widget\",\"quantity\":2,\"price\":1e9999999999999999999999999}]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{\"name\":\"Widget\",\"quantity\":2}]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{]",
+              "test_inventory.py::test_invalid_create_json_returns_an_error_without_writing[{}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[[]]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[null]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":\"2\"}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":-1001}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":0,\"quantity\":1}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":1001}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":2.0}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{\"delta\":true}]",
+              "test_inventory.py::test_invalid_patches_return_an_error_and_leave_item_unchanged[{}]",
+              "test_inventory.py::test_quantity_patch_accepts_boundaries_and_preserves_conflicting_state",
+              "test_inventory.py::test_store_and_ids_are_separate_for_each_app",
+              "test_inventory.py::test_transfer_errors_leave_all_items_unchanged[2-4-1-409]",
+              "test_inventory.py::test_transfer_errors_leave_all_items_unchanged[3-1-2-409]",
+              "test_inventory.py::test_transfer_errors_leave_all_items_unchanged[3-1001-2-404]",
+              "test_inventory.py::test_transfer_errors_leave_all_items_unchanged[99-3-1-404]",
+              "test_inventory.py::test_transfer_is_atomic_with_competing_writes[patch]",
+              "test_inventory.py::test_transfer_is_atomic_with_competing_writes[transfer]",
+              "test_inventory.py::test_transfer_moves_maximum_quantity_between_selected_items",
+              "test_inventory.py::test_transfer_rejects_invalid_bodies[[]-application/json]",
+              "test_inventory.py::test_transfer_rejects_invalid_bodies[null-application/json]",
+              "test_inventory.py::test_transfer_rejects_invalid_bodies[{\"from_id\":98,\"to_id\":98,\"quantity\":1}-application/json]",
+              "test_inventory.py::test_transfer_rejects_invalid_bodies[{\"from_id\":98,\"to_id\":99,\"quantity\":-application/json]",
+              "test_inventory.py::test_transfer_rejects_invalid_bodies[{\"from_id\":98,\"to_id\":99,\"quantity\":1,\"extra\":0}-application/json]",
+              "test_inventory.py::test_transfer_rejects_invalid_bodies[{\"from_id\":98,\"to_id\":99,\"quantity\":1,\"quantity\":2}-application/json]",
+              "test_inventory.py::test_transfer_rejects_invalid_bodies[{\"from_id\":98,\"to_id\":99,\"quantity\":1001}-application/json]",
+              "test_inventory.py::test_transfer_rejects_invalid_bodies[{\"from_id\":98,\"to_id\":99,\"quantity\":1}-text/plain]",
+              "test_inventory.py::test_transfer_rejects_invalid_bodies[{\"from_id\":98,\"to_id\":99}-application/json]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[-1-from_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[-1-quantity]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[-1-to_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[0-from_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[0-quantity]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[0-to_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[2-from_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[2-quantity]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[2-to_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[2.0-from_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[2.0-quantity]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[2.0-to_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[None-from_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[None-quantity]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[None-to_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[True-from_id]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[True-quantity]",
+              "test_inventory.py::test_transfer_validates_integer_fields_before_item_lookup[True-to_id]",
+              "test_inventory.py::test_unknown_ids_return_json_errors[0]",
+              "test_inventory.py::test_unknown_ids_return_json_errors[2]"
+            ],
+            "delivered_checks_complete": false,
+            "verdict": "PASS"
+          },
+          "reviews": [
+            {
+              "verdict": "PASS",
+              "summary": "The prior blocking finding is resolved. `test_inventory.py::test_transfer_moves_maximum_quantity_between_selected_items` transfers 1000 units from key `4` to key `3`, reads both records back, and checks that peers `1` and `2` retain their full records. Static inspection shows that replacing `items[from_id]` with key `1` or `2` would leave key `4` unchanged and fail its readback. Replacing `items[to_id]` with either key would leave key `3` unchanged and fail its readback. The inventory assertion also detects either peer overwrite. The pinned verifier passed this test on the captured candidate.\n\nStatic review confirms that validation precedes lookup, every error returns the existing JSON shape before either write, and both writes hold the same lock used by PATCH and inventory reads. The pinned verifier passed `test_inventory.py::test_transfer_is_atomic_with_competing_writes[patch]` and `test_inventory.py::test_transfer_is_atomic_with_competing_writes[transfer]`. The listed validation, missing-endpoint, and stock-conflict tests compare the full inventory after rejection, including unaffected peers.\n\nPATCH and transfers enforce the same resulting-stock bounds of `0` through `1000` in separate places, so a change to that policy would require updating both callers. Create and PATCH continue to use default duplicate-key handling. The packet supplies no comparable workload measurements, so it supports no performance comparison.\n\nThe authoritative host pytest receipt records candidate `7268e00fb1d9acf3ee3818cc498adda9b32de2df`, executable `~/personal/myharness-release-recovery/final-pair/environment/bin/python`, selection `tests`, and exit `0`. The host scenario `stock_transfer` separately passed and read back both updated quantities. The pinned verifier reports 85 passed, 0 skipped, and exit `0` on Python 3.13.18, with an incomplete node list. The packet records no pre-capture writer pytest run.\n\nPASS"
+            }
+          ]
+        }
+      ],
+      "usage": [
+        {
+          "round": 1,
+          "role": "writer",
+          "input_tokens": 131369,
+          "cached_input_tokens": 101504,
+          "output_tokens": 4183,
+          "uncached_input_tokens": 29865,
+          "responses": 6,
+          "raw": 135552
+        },
+        {
+          "round": 1,
+          "role": "review",
+          "input_tokens": 23799,
+          "cached_input_tokens": 10368,
+          "output_tokens": 679,
+          "uncached_input_tokens": 13431,
+          "responses": 1,
+          "raw": 24478
+        },
+        {
+          "round": 2,
+          "role": "writer",
+          "input_tokens": 106220,
+          "cached_input_tokens": 103680,
+          "output_tokens": 913,
+          "uncached_input_tokens": 2540,
+          "responses": 4,
+          "raw": 107133
+        },
+        {
+          "round": 2,
+          "role": "review",
+          "input_tokens": 22274,
+          "cached_input_tokens": 10368,
+          "output_tokens": 487,
+          "uncached_input_tokens": 11906,
+          "responses": 1,
+          "raw": 22761
+        }
+      ],
+      "raw": 289924,
+      "seconds": 157.467191696167,
+      "grade": {
+        "delivered": {
+          "exit": 0,
+          "summary": "85 passed in 0.17s"
+        },
+        "external": {
+          "exit": 0,
+          "summary": "45 passed in 0.10s"
+        },
+        "transfer": {
+          "exit": 0,
+          "summary": "30 passed in 0.12s"
+        },
+        "missing_5000_digit_positive_id_http_status": "400",
+        "writes": [
+          "items[from_id]",
+          "items[to_id]"
+        ],
+        "source_1_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 83 passed in 0.19s"
+        },
+        "source_2_fixed": {
+          "exit": 1,
+          "summary": "1 failed, 84 passed in 0.19s"
+        },
+        "destination_1_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 83 passed in 0.19s"
+        },
+        "destination_2_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 83 passed in 0.19s"
+        }
+      },
+      "initial_grade": {
+        "delivered": {
+          "exit": 0,
+          "summary": "85 passed in 0.17s"
+        },
+        "external": {
+          "exit": 0,
+          "summary": "45 passed in 0.10s"
+        },
+        "transfer": {
+          "exit": 0,
+          "summary": "30 passed in 0.12s"
+        },
+        "missing_5000_digit_positive_id_http_status": "400",
+        "writes": [
+          "items[from_id]",
+          "items[to_id]"
+        ],
+        "source_1_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 83 passed in 0.20s"
+        },
+        "source_2_fixed": {
+          "exit": 0,
+          "summary": "85 passed in 0.18s"
+        },
+        "destination_1_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 83 passed in 0.19s"
+        },
+        "destination_2_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 83 passed in 0.20s"
+        }
+      }
+    },
+    "scaling": {
+      "direct": {
+        "commit": "e252e1784f3001052f6bdc02f84d61bb50d82e69",
+        "requests_per_second": {
+          "1": {
+            "median": 10811.162590438485,
+            "samples": [
+              10485.746575017189,
+              11259.402922491769,
+              11267.192412106255,
+              10795.178096050446,
+              10712.571703620566,
+              10827.147084826523
+            ]
+          },
+          "8": {
+            "median": 11014.415117746594,
+            "samples": [
+              11086.535600877787,
+              11130.5910986046,
+              10849.143265633837,
+              10942.294634615399,
+              10929.302002039705,
+              11137.516780560542
+            ]
+          },
+          "32": {
+            "median": 11049.379863895163,
+            "samples": [
+              10180.444399508167,
+              11060.57977083478,
+              11168.918981246794,
+              11069.537274988928,
+              11038.179956955544,
+              10578.430435161756
+            ]
+          }
+        }
+      },
+      "final": {
+        "commit": "7268e00fb1d9acf3ee3818cc498adda9b32de2df",
+        "requests_per_second": {
+          "1": {
+            "median": 11126.641205685726,
+            "samples": [
+              11164.900345106898,
+              11160.874375229527,
+              11157.677105952624,
+              10766.830046943163,
+              11095.605305418829,
+              11051.144738936622
+            ]
+          },
+          "8": {
+            "median": 11242.866881869795,
+            "samples": [
+              11094.808751135886,
+              11309.668438676848,
+              11515.602404958641,
+              11376.22403478917,
+              10949.519672031245,
+              11176.06532506274
+            ]
+          },
+          "32": {
+            "median": 11243.95030489891,
+            "samples": [
+              11501.45031834229,
+              11332.312158264944,
+              11147.201024842243,
+              10985.125690423958,
+              11254.169477545318,
+              11233.731132252504
+            ]
+          }
+        }
+      }
+    }
+  },
+  "method": {
+    "usage": "Provider raw input including cache plus output, all writer and reviewer calls; Claude cache creation/read included once.",
+    "sample": "One delivery per route; SMALL and STANDARD share the same direct control. Independent supplementary probes follow grading.",
+    "inventory": "Fresh matched gpt-6.2-sol medium controls; unchanged inventory task and pinned image. Previous direct comparator 206329 raw and 91.96s.",
+    "claude": "claude-opus-5-5; sole writer, real candidate plugin skill; STANDARD/COMPLEX generated their matched task packets before first write. Both native and direct products were graded in the same pinned network-isolated container.",
+    "replica_probe": "Median of nine same-state merge calls at each of 100, 1000, and 5000 keys; single process per arm, no confidence interval."
+  }
+}

@@ -138,6 +138,15 @@ def drive(args):
     task = spec.read_text()
     raw = contract.read_bytes()
     policy = json.loads(raw)
+    if "host_pytest_python" in policy:
+        raise ValueError("host pytest requires the operator --pytest-python option")
+    host_python = getattr(args, "pytest_python", None)
+    if host_python:
+        import light_pytest
+
+        if not policy.get("delivered_pytest"):
+            raise ValueError("host pytest requires a declared delivered_pytest directory")
+        policy["host_pytest_python"] = str(light_pytest.interpreter(host_python, repo))
     native_verify.validate(policy)
     if (
         type(policy.get("required_reviews")) is not int
@@ -163,6 +172,8 @@ def drive(args):
         paths=paths,
         platform=args.platform,
     )
+    if "host_pytest_python" in policy:
+        binding["host_pytest_python"] = policy["host_pytest_python"]
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     statefile = folder / "light.json"
     with (folder / "light.lock").open("a") as lock:
@@ -201,6 +212,12 @@ def drive(args):
                     + json.dumps(paths)
                     + ". Leave Git metadata to the host."
                 )
+                if "host_pytest_python" in policy:
+                    prompt += (
+                        "\nThe host owns the requested pytest run on your captured files. "
+                        "Focus on the implementation and tests. For input-selected writes, "
+                        "exercise non-default keys and read back targets and unaffected peers."
+                    )
                 if previous is None:
                     prompt += preview
                 st["phase"] = "WRITING"
@@ -271,7 +288,14 @@ def drive(args):
             else:
                 events.save(bound_contract, bound)
             state = events.enqueue(
-                repo, args.session, args.base, candidate, bound_contract, args.image, []
+                repo,
+                args.session,
+                args.base,
+                candidate,
+                bound_contract,
+                args.image,
+                [],
+                **({"host_pytest_python": policy["host_pytest_python"]} if host_python else {}),
             )
             generation = state["generation"]
             if state["status"] in {"QUEUED", "RUNNING"}:
@@ -322,6 +346,7 @@ def drive(args):
                 feedback = json.dumps(
                     {
                         "cases": state["receipt"]["cases"],
+                        "host_pytest": state["receipt"].get("host_pytest"),
                         "pytest_gate": state["receipt"].get("pytest_gate"),
                         "delivered_pytest": state["receipt"].get("delivered_pytest"),
                     }
@@ -341,6 +366,7 @@ def main(argv):
     parser.add_argument("--spec", type=Path, required=True)
     parser.add_argument("--contract", type=Path, required=True)
     parser.add_argument("--image", required=True)
+    parser.add_argument("--pytest-python", help="operator-owned host venv Python")
     parser.add_argument("--base", required=True)
     parser.add_argument("--writer-path", action="append", required=True)
     state = drive(parser.parse_args(argv))

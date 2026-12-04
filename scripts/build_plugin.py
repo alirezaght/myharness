@@ -209,7 +209,7 @@ def expected_files():
             path.read_bytes(),
             mode_of(path),
         )
-    for name in ("myharness", "native-work", "light"):
+    for name in ("myharness", "native-work", "light", "work"):
         put(f"codex-skills/{name}/SKILL.md", (PLUGIN / f"skills/{name}/SKILL.md").read_bytes())
     return files
 

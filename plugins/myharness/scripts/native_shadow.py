@@ -173,7 +173,9 @@ def compare(cases, selected):
     }
 
 
-def audit(repo, base, candidate, contract, image, *, before_case=None):
+def audit(repo, base, candidate, contract, image, *, before_case=None, host_pytest_python=None):
+    import light_pytest
+
     started = time.monotonic()
     if (
         Path(os.fsdecode(git(repo, "rev-parse", "--show-toplevel")).rstrip("\n")).resolve()
@@ -186,6 +188,7 @@ def audit(repo, base, candidate, contract, image, *, before_case=None):
     pinned(repo, candidate)
     data = contract.read_bytes()
     spec = json.loads(data)
+    light_pytest.check_opt_in(spec, host_pytest_python)
     verifier.validate(spec)
     current, executable = read_tree(repo, candidate, spec["sources"])
     entries = git(
@@ -244,6 +247,17 @@ def audit(repo, base, candidate, contract, image, *, before_case=None):
                 repo, candidate, frozen, spec["delivered_pytest"], image
             )
             receipt["delivered_pytest"] = result
+            if result["verdict"] != "PASS":
+                receipt["verdict"] = "FAIL"
+        if "host_pytest_python" in spec:
+            import light_pytest
+
+            if before_case:
+                before_case()
+            result = light_pytest.run(
+                repo, candidate, frozen, spec["host_pytest_python"], spec["delivered_pytest"]
+            )
+            receipt["host_pytest"] = result
             if result["verdict"] != "PASS":
                 receipt["verdict"] = "FAIL"
         if "pytest_gate" in spec:

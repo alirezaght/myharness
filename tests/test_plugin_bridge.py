@@ -779,11 +779,13 @@ def test_manifests_hooks_and_marketplace_agree():
         "light",
         "myharness",
         "native-work",
+        "work",
     ]
     assert sorted(p.name for p in (PLUGIN / codex["skills"]).iterdir()) == [
         "light",
         "myharness",
         "native-work",
+        "work",
     ]
     assert sorted(p.stem for p in (PLUGIN / "agents").iterdir()) == [
         "al-architect",

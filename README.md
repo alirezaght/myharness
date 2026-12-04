@@ -1,5 +1,8 @@
 # myharness
 
+Use the plugin’s **work** skill for native implementation. SMALL goes directly to the active writer. The host prepares STANDARD and COMPLEX tasks from the accepted specification and current repository. Select LIGHT for host-run pytest and fresh independent review. Explicit protected workflows remain available through AL.
+
+
 myharness helps you take a change from a request to a reviewed implementation in Codex or Claude Code. **Harness** works with you on what to build and how to tell whether it works. **AL** takes that specification, assigns implementation to scoped agents, runs checks, and obtains independent code review. Harness shows the run in the same task workspace and can follow an authorized candidate through delivery and staging.
 
 ## Start in your coding session

@@ -1,5 +1,8 @@
 # myharness plugin (Claude and Codex)
 
+Use the plugin’s **work** skill for native implementation. SMALL goes directly to the active writer. The host prepares STANDARD and COMPLEX tasks from the accepted specification and current repository. Select LIGHT for host-run pytest and fresh independent review. Explicit protected workflows remain available through AL.
+
+
 In Claude Code the plugin is self-contained. It carries the AL skill, the AL role agents, the Harness skill
 and the AL and Harness source, so a plugin session can go from an approved Harness spec to an AL
 implementation in the same session, with no global install and no second login. In Codex, whose plugins
