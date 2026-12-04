@@ -56,3 +56,11 @@ Both writers started at inventory commit `71dce4d6698f36f7326dc41dd942bd2e1d7969
 | LIGHT v0.1.114 | 560.99 | 2,234,732 | 6.10× | 10.83× |
 
 The first independent review requested a correction to positive-ID validation. The original Engineer corrected it and a fresh review approved the result. Updating the marketplace plugin while the correction was running evicted the old host wrapper. Wall time includes that interruption, the operator decision and recovery using the original version's private launcher. Counts include cached inputs, the correction and both native role launchers and children. Separate token receipts for operator judgment and sandbox approval review were unavailable, so the LIGHT figure is a lower bound. This fixture grades inventory behavior and test sensitivity. It supplies no 32-thread throughput or general maintainability score. [Dispatch, launcher, cache and mutation measurements](inventory-light-prepared-meter.json)
+
+## Prepared-environment repeat on v0.1.115
+
+The changed Engineer instructions clarify which checks the host runs at handback. On the same seed and interpreter, the initial Engineer and its launcher consumed 705,238 raw tokens, up from 646,923 in v0.1.114. The instructions did not lower measured writer cost in this sample.
+
+A fresh reviewer found that a valid missing inventory ID could receive 400 instead of 404. The original Engineer corrected it and a second independent review approved the product. It passed 96 delivered tests, 45 external inventory checks and 30 external transfer checks. Its tests caught both incorrect write targets, as did the matched direct control. A larger delivered test count alone does not demonstrate improved maintainability.
+
+The approved LIGHT run consumed **3,429,263 raw tokens in 981.68 seconds**. Relative to the same 206,329-token, 91.96-second direct control, that is **16.62× tokens and 10.68× elapsed time**. The wall time includes the operator handoff and a provider stream timeout during correction. No delay or retry was subtracted. One direct sample is shared between these two version comparisons. The separate active-writer benchmark uses another task and workflow. [Per-dispatch cache and usage totals for both releases](inventory-light-prepared-meter.json)
