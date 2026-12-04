@@ -40,11 +40,12 @@ def base_loc_argv(root,g):
     return g['argv'][:2]+[str(p) for p in I.loc_directories(Path(root),g['argv'][2:])]
 
 
-def stale_sources(m):
+def stale_sources(m, root=None, only=None):
     """Sourced rules and gate sources whose current bytes differ from the plan; checked at every launch."""
     out=[]
     for source in m['rules']+[g['source'] for g in m['gates'] if g.get('source')]:
-        p=al_store.REPO_ROOT/S.safe_path(source['path'])
+        if only is not None and source['path'] not in only:continue
+        p=(root or al_store.REPO_ROOT)/S.safe_path(source['path'])
         if not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest()!=source['sha256']:out.append(source['path'])
     return sorted(set(out))
 
@@ -558,7 +559,19 @@ def cmd_run(a,sid):
         # A changed sourced rule would make every gate INFRA at launch ('source rule changed
         # before launch'): refresh it here, or stop once with the recovery commands (issue #32).
         from al_gate_refresh import settle, recovery_message
-        settled=settle(st)
+        checkpoint = getattr(a, 'writer_checkpoint', None)
+        if checkpoint:
+            from al_writer_handoff import checkpoint_rules, restart_checkpoint
+            if (a.stage != 'base' or not a.id or not a.no_cache or a.resume or a.retry_failed):
+                refuse('writer checkpoint requires a single uncached base smoke')
+            writer = checkpoint_rules(st, checkpoint, m)
+            if restart_checkpoint(st, sid, writer['files'])[1] != a.id:
+                refuse('writer checkpoint requires the previously verified smoke')
+            # Keep the original manifest. Only the pinned base is executed. Writer
+            # finish and candidate verification still settle the live rules.
+            settled = {'refreshed': False, 'stale': []}
+        else:
+            settled=settle(st)
         if settled['refreshed']:
             al_store.save(sid,st);m=manifest(st)
         elif settled['stale']:
@@ -669,6 +682,9 @@ def cmd_run(a,sid):
                     if current['run_id']!=st['run_id'] or current['gate_manifests'][-1]['sha256']!=ref or manifest(current)!=m:
                         raise al_checkouts.MaterializationError('run or manifest changed before launch')
                     stale=stale_sources(m)
+                    if checkpoint:
+                        checkpoint_rules(current, checkpoint, m)
+                        stale=stale_sources(m, checkout['root'], only=stale)
                     if stale:raise al_checkouts.MaterializationError('source rule changed before launch: '+', '.join(stale))
                     root=checkout['root']
                     before_state=R.scratch_state(root,initial)
@@ -946,7 +962,7 @@ def register(sub):
     p=children.add_parser('plan'); p.add_argument('--file',required=True)
     p.add_argument('--output',metavar='FILE',help='write the accepted manifest JSON atomically to FILE and print a one-line summary instead')
     p.set_defaults(fn=cmd_gates)
-    p=children.add_parser('run'); p.add_argument('--stage',choices=['base','candidate'],required=True); p.add_argument('--id'); p.add_argument('--resume',action='store_true'); p.add_argument('--retry-failed',action='store_true'); p.add_argument('--no-cache',action='store_true',help='neither reuse nor record action-cache results for these gates'); p.add_argument('--timeout',type=float,help='seconds per gate (default: 1200 for pre-commit, 300 otherwise)'); p.add_argument('--recovery-file',dest='operation_recovery_file'); p.set_defaults(fn=cmd_run)
+    p=children.add_parser('run'); p.add_argument('--stage',choices=['base','candidate'],required=True); p.add_argument('--id'); p.add_argument('--resume',action='store_true'); p.add_argument('--retry-failed',action='store_true'); p.add_argument('--writer-checkpoint', help='issued STANDARD writer for a pinned base smoke'); p.add_argument('--no-cache',action='store_true',help='neither reuse nor record action-cache results for these gates'); p.add_argument('--timeout',type=float,help='seconds per gate (default: 1200 for pre-commit, 300 otherwise)'); p.add_argument('--recovery-file',dest='operation_recovery_file'); p.set_defaults(fn=cmd_run)
     p=children.add_parser('decision'); p.add_argument('--id',required=True); p.add_argument('--action',dest='decision',choices=['fix','stop','defer','exception'],required=True); p.add_argument('--source',required=True); p.add_argument('--reason',required=True); p.set_defaults(fn=cmd_gates)
     children.add_parser('status').set_defaults(fn=cmd_gates)
     __import__('al_ci_evidence').register(children,cmd_gates)

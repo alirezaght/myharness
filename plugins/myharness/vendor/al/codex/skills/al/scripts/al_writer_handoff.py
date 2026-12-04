@@ -23,6 +23,35 @@ def admitted_plan(st):
             + '\nFollow its implementation_plan when present, including the assigned steps and checks.')
 
 
+def checkpoint_rules(st, identifier, manifest):
+    """Authorize only the issued writer's explicit edits to existing instruction files."""
+    from al_gate_currency import check
+    from al_gates import stale_sources
+    from al_schema import refuse
+    from al_step import _find, _plan
+    dispatch = _find(st, identifier) if st.get("step") else None
+    if (st.get("classification") != "STANDARD" or st["status"] != "RUNNING" or not dispatch
+            or dispatch["stage"] != "writer" or dispatch["status"] != "issued"):
+        refuse("writer checkpoint requires the issued STANDARD writer")
+    writer = st["writers"][dispatch["writer"]]
+    if writer["state"] != "ACTIVE":
+        refuse("writer checkpoint requires active ownership")
+    planned = next((w["files"] for w in _plan(st)["writers"] if w["id"] == writer["id"]), [])
+    owned = set(planned).intersection(writer["files"])
+    root = Path(st["identity"]["root"])
+    stale = set(stale_sources(manifest))
+    currency = check(st)
+    if any(reason.startswith("coverage capture unavailable") for reason in currency["reasons"]):
+        refuse("writer checkpoint rule inventory unavailable")
+    changed = set(currency["paths"])
+    blocked = sorted(p for p in stale | changed if p not in owned or p not in stale
+                     or Path(p).name not in {"AGENTS.md", "CLAUDE.md"}
+                     or (root/p).resolve() != root/p or not (root/p).is_file())
+    if blocked:
+        refuse("writer checkpoint cannot admit changed rule sources: " + ", ".join(blocked))
+    return writer
+
+
 def restart_checkpoint(st, sid, files):
     """Render one applicable, previously exercised setup and smoke test from pinned receipts."""
     from al_gates import gate_result, manifest

@@ -901,3 +901,183 @@ def test_native_writer_launch_uses_issued_immutable_policy_and_keeps_failure_ter
     skill.write_text("changed policy")
     with pytest.raises(host.CodexDeliveryError, match="policy is changed or unsafe"):
         launcher._policy_paths(issued)
+
+
+def test_timed_out_standard_writer_is_collected_from_its_original_process(tmp_path, monkeypatch):
+    import hashlib
+    import time
+
+    scripts = Path(__file__).resolve().parents[1] / "plugins/myharness/scripts"
+    monkeypatch.syspath_prepend(str(scripts))
+    import codex_light_host as host
+    from light import parse_report
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    native = Path.home() / ".codex"
+    native.mkdir(exist_ok=True)
+    fake = tmp_path / "fixture-codex"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib,time,json,sys\n"
+        "from pathlib import Path\n"
+        "Path('started').open('x').close()\n"
+        "assert 'Continue supervising this same child' in sys.stdin.read()\n"
+        "print(json.dumps(dict(type='thread.started',thread_id='parent')),flush=True)\n"
+        "end=time.monotonic()+10\n"
+        "while not Path('allow-completion').exists() and time.monotonic()<end: time.sleep(.01)\n"
+        "assert Path('allow-completion').exists()\n"
+        "print(json.dumps(dict(type='turn.completed',usage={'output_tokens':5})),flush=True)\n"
+    )
+    fake.chmod(0o700)
+
+    def new_host():
+        return host.CodexHost(str(fake), repo, scripts.parent, parse_report, session_id="run")
+
+    prompt = repo / "D2-prompt.md"
+    prompt.write_text("# AL dispatch D2\nReturn your report")
+    result = repo / "D2-result.json"
+    delivery = {"mode": "native-final", "attempt": "a-1"}
+    for kind, path in (
+        ("role_profile", scripts.parent / "vendor/al/codex/agents/al-engineer.toml"),
+        ("skill", scripts.parent / "vendor/al/codex/skills/al/SKILL.md"),
+    ):
+        delivery[kind + "_path"] = str(path)
+        delivery[kind + "_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    d = dict(
+        id="D2",
+        role="al-engineer",
+        agent="al-engineer",
+        stage="writer",
+        route="full",
+        classification="STANDARD",
+        delivery=delivery,
+        prompt=str(prompt),
+        result=str(result),
+    )
+    monkeypatch.setattr(host, "WRITER_WAIT_SECONDS", 0.05)
+    first = new_host()
+    first.startup_policy = {"sha256": "original", "image": "pinned", "contract": "/external"}
+    with pytest.raises(host.CodexDeliveryError, match="original writer remains supervised"):
+        first.complete(d)
+    journal = (repo / "D2-codex-launch.json").read_bytes()
+    again = new_host()
+    with pytest.raises(host.CodexDeliveryError, match="original startup"):
+        again.complete(d, recover=True)
+    again.startup_policy = dict(first.startup_policy, image="other")
+    with pytest.raises(host.CodexDeliveryError, match="original startup"):
+        again.complete(d, recover=True)
+    again.startup_policy = first.startup_policy
+    with pytest.raises(host.CodexDeliveryError, match="no terminal exit yet"):
+        again.complete(d, recover=True)
+    assert not result.exists()
+    local_exit = repo / "D2-codex-launch.exit"
+    local_exit.write_text("0\n")
+    with pytest.raises(host.CodexDeliveryError, match="no terminal exit yet"):
+        again.complete(d, recover=True)
+    local_exit.unlink()
+    (repo / "allow-completion").touch()
+    deadline = time.monotonic() + 10
+    while (
+        not first._writer_policy_record(d).with_suffix(".exit").exists()
+        and time.monotonic() < deadline
+    ):
+        time.sleep(0.01)
+    assert (repo / "D2-codex-launch.exit").read_text() == "0\n"
+
+    # Provider authentication itself has independent transcript/pin regressions.
+    # Here exercise the handoff boundary, including the stricter recovery flags.
+    def verify(sessions, parent, role, root, profile, **kw):
+        assert parent == "parent" and root == repo and role == "al-engineer"
+        assert kw["allow_legacy"] is False
+
+    monkeypatch.setattr(host, "verify_launcher", verify)
+    monkeypatch.setattr(host, "native_child", lambda *a: "original-writer")
+    monkeypatch.setattr(host, "native_receipt", lambda *a: ('{"summary":"original report"}', []))
+    monkeypatch.setattr(
+        host,
+        "native_transcript",
+        lambda *a: [
+            {"payload": {"source": {"subagent": {"thread_spawn": {"agent_path": "/root/writer"}}}}}
+        ],
+    )
+    assert again.complete(d, recover=True) == ("original-writer", str(result))
+    assert json.loads(result.read_bytes()) == {"summary": "original report"}
+    assert (repo / "D2-codex-launch.json").read_bytes() == journal
+    assert again.complete(d, recover=True) == ("original-writer", str(result))
+    (repo / "D2-codex-launch.exit").write_text("1\n")
+    with pytest.raises(host.CodexDeliveryError, match="exited unsuccessfully"):
+        again.complete(d, recover=True)
+
+
+@pytest.mark.parametrize("authorized", [True, False])
+def test_standard_recovery_rechecks_smoke_before_collecting_original_dispatch(
+    tmp_path, monkeypatch, authorized
+):
+    scripts = Path(__file__).resolve().parents[1] / "plugins/myharness/scripts"
+    monkeypatch.syspath_prepend(str(scripts))
+    main = runpy.run_path(str(scripts / "standard.py"))["main"]
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "standard.py",
+            "--platform",
+            "codex",
+            "--session",
+            "original",
+            "--repository",
+            str(tmp_path),
+            "--drive-work",
+            "--recover-dispatch",
+            "D2",
+        ],
+    )
+    d = dict(
+        id="D2",
+        role="al-engineer",
+        agent="al-engineer",
+        route="full",
+        classification="STANDARD",
+        stage="writer",
+        delivery={"mode": "native-final"},
+        component_areas=["component"],
+    )
+    calls = []
+
+    class Host:
+        def check_recovery_ready(self, dispatch):
+            assert dispatch == d
+            calls.append("ready")
+
+        def complete(self, dispatch, *, recover=False):
+            assert dispatch == d and recover
+            calls.append("collect")
+            return "original-child", "original-report"
+
+    monkeypatch.setitem(main.__globals__, "native_host", lambda *args: Host())
+    monkeypatch.setitem(main.__globals__, "step_launcher", lambda *args: ["protected-step"])
+
+    def invoke(argv, **kwargs):
+        args = argv[1:]
+        if not args:
+            stop = {"stop": "DISPATCH", "dispatches": [d]}
+        elif args == ["--resume-writer", "D2"]:
+            calls.append("smoke")
+            return subprocess.CompletedProcess(argv, 0 if authorized else 1, "", "unapproved rule")
+        else:
+            assert args == [
+                "--dispatch",
+                "D2",
+                "--agent-id",
+                "original-child",
+                "--result",
+                "original-report",
+            ]
+            calls.append("submit")
+            stop = {"stop": "ASK"}
+        return subprocess.CompletedProcess(argv, 0, "AL-STEP " + json.dumps(stop), "")
+
+    monkeypatch.setattr(subprocess, "run", invoke)
+    assert main() == (0 if authorized else 1)
+    assert calls == (["ready", "smoke", "collect", "submit"] if authorized else ["ready", "smoke"])

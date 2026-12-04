@@ -1339,6 +1339,34 @@ def test_restart_checkpoint_selects_only_current_gate_and_locked_inputs(monkeypa
     assert "npm ci" not in checkpoint()
 
 
+def test_writer_checkpoint_accepts_only_amended_rule_and_keeps_base(cli, tmp_path, repo):
+    from test_gate_refresh_rule_sources import _commit
+    _commit(repo, "svc/AGENTS.md", "Original service instructions.\n")
+    _commit(repo, "AGENTS.md", "Original repository instructions.\n")
+    planning = only(begin(cli, tmp_path, repo, route="full", classification="STANDARD")[0], "planning")
+    plan = writer_plan(tmp_path, [{"id": "engineer", "role": "al-engineer",
+        "files": ["svc/app.py", "svc/AGENTS.md"], "task": "Correct the service instructions."}])
+    step(cli, "--writer-plan", str(plan), "--owner", "--reason", "Update the service rule")
+    writer = only(deliver(cli, tmp_path, planning, planning_report(planning), "native-planner")[0], "writer")
+    before = state(cli)
+    (repo / "svc/AGENTS.md").write_text("Approved in the writer plan.\n")
+    (repo / "AGENTS.md").write_text("Outside the assignment.\n")
+    code, out, err = cli("step", "--resume-writer", writer["id"])
+    assert code and "AGENTS.md" in (out + err + str(code))
+    assert state(cli)["gate_runs"] == before["gate_runs"]
+    (repo / "AGENTS.md").write_text("Original repository instructions.\n")
+    code, out, err = cli("step", "--resume-writer", writer["id"])
+    assert code == 0, (out, err)
+    after = state(cli)
+    assert after["gate_manifests"] == before["gate_manifests"]
+    assert after["step"]["dispatches"] == before["step"]["dispatches"]
+    assert after["step"]["plan_amendments"] == before["step"]["plan_amendments"]
+    new = after["gate_runs"][len(before["gate_runs"]):]
+    assert len(new) == 1 and new[0]["stage"] == "base"
+    assert new[0]["fingerprint"] == before["identity"]["merge_base"]
+    assert (repo / "svc/AGENTS.md").read_text() == "Approved in the writer plan.\n"
+
+
 def test_resume_writer_executes_current_smoke_and_retains_assignment(cli, tmp_path, repo, monkeypatch):
     planning = only(begin(cli, tmp_path, repo, route="full", classification="STANDARD")[0], "planning")
     writer = only(deliver(cli, tmp_path, planning, planning_report(planning), "native-planner")[0], "writer")

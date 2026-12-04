@@ -1910,7 +1910,7 @@ def _resume_writer(parent, sid, identifier):
     if gate is None:
         refuse("no current verified setup is available; inspect protected gate status before resume")
     before = {row["evidence"] for row in st["gate_runs"]}
-    ok, _, reason = run(parent, sid, ["gates", "run", "--stage", "base", "--id", gate, "--no-cache"])
+    ok, _, reason = run(parent, sid, ["gates", "run", "--stage", "base", "--id", gate, "--no-cache", "--writer-checkpoint", identifier])
     if not ok:
         refuse("restart smoke failed: " + reason)
     # Other protected commands can finish a writer or change its scope while
@@ -1925,6 +1925,9 @@ def _resume_writer(parent, sid, identifier):
                 or not active or active["state"] != "ACTIVE"
                 or active["role"] != writer["role"] or active["files"] != writer["files"]):
             refuse("writer ownership or dispatch changed during smoke verification")
+        from al_gates import manifest
+        from al_writer_handoff import checkpoint_rules
+        checkpoint_rules(current, identifier, manifest(current))
         refreshed, checked = restart_checkpoint(current, sid, active["files"])
         ran = any(row["stage"] == "base" and row["gate"] == gate and row["evidence"] not in before
                   for row in current.get("gate_runs", []))

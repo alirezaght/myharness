@@ -75,7 +75,15 @@ selected persistent STANDARD writer pilot, add `--drive-work` to continue the En
 and fresh review. Follow the emitted stop for any remaining owner action.
 On a fresh host taking over a pending STANDARD writer, first run protected
 `step --resume-writer DISPATCH` to refresh its checkpoint and recheck its locked
-base setup. Resolve missing prerequisites from gate status and retain the issued writer identity.
+base setup. When a packaged Codex STANDARD writer outlasts the foreground wait,
+repeat the original `standard.py --drive-work` invocation with `--recover-dispatch DISPATCH`
+and the original startup options. Its launcher continues under a one-hour total limit.
+Recovery runs the smoke against the pinned base, collects the original authenticated
+result, and keeps normal candidate verification. An existing instruction file must
+be named explicitly in the admitted writer assignment to defer its edit during
+the smoke. A pre-upgrade handoff without a successful original launcher receipt
+needs supervised reconciliation. Resolve missing prerequisites from gate status
+and retain the issued writer identity.
 
 
 Initial complexity is provisional. Reassess after clarification and inspection;

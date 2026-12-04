@@ -32,6 +32,34 @@ from al_codex_native import (  # noqa: E402, F401 (public host verification help
     verify_launcher,
 )
 
+# The foreground driver may leave after its wait budget. A separate supervisor
+# retains stdin and the actual exit status of the original authenticated launcher.
+WRITER_WAIT_SECONDS = 900
+
+
+def retained_writer(argv, root, request, stdout, stderr, exit_file, host_exit):
+    import tempfile
+
+    with tempfile.TemporaryFile(mode="w+b") as incoming:
+        incoming.write(request.encode())
+        incoming.seek(0)
+        supervisor = subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                str(Path(__file__).with_name("codex_writer_wait.py")),
+                str(exit_file),
+                str(host_exit),
+                *argv,
+            ],
+            cwd=root,
+            stdin=incoming,
+            stdout=stdout,
+            stderr=stderr,
+            start_new_session=True,
+        )
+        return supervisor.wait(timeout=WRITER_WAIT_SECONDS)
+
 
 class CodexHost:
     def __init__(self, executable, root, plugin, parse_report, *, session_id=None):
@@ -68,6 +96,44 @@ class CodexHost:
             )
         )
 
+    def _writer_policy_record(self, dispatch):
+        # The candidate can modify its own launch journal. Keep the operator's
+        # readiness requirement in the host home, outside the writer checkout.
+        folder = self.sessions.parent / "myharness-writer-handoffs"
+        if (
+            folder.resolve() != folder
+            or folder.is_relative_to(self.root)
+            or self.root.is_relative_to(folder)
+        ):
+            raise CodexDeliveryError("writer recovery policy must be outside the checkout")
+        from host_payload import private_directory
+
+        private_directory(folder)
+        binding = [str(self.root), self.session_id, dispatch["id"], dispatch["delivery"]]
+        key = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
+        return folder / (key + ".json")
+
+    def check_recovery_policy(self, dispatch):
+        path = self._writer_policy_record(dispatch)
+        if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
+            raise CodexDeliveryError("original writer recovery policy unavailable")
+        if json.loads(path.read_bytes()) != getattr(self, "startup_policy", None):
+            raise CodexDeliveryError(
+                "retained writer requires the original startup contract and image"
+            )
+
+    def check_recovery_ready(self, dispatch):
+        self.check_recovery_policy(dispatch)
+        path = self._writer_policy_record(dispatch).with_suffix(".exit")
+        try:
+            code = path.read_text(encoding="ascii").strip()
+        except FileNotFoundError as exc:
+            raise CodexDeliveryError(
+                "original writer launcher has no terminal exit yet; retain the dispatch"
+            ) from exc
+        if code != "0":
+            raise CodexDeliveryError("the original Codex launcher exited unsuccessfully")
+
     def _policy_paths(self, dispatch):
         delivery = dispatch.get("delivery")
         if not delivery:
@@ -102,6 +168,13 @@ class CodexHost:
         if not isinstance(self.session_id, str) or not self.session_id.strip():
             raise CodexDeliveryError("Codex role dispatch requires its existing AL session ID")
         warm = dispatch.get("resume")
+        retained = (
+            dispatch.get("classification") == "STANDARD"
+            and dispatch.get("stage") == "writer"
+            and role == "al-engineer"
+            and not warm
+            and dispatch.get("delivery", {}).get("mode") == "native-final"
+        )
         if recover and warm:
             raise CodexDeliveryError(
                 "a warm dispatch requires its live authenticated native launcher"
@@ -132,7 +205,11 @@ class CodexHost:
         if profile["sandbox_mode"] != ("workspace-write" if role == "al-engineer" else "read-only"):
             raise CodexDeliveryError("packaged Codex sandbox policy does not match the role")
         if recover:
-            if exit_file.exists() and exit_file.read_text(encoding="utf-8").strip() != "0":
+            try:
+                original_exit = exit_file.read_text(encoding="utf-8").strip()
+            except FileNotFoundError:
+                original_exit = None
+            if original_exit is not None and original_exit != "0":
                 raise CodexDeliveryError("the original Codex launcher exited unsuccessfully")
             entry = json.loads(journal.read_text(encoding="utf-8"))
             if (
@@ -141,7 +218,23 @@ class CodexHost:
                 or entry.get("prompt_sha256") != hashlib.sha256(prompt.read_bytes()).hexdigest()
             ):
                 raise CodexDeliveryError("launch journal does not match the issued dispatch")
-            if role == "al-engineer" and not dispatch.get("stored_inbox"):
+            if retained:
+                self.check_recovery_ready(dispatch)
+                if entry.get("session") != self.session_id or entry.get("repository") != str(
+                    self.root
+                ):
+                    raise CodexDeliveryError("retained writer session or repository changed")
+                if "startup_policy" not in entry or entry["startup_policy"] != getattr(
+                    self, "startup_policy", None
+                ):
+                    raise CodexDeliveryError(
+                        "retained writer requires the original startup contract and image"
+                    )
+                if original_exit is None:
+                    raise CodexDeliveryError(
+                        "original writer launcher has no terminal exit yet; retain the dispatch"
+                    )
+            if role == "al-engineer" and not retained and not dispatch.get("stored_inbox"):
                 raise CodexDeliveryError("recovering a writer requires its protected inbox result")
             return self._deliver(
                 dispatch,
@@ -150,6 +243,7 @@ class CodexHost:
                 entry["started_at"],
                 elapsed_seconds=None,
                 recover=True,
+                retained=retained,
             )
 
         with (profile_path.parent / "al-engineer.toml").open("rb") as stream:
@@ -206,6 +300,13 @@ class CodexHost:
                 f'and the sole child instruction "Your instructions are in {prompt}". '
             )
         args.append("-")
+        wait_policy = (
+            "The host may detach while waiting. Continue supervising this same child "
+            "through completion. "
+            if retained
+            else "If completion cannot be observed within the 900-second launcher budget, "
+            "report the limitation and retain the handoff for recovery. "
+        )
         request = (
             "$al\n"
             f"Continue the existing protected run {self.session_id} in {self.root}. "
@@ -215,14 +316,13 @@ class CodexHost:
             "Keep this launcher alive until the actual role finishes, "
             "then report its child identity. "
             "Prefer native completion notifications where available. Do not query list_agents. "
-            "If a blocking wait is required, use collaboration.wait_agent with timeout_ms=300000. Native updates wake it early. "
+            "If a blocking wait is required, use collaboration.wait_agent with timeout_ms=300000. "
+            "Native updates wake it early. "
             "A progress message or wait timeout is not completion: do not immediately re-wait. "
             "Use clock.sleep with duration_ms=60000 to await native notifications before another "
             "blocking wait. On a completion notification, finish without another wait "
             "or inventory. "
-            "Do not interrupt or replace the child. If completion cannot be observed within the "
-            "900-second launcher budget, report the limitation and retain the handoff "
-            "for recovery. "
+            f"Do not interrupt or replace the child. {wait_policy}"
             "Use only the packaged AL skill read, this native dispatch or resume, bounded native "
             "waits and clock.sleep. Do not edit the repository, "
             "run other "
@@ -231,11 +331,17 @@ class CodexHost:
             "Do not write a result in its place or change the protected run. "
             "If that model or role is unavailable, state the actual limitation."
         )
+        if retained:
+            with self._writer_policy_record(dispatch).open("x", encoding="utf-8") as policy_file:
+                json.dump(getattr(self, "startup_policy", None), policy_file)
         epoch = time.time()
         with journal.open("x", encoding="utf-8") as stream:
             json.dump(
                 {
                     "dispatch": identifier,
+                    "session": self.session_id,
+                    "startup_policy": getattr(self, "startup_policy", None),
+                    "repository": str(self.root),
                     "agent_type": role,
                     "started_at": epoch,
                     "prompt_sha256": hashlib.sha256(prompt.read_bytes()).hexdigest(),
@@ -253,22 +359,40 @@ class CodexHost:
                 stdout.open("x", encoding="utf-8") as output,
                 stderr.open("x", encoding="utf-8") as errors,
             ):
-                process = subprocess.run(
-                    args,
-                    cwd=self.root,
-                    input=request,
-                    text=True,
-                    stdout=output,
-                    stderr=errors,
-                    timeout=900,
-                )
+                if retained:
+                    code = retained_writer(
+                        args,
+                        self.root,
+                        request,
+                        output,
+                        errors,
+                        exit_file,
+                        self._writer_policy_record(dispatch).with_suffix(".exit"),
+                    )
+                else:
+                    code = subprocess.run(
+                        args,
+                        cwd=self.root,
+                        input=request,
+                        text=True,
+                        stdout=output,
+                        stderr=errors,
+                        timeout=900,
+                    ).returncode
         except subprocess.TimeoutExpired as exc:
+            if retained:
+                raise CodexDeliveryError(
+                    f"Wait expired on {identifier}; the original writer remains supervised. "
+                    "Repeat standard.py with the original options and "
+                    f"--recover-dispatch {identifier}."
+                ) from exc
             raise CodexDeliveryError(
                 f"Codex timed out on {identifier}; preserve the native handoff for recovery"
             ) from exc
-        with exit_file.open("x", encoding="utf-8") as output:
-            output.write(str(process.returncode) + "\n")
-        if process.returncode:
+        if not retained:
+            with exit_file.open("x", encoding="utf-8") as output:
+                output.write(str(code) + "\n")
+        if code:
             raise CodexDeliveryError(f"Codex could not complete {identifier}; see {stdout}")
         messages = events(stdout)
         if not warm and role == "al-architect":
@@ -364,6 +488,7 @@ class CodexHost:
         *,
         elapsed_seconds,
         recover=False,
+        retained=False,
         previous_parent=None,
         offset=0,
         target=None,
@@ -407,7 +532,7 @@ class CodexHost:
             followup_target=target,
             skill_path=skill,
             role_profile_path=profile_path,
-            allow_legacy=recover,
+            allow_legacy=recover and not retained,
         )
         child = warm or native_child(self.sessions, parents[0], role, epoch)
         authored, usage = native_receipt(
@@ -428,7 +553,7 @@ class CodexHost:
             if any(prior.get(key) != data[key] for key in data if key != "elapsed_seconds"):
                 raise CodexDeliveryError("existing receipt conflicts with native completion")
         if role != "al-engineer" or dispatch.get("delivery"):
-            if recover and role == "al-engineer":
+            if recover and role == "al-engineer" and not retained:
                 raise CodexDeliveryError(
                     "native final writer delivery cannot recover an old attempt"
                 )
@@ -451,6 +576,10 @@ class CodexHost:
             if warm:
                 policy = self.continuations[warm][3]
             else:
-                policy = None if recover else self._issued_policy(dispatch.get("delivery"))
+                policy = (
+                    None
+                    if recover and not retained
+                    else self._issued_policy(dispatch.get("delivery"))
+                )
             self.continuations[child] = (parents[0], role, agent_path, policy)
         return child, str(result) if result.is_file() else None

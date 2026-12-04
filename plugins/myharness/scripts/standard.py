@@ -77,7 +77,7 @@ def drive_plan(step, baseline, complete):
     return step(delivery)
 
 
-def drive_work(step, complete, stop, component, startup=None):
+def drive_work(step, complete, stop, component, startup=None, *, recovered_dispatch=None):
     """Continue the issued writer and independent review until an owner decision is needed."""
     submitted = set()
     writers = set()
@@ -125,7 +125,11 @@ def drive_work(step, complete, stop, component, startup=None):
                         print(f"Startup diagnosis: {diagnosis}", file=sys.stderr)
                 raise
 
-        areas = dispatch.get("component_areas", []) if stage == "writer" else []
+        areas = (
+            dispatch.get("component_areas", [])
+            if stage == "writer" and identifier != recovered_dispatch
+            else []
+        )
         if areas:
             with ThreadPoolExecutor(max_workers=1) as pool:
                 checks = [pool.submit(component, area) for area in areas]
@@ -319,12 +323,21 @@ def main():
         "--startup-contract", type=Path, help="external operator readiness contract"
     )
     parser.add_argument("--startup-image", help="immutable Docker image ID for service startup")
+    parser.add_argument(
+        "--recover-dispatch", metavar="ID", help="collect the original retained Codex writer"
+    )
     parser.add_argument("--session", required=True)
     parser.add_argument("--platform", required=True, choices=("claude", "codex"))
     parser.add_argument("--repository", type=Path, default=Path.cwd())
     args = parser.parse_args()
     if bool(args.startup_contract) != bool(args.startup_image):
         parser.error("--startup-contract and --startup-image must be supplied together")
+    if args.recover_dispatch and (
+        not args.drive_work
+        or args.platform != "codex"
+        or not re.fullmatch(r"D[1-9]\d*", args.recover_dispatch)
+    ):
+        parser.error("--recover-dispatch requires Codex, --drive-work and an issued writer ID")
     root = args.repository.resolve()
     launcher = step_launcher(args.platform, root, args.session)
 
@@ -383,9 +396,44 @@ def main():
             else None
         )
         host = native_host(args.platform, root, args.session)
-        stop = drive_plan(step, baseline, host.complete)
+        if args.platform == "codex":
+            host.startup_policy = (
+                {
+                    "contract": str(startup.contract),
+                    "sha256": hashlib.sha256(startup.raw).hexdigest(),
+                    "image": startup.image,
+                }
+                if startup is not None
+                else None
+            )
+        complete = host.complete
+        if args.recover_dispatch:
+            stop = step([])
+            pending = stop.get("dispatches", [])
+            if (
+                stop.get("stop") != "DISPATCH"
+                or len(pending) != 1
+                or pending[0].get("id") != args.recover_dispatch
+                or pending[0].get("classification") != "STANDARD"
+                or pending[0].get("stage") != "writer"
+                or pending[0].get("resume")
+                or pending[0].get("requires_supervision")
+                or pending[0].get("delivery", {}).get("mode") != "native-final"
+            ):
+                raise HostStop("the requested retained STANDARD writer is not pending")
+            host.check_recovery_ready(pending[0])
+            invoke(["--resume-writer", args.recover_dispatch])
+
+            def complete(dispatch):
+                if dispatch["id"] == args.recover_dispatch:
+                    return host.complete(dispatch, recover=True)
+                return host.complete(dispatch)
+        else:
+            stop = drive_plan(step, baseline, complete)
         if args.drive_work:
-            stop = drive_work(step, host.complete, stop, component, startup)
+            stop = drive_work(
+                step, complete, stop, component, startup, recovered_dispatch=args.recover_dispatch
+            )
     except (HostStop, ValueError, OSError, KeyError, TypeError) as exc:
         if emit_pending_host_dispatch(exc, session=args.session, repository=str(root)):
             return 1
