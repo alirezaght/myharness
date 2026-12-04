@@ -97,6 +97,7 @@ def factual_evidence(st):
         "execution_projection_digest",
         "setup",
         "execution_stage",
+        "gate_stage",
         "action_cache",  # a reused result names the run where it originally executed (issue #26)
     }
     return [
@@ -200,7 +201,7 @@ def packet(st, data):
         # Never expose notes, arbitrary ledger metadata, implementation plans or
         # earlier findings to the independently invoked fresh reviewer.
         data["report_authoring_guidance"]["counterexamples"] = (
-            "Cite inspected ledger checks. Found/blocked requires an open criterion blocker and CHANGES_REQUIRED. "
+            "For execution claims cite the observed check in executed_check and evidence. Found/blocked requires an open criterion blocker and CHANGES_REQUIRED. "
             "Missing proof: comparison, correction with predeclared check, verification, fresh review.")
         data["evidence"] = factual_evidence(st)
         data["amendments"] = [
@@ -302,7 +303,7 @@ def validate_report(st, report, stage, packet_value):
             refuse("fresh report cannot contain any resolution keys")
         if report.get("plan_defects"):
             refuse("fresh reviewer has no implementation-plan comparison context")
-        validate_counterexample_search(st, report)
+        validate_counterexample_search(st, report, packet_value)
     else:
         require_unblocked_comparison(st, report)
 

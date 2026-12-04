@@ -143,6 +143,7 @@ def test_delivered_observations_only_name_tests_that_ran(shadow, tmp_path, monke
         exit=0,
         passed=2,
         skipped=0,
+        python_version=".".join(map(str, sys.version_info[:3])),
         delivered_checks_complete=False,
         delivered_checks=["test_stock.py::test_selected"],
         verdict="PASS",

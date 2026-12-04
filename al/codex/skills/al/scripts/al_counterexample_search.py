@@ -5,7 +5,7 @@ import al_proof_json as J
 from al_schema import refuse
 
 
-def validate_counterexample_search(st, report, obligations=None):
+def validate_counterexample_search(st, report, packet, obligations=None):
     import al_traceability as T
 
     if obligations is None:
@@ -19,6 +19,7 @@ def validate_counterexample_search(st, report, obligations=None):
     if not isinstance(rows, list) or not rows:
         refuse("fresh review requires independent counterexample search")
     covered = set()
+    issued_tests = None
     for row in rows:
         J.closed(
             row,
@@ -29,7 +30,7 @@ def validate_counterexample_search(st, report, obligations=None):
                 "evidence",
                 "result",
                 "rationale",
-            },
+            } | ({"executed_check"} if isinstance(row, dict) and "executed_check" in row else set()),
             "independent counterexample assessment",
         )
         identifiers = J.strings(row["obligation_ids"], "counterexample obligations", nonempty=True)
@@ -42,6 +43,19 @@ def validate_counterexample_search(st, report, obligations=None):
         J.strings(row["evidence"], "counterexample evidence")
         if row["evidence"]:
             T.evidence(st, row["evidence"])
+        if "executed_check" in row:
+            check = row["executed_check"]
+            J.text(check, "executed check ID")
+            if issued_tests is None:
+                issued_tests = {
+                    entry["id"] for entry in packet["evidence"]
+                    if entry["kind"] in {"check", "test"} and entry.get("argv")
+                    and entry.get("pid") and "action_cache" not in entry
+                    and entry.get("gate_stage") != "base"
+                    and entry["exit"] == 0 and entry["validity"]["verdict"] == "VALID"
+                }
+            if check not in row["evidence"] or check not in issued_tests:
+                refuse("executed check must cite a valid locally executed check in the issued fresh packet")
         if row["result"] not in {"found", "none_found", "blocked"}:
             refuse("unknown counterexample result")
         if row["result"] in {"found", "blocked"}:

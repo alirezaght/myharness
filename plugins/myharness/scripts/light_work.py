@@ -257,6 +257,9 @@ def drive(args):
                 "previous_candidate": None,
                 "finding": None,
             }
+            writer = st["history"][-1]["writer"]
+            if "pytest_invocations" in writer:
+                context["writer_pytest_before_capture"] = writer["pytest_invocations"]
             if len(st["history"]) > 1:
                 last = st["history"][-2]
                 context.update(previous_candidate=last["candidate"], finding=last["feedback"])

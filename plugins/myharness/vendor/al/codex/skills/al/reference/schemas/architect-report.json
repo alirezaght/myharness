@@ -630,6 +630,11 @@
               "type": "string"
             }
           },
+          "executed_check": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional primary locally executed check or test from this issued packet. Cite its ID in evidence and explain how its log distinguishes the scenario."
+          },
           "result": {
             "enum": [
               "found",

@@ -89,7 +89,8 @@ link, and such a counterexample cannot approve.
 
 For an execution-dependent judgment, inspect the candidate-bound ledger entry and its
 log in the fresh packet. Cite the entry ID and explain what the recorded observation
-establishes. If no approved check covers the scenario, record the missing observation
+establishes. Set `executed_check` to the original locally executed check or test ID and include it in `evidence`.
+Inspection-only assessments omit this field. If no approved check covers the scenario, record the missing observation
 as blocked. Carry that finding through comparison into correction. There the supervisor
 can run an applicable predeclared check through the ledger. After verification, issue a
 new fresh packet and obtain a new independent assessment.

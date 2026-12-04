@@ -131,7 +131,23 @@ def test_actual_fresh_counterexample_requires_selected_criterion_blocker(cli,tmp
     valid['counterexample_search'][0]['result']='found'
     valid['findings']=[{'id':'R1-counterexample','source':valid['criteria'][0]['id'],'severity':'BLOCKING','description':'A concrete criterion-linked protocol counterexample.'}]
     valid['status']='CHANGES_REQUIRED'
-    variants=[]
+    packet = json.loads(Path(issued['stored_path']).read_bytes())
+    check = next(e['id'] for e in packet['evidence']
+                 if e['kind'] in {'test', 'check'} and e['validity']['verdict'] == 'VALID' and e.get('pid') and e.get('argv'))
+    row = valid['counterexample_search'][0]
+    row.update(executed_check=check, evidence=[check])
+    from al_counterexample_search import validate_counterexample_search
+    for changes in ({"action_cache": {}}, {"pid": None}, {"gate_stage": "base"},
+                    {"exit": 1}, {"validity": {"verdict": "STALE"}}):
+        altered_packet = copy.deepcopy(packet)
+        next(e for e in altered_packet['evidence'] if e['id'] == check).update(changes)
+        with pytest.raises(SystemExit, match="valid locally executed check"):
+            validate_counterexample_search(state, valid, altered_packet)
+    unlinked = copy.deepcopy(valid)
+    unlinked['counterexample_search'][0]['evidence'] = []
+    unissued = copy.deepcopy(valid)
+    unissued['counterexample_search'][0]['executed_check'] = 'unissued'
+    variants=[unlinked, unissued]
     for status in ('found','blocked'):
         for source in (None,'invented-invariant'):
             bad=copy.deepcopy(valid);bad['counterexample_search'][0]['result']=status

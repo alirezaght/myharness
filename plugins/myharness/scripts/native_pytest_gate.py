@@ -45,6 +45,7 @@ with open('/tmp/test.log','w') as log:
 with os.fdopen(output, 'w') as stream:
     summary = dict(exit=result, passed=counts.passed, skipped=counts.skipped)
     if wanted is None:
+        summary['python_version'] = '.'.join(map(str, sys.version_info[:3]))
         summary['delivered_checks'] = sorted(counts.observed)
         summary['delivered_checks_complete'] = not counts.truncated
     if wanted:
@@ -221,6 +222,7 @@ def _run_container(frozen, destination, policy, image):
     if policy is not None:
         review_gaps(policy, result)
     delivered_checks = result.pop("delivered_checks") if policy is None else None
+    version = result.pop("python_version") if policy is None else None
     complete = result.pop("delivered_checks_complete") if policy is None else None
     observed = result.pop("passed_checks", None)
     if (
@@ -232,7 +234,9 @@ def _run_container(frozen, destination, policy, image):
     if policy is None:
         ok = result["exit"] == 0 and result["passed"] > 0 and result["skipped"] == 0
         if (
-            type(complete) is not bool
+            not isinstance(version, str)
+            or not re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,3}){2}", version)
+            or type(complete) is not bool
             or not isinstance(delivered_checks, list)
             or any(not isinstance(node, str) or not node for node in delivered_checks)
             or len(delivered_checks) != len(set(delivered_checks))
@@ -242,6 +246,7 @@ def _run_container(frozen, destination, policy, image):
             raise ValueError("invalid delivered test observations")
         return dict(
             result,
+            python_version=version,
             delivered_checks=delivered_checks,
             delivered_checks_complete=complete,
             verdict="PASS" if ok else "FAIL",

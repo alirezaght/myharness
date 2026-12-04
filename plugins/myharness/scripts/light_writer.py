@@ -2,6 +2,8 @@
 
 import json
 import os
+import re
+import shlex
 import subprocess
 import time
 import uuid
@@ -33,6 +35,39 @@ def signed_in_env(platform):
         ):
             raise ValueError("LIGHT requires a signed-in Claude account")
     return env
+
+
+def pytest_invocations(events):
+    """Record observed pytest argv with no explicit test selection."""
+    found = []
+    for event in events:
+        item = event.get("item", {})
+        if (
+            event.get("type") != "item.completed"
+            or item.get("type") != "command_execution"
+            or item.get("status") != "completed"
+            or item.get("exit_code") != 0
+        ):
+            continue
+        command = item.get("command", "")
+        if not isinstance(command, str) or len(command) > 1024:
+            continue
+        try:
+            shell = shlex.split(command)
+        except ValueError:
+            continue
+        if len(shell) != 3 or shell[:2] not in (["/bin/zsh", "-lc"], ["/bin/bash", "-lc"]):
+            continue
+        match = re.fullmatch(
+            r"(?:PYTHONDONTWRITEBYTECODE=1 )?(/[a-zA-Z0-9_./-]+/python[0-9.]*) -m pytest"
+            r"((?: (?:-q|-v|-p no:cacheprovider))*)",
+            shell[2],
+        )
+        if match:
+            argv = [match[1], "-m", "pytest", *match[2].split()]
+            if argv not in found:
+                found.append(argv)
+    return found[-4:]
 
 
 def launch(platform, repo, folder, prompt, previous=None):
@@ -121,4 +156,7 @@ def launch(platform, repo, folder, prompt, previous=None):
         type(usage.get(k)) is not int or usage[k] < 0 for k in ("input_tokens", "output_tokens")
     ):
         raise ValueError("native writer usage unavailable")
-    return {"thread": identity, "usage": usage, "start": start, "end": time.time()}
+    receipt = {"thread": identity, "usage": usage, "start": start, "end": time.time()}
+    if platform == "codex":
+        receipt["pytest_invocations"] = pytest_invocations(events)
+    return receipt

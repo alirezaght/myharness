@@ -58,6 +58,28 @@ def job(tmp_path, monkeypatch):
     return lw, args, git
 
 
+def test_only_successful_unfiltered_native_pytest_is_reported(job):
+    lw, _, _ = job
+    cmd = "PYTHONDONTWRITEBYTECODE=1 /project/venv/bin/python -m pytest -p no:cacheprovider -q"
+
+    def event(command, exit_code=0):
+        return {
+            "type": "item.completed",
+            "item": {
+                "type": "command_execution",
+                "status": "completed",
+                "exit_code": exit_code,
+                "command": "/bin/zsh -lc '" + command + "'",
+            },
+        }
+
+    records = [event(cmd, 1), event(cmd + " -k subset"), event(cmd + "; true")]
+    assert lw.light_writer.pytest_invocations(records) == []
+    assert lw.light_writer.pytest_invocations([*records, event(cmd)]) == [
+        ["/project/venv/bin/python", "-m", "pytest", "-p", "no:cacheprovider", "-q"]
+    ]
+
+
 def test_writer_preview_bounds_serialized_source(job):
     lw, _, _ = job
     assert lw.writer_preview({"ordinary": b"small"})
