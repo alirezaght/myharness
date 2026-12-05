@@ -6,6 +6,19 @@ Use the plugin’s **work** skill for native implementation. In Claude Code invo
 
 ## Native route benchmark
 
+### Installed v0.1.129 repeat
+
+All four installed Codex routes met the 2× cost target and detected all three early lock releases on their first candidate. The fresh direct writer used **267,643 raw tokens**, putting the threshold at **535,286**. Each route earned first-pass approval, resumed its original writer for the same retry regression, and passed a second independent review.
+
+| Route | Total tokens including correction and reviews | Ratio to direct writer | First-pass lock releases detected |
+|---|---:|---:|---:|
+| SMALL | 264,181 | 0.99× | 3 of 3 |
+| LIGHT | 267,628 | 1.00× | 3 of 3 |
+| STANDARD | 234,439 | 0.88× | 3 of 3 |
+| COMPLEX | 261,054 | 0.98× | 3 of 3 |
+
+LIGHT finished 15 tokens below the direct writer. Direct caught none of the early releases initially and two after correction, missing release before the last write. All five first and final candidates passed the 75 external checks and eight wire probes. Both v0.1.129 runs met both targets. [Installed repeat evidence](benchmarks/native_rollout/inventory-v129-installed-all-routes.json)
+
 ### All routes on v0.1.129
 
 The fresh direct writer used **196,837 raw tokens**, setting the 2× threshold at **393,674**. All four routes stayed below it with all writer rounds and independent reviews included. The common follow-up required the original writer to add the reject/replenish/retry regression and a fresh reviewer to inspect the corrected candidate.
