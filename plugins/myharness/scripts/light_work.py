@@ -135,7 +135,8 @@ def drive(args):
     contract = args.contract.resolve(strict=True)
     if any(p.is_relative_to(repo) for p in (spec, contract)):
         raise ValueError("keep the accepted specification and contract outside the writer checkout")
-    task = spec.read_text()
+    route = getattr(args, "work_route", None)
+    task = spec.read_bytes().decode("utf-8") if route else spec.read_text()
     raw = contract.read_bytes()
     policy = json.loads(raw)
     if "host_pytest_python" in policy:
@@ -174,6 +175,16 @@ def drive(args):
     )
     if "host_pytest_python" in policy:
         binding["host_pytest_python"] = policy["host_pytest_python"]
+    hard_part = getattr(args, "hard_part", None)
+    if hard_part and route != "COMPLEX":
+        raise ValueError("a named hard part belongs to COMPLEX")
+    preparation = None
+    if route:
+        binding["work_route"] = route
+        if route == "COMPLEX":
+            if not hard_part or not hard_part.strip():
+                raise ValueError("name the hard part for COMPLEX")
+            binding["hard_part"] = hard_part
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     statefile = folder / "light.json"
     with (folder / "light.lock").open("a") as lock:
@@ -185,7 +196,17 @@ def drive(args):
         else:
             if (folder / "queue.json").exists() or not clean(repo) or head(repo) != args.base:
                 raise ValueError("new LIGHT task requires its clean base and a fresh task ID")
+            if route in {"STANDARD", "COMPLEX"}:
+                from prepare_task import prepare
+
+                preparation = prepare(route, spec, repo, hard_part)
+                if preparation["base"] != binding["base"] or preparation["dirty"] or (
+                    preparation["spec_sha256"] != binding["spec"]
+                ):
+                    raise ValueError("prepared task differs from the accepted clean base")
             st = dict(binding=binding, history=[], phase="WRITE", candidate=args.base)
+            if preparation is not None:
+                st["preparation"] = preparation
             (folder / "light.contract").write_bytes(raw)
             events.save(statefile, st)
         while True:
@@ -216,6 +237,28 @@ def drive(args):
                     "\nTrace the public input through decoding and conversion. If a valid "
                     "domain has no declared upper bound, test a value beyond the decoder's "
                     "default limit through the real entry point. Check its specified outcome."
+                )
+                if route in {"STANDARD", "COMPLEX"} and previous is None:
+                    prepared = st["preparation"]
+                    prompt += "\nPrepared checkout paths: " + json.dumps(
+                        prepared["tracked_path_sample"]
+                    )
+                    prompt += "\nIdentify the owning component and consumers; plan the regression."
+                    if route == "COMPLEX":
+                        prompt += "\nExplain the invariant and counterexample for " + hard_part
+                        prompt += (
+                            ". Compare viable designs. For a growing collection traversal, "
+                            "interleave measurements of both designs on identical inputs at "
+                            "increasing sizes. For constant work, justify the bound."
+                        )
+                prompt += (
+                    "\nFor input-selected writes, vary every role across successful sequential "
+                    "operations. Use distinguishable records and read back the affected records, "
+                    "including bystanders. For an atomicity guarantee, exercise the actual shared "
+                    "synchronization boundary with a controlled interleaving. The regression must "
+                    "fail if this operation loses exclusion (e.g. uses a private lock "
+                    "in a lock-based design). A start barrier alone "
+                    "does not establish contention. Implement these checks on the first attempt."
                 )
                 if "host_pytest_python" in policy:
                     prompt += (
@@ -275,7 +318,11 @@ def drive(args):
             # Publish the accepted task and correction lineage in the checkpoint's hashed contract.
             context = {
                 "branch": binding["ref"],
-                "task": task,
+                "task": task if not route else (
+                    route + " native work. "
+                    + (("Hard part: " + hard_part + ". ") if hard_part else "")
+                    + task
+                ),
                 "previous_candidate": None,
                 "finding": None,
             }
@@ -373,6 +420,8 @@ def main(argv):
     parser.add_argument("--image", required=True)
     parser.add_argument("--pytest-python", help="operator-owned host venv Python")
     parser.add_argument("--base", required=True)
+    parser.add_argument("--work-route", choices=("SMALL", "STANDARD", "COMPLEX"))
+    parser.add_argument("--hard-part")
     parser.add_argument("--writer-path", action="append", required=True)
     state = drive(parser.parse_args(argv))
     print(json.dumps(state))

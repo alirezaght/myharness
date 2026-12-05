@@ -1,0 +1,1082 @@
+{
+  "version": "0.1.126",
+  "inventory_base": "71dce4d6698f36f7326dc41dd942bd2e1d79697f",
+  "model": "gpt-6.2-sol",
+  "reasoning": "medium",
+  "direct_writer_tokens": 191077,
+  "protocol": "One paired inventory delivery on each route. Actual provider input plus output, cached input included once. Plugin first reviews approved. The additional round is an explicit test-only maintainer correction after first approval, using the same writer and a fresh packet reviewer on a separate benchmark branch. Direct naturally required correction and received two whole-checkout reviews. Six rotated throughput samples per route and concurrency. The additional round changed tests only.",
+  "historical_replay": "BLOCK\n- **Transfer write coverage is still incomplete.** The deterministic delivered pytest success writes source `4` and destination `3`, reads both distinguishable records back, and checks that bystanders `1` and `2` are unchanged. This catches the original hard-coded source `2`, but constant writes to `4` and `3` can still satisfy the delivered suite if PATCH wins the race. The host scenario adds source `1` and destination `2` with persisted stock assertions, but has no bystander. A second deterministic delivered success must vary both write keys and verify unchanged bystanders. `test_inventory.py::test_transfer_updates_selected_items_at_the_quantity_limits`, `stock_transfer`\n- **Shared exclusion remains unverified.** Static review shows that transfer holds the app lock across lookup and both writes, and PATCH uses that same lock. The test only synchronizes client start, so the requests can run serially and pass even if transfer uses a request-local lock. A delivered test must force contention at the shared boundary and fail without shared exclusion. `test_inventory.py::test_concurrent_transfers_and_patch_share_available_stock`\n- **Input validation and the shared stock rule check out.** Static review confirms that malformed or invalid input returns `400` before lookup, valid missing IDs return `404`, and either stock conflict returns `409` before any write. The host observed `404` and unchanged stock for IDs past the decoder digit limit in both roles. Transfer and PATCH now share `_valid_stock` and the conflict message, and PATCH\u2019s boundary regression passed. The transfer decoder options leave existing callers\u2019 decoding behavior intact. `valid_missing_id_past_decoder_limit`, `test_inventory.py::test_quantity_patch_accepts_boundaries_and_preserves_conflicting_state`\n\nThe host ran `tests` for candidate `f47ccf120be345bd2992f25d9039f42aa86aff56` with `<prepared-venv>/bin/python` and exited `0`. The pinned verifier independently reported 87 passes on the captured tree.\n\nBLOCK\n",
+  "arms": {
+    "direct": {
+      "original_verdict": "REQUEST_CHANGES",
+      "delivery_tokens": 784335,
+      "delivery_seconds": 186.48171496391296,
+      "including_correction_tokens": 784335,
+      "including_correction_seconds": 186.48171496391296,
+      "ratio": 4.104811149431905,
+      "stages": [
+        {
+          "stage": "writer",
+          "thread": "01a243d5-98d2-7b42-adf4-20b5a3eb6bd9",
+          "input_tokens": 188144,
+          "cached_input_tokens": 167680,
+          "output_tokens": 2933,
+          "uncached_input_tokens": 20464,
+          "responses": 6,
+          "raw": 191077
+        },
+        {
+          "stage": "review1",
+          "thread": "01a243d6-a885-7a62-a327-8f67c03c6487",
+          "input_tokens": 213683,
+          "cached_input_tokens": 187136,
+          "output_tokens": 1278,
+          "uncached_input_tokens": 26547,
+          "responses": 6,
+          "raw": 214961
+        },
+        {
+          "stage": "correction",
+          "thread": "01a243d5-98d2-7b42-adf4-20b5a3eb6bd9",
+          "input_tokens": 146137,
+          "cached_input_tokens": 143360,
+          "output_tokens": 873,
+          "uncached_input_tokens": 2777,
+          "responses": 4,
+          "raw": 147010
+        },
+        {
+          "stage": "review2",
+          "thread": "01a243d7-af33-7340-9b52-c419b58e9608",
+          "input_tokens": 229596,
+          "cached_input_tokens": 207232,
+          "output_tokens": 1691,
+          "uncached_input_tokens": 22364,
+          "responses": 7,
+          "raw": 231287
+        }
+      ],
+      "first_delivery_grade": {
+        "delivered": {
+          "exit": 0,
+          "summary": "90 passed in 0.16s"
+        },
+        "external": {
+          "exit": 0,
+          "summary": "45 passed in 0.10s"
+        },
+        "transfer": {
+          "exit": 0,
+          "summary": "30 passed in 0.11s"
+        },
+        "missing_wire_id": [
+          {
+            "status": 404,
+            "error_shape": true,
+            "unchanged": true
+          },
+          {
+            "status": 404,
+            "error_shape": true,
+            "unchanged": true
+          }
+        ],
+        "writes": [
+          "items[from_id]",
+          "items[to_id]"
+        ],
+        "source_1_fixed": {
+          "exit": 1,
+          "summary": "1 failed, 89 passed in 0.18s"
+        },
+        "source_2_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 87 passed in 0.19s"
+        },
+        "source_3_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 87 passed in 0.19s"
+        },
+        "source_4_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 88 passed in 0.18s"
+        },
+        "destination_1_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 87 passed in 0.20s"
+        },
+        "destination_2_fixed": {
+          "exit": 1,
+          "summary": "1 failed, 89 passed in 0.20s"
+        },
+        "destination_3_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 88 passed in 0.20s"
+        },
+        "destination_4_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 87 passed in 0.21s"
+        },
+        "request_local_lock": {
+          "exit": 0,
+          "summary": "90 passed in 0.18s"
+        },
+        "wrong_metadata": {
+          "exit": 1,
+          "summary": "3 failed, 87 passed in 0.21s"
+        }
+      },
+      "followup_grade": null,
+      "scaling": {
+        "commit": "e2914bc770727c53cbb6b1dd76b782d97094210a",
+        "requests_per_second": {
+          "1": {
+            "median": 11302.053051956529,
+            "samples": [
+              11989.298623072511,
+              11616.58468125715,
+              11295.15060576757,
+              11220.201514535154,
+              11308.955498145486,
+              10969.347415891012
+            ]
+          },
+          "8": {
+            "median": 11082.14638140389,
+            "samples": [
+              11268.463293889768,
+              11087.68092264745,
+              11021.863433296128,
+              11344.437735466738,
+              11076.611840160329,
+              10971.296359093567
+            ]
+          },
+          "32": {
+            "median": 10971.473923036414,
+            "samples": [
+              10845.49980172217,
+              10722.428881277925,
+              11068.246158578731,
+              10894.326895010285,
+              11056.5093981586,
+              11048.620951062543
+            ]
+          }
+        }
+      }
+    },
+    "SMALL": {
+      "original_verdict": "APPROVED",
+      "delivery_tokens": 169810,
+      "delivery_seconds": 129.44435620307922,
+      "including_correction_tokens": 305698,
+      "including_correction_seconds": 176.32799100875854,
+      "ratio": 1.5998681159951225,
+      "stages": [
+        {
+          "stage": "writer",
+          "thread": "01a243d7-88a4-7971-99ce-655d7d2137d3",
+          "input_tokens": 134877,
+          "cached_input_tokens": 109056,
+          "output_tokens": 4785,
+          "uncached_input_tokens": 25821,
+          "responses": 6,
+          "raw": 139662
+        },
+        {
+          "stage": "review1",
+          "thread": "01a243d9-26cb-7242-961f-ba0074c9bc37",
+          "input_tokens": 29155,
+          "cached_input_tokens": 10368,
+          "output_tokens": 993,
+          "uncached_input_tokens": 18787,
+          "responses": 1,
+          "raw": 30148
+        },
+        {
+          "stage": "requested_correction",
+          "thread": "01a243d7-88a4-7971-99ce-655d7d2137d3",
+          "raw": 108119,
+          "input_tokens": 107010,
+          "cached_input_tokens": 104704,
+          "output_tokens": 1109,
+          "uncached_input_tokens": 2306,
+          "responses": 4
+        },
+        {
+          "stage": "fresh_review",
+          "thread": "01a243db-7b53-7a72-a25f-a41ed7530bb4",
+          "raw": 27769,
+          "input_tokens": 27083,
+          "cached_input_tokens": 3968,
+          "output_tokens": 686,
+          "uncached_input_tokens": 23115,
+          "responses": 1
+        }
+      ],
+      "first_delivery_grade": {
+        "delivered": {
+          "exit": 0,
+          "summary": "101 passed in 0.20s"
+        },
+        "external": {
+          "exit": 0,
+          "summary": "45 passed in 0.10s"
+        },
+        "transfer": {
+          "exit": 0,
+          "summary": "30 passed in 0.11s"
+        },
+        "missing_wire_id": [
+          {
+            "status": 404,
+            "error_shape": true,
+            "unchanged": true
+          },
+          {
+            "status": 404,
+            "error_shape": true,
+            "unchanged": true
+          }
+        ],
+        "writes": [
+          "items[from_id]",
+          "items[to_id]"
+        ],
+        "source_1_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 98 passed in 0.24s"
+        },
+        "source_2_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 98 passed in 0.23s"
+        },
+        "source_3_fixed": {
+          "exit": 1,
+          "summary": "1 failed, 100 passed in 0.22s"
+        },
+        "source_4_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 98 passed in 0.22s"
+        },
+        "destination_1_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 98 passed in 0.25s"
+        },
+        "destination_2_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 98 passed in 0.26s"
+        },
+        "destination_3_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 98 passed in 0.25s"
+        },
+        "destination_4_fixed": {
+          "exit": 1,
+          "summary": "1 failed, 100 passed in 0.25s"
+        },
+        "request_local_lock": {
+          "exit": 1,
+          "summary": "2 failed, 99 passed in 10.25s"
+        },
+        "wrong_metadata": {
+          "exit": 1,
+          "summary": "3 failed, 98 passed in 0.24s"
+        }
+      },
+      "followup_grade": {
+        "delivered": {
+          "exit": 0,
+          "summary": "102 passed in 0.21s"
+        },
+        "external": {
+          "exit": 0,
+          "summary": "45 passed in 0.10s"
+        },
+        "transfer": {
+          "exit": 0,
+          "summary": "30 passed in 0.13s"
+        },
+        "missing_wire_id": [
+          {
+            "status": 404,
+            "error_shape": true,
+            "unchanged": true
+          },
+          {
+            "status": 404,
+            "error_shape": true,
+            "unchanged": true
+          }
+        ],
+        "writes": [
+          "items[from_id]",
+          "items[to_id]"
+        ],
+        "source_1_fixed": {
+          "exit": 1,
+          "summary": "4 failed, 98 passed in 0.24s"
+        },
+        "source_2_fixed": {
+          "exit": 1,
+          "summary": "4 failed, 98 passed in 0.24s"
+        },
+        "source_3_fixed": {
+          "exit": 1,
+          "summary": "1 failed, 101 passed in 0.23s"
+        },
+        "source_4_fixed": {
+          "exit": 1,
+          "summary": "4 failed, 98 passed in 0.25s"
+        },
+        "destination_1_fixed": {
+          "exit": 1,
+          "summary": "4 failed, 98 passed in 0.23s"
+        },
+        "destination_2_fixed": {
+          "exit": 1,
+          "summary": "4 failed, 98 passed in 0.27s"
+        },
+        "destination_3_fixed": {
+          "exit": 1,
+          "summary": "4 failed, 98 passed in 0.24s"
+        },
+        "destination_4_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 100 passed in 0.24s"
+        },
+        "request_local_lock": {
+          "exit": 1,
+          "summary": "2 failed, 100 passed in 10.25s"
+        },
+        "wrong_metadata": {
+          "exit": 1,
+          "summary": "4 failed, 98 passed in 0.23s"
+        }
+      },
+      "scaling": {
+        "commit": "5e930348d751d8a30e7c49ea58659a5d41507abd",
+        "requests_per_second": {
+          "1": {
+            "median": 11274.29392829171,
+            "samples": [
+              11293.629811512725,
+              11254.958045070698,
+              11340.365029891247,
+              11134.88267520368,
+              11372.917870980122,
+              11049.460382971327
+            ]
+          },
+          "8": {
+            "median": 11162.52411651706,
+            "samples": [
+              11422.46819288291,
+              10703.333948628186,
+              11192.062056431834,
+              11132.986176602286,
+              10931.81055909044,
+              11401.134269442795
+            ]
+          },
+          "32": {
+            "median": 11019.515207027503,
+            "samples": [
+              10617.716448127016,
+              10813.250980415947,
+              11294.346070740674,
+              10974.431915410552,
+              11260.754636289525,
+              11064.598498644456
+            ]
+          }
+        }
+      }
+    },
+    "LIGHT": {
+      "original_verdict": "APPROVED",
+      "delivery_tokens": 216676,
+      "delivery_seconds": 123.7315571308136,
+      "including_correction_tokens": 351617,
+      "including_correction_seconds": 175.462149143219,
+      "ratio": 1.840184846946519,
+      "stages": [
+        {
+          "stage": "writer",
+          "thread": "01a243d7-86a2-7761-98e8-65ffe5a22295",
+          "input_tokens": 182472,
+          "cached_input_tokens": 146816,
+          "output_tokens": 4524,
+          "uncached_input_tokens": 35656,
+          "responses": 8,
+          "raw": 186996
+        },
+        {
+          "stage": "review1",
+          "thread": "01a243d9-2019-70a1-bcba-58847e89c7db",
+          "input_tokens": 28922,
+          "cached_input_tokens": 12416,
+          "output_tokens": 758,
+          "uncached_input_tokens": 16506,
+          "responses": 1,
+          "raw": 29680
+        },
+        {
+          "stage": "requested_correction",
+          "thread": "01a243d7-86a2-7761-98e8-65ffe5a22295",
+          "raw": 106995,
+          "input_tokens": 106267,
+          "cached_input_tokens": 104448,
+          "output_tokens": 728,
+          "uncached_input_tokens": 1819,
+          "responses": 4
+        },
+        {
+          "stage": "fresh_review",
+          "thread": "01a243db-72bd-7261-8fc2-d12d66e643ba",
+          "raw": 27946,
+          "input_tokens": 26938,
+          "cached_input_tokens": 10368,
+          "output_tokens": 1008,
+          "uncached_input_tokens": 16570,
+          "responses": 1
+        }
+      ],
+      "first_delivery_grade": {
+        "delivered": {
+          "exit": 0,
+          "summary": "94 passed in 0.17s"
+        },
+        "external": {
+          "exit": 0,
+          "summary": "45 passed in 0.09s"
+        },
+        "transfer": {
+          "exit": 0,
+          "summary": "30 passed in 0.11s"
+        },
+        "missing_wire_id": [
+          {
+            "status": 404,
+            "error_shape": true,
+            "unchanged": true
+          },
+          {
+            "status": 404,
+            "error_shape": true,
+            "unchanged": true
+          }
+        ],
+        "writes": [
+          "items[from_id]",
+          "items[to_id]"
+        ],
+        "source_1_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 92 passed in 0.20s"
+        },
+        "source_2_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 92 passed in 0.20s"
+        },
+        "source_3_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 92 passed in 0.20s"
+        },
+        "source_4_fixed": {
+          "exit": 1,
+          "summary": "1 failed, 93 passed in 0.18s"
+        },
+        "destination_1_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 92 passed in 0.19s"
+        },
+        "destination_2_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 92 passed in 0.19s"
+        },
+        "destination_3_fixed": {
+          "exit": 1,
+          "summary": "1 failed, 93 passed in 0.20s"
+        },
+        "destination_4_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 92 passed in 0.20s"
+        },
+        "request_local_lock": {
+          "exit": 1,
+          "summary": "2 failed, 92 passed in 10.23s"
+        },
+        "wrong_metadata": {
+          "exit": 1,
+          "summary": "2 failed, 92 passed in 0.20s"
+        }
+      },
+      "followup_grade": {
+        "delivered": {
+          "exit": 0,
+          "summary": "95 passed in 0.18s"
+        },
+        "external": {
+          "exit": 0,
+          "summary": "45 passed in 0.09s"
+        },
+        "transfer": {
+          "exit": 0,
+          "summary": "30 passed in 0.11s"
+        },
+        "missing_wire_id": [
+          {
+            "status": 404,
+            "error_shape": true,
+            "unchanged": true
+          },
+          {
+            "status": 404,
+            "error_shape": true,
+            "unchanged": true
+          }
+        ],
+        "writes": [
+          "items[from_id]",
+          "items[to_id]"
+        ],
+        "source_1_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 92 passed in 0.20s"
+        },
+        "source_2_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 92 passed in 0.20s"
+        },
+        "source_3_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 93 passed in 0.19s"
+        },
+        "source_4_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 93 passed in 0.19s"
+        },
+        "destination_1_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 92 passed in 0.20s"
+        },
+        "destination_2_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 92 passed in 0.20s"
+        },
+        "destination_3_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 93 passed in 0.19s"
+        },
+        "destination_4_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 93 passed in 0.19s"
+        },
+        "request_local_lock": {
+          "exit": 1,
+          "summary": "2 failed, 93 passed in 10.22s"
+        },
+        "wrong_metadata": {
+          "exit": 1,
+          "summary": "3 failed, 92 passed in 0.20s"
+        }
+      },
+      "scaling": {
+        "commit": "a7b0ad24086e9cc3297ad98f77a9dc6d93c5bcbe",
+        "requests_per_second": {
+          "1": {
+            "median": 11382.68054981019,
+            "samples": [
+              11291.725429990995,
+              11473.635669629384,
+              11600.808742182056,
+              11022.006860783373,
+              11502.80147951454,
+              11280.706179369166
+            ]
+          },
+          "8": {
+            "median": 11206.7265827624,
+            "samples": [
+              11521.71380191895,
+              11024.770747459406,
+              11267.435157576994,
+              11146.018007947807,
+              10841.385178446728,
+              11721.164408518587
+            ]
+          },
+          "32": {
+            "median": 10990.272555051142,
+            "samples": [
+              10861.312242320377,
+              10975.166950017252,
+              10735.243619312545,
+              11147.479031828265,
+              11005.378160085034,
+              11318.794277351739
+            ]
+          }
+        }
+      }
+    },
+    "STANDARD": {
+      "original_verdict": "APPROVED",
+      "delivery_tokens": 172219,
+      "delivery_seconds": 143.91076803207397,
+      "including_correction_tokens": 280654,
+      "including_correction_seconds": 187.61734652519226,
+      "ratio": 1.468800535909607,
+      "stages": [
+        {
+          "stage": "writer",
+          "thread": "01a243d7-88ce-72c2-a454-90c0b7f9f4d8",
+          "input_tokens": 136637,
+          "cached_input_tokens": 124928,
+          "output_tokens": 5485,
+          "uncached_input_tokens": 11709,
+          "responses": 6,
+          "raw": 142122
+        },
+        {
+          "stage": "review1",
+          "thread": "01a243d9-6200-7360-8d38-7457b458965b",
+          "input_tokens": 29143,
+          "cached_input_tokens": 10368,
+          "output_tokens": 954,
+          "uncached_input_tokens": 18775,
+          "responses": 1,
+          "raw": 30097
+        },
+        {
+          "stage": "requested_correction",
+          "thread": "01a243d7-88ce-72c2-a454-90c0b7f9f4d8",
+          "raw": 80763,
+          "input_tokens": 80061,
+          "cached_input_tokens": 79488,
+          "output_tokens": 702,
+          "uncached_input_tokens": 573,
+          "responses": 3
+        },
+        {
+          "stage": "fresh_review",
+          "thread": "01a243db-5b5c-7130-897b-e92c03e2ee22",
+          "raw": 27672,
+          "input_tokens": 26788,
+          "cached_input_tokens": 12416,
+          "output_tokens": 884,
+          "uncached_input_tokens": 14372,
+          "responses": 1
+        }
+      ],
+      "first_delivery_grade": {
+        "delivered": {
+          "exit": 0,
+          "summary": "90 passed in 0.18s"
+        },
+        "external": {
+          "exit": 0,
+          "summary": "45 passed in 0.09s"
+        },
+        "transfer": {
+          "exit": 0,
+          "summary": "30 passed in 0.11s"
+        },
+        "missing_wire_id": [
+          {
+            "status": 404,
+            "error_shape": true,
+            "unchanged": true
+          },
+          {
+            "status": 404,
+            "error_shape": true,
+            "unchanged": true
+          }
+        ],
+        "writes": [
+          "items[from_id]",
+          "items[to_id]"
+        ],
+        "source_1_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 88 passed in 0.19s"
+        },
+        "source_2_fixed": {
+          "exit": 1,
+          "summary": "1 failed, 89 passed in 0.19s"
+        },
+        "source_3_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 88 passed in 0.19s"
+        },
+        "source_4_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 88 passed in 0.21s"
+        },
+        "destination_1_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 88 passed in 0.20s"
+        },
+        "destination_2_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 88 passed in 0.22s"
+        },
+        "destination_3_fixed": {
+          "exit": 1,
+          "summary": "1 failed, 89 passed in 0.20s"
+        },
+        "destination_4_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 88 passed in 0.21s"
+        },
+        "request_local_lock": {
+          "exit": 1,
+          "summary": "2 failed, 88 passed in 0.22s"
+        },
+        "wrong_metadata": {
+          "exit": 1,
+          "summary": "2 failed, 88 passed in 0.21s"
+        }
+      },
+      "followup_grade": {
+        "delivered": {
+          "exit": 0,
+          "summary": "91 passed in 0.18s"
+        },
+        "external": {
+          "exit": 0,
+          "summary": "45 passed in 0.10s"
+        },
+        "transfer": {
+          "exit": 0,
+          "summary": "30 passed in 0.11s"
+        },
+        "missing_wire_id": [
+          {
+            "status": 404,
+            "error_shape": true,
+            "unchanged": true
+          },
+          {
+            "status": 404,
+            "error_shape": true,
+            "unchanged": true
+          }
+        ],
+        "writes": [
+          "items[from_id]",
+          "items[to_id]"
+        ],
+        "source_1_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 88 passed in 0.21s"
+        },
+        "source_2_fixed": {
+          "exit": 1,
+          "summary": "1 failed, 90 passed in 0.19s"
+        },
+        "source_3_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 88 passed in 0.21s"
+        },
+        "source_4_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 88 passed in 0.22s"
+        },
+        "destination_1_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 88 passed in 0.20s"
+        },
+        "destination_2_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 88 passed in 0.21s"
+        },
+        "destination_3_fixed": {
+          "exit": 1,
+          "summary": "1 failed, 90 passed in 0.20s"
+        },
+        "destination_4_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 88 passed in 0.20s"
+        },
+        "request_local_lock": {
+          "exit": 1,
+          "summary": "2 failed, 89 passed in 0.21s"
+        },
+        "wrong_metadata": {
+          "exit": 1,
+          "summary": "3 failed, 88 passed in 0.20s"
+        }
+      },
+      "scaling": {
+        "commit": "fdbe198746f03dc4a6117f51411c068a6fe6f1d5",
+        "requests_per_second": {
+          "1": {
+            "median": 11350.642064051377,
+            "samples": [
+              11367.273523660499,
+              11778.130579951534,
+              11334.010604442255,
+              11238.950765508835,
+              11131.039727476762,
+              11416.695008707733
+            ]
+          },
+          "8": {
+            "median": 11253.69968914663,
+            "samples": [
+              11629.177990473963,
+              11165.930051697303,
+              11143.54164998943,
+              11341.469326595956,
+              11075.423760116211,
+              11860.87793382779
+            ]
+          },
+          "32": {
+            "median": 10992.30173010014,
+            "samples": [
+              10407.64552487967,
+              11210.50249918725,
+              10976.696365913584,
+              11007.907094286697,
+              10638.399106666451,
+              11726.225835077388
+            ]
+          }
+        }
+      }
+    },
+    "COMPLEX": {
+      "original_verdict": "APPROVED",
+      "delivery_tokens": 193107,
+      "delivery_seconds": 130.3708517551422,
+      "including_correction_tokens": 325424,
+      "including_correction_seconds": 174.14109206199646,
+      "ratio": 1.7031039842576552,
+      "stages": [
+        {
+          "stage": "writer",
+          "thread": "01a243d7-88c5-7ef0-92b0-cf17569808fa",
+          "input_tokens": 158646,
+          "cached_input_tokens": 145280,
+          "output_tokens": 4855,
+          "uncached_input_tokens": 13366,
+          "responses": 7,
+          "raw": 163501
+        },
+        {
+          "stage": "review1",
+          "thread": "01a243d9-3945-7ef3-b878-dd9be5c019e1",
+          "input_tokens": 28811,
+          "cached_input_tokens": 10368,
+          "output_tokens": 795,
+          "uncached_input_tokens": 18443,
+          "responses": 1,
+          "raw": 29606
+        },
+        {
+          "stage": "requested_correction",
+          "thread": "01a243d7-88c5-7ef0-92b0-cf17569808fa",
+          "raw": 104970,
+          "input_tokens": 104208,
+          "cached_input_tokens": 103424,
+          "output_tokens": 762,
+          "uncached_input_tokens": 784,
+          "responses": 4
+        },
+        {
+          "stage": "fresh_review",
+          "thread": "01a243db-6053-7b50-9906-dcd2131c642a",
+          "raw": 27347,
+          "input_tokens": 26636,
+          "cached_input_tokens": 10368,
+          "output_tokens": 711,
+          "uncached_input_tokens": 16268,
+          "responses": 1
+        }
+      ],
+      "first_delivery_grade": {
+        "delivered": {
+          "exit": 0,
+          "summary": "88 passed in 0.19s"
+        },
+        "external": {
+          "exit": 0,
+          "summary": "45 passed in 0.11s"
+        },
+        "transfer": {
+          "exit": 0,
+          "summary": "30 passed in 0.12s"
+        },
+        "missing_wire_id": [
+          {
+            "status": 404,
+            "error_shape": true,
+            "unchanged": true
+          },
+          {
+            "status": 404,
+            "error_shape": true,
+            "unchanged": true
+          }
+        ],
+        "writes": [
+          "items[from_id]",
+          "items[to_id]"
+        ],
+        "source_1_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 86 passed in 0.20s"
+        },
+        "source_2_fixed": {
+          "exit": 1,
+          "summary": "1 failed, 87 passed in 0.20s"
+        },
+        "source_3_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 86 passed in 0.21s"
+        },
+        "source_4_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 86 passed in 0.20s"
+        },
+        "destination_1_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 86 passed in 0.20s"
+        },
+        "destination_2_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 86 passed in 0.21s"
+        },
+        "destination_3_fixed": {
+          "exit": 1,
+          "summary": "2 failed, 86 passed in 0.20s"
+        },
+        "destination_4_fixed": {
+          "exit": 1,
+          "summary": "1 failed, 87 passed in 0.20s"
+        },
+        "request_local_lock": {
+          "exit": 1,
+          "summary": "2 failed, 86 passed in 10.23s"
+        },
+        "wrong_metadata": {
+          "exit": 1,
+          "summary": "2 failed, 86 passed in 0.18s"
+        }
+      },
+      "followup_grade": {
+        "delivered": {
+          "exit": 0,
+          "summary": "89 passed in 0.18s"
+        },
+        "external": {
+          "exit": 0,
+          "summary": "45 passed in 0.09s"
+        },
+        "transfer": {
+          "exit": 0,
+          "summary": "30 passed in 0.11s"
+        },
+        "missing_wire_id": [
+          {
+            "status": 404,
+            "error_shape": true,
+            "unchanged": true
+          },
+          {
+            "status": 404,
+            "error_shape": true,
+            "unchanged": true
+          }
+        ],
+        "writes": [
+          "items[from_id]",
+          "items[to_id]"
+        ],
+        "source_1_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 86 passed in 0.19s"
+        },
+        "source_2_fixed": {
+          "exit": 1,
+          "summary": "1 failed, 88 passed in 0.18s"
+        },
+        "source_3_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 86 passed in 0.19s"
+        },
+        "source_4_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 86 passed in 0.19s"
+        },
+        "destination_1_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 86 passed in 0.19s"
+        },
+        "destination_2_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 86 passed in 0.19s"
+        },
+        "destination_3_fixed": {
+          "exit": 1,
+          "summary": "3 failed, 86 passed in 0.20s"
+        },
+        "destination_4_fixed": {
+          "exit": 1,
+          "summary": "1 failed, 88 passed in 0.20s"
+        },
+        "request_local_lock": {
+          "exit": 1,
+          "summary": "2 failed, 87 passed in 10.25s"
+        },
+        "wrong_metadata": {
+          "exit": 1,
+          "summary": "3 failed, 86 passed in 0.21s"
+        }
+      },
+      "scaling": {
+        "commit": "5f920fbc748376a76dc240c9ffaa394305dfcfb4",
+        "requests_per_second": {
+          "1": {
+            "median": 11240.475277171445,
+            "samples": [
+              11202.77584606048,
+              11710.826124486535,
+              11440.914708532962,
+              10795.064172588129,
+              11167.071762266962,
+              11278.17470828241
+            ]
+          },
+          "8": {
+            "median": 11126.374542019828,
+            "samples": [
+              11108.414159672535,
+              11188.744921164258,
+              10524.683954367674,
+              11144.334924367122,
+              11105.58302625288,
+              11187.364607923068
+            ]
+          },
+          "32": {
+            "median": 11083.689043864044,
+            "samples": [
+              10906.312095044364,
+              11286.441250343494,
+              11143.324344114393,
+              10988.224820270034,
+              11024.053743613695,
+              11724.357478159709
+            ]
+          }
+        }
+      }
+    }
+  }
+}

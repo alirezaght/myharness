@@ -6,14 +6,16 @@ Use the plugin’s **work** skill for native implementation. In Claude Code invo
 
 ## Native route benchmark
 
-| Route | Tokens vs. direct | Delivery seconds, direct → plugin |
-|---|---:|---:|
-| SMALL | 0.84× | 40.3 → 42.3 |
-| STANDARD | 0.68× | 40.3 → 39.7 |
-| COMPLEX | 0.81× | 76.3 → 98.0 |
-| LIGHT | 1.32× | 96.7 → 182.4 |
+On v0.1.126 all four native routes completed the same inventory transfer task under 2× writer-only direct usage, including a same-writer correction and two fresh reviews. The direct writer used 191,077 raw input and output tokens. Each plugin delivery earned first-pass approval. To measure a second round, the benchmark then requested the same extra regression for rejection, replenishment and retry on each route.
 
-SMALL and STANDARD both handled a valid 5,000-digit input that direct rejected. STANDARD also recorded the accepted specification and starting revision. LIGHT’s independent review prompted a correction, and the resulting tests caught four wrong-record substitutions versus two for direct. COMPLEX compared hot-path designs on a replicated-map task. The figures come from one matched run per route, including required reviews and corrections. [Quality, merge timings and latency breakdown](benchmarks/native_rollout/route-value-v124.md)
+| Route | Through first approval | Including correction and second review | Ratio to direct writer |
+|---|---:|---:|---:|
+| SMALL | 169,810 | 305,698 | 1.60× |
+| LIGHT | 216,676 | 351,617 | 1.84× |
+| STANDARD | 172,219 | 280,654 | 1.47× |
+| COMPLEX | 193,107 | 325,424 | 1.70× |
+
+All products passed 75 external checks. Every plugin suite caught eight fixed-key substitutions, a request-local lock substituted for the shared lock, and copied metadata from the wrong item. Direct after correction caught the key and metadata substitutions, but its suite passed with the request-local lock. Median throughput at 32 threads ranged from 10,971 to 11,084 transfers/s across all five products. One run per route does not establish typical cost or throughput. [Stage usage, checks and throughput samples](benchmarks/native_rollout/inventory-v126-all-routes.json) · [Earlier mixed-workload comparison](benchmarks/native_rollout/route-value-v124.md)
 
 ## Start in your coding session
 

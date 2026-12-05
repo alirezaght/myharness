@@ -225,3 +225,41 @@ def test_capture_respects_staging_and_branch(job, tmp_path):
         git("diff", "--cached", "--name-only") == "peer.py"
         and lw.head(args.repository) == args.base
     )
+
+
+@pytest.mark.parametrize("route", ["SMALL", "STANDARD", "COMPLEX"])
+def test_reviewed_work_binds_route_and_prepares_exact_spec(job, monkeypatch, route):
+    lw, args, git = job
+    args.work_route = route
+    args.hard_part = "coordinate two consumers" if route == "COMPLEX" else None
+    raw = b"First line.\r\nSecond line."
+    args.spec.write_bytes(raw)
+    prompts = []
+
+    def interrupted(platform, repo, folder, prompt, previous):
+        prompts.append(prompt)
+        raise RuntimeError("interrupted native writer")
+
+    monkeypatch.setattr(lw.light_writer, "launch", interrupted)
+    with pytest.raises(RuntimeError, match="interrupted native writer"):
+        lw.drive(args)
+    state_file = lw.events.directory(args.repository, args.session) / "light.json"
+    state = json.loads(state_file.read_bytes())
+    assert state["binding"]["spec"] == lw.hashlib.sha256(raw).hexdigest()
+    assert state["binding"]["work_route"] == route
+    assert raw.decode() in prompts[0]
+    if route == "SMALL":
+        assert "preparation" not in state
+    else:
+        packet = state["preparation"]
+        assert packet["base"] == git("rev-parse", "HEAD")
+        assert packet["accepted_spec"] == raw.decode()
+        assert packet["tracked_path_sample"] == ["peer.py", "service.py"]
+    if route == "COMPLEX":
+        assert args.hard_part in prompts[0]
+        args.hard_part = "different invariant"
+    else:
+        args.work_route = "STANDARD" if route == "SMALL" else "SMALL"
+    with pytest.raises(ValueError, match="different binding"):
+        lw.drive(args)
+    assert len(prompts) == 1
