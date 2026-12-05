@@ -6,6 +6,34 @@ Use the plugin’s **work** skill for native implementation. In Claude Code invo
 
 ## Native route benchmark
 
+### All routes on v0.1.128
+
+All four routes stayed under twice the fresh direct writer’s **304,833 raw tokens** on the inventory transfer task. Each earned first-pass approval, then the original writer added the same reject/replenish/retry regression and a fresh reviewer approved the correction. The table counts every writer and reviewer response, including cached input once.
+
+| Route | Initial writer + review | Correction + review | Total tokens | Ratio to direct writer |
+|---|---:|---:|---:|---:|
+| SMALL | 229,002 | 141,379 | 370,381 | 1.22× |
+| LIGHT | 206,956 | 86,726 | 293,682 | 0.96× |
+| STANDARD | 203,875 | 84,649 | 288,524 | 0.95× |
+| COMPLEX | 204,609 | 85,155 | 289,764 | 0.95× |
+
+On v0.1.127 an extra correction round drove up cost, and STANDARD’s last reviewer lacked execution evidence for oversized quantity. The host now supplies named HTTP results for a 6,000-digit quantity, deeply nested JSON and an extreme decimal exponent. Each case checks the error response and the entire inventory after rejection. Long repeated digits and brackets are represented exactly and compactly in review packets. Writers see the host scenarios and use short pytest case IDs so that large inputs fit the review receipt.
+
+All five first and final candidates passed 75 external checks and eight wire probes. The first and corrected test suites from every plugin route detected all three early lock releases. Corrected direct missed all three and the request-local lock substitution. All corrected suites caught the eight fixed-key substitutions and wrong metadata. Direct used 945,292 tokens with its independent reviews and correction, ending with a request for changes. At 32 threads, plugin products sustained 11,051–11,194 transfers/s against direct’s 11,347. The measured gain was stronger concurrency regression coverage. This is one overlapping run per route. [Stage costs, review outcomes, quality checks and throughput samples](benchmarks/native_rollout/inventory-v128-all-routes.json)
+
+### All routes on v0.1.127
+
+On a fresh run of the same inventory transfer task, the direct writer used **257,935 raw tokens**. Each route went through a reviewer-requested correction and re-review, then the common retry-regression follow-up with the same writer and another fresh reviewer. Raw input includes cached tokens once.
+
+| Route | Total tokens | Ratio to direct writer | Final review |
+|---|---:|---:|---|
+| SMALL | 593,021 | 2.30× | Approved |
+| LIGHT | 410,697 | 1.59× | Approved |
+| STANDARD | 647,193 | 2.51× | Blocked |
+| COMPLEX | 1,015,623 | 3.94× | Approved |
+
+On their **first commits**, all four plugin suites caught the three early lock releases: after acquisition, before both writes, and before the last write. The direct suite caught none. All five implementations returned the expected statuses on all five oversized-ID wire cases, preserved stock and passed the 75 external checks. STANDARD’s last reviewer requested execution evidence for an oversized **quantity**, a separate input from the two lookup IDs. These figures are one run per route. [Stage costs, first-candidate checks, review findings and throughput](benchmarks/native_rollout/inventory-v127-all-routes.json)
+
 ### LIGHT lock scope and oversized IDs on v0.1.127
 
 LIGHT used **287,827 raw tokens (1.27× the direct writer’s 226,285)** on the same inventory transfer task. This includes the initial writer (146,525), fresh review (29,670), same-writer retry-regression correction (84,521) and second fresh review (27,111). Both reviews approved their candidates. This is one measured release run.

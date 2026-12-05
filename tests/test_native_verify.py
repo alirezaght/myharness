@@ -137,3 +137,17 @@ def test_standalone_verifier_refuses_git_pinned_gate(tmp_path):
     )
     with pytest.raises(ValueError, match="pinned pytest gate requires a Git base"):
         verifier.verify(workspace, contract, "sha256:" + "0" * 64)
+
+
+def test_json_error_requires_only_the_declared_nonempty_message():
+    step = {"path": "/transfer", "status": 400, "json_error_field": "error"}
+    assert verifier.failures([step], [[400, '{"error":"quantity outside range"}']]) == []
+    for body in ('{"message":"bad"}', '{"error":"  "}', '{"error":7}',
+                 '{"error":"bad","debug":1}', '[]', '<html>bad</html>'):
+        assert verifier.failures([step], [[400, body]])
+    assert verifier.failures([step], [[200, '{"error":"bad"}']])
+    spec = dict(sources=["app.py"], command=["python", "app.py"], port=80)
+    for invalid in ("", None, True, {}):
+        with pytest.raises(ValueError, match="JSON error field"):
+            case = dict(step, json_error_field=invalid)
+            verifier.validate(dict(spec, scenarios={"case": [case]}))

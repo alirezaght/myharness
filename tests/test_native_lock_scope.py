@@ -114,3 +114,16 @@ def test_review_numeric_token_description_is_lossless(modules):
         == raw
     )
     assert spec["case"][0]["raw_json"] == raw
+
+
+def test_review_preserves_deep_wire_input_without_materializing_the_nested_json(modules):
+    _, events = modules
+    raw = '{"quantity":' + '[' * 10000 + '9' * 6000 + ']' * 10000 + '}'
+    step = dict(raw_json=raw, path="/transfers", status=400, json_error_field="error")
+    packed = events.review_scenarios({"deep": [step]})["deep"][0]
+    assert len(str(packed)) < 300
+    assert packed["json_error_field"] == "error"
+    chunks = packed["raw_json"]["concatenate"]
+    assert "".join(c if isinstance(c, str) else c.get("literal", c.get("digit")) * c["count"]
+                   for c in chunks) == raw
+    assert step["raw_json"] == raw

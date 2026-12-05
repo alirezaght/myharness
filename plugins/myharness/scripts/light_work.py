@@ -288,6 +288,16 @@ def drive(args):
                         "Focus on the implementation and tests. For input-selected writes, "
                         "exercise non-default keys and read back targets and unaffected peers."
                     )
+                names = list(policy["scenarios"])
+                labels = json.dumps(names)
+                if len(labels.encode()) <= 1024:
+                    prompt += "\nPinned host scenarios on capture: " + labels
+                prompt += (
+                    "\nUse short descriptive pytest IDs for large parametrized values so their "
+                    "passing node IDs fit in the review receipt. Group related edits and probes. "
+                    "The host runs the pinned scenarios; use targeted writer checks for open "
+                    "questions and complete any required design comparison."
+                )
                 if previous is None:
                     prompt += preview
                 st["phase"] = "WRITING"

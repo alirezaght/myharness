@@ -327,15 +327,16 @@ def review(repo, task, expected, provider, timeout):
 
 
 def review_scenarios(scenarios):
-    """Describe long repeated digits exactly without transmitting thousands of copies."""
+    """Describe long repeated JSON runs exactly without transmitting thousands of copies."""
     def compact(step):
         raw = step.get("raw_json", "")
         if len(raw) < 256:
             return step
         chunks = []
         end = 0
-        for match in re.finditer(r"([0-9])\1{127,}", raw):
-            chunks.extend([raw[end:match.start()], {"digit": match[1], "count": len(match[0])}])
+        for match in re.finditer(r"([0-9\[\]])\1{127,}", raw):
+            kind = "digit" if match[1].isdigit() else "literal"
+            chunks.extend([raw[end:match.start()], {kind: match[1], "count": len(match[0])}])
             end = match.end()
         if not chunks:
             return step
@@ -460,7 +461,10 @@ def run_review(repo, folder, expected, provider, timeout):
             "require a representation preserving identity and validation without an intermediate "
             "conversion of unbounded magnitude, and observed wire checks for each applicable ID. "
             "Recheck both obligations on the complete candidate after any correction. "
-            "Cite a named host scenario or a node ID from delivered_checks for execution claims. "
+            "Match each named operator scenario to its checks outcome. A passing scenario "
+            "is execution evidence for its exact inputs and asserted postconditions even when "
+            "a similar delivered pytest node is omitted. Separately assess delivered regression "
+            "coverage when required. Cite a named scenario or observed node for execution claims. "
             "When host_pytest is present, the host owns the requested local pytest run. Use "
             "its candidate, executable, selected path and exit as the authoritative receipt. "
             "Writer commands with exit zero precede candidate capture. The pinned verifier "

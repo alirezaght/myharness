@@ -139,6 +139,7 @@ def validate(spec):
                 "client",
                 "status",
                 "fields",
+                "json_error_field",
                 "absent_text",
                 "json",
             }:
@@ -156,6 +157,10 @@ def validate(spec):
                 raise ValueError("raw_json requires a bounded string and excludes body")
             if not re.fullmatch(r"/(?!/)[!-~]*", step["path"]) or not 100 <= step["status"] <= 599:
                 raise ValueError("invalid path or expected status")
+            if "json_error_field" in step and (
+                not isinstance(step["json_error_field"], str) or not step["json_error_field"]
+            ):
+                raise ValueError("expected the name of the JSON error field")
             if "fields" in step and not isinstance(step["fields"], dict):
                 raise ValueError("expected named response fields")
             if "absent_text" in step and not isinstance(step["absent_text"], list):
@@ -172,7 +177,7 @@ def failures(steps, observations):
         status, data = observation
         expected = {"status": step["status"]}
         actual = {"status": status}
-        if "json" in step or "fields" in step:
+        if "json" in step or "fields" in step or "json_error_field" in step:
             try:
                 value = json.loads(data)
             except ValueError:
@@ -180,6 +185,13 @@ def failures(steps, observations):
                     {"request": request, "expected": "valid JSON", "observed": "invalid JSON"}
                 )
                 continue
+            if "json_error_field" in step:
+                field = step["json_error_field"]
+                expected["json_error_field"] = field
+                actual["json_error_field"] = (
+                    field if isinstance(value, dict) and set(value) == {field}
+                    and isinstance(value[field], str) and value[field].strip() else None
+                )
             if "json" in step:
                 expected["json"], actual["json"] = step["json"], value
             if "fields" in step:
