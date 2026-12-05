@@ -6,6 +6,14 @@ Use the plugin’s **work** skill for native implementation. In Claude Code invo
 
 ## Native route benchmark
 
+### LIGHT lock scope and oversized IDs on v0.1.127
+
+LIGHT used **287,827 raw tokens (1.27× the direct writer’s 226,285)** on the same inventory transfer task. This includes the initial writer (146,525), fresh review (29,670), same-writer retry-regression correction (84,521) and second fresh review (27,111). Both reviews approved their candidates. This is one measured release run.
+
+The first candidate correctly handled 5,000-digit missing IDs in either role (404), equal oversized IDs (400), distinct oversized IDs (404), and invalid quantity before lookup (400). The host challenged the delivered tests by releasing the shared lock after acquisition, before both writes, or before just the last write. LIGHT caught all three on the first candidate and again after correction. The historical weak suite caught none. Corrected direct caught the early release but missed both write-specific variants. The opt-in `lock_scope` contract currently supports Python POST handlers with a named lock and mapping. [Benchmark stages, control runs and quality evidence](benchmarks/native_rollout/inventory-v127-light.json)
+
+### All routes on v0.1.126
+
 On v0.1.126 all four native routes completed the same inventory transfer task under 2× writer-only direct usage, including a same-writer correction and two fresh reviews. The direct writer used 191,077 raw input and output tokens. Each plugin delivery earned first-pass approval. To measure a second round, the benchmark then requested the same extra regression for rejection, replenishment and retry on each route.
 
 | Route | Through first approval | Including correction and second review | Ratio to direct writer |
@@ -16,6 +24,12 @@ On v0.1.126 all four native routes completed the same inventory transfer task un
 | COMPLEX | 193,107 | 325,424 | 1.70× |
 
 All products passed 75 external checks. Every plugin suite caught eight fixed-key substitutions, a request-local lock substituted for the shared lock, and copied metadata from the wrong item. Direct after correction caught the key and metadata substitutions, but its suite passed with the request-local lock. Median throughput at 32 threads ranged from 10,971 to 11,084 transfers/s across all five products. One run per route does not establish typical cost or throughput. [Stage usage, checks and throughput samples](benchmarks/native_rollout/inventory-v126-all-routes.json) · [Earlier mixed-workload comparison](benchmarks/native_rollout/route-value-v124.md)
+
+### LIGHT token-cost recheck
+
+In the v0.1.126 comparison above, LIGHT used 70,963 more tokens than STANDARD. Its initial writer used 44,874 more and its correction used 26,232 more. Its two reviews together used 143 fewer. The writer trace includes a full pytest invocation before the host reran pytest, and the correction reread a successful edit.
+
+Two fresh runs of installed LIGHT used **284,107 and 276,147 tokens** (1.47× and 1.43× the fresh 193,428-token direct writer). The first ended with a review block because its test could still pass if the transfer acquired the shared lock and moved its writes outside the critical section. The second earned approval. A trial handoff asked the writer to group edits and leave the declared pytest run to the host. Both trials earned approval, at **285,791 and 430,991 tokens** (1.48× and 2.23×). The second needed an additional correction and review for oversized IDs before the common follow-up. Every total includes the same rejection/replenishment/retry follow-up and fresh review. Both released and trial products passed the 75 external checks and caught all ten seeded regressions. The released handoff was retained. [Stage counts, exploratory trials, quality checks and throughput samples](benchmarks/native_rollout/inventory-light-cost-v126.json)
 
 ## Start in your coding session
 

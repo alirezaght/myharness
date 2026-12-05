@@ -200,8 +200,10 @@ def drive(args):
                 from prepare_task import prepare
 
                 preparation = prepare(route, spec, repo, hard_part)
-                if preparation["base"] != binding["base"] or preparation["dirty"] or (
-                    preparation["spec_sha256"] != binding["spec"]
+                if (
+                    preparation["base"] != binding["base"]
+                    or preparation["dirty"]
+                    or (preparation["spec_sha256"] != binding["spec"])
                 ):
                     raise ValueError("prepared task differs from the accepted clean base")
             st = dict(binding=binding, history=[], phase="WRITE", candidate=args.base)
@@ -238,6 +240,26 @@ def drive(args):
                     "domain has no declared upper bound, test a value beyond the decoder's "
                     "default limit through the real entry point. Check its specified outcome."
                 )
+                prompt += (
+                    "\nFor unbounded decimal lookup IDs, retain the exact integer token, "
+                    "validate sign, type, distinctness and the other fields before lookup, "
+                    "and compare against the possible stored keys before bounded conversion. "
+                    "Preserve exact equality for two oversized IDs. An alternate finite-precision "
+                    "numeric parser only moves the limit. Test raw JSON for each "
+                    "applicable ID field."
+                )
+                if "lock_scope" in policy:
+                    prompt += (
+                        "\nFor shared-lock updates, distinguish a lock taken and released before "
+                        "the operation, and reads under the lock followed by writes outside it. "
+                        "Exercise the actual reads and each persisted write with ownership "
+                        "observed "
+                        "in the calling thread (for example an instrumented store), plus "
+                        "contention "
+                        "with the other writer. Verify this on the first implementation. "
+                        "Lock entry, worker starts and final balances alone cannot prove "
+                        "write scope."
+                    )
                 if route in {"STANDARD", "COMPLEX"} and previous is None:
                     prepared = st["preparation"]
                     prompt += "\nPrepared checkout paths: " + json.dumps(
@@ -318,8 +340,11 @@ def drive(args):
             # Publish the accepted task and correction lineage in the checkpoint's hashed contract.
             context = {
                 "branch": binding["ref"],
-                "task": task if not route else (
-                    route + " native work. "
+                "task": task
+                if not route
+                else (
+                    route
+                    + " native work. "
                     + (("Hard part: " + hard_part + ". ") if hard_part else "")
                     + task
                 ),
@@ -397,6 +422,7 @@ def drive(args):
             elif state["status"] == "FAIL" and state.get("receipt", {}).get("verdict") == "FAIL":
                 feedback = json.dumps(
                     {
+                        "lock_scope": state["receipt"].get("lock_scope"),
                         "cases": state["receipt"]["cases"],
                         "host_pytest": state["receipt"].get("host_pytest"),
                         "pytest_gate": state["receipt"].get("pytest_gate"),

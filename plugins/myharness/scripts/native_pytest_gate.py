@@ -16,6 +16,11 @@ class Count:
         self.observed = set()
         self.observed_bytes = 0
         self.truncated = False
+    def pytest_runtest_makereport(self, item, call):
+        if (witness and call.when == 'call' and call.excinfo is not None
+                and call.excinfo.errisinstance(AssertionError) and len(failed) < 16
+                and len(item.nodeid.encode()) <= 512):
+            failed.add(item.nodeid)
     def pytest_runtest_logreport(self, report):
         xfailed = hasattr(report, 'wasxfail')
         if report.when == "call" and report.passed and not xfailed:
@@ -32,6 +37,8 @@ class Count:
         self.skipped += int(report.skipped or hasattr(report, 'wasxfail'))
 selection = json.loads(sys.argv[1])
 wanted = None if selection is None else set(selection)
+witness = len(sys.argv) > 2
+failed = set()
 counts = Count()
 sys.path.insert(0, '/work')
 output = os.dup(1)
@@ -44,6 +51,8 @@ with open('/tmp/test.log','w') as log:
     sys.stdout.flush()
 with os.fdopen(output, 'w') as stream:
     summary = dict(exit=result, passed=counts.passed, skipped=counts.skipped)
+    if witness:
+        summary["assertion_failures"] = sorted(failed)
     if wanted is None:
         summary['python_version'] = '.'.join(map(str, sys.version_info[:3]))
         summary['delivered_checks'] = sorted(counts.observed)
@@ -167,7 +176,7 @@ def delivered(repo, candidate, frozen, directory, image):
     return _run_container(frozen, frozen / directory, None, image)
 
 
-def _run_container(frozen, destination, policy, image):
+def _run_container(frozen, destination, policy, image, *, witness=False):
     from native_verify import docker
 
     name = "myharness-pytest-" + uuid.uuid4().hex
@@ -210,6 +219,7 @@ def _run_container(frozen, destination, policy, image):
         "-c",
         RUN,
         json.dumps(sorted(selected_checks(policy)) if policy is not None else None),
+        *(["witness"] if witness else []),
     )
     try:
         result = json.loads(docker("start", "-a", name))
@@ -221,6 +231,13 @@ def _run_container(frozen, destination, policy, image):
         raise ValueError("invalid pytest verifier result")
     if policy is not None:
         review_gaps(policy, result)
+    failed = result.pop("assertion_failures") if witness else None
+    if witness and (
+        not isinstance(failed, list)
+        or len(failed) > 16
+        or any(not isinstance(node, str) or len(node.encode()) > 512 for node in failed)
+    ):
+        raise ValueError("invalid mutation assertions")
     delivered_checks = result.pop("delivered_checks") if policy is None else None
     version = result.pop("python_version") if policy is None else None
     complete = result.pop("delivered_checks_complete") if policy is None else None
@@ -246,6 +263,7 @@ def _run_container(frozen, destination, policy, image):
             raise ValueError("invalid delivered test observations")
         return dict(
             result,
+            **({"assertion_failures": failed} if witness else {}),
             python_version=version,
             delivered_checks=delivered_checks,
             delivered_checks_complete=complete,

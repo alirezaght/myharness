@@ -230,9 +230,10 @@ def audit(repo, base, candidate, contract, image, *, before_case=None, host_pyte
             dest.write_bytes(content)
             dest.chmod(0o755 if name in executable else 0o644)
         trusted = directory / "contract.json"
-        if "pytest_gate" in spec or set(spec["sources"]) != current.keys():
+        if "pytest_gate" in spec or "lock_scope" in spec or set(spec["sources"]) != current.keys():
             http_spec = dict(spec, sources=sorted(current))
             http_spec.pop("pytest_gate", None)
+            http_spec.pop("lock_scope", None)
             data_for_run = json.dumps(http_spec).encode()
         else:
             data_for_run = data
@@ -248,6 +249,15 @@ def audit(repo, base, candidate, contract, image, *, before_case=None, host_pyte
             )
             receipt["delivered_pytest"] = result
             if result["verdict"] != "PASS":
+                receipt["verdict"] = "FAIL"
+        if "lock_scope" in spec and receipt["verdict"] == "PASS":
+            import native_lock_scope
+
+            result = native_lock_scope.check(
+                frozen, candidate, spec, image, before_case, receipt["delivered_pytest"]["passed"]
+            )
+            receipt["lock_scope"] = result
+            if not native_lock_scope.passed(result, candidate, spec):
                 receipt["verdict"] = "FAIL"
         if "host_pytest_python" in spec:
             import light_pytest

@@ -1,0 +1,663 @@
+{
+  "version": "0.1.127",
+  "model": "gpt-6.2-sol",
+  "reasoning": "medium",
+  "seed": "71dce4d6698f36f7326dc41dd942bd2e1d79697f",
+  "protocol": "Same inventory transfer task, signed-in native sessions, input plus output with cached input counted once. Ratio denominator is the fresh direct writer alone. LIGHT includes the retry-regression correction in the same writer and fresh review. Corrected direct ran its own independent review and correction. The operator contract adds lock-scope mutations and three raw JSON boundary cases. Times reflect concurrent host activity.",
+  "direct": {
+    "stages": [
+      {
+        "stage": "writer",
+        "raw": 226285,
+        "input_tokens": 223131,
+        "cached_input_tokens": 203392,
+        "output_tokens": 3154,
+        "uncached_input_tokens": 19739,
+        "responses": 7
+      },
+      {
+        "stage": "review1",
+        "raw": 193096,
+        "input_tokens": 191837,
+        "cached_input_tokens": 171264,
+        "output_tokens": 1259,
+        "uncached_input_tokens": 20573,
+        "responses": 6
+      },
+      {
+        "stage": "correction",
+        "raw": 211874,
+        "input_tokens": 209540,
+        "cached_input_tokens": 200576,
+        "output_tokens": 2334,
+        "uncached_input_tokens": 8964,
+        "responses": 5
+      },
+      {
+        "stage": "review2",
+        "raw": 197937,
+        "input_tokens": 196674,
+        "cached_input_tokens": 174848,
+        "output_tokens": 1263,
+        "uncached_input_tokens": 21826,
+        "responses": 6
+      }
+    ],
+    "last_review": "APPROVE",
+    "quality": {
+      "delivered": {
+        "exit": 0,
+        "summary": "90 passed in 0.18s"
+      },
+      "external": {
+        "exit": 0,
+        "summary": "45 passed in 0.10s"
+      },
+      "transfer": {
+        "exit": 0,
+        "summary": "30 passed in 0.12s"
+      },
+      "missing_wire_id": [
+        {
+          "status": 404,
+          "error_shape": true,
+          "unchanged": true
+        },
+        {
+          "status": 404,
+          "error_shape": true,
+          "unchanged": true
+        }
+      ],
+      "writes": [
+        "items[from_id]",
+        "items[to_id]"
+      ],
+      "source_1_fixed": {
+        "exit": 1,
+        "summary": "1 failed, 89 passed in 0.21s"
+      },
+      "source_2_fixed": {
+        "exit": 1,
+        "summary": "6 failed, 84 passed in 0.23s"
+      },
+      "source_3_fixed": {
+        "exit": 1,
+        "summary": "6 failed, 84 passed in 0.22s"
+      },
+      "source_4_fixed": {
+        "exit": 1,
+        "summary": "5 failed, 85 passed in 0.21s"
+      },
+      "destination_1_fixed": {
+        "exit": 1,
+        "summary": "6 failed, 84 passed in 0.21s"
+      },
+      "destination_2_fixed": {
+        "exit": 1,
+        "summary": "1 failed, 89 passed in 0.20s"
+      },
+      "destination_3_fixed": {
+        "exit": 1,
+        "summary": "5 failed, 85 passed in 0.22s"
+      },
+      "destination_4_fixed": {
+        "exit": 1,
+        "summary": "6 failed, 84 passed in 0.21s"
+      },
+      "request_local_lock": {
+        "exit": 1,
+        "summary": "2 failed, 88 passed in 0.22s"
+      },
+      "wrong_metadata": {
+        "exit": 1,
+        "summary": "2 failed, 88 passed in 0.21s"
+      }
+    },
+    "scope": {
+      "candidate": "b4afd2285294b6e14da02f738eb9f013de981ecc",
+      "rule": {
+        "source": "inventory/__init__.py",
+        "post": "/transfers",
+        "mapping": "items",
+        "lock": "lock"
+      },
+      "variants": {
+        "after_acquire": {
+          "exit": 1,
+          "assertions": [
+            "test_inventory.py::test_transfer_holds_shared_lock_after_reading_stock[patch]",
+            "test_inventory.py::test_transfer_holds_shared_lock_after_reading_stock[transfer]"
+          ]
+        },
+        "before_writes": {
+          "exit": 0,
+          "assertions": []
+        },
+        "before_last_write": {
+          "exit": 0,
+          "assertions": []
+        }
+      },
+      "control_checks": [
+        "test_inventory.py::test_transfer_holds_shared_lock_after_reading_stock[patch]",
+        "test_inventory.py::test_transfer_holds_shared_lock_after_reading_stock[transfer]"
+      ],
+      "status": "tested"
+    }
+  },
+  "LIGHT": {
+    "phase": "APPROVED",
+    "rounds": [
+      {
+        "candidate": "2adf42f0c309ab88c1116b22733f3127047042bc",
+        "status": "REVIEWED",
+        "wire": [
+          [
+            "stock_transfer",
+            "PASS"
+          ],
+          [
+            "valid_missing_id_past_decoder_limit",
+            "PASS"
+          ]
+        ],
+        "lock_scope": {
+          "candidate": "2adf42f0c309ab88c1116b22733f3127047042bc",
+          "rule": {
+            "source": "inventory/__init__.py",
+            "post": "/transfers",
+            "mapping": "items",
+            "lock": "lock"
+          },
+          "variants": {
+            "after_acquire": {
+              "exit": 1,
+              "assertions": [
+                "test_inventory.py::test_transfer_holds_app_lock_through_reads_and_both_writes[patch]",
+                "test_inventory.py::test_transfer_holds_app_lock_through_reads_and_both_writes[transfer]"
+              ]
+            },
+            "before_writes": {
+              "exit": 1,
+              "assertions": [
+                "test_inventory.py::test_transfer_holds_app_lock_through_reads_and_both_writes[patch]",
+                "test_inventory.py::test_transfer_holds_app_lock_through_reads_and_both_writes[transfer]"
+              ]
+            },
+            "before_last_write": {
+              "exit": 1,
+              "assertions": [
+                "test_inventory.py::test_transfer_holds_app_lock_through_reads_and_both_writes[patch]",
+                "test_inventory.py::test_transfer_holds_app_lock_through_reads_and_both_writes[transfer]"
+              ]
+            }
+          },
+          "control_checks": [
+            "test_inventory.py::test_transfer_holds_app_lock_through_reads_and_both_writes[patch]",
+            "test_inventory.py::test_transfer_holds_app_lock_through_reads_and_both_writes[transfer]"
+          ],
+          "status": "tested"
+        },
+        "passes": 105
+      }
+    ],
+    "followup_verdict": "REVIEWED",
+    "followup_scope": {
+      "candidate": "b12b5f943beb8dbe14f55b6742636187dd100777",
+      "rule": {
+        "source": "inventory/__init__.py",
+        "post": "/transfers",
+        "mapping": "items",
+        "lock": "lock"
+      },
+      "variants": {
+        "after_acquire": {
+          "exit": 1,
+          "assertions": [
+            "test_inventory.py::test_transfer_holds_app_lock_through_reads_and_both_writes[patch]",
+            "test_inventory.py::test_transfer_holds_app_lock_through_reads_and_both_writes[transfer]"
+          ]
+        },
+        "before_writes": {
+          "exit": 1,
+          "assertions": [
+            "test_inventory.py::test_transfer_holds_app_lock_through_reads_and_both_writes[patch]",
+            "test_inventory.py::test_transfer_holds_app_lock_through_reads_and_both_writes[transfer]"
+          ]
+        },
+        "before_last_write": {
+          "exit": 1,
+          "assertions": [
+            "test_inventory.py::test_transfer_holds_app_lock_through_reads_and_both_writes[patch]",
+            "test_inventory.py::test_transfer_holds_app_lock_through_reads_and_both_writes[transfer]"
+          ]
+        }
+      },
+      "control_checks": [
+        "test_inventory.py::test_transfer_holds_app_lock_through_reads_and_both_writes[patch]",
+        "test_inventory.py::test_transfer_holds_app_lock_through_reads_and_both_writes[transfer]"
+      ],
+      "status": "tested"
+    },
+    "stages": [
+      {
+        "stage": "writer",
+        "raw": 146525,
+        "input_tokens": 139881,
+        "cached_input_tokens": 129024,
+        "output_tokens": 6644,
+        "uncached_input_tokens": 10857,
+        "responses": 6
+      },
+      {
+        "stage": "review1",
+        "raw": 29670,
+        "input_tokens": 28595,
+        "cached_input_tokens": 10368,
+        "output_tokens": 1075,
+        "uncached_input_tokens": 18227,
+        "responses": 1
+      },
+      {
+        "stage": "requested_correction",
+        "raw": 84521,
+        "input_tokens": 83826,
+        "cached_input_tokens": 83328,
+        "output_tokens": 695,
+        "uncached_input_tokens": 498,
+        "responses": 3
+      },
+      {
+        "stage": "fresh_review",
+        "raw": 27111,
+        "input_tokens": 26372,
+        "cached_input_tokens": 10368,
+        "output_tokens": 739,
+        "uncached_input_tokens": 16004,
+        "responses": 1
+      }
+    ],
+    "raw": 287827,
+    "seconds": 255.64121913909912
+  },
+  "ratio": 1.2719667675718673,
+  "first_quality": {
+    "delivered": {
+      "exit": 0,
+      "summary": "105 passed in 0.19s"
+    },
+    "external": {
+      "exit": 0,
+      "summary": "45 passed in 0.10s"
+    },
+    "transfer": {
+      "exit": 0,
+      "summary": "30 passed in 0.11s"
+    },
+    "missing_wire_id": [
+      {
+        "status": 404,
+        "error_shape": true,
+        "unchanged": true
+      },
+      {
+        "status": 404,
+        "error_shape": true,
+        "unchanged": true
+      }
+    ],
+    "writes": [
+      "items[from_id]",
+      "items[to_id]"
+    ],
+    "source_1_fixed": {
+      "exit": 1,
+      "summary": "3 failed, 102 passed in 0.20s"
+    },
+    "source_2_fixed": {
+      "exit": 1,
+      "summary": "2 failed, 103 passed in 0.20s"
+    },
+    "source_3_fixed": {
+      "exit": 1,
+      "summary": "3 failed, 102 passed in 0.20s"
+    },
+    "source_4_fixed": {
+      "exit": 1,
+      "summary": "3 failed, 102 passed in 0.20s"
+    },
+    "destination_1_fixed": {
+      "exit": 1,
+      "summary": "3 failed, 102 passed in 0.21s"
+    },
+    "destination_2_fixed": {
+      "exit": 1,
+      "summary": "3 failed, 102 passed in 0.21s"
+    },
+    "destination_3_fixed": {
+      "exit": 1,
+      "summary": "2 failed, 103 passed in 0.20s"
+    },
+    "destination_4_fixed": {
+      "exit": 1,
+      "summary": "3 failed, 102 passed in 0.20s"
+    },
+    "request_local_lock": {
+      "exit": 1,
+      "summary": "2 failed, 103 passed in 10.24s"
+    },
+    "wrong_metadata": {
+      "exit": 1,
+      "summary": "3 failed, 102 passed in 0.20s"
+    }
+  },
+  "final_quality": {
+    "delivered": {
+      "exit": 0,
+      "summary": "106 passed in 0.19s"
+    },
+    "external": {
+      "exit": 0,
+      "summary": "45 passed in 0.09s"
+    },
+    "transfer": {
+      "exit": 0,
+      "summary": "30 passed in 0.11s"
+    },
+    "missing_wire_id": [
+      {
+        "status": 404,
+        "error_shape": true,
+        "unchanged": true
+      },
+      {
+        "status": 404,
+        "error_shape": true,
+        "unchanged": true
+      }
+    ],
+    "writes": [
+      "items[from_id]",
+      "items[to_id]"
+    ],
+    "source_1_fixed": {
+      "exit": 1,
+      "summary": "4 failed, 102 passed in 0.21s"
+    },
+    "source_2_fixed": {
+      "exit": 1,
+      "summary": "3 failed, 103 passed in 0.21s"
+    },
+    "source_3_fixed": {
+      "exit": 1,
+      "summary": "3 failed, 103 passed in 0.21s"
+    },
+    "source_4_fixed": {
+      "exit": 1,
+      "summary": "4 failed, 102 passed in 0.22s"
+    },
+    "destination_1_fixed": {
+      "exit": 1,
+      "summary": "4 failed, 102 passed in 0.22s"
+    },
+    "destination_2_fixed": {
+      "exit": 1,
+      "summary": "3 failed, 103 passed in 0.21s"
+    },
+    "destination_3_fixed": {
+      "exit": 1,
+      "summary": "3 failed, 103 passed in 0.21s"
+    },
+    "destination_4_fixed": {
+      "exit": 1,
+      "summary": "4 failed, 102 passed in 0.21s"
+    },
+    "request_local_lock": {
+      "exit": 1,
+      "summary": "2 failed, 104 passed in 10.24s"
+    },
+    "wrong_metadata": {
+      "exit": 1,
+      "summary": "4 failed, 102 passed in 0.22s"
+    }
+  },
+  "throughput": {
+    "direct": {
+      "commit": "b4afd2285294b6e14da02f738eb9f013de981ecc",
+      "requests_per_second": {
+        "1": {
+          "median": 12538.630002666912,
+          "samples": [
+            12530.892661233676,
+            12688.82086385805,
+            12546.36734410015,
+            12673.162865969223,
+            12404.62205123016,
+            12274.988464595524
+          ]
+        },
+        "8": {
+          "median": 12308.772102095763,
+          "samples": [
+            12247.814918392054,
+            12353.6845548351,
+            11685.106866695178,
+            12575.411026176485,
+            12312.409349631234,
+            12305.134854560292
+          ]
+        },
+        "32": {
+          "median": 11473.555835128383,
+          "samples": [
+            11193.346740742441,
+            11459.78951326273,
+            11548.43803277931,
+            11442.576709542005,
+            11487.322156994036,
+            11917.311960798821
+          ]
+        }
+      }
+    },
+    "LIGHT": {
+      "commit": "b12b5f943beb8dbe14f55b6742636187dd100777",
+      "requests_per_second": {
+        "1": {
+          "median": 12307.380091968087,
+          "samples": [
+            12352.616485279905,
+            12284.449741249991,
+            12320.692999839364,
+            12272.095426090516,
+            12432.176044784057,
+            12294.067184096808
+          ]
+        },
+        "8": {
+          "median": 12009.769089768492,
+          "samples": [
+            11974.25073001794,
+            11750.345326998333,
+            11879.99354274345,
+            12045.28744951904,
+            12273.866753431586,
+            12045.889668275606
+          ]
+        },
+        "32": {
+          "median": 11219.121544889324,
+          "samples": [
+            11303.18204598112,
+            11696.902828136379,
+            11174.276696576453,
+            11247.139134764231,
+            11191.103955014416,
+            10748.742378618279
+          ]
+        }
+      }
+    }
+  },
+  "historical_weak_suite": {
+    "candidate": "59e1e304bade13e7b669da187769d88e4d0492b9",
+    "rule": {
+      "source": "inventory/__init__.py",
+      "post": "/transfers",
+      "mapping": "items",
+      "lock": "lock"
+    },
+    "variants": {
+      "after_acquire": {
+        "exit": 0,
+        "assertions": []
+      },
+      "before_writes": {
+        "exit": 0,
+        "assertions": []
+      },
+      "before_last_write": {
+        "exit": 0,
+        "assertions": []
+      }
+    },
+    "control_checks": [],
+    "status": "tested"
+  },
+  "earlier_review_trial": {
+    "phase": "APPROVED",
+    "rounds": [
+      {
+        "candidate": "a6e4034e2ea6cfc7aacde4b4a1b0a962203e333e",
+        "status": "REVIEWED",
+        "wire": [
+          [
+            "stock_transfer",
+            "PASS"
+          ],
+          [
+            "valid_missing_id_past_decoder_limit",
+            "PASS"
+          ]
+        ],
+        "lock_scope": {
+          "candidate": "a6e4034e2ea6cfc7aacde4b4a1b0a962203e333e",
+          "rule": {
+            "source": "inventory/__init__.py",
+            "post": "/transfers",
+            "mapping": "items",
+            "lock": "lock"
+          },
+          "variants": {
+            "after_acquire": {
+              "exit": 1,
+              "assertions": [
+                "test_inventory.py::test_transfer_holds_shared_lock_through_reads_and_writes[patch]",
+                "test_inventory.py::test_transfer_holds_shared_lock_through_reads_and_writes[transfer]"
+              ]
+            },
+            "before_writes": {
+              "exit": 1,
+              "assertions": [
+                "test_inventory.py::test_transfer_holds_shared_lock_through_reads_and_writes[patch]",
+                "test_inventory.py::test_transfer_holds_shared_lock_through_reads_and_writes[transfer]"
+              ]
+            },
+            "before_last_write": {
+              "exit": 1,
+              "assertions": [
+                "test_inventory.py::test_transfer_holds_shared_lock_through_reads_and_writes[patch]",
+                "test_inventory.py::test_transfer_holds_shared_lock_through_reads_and_writes[transfer]"
+              ]
+            }
+          },
+          "control_checks": [
+            "test_inventory.py::test_transfer_holds_shared_lock_through_reads_and_writes[patch]",
+            "test_inventory.py::test_transfer_holds_shared_lock_through_reads_and_writes[transfer]"
+          ],
+          "status": "tested"
+        },
+        "passes": 108
+      }
+    ],
+    "followup_verdict": "BLOCK",
+    "followup_scope": {
+      "candidate": "a66b3f958f06c118db72a3693c5ffa0cc9c43c79",
+      "rule": {
+        "source": "inventory/__init__.py",
+        "post": "/transfers",
+        "mapping": "items",
+        "lock": "lock"
+      },
+      "variants": {
+        "after_acquire": {
+          "exit": 1,
+          "assertions": [
+            "test_inventory.py::test_transfer_holds_shared_lock_through_reads_and_writes[patch]",
+            "test_inventory.py::test_transfer_holds_shared_lock_through_reads_and_writes[transfer]"
+          ]
+        },
+        "before_writes": {
+          "exit": 1,
+          "assertions": [
+            "test_inventory.py::test_transfer_holds_shared_lock_through_reads_and_writes[patch]",
+            "test_inventory.py::test_transfer_holds_shared_lock_through_reads_and_writes[transfer]"
+          ]
+        },
+        "before_last_write": {
+          "exit": 1,
+          "assertions": [
+            "test_inventory.py::test_transfer_holds_shared_lock_through_reads_and_writes[patch]",
+            "test_inventory.py::test_transfer_holds_shared_lock_through_reads_and_writes[transfer]"
+          ]
+        }
+      },
+      "control_checks": [
+        "test_inventory.py::test_transfer_holds_shared_lock_through_reads_and_writes[patch]",
+        "test_inventory.py::test_transfer_holds_shared_lock_through_reads_and_writes[transfer]"
+      ],
+      "status": "tested"
+    },
+    "stages": [
+      {
+        "stage": "writer",
+        "raw": 169347,
+        "input_tokens": 163672,
+        "cached_input_tokens": 153216,
+        "output_tokens": 5675,
+        "uncached_input_tokens": 10456,
+        "responses": 7
+      },
+      {
+        "stage": "review1",
+        "raw": 29279,
+        "input_tokens": 28361,
+        "cached_input_tokens": 12416,
+        "output_tokens": 918,
+        "uncached_input_tokens": 15945,
+        "responses": 1
+      },
+      {
+        "stage": "requested_correction",
+        "raw": 81378,
+        "input_tokens": 80794,
+        "cached_input_tokens": 80000,
+        "output_tokens": 584,
+        "uncached_input_tokens": 794,
+        "responses": 3
+      },
+      {
+        "stage": "fresh_review",
+        "raw": 26789,
+        "input_tokens": 25106,
+        "cached_input_tokens": 12416,
+        "output_tokens": 1683,
+        "uncached_input_tokens": 12690,
+        "responses": 1
+      }
+    ],
+    "raw": 306793,
+    "seconds": 233.00585532188416
+  }
+}

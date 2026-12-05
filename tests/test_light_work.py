@@ -150,6 +150,13 @@ def test_correction_duplicate_and_interrupted_capture(job, monkeypatch, switch_d
         assert packet["scenarios"] == policy["scenarios"]
         assert packet["checks"][0]["name"] == "healthy"
         assert packet["candidate"] == git("rev-parse", "HEAD")
+        if reviews:
+            assert "-answer=1" in packet["change"]
+            original = packet["product_change_from_base"]
+            assert "-answer=0" in original["service.py"] and "+answer=2" in original["service.py"]
+            assert original["peer.py"] == ""
+        else:
+            assert "product_change_from_base" not in packet
         reviews.append(prompt)
         if len(reviews) == 2 and switch_during_review:
             git("switch", "-qc", "changed-during-review")

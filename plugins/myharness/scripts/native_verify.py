@@ -113,6 +113,10 @@ def snapshot(root, sources, destination=None):
 
 
 def validate(spec):
+    if "lock_scope" in spec:
+        import native_lock_scope
+
+        native_lock_scope.validate(spec)
     if not spec["sources"] or not all(isinstance(n, str) for n in spec["sources"]):
         raise ValueError("expected named sources")
     if (
@@ -282,6 +286,8 @@ def verify(workspace, contract, image, *, profile=False, before_case=None):
     data = contract.read_bytes()
     spec = json.loads(data)
     validate(spec)
+    if "lock_scope" in spec:
+        raise ValueError("lock scope requires the candidate-bound native checkpoint")
     if "pytest_gate" in spec:
         raise ValueError(
             "pinned pytest gate requires a Git base and candidate; use the native checkpoint"
