@@ -6,6 +6,45 @@ Use the plugin’s **work** skill for native implementation. In Claude Code invo
 
 ## Native route benchmark
 
+### All routes on v0.1.129
+
+The fresh direct writer used **196,837 raw tokens**, setting the 2× threshold at **393,674**. All four routes stayed below it with all writer rounds and independent reviews included. The common follow-up required the original writer to add the reject/replenish/retry regression and a fresh reviewer to inspect the corrected candidate.
+
+| Route | Through initial approval | Follow-up and review | Total tokens | Ratio to direct writer | First-pass lock releases detected |
+|---|---:|---:|---:|---:|---:|
+| SMALL | 186,653 | 86,807 | 273,460 | 1.39× | 3 of 3 |
+| LIGHT | 126,695 | 82,402 | 209,097 | 1.06× | 3 of 3 |
+| STANDARD | 155,174 | 84,246 | 239,420 | 1.22× | 3 of 3 |
+| COMPLEX | 128,054 | 83,892 | 211,946 | 1.08× | 3 of 3 |
+
+Each plugin suite detected release immediately after acquiring the lock, before both writes, and before the last write, on both first and corrected candidates. The host requires a failing pytest assertion from a test that passes on the clean control. Writers now carry worker assertions back to pytest, preserve distinct lock allocations in test doubles, and leave the pinned mutation probes to the host. A bounded source preview lets the writer group related edits. Returning writers can reuse short helper excerpts from their captured commit; the excerpts can omit decorators or truncate function bodies.
+
+Every plugin candidate passed 75 external checks and eight wire probes. All corrected plugin suites detected eight wrong-key writes, wrong metadata and a request-local lock. Direct detected 0 of the three early releases on its first pass. Across the four plugin products, median 32-thread throughput was 11,489–11,657 transfers/s, versus 11,588 for direct. [Release benchmark and stage receipts](benchmarks/native_rollout/inventory-v129-all-routes.json)
+
+The development runs below used the same protocol and a new direct baseline each time. Earlier iterations tested different candidate code.
+
+| Iteration | Direct writer | SMALL | LIGHT | STANDARD | COMPLEX |
+|---|---:|---:|---:|---:|---:|
+| 1 | 191,520 | 2.19× | 3.00× | 2.46× | 2.73× |
+| 2 | 170,439 | 2.25× | 3.00× | 2.23× | 2.34× |
+| 3 | 362,622 | 0.67× | 0.73× | 0.57× | 0.74× |
+| 4 | 196,837 | 1.39× | 1.06× | 1.22× | 1.08× |
+
+The first iteration triggered a reviewer correction on every route because a singleton test double hid a request-local lock. The second still spent writer turns rereading helpers, and LIGHT needed a legacy-decoder correction. These paired runs measure variability as well as implementation changes. [Earlier trial evidence](benchmarks/native_rollout/inventory-v129-development-trials.json)
+
+### Installed v0.1.128 repeat
+
+Only LIGHT and STANDARD stayed under 2× the direct writer in both v0.1.128 inventory runs. The installed repeat used the same seed, model, contract and correction. The fresh direct writer used **201,338 tokens**, giving a **402,676-token** threshold. Totals include every correction and independent review.
+
+| Route | Previous ratio | Installed repeat tokens | Repeat ratio | Verified first-pass lock releases |
+|---|---:|---:|---:|---:|
+| SMALL | 1.22× | 583,054 | 2.90× | 1 of 3 |
+| LIGHT | 0.96× | 348,191 | 1.73× | 3 of 3 |
+| STANDARD | 0.95× | 320,720 | 1.59× | 3 of 3 |
+| COMPLEX | 0.95× | 492,731 | 2.45× | 3 of 3 |
+
+SMALL initially proved only the release before the last write. For the other two mutations, pytest exited unsuccessfully without a qualifying assertion from a test that passed on the control. The host rejected that evidence. The extra writer round cost 180,722 tokens and produced assertions for all three variants. COMPLEX earned first-pass approval but spent 340,130 tokens on the initial writer alone. Direct detected none of the three variants on its first candidate. Every plugin route finished with fresh approval and detected all three after correction. All five first and final candidates passed 75 external checks and eight wire probes. [Installed repeat evidence](benchmarks/native_rollout/inventory-v128-installed-all-routes.json)
+
 ### All routes on v0.1.128
 
 All four routes stayed under twice the fresh direct writer’s **304,833 raw tokens** on the inventory transfer task. Each earned first-pass approval, then the original writer added the same reject/replenish/retry regression and a fresh reviewer approved the correction. The table counts every writer and reviewer response, including cached input once.

@@ -97,12 +97,29 @@ def test_writer_bytecode_flag_preserves_executor_evidence(job):
     ]
 
 
+def test_resume_uses_only_helpers_from_the_captured_assigned_tests(job):
+    lw, args, git = job
+    repo = args.repository
+    helper = "def make_item():\n    return 'captured'"
+    tests = "test_service.py"
+    (repo / tests).write_text(helper + "\n\ndef test_example():\n    assert make_item()\n")
+    (repo / "test_peer.py").write_text("def private_helper():\n    return 17\n")
+    (repo / "test_link.py").symlink_to("test_peer.py")
+    git("add", ".")
+    git("commit", "-qm", "capture tests")
+    candidate = git("rev-parse", "HEAD")
+    (repo / tests).write_text("def make_item():\n    return 'uncommitted'\n")
+    assert lw.correction_helpers(repo, candidate, [tests, "test_link.py"]) == {tests: helper}
+    assert lw.correction_helpers(repo, args.base, [tests]) == {}
+
+
 def test_writer_preview_bounds_serialized_source(job):
     lw, _, _ = job
     assert lw.writer_preview({"ordinary": b"small"})
     assert not lw.writer_preview({"ordinary": b"x" * 12289})
     assert not lw.writer_preview({"escaped": b"\\" * 7000})
     assert not lw.writer_preview({"binary": b"\xff"})
+    assert not lw.writer_preview({"ordinary": b"small", "binary": b"bytes\0"})
 
 
 @pytest.mark.parametrize("switch_during_review", [False, True])

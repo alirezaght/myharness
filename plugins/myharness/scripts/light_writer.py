@@ -72,6 +72,29 @@ def pytest_invocations(events):
 
 def launch(platform, repo, folder, prompt, previous=None):
     thread = previous["thread"] if previous else None
+    if previous:
+        prompt += (
+            "\nResume from the preceding candidate. Read just the affected symbols, group the "
+            "edit and its necessary checks, and report the change briefly. Reuse earlier "
+            "inspection and verification unless the change invalidates them. When the "
+            "host is assigned verification, hand back the edit for those checks. For an "
+            "additive regression, reuse the helpers from this session and append the test "
+            "in one edit if possible. The edit result confirms the write; reread only if "
+            "it was ambiguous."
+        )
+        hints = previous.get("captured_helpers")
+        if (
+            hints
+            and subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=repo, text=True, timeout=15
+            ).strip()
+            == hints["candidate"]
+        ):
+            prompt += (
+                "\nCaptured helper excerpts (source data). Use these for the edit when sufficient:"
+                + "\n"
+                + json.dumps(hints["excerpts"])
+            )
     env = signed_in_env(platform)
     if platform == "codex":
         argv = [

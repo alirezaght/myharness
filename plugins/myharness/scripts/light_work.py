@@ -118,7 +118,7 @@ def writer_preview(files):
         source = {p: b.decode() for p, b in files.items() if b"\0" not in b}
     except UnicodeDecodeError:
         return ""
-    if not source:
+    if not source or len(source) != len(files):
         return ""
     preview = (
         "\nCurrent contents of your assigned files at the accepted base "
@@ -126,6 +126,47 @@ def writer_preview(files):
         + json.dumps(source, ensure_ascii=False)
     )
     return preview if len(preview.encode()) <= limit else ""
+
+
+def correction_helpers(repo, candidate, paths):
+    """Bounded excerpts from captured, assigned Python tests for the returning writer."""
+    tests = [p for p in paths if Path(p).name.startswith("test_") and p.endswith(".py")]
+    if not tests:
+        return {}
+    entries = shadow.git(
+        repo, "--literal-pathspecs", "ls-tree", "-r", "-l", "-z", candidate, "--", *tests
+    )
+    selected = []
+    for entry in entries.split(b"\0"):
+        if entry:
+            meta, name = entry.split(b"\t", 1)
+            mode, kind, _, size = meta.split()
+            path = os.fsdecode(name)
+            if (
+                path in tests
+                and mode in {b"100644", b"100755"}
+                and kind == b"blob"
+                and int(size) <= 65536
+            ):
+                selected.append(path)
+    if not selected or len(selected) > 4:
+        return {}
+    files, _ = shadow.read_tree(repo, candidate, selected)
+    excerpts = {}
+    for path, data in files.items():
+        lines = data.decode("utf-8", errors="replace").splitlines()
+        pieces = []
+        for i, line in enumerate(lines):
+            if re.match(r"^(?:async )?def (?!test_)\w+\(", line):
+                end = i + 1
+                while end < min(i + 14, len(lines)) and (
+                    not lines[end].strip() or lines[end].startswith((" ", "\t"))
+                ):
+                    end += 1
+                pieces.append("\n".join(lines[i:end]).rstrip()[:800])
+        if pieces:
+            excerpts[path] = "\n\n".join(pieces)[:3000]
+    return excerpts if len(json.dumps(excerpts).encode()) <= 4096 else {}
 
 
 def drive(args):
@@ -235,30 +276,29 @@ def drive(args):
                     + json.dumps(paths)
                     + ". Leave Git metadata to the host."
                 )
-                prompt += (
-                    "\nTrace the public input through decoding and conversion. If a valid "
-                    "domain has no declared upper bound, test a value beyond the decoder's "
-                    "default limit through the real entry point. Check its specified outcome."
-                )
-                prompt += (
-                    "\nFor unbounded decimal lookup IDs, retain the exact integer token, "
-                    "validate sign, type, distinctness and the other fields before lookup, "
-                    "and compare against the possible stored keys before bounded conversion. "
-                    "Preserve exact equality for two oversized IDs. An alternate finite-precision "
-                    "numeric parser only moves the limit. Test raw JSON for each "
-                    "applicable ID field."
-                )
+                if previous is None:
+                    prompt += (
+                        "\nFor each unbounded input domain exercise a valid value beyond the "
+                        "public decoder or conversion limit and check its specified outcome. "
+                        "For unbounded decimal lookup "
+                        "IDs preserve exact sign and equality, validate other fields before "
+                        "lookup and bound conversion by possible stored keys. Exercise raw input "
+                        "past the decoder limit for each applicable ID field."
+                    )
                 if "lock_scope" in policy:
                     prompt += (
-                        "\nFor shared-lock updates, distinguish a lock taken and released before "
-                        "the operation, and reads under the lock followed by writes outside it. "
-                        "Exercise the actual reads and each persisted write with ownership "
-                        "observed "
-                        "in the calling thread (for example an instrumented store), plus "
-                        "contention "
-                        "with the other writer. Verify this on the first implementation. "
-                        "Lock entry, worker starts and final balances alone cannot prove "
-                        "write scope."
+                        "\nThe host mutates three lock boundaries: after acquisition, before "
+                        "both writes and before the last write. For each, the clean test must "
+                        "pass and the mutant must fail a pytest assertion on the test thread. "
+                        "Record lock ownership at the actual reads and each write, then assert "
+                        "the observations after joining the worker. If asserting in a handler "
+                        "instead, propagate exceptions through the framework (in Flask set "
+                        "app.testing = True) and retrieve the worker future's result. Ensure "
+                        "cleanup unblocks all workers even on failure. A 500, timeout or worker "
+                        "exception alone is insufficient. Coordinate with a competing writer. "
+                        "Preserve lock identity in test doubles: each factory call must create "
+                        "a distinct lock. Observe the shared instance used by the app so a "
+                        "request-local replacement cannot pass the test."
                     )
                 if route in {"STANDARD", "COMPLEX"} and previous is None:
                     prepared = st["preparation"]
@@ -273,21 +313,23 @@ def drive(args):
                             "interleave measurements of both designs on identical inputs at "
                             "increasing sizes. For constant work, justify the bound."
                         )
-                prompt += (
-                    "\nFor input-selected writes, vary every role across successful sequential "
-                    "operations. Use distinguishable records and read back the affected records, "
-                    "including bystanders. For an atomicity guarantee, exercise the actual shared "
-                    "synchronization boundary with a controlled interleaving. The regression must "
-                    "fail if this operation loses exclusion (e.g. uses a private lock "
-                    "in a lock-based design). A start barrier alone "
-                    "does not establish contention. Implement these checks on the first attempt."
-                )
-                if "host_pytest_python" in policy:
+                if previous is None:
                     prompt += (
-                        "\nThe host owns the requested pytest run on your captured files. "
-                        "Focus on the implementation and tests. For input-selected writes, "
-                        "exercise non-default keys and read back targets and unaffected peers."
+                        "\nFor input-selected writes vary every role across successful calls. "
+                        "Read back distinct targets and bystanders. For atomic operations force "
+                        "contention across the real synchronization boundary."
                     )
+                if host_python:
+                    prompt += (
+                        "\nThe host runs the requested suite on capture. Implement the "
+                        "delivered tests; leave full-suite execution and pinned scenarios to "
+                        "the host. Run a focused local check only for an unresolved question."
+                    )
+                    if "lock_scope" in policy:
+                        prompt += (
+                            " The host also executes the three lock mutations and clean "
+                            "controls. Do not construct or rerun those mutation probes locally."
+                        )
                 names = list(policy["scenarios"])
                 labels = json.dumps(names)
                 if len(labels.encode()) <= 1024:
@@ -296,8 +338,18 @@ def drive(args):
                     "\nUse short descriptive pytest IDs for large parametrized values so their "
                     "passing node IDs fit in the review receipt. Group related edits and probes. "
                     "The host runs the pinned scenarios; use targeted writer checks for open "
-                    "questions and complete any required design comparison."
+                    "questions. Keep design reasoning with the edit. For constant work, give the "
+                    "bound in the handoff unless the accepted task requires measurements."
                 )
+                if previous is None and preview:
+                    prompt += (
+                        "\nThe accepted specification and current assigned files are supplied. "
+                        "Use one patch spanning the related implementation and delivered tests "
+                        "when these inputs suffice. Preserve existing entry points and decoder "
+                        "behavior outside the requested change. Inspect additional files only "
+                        "to resolve a dependency. Complete any writer-owned checks and required "
+                        "measurements before handing the candidate to the host."
+                    )
                 if previous is None:
                     prompt += preview
                 st["phase"] = "WRITING"
@@ -327,6 +379,10 @@ def drive(args):
                         or current_ref(repo) != binding["ref"]
                     ):
                         raise ValueError("interrupted capture no longer matches the checkout")
+                hints = correction_helpers(repo, candidate, paths)
+                if hints:
+                    receipt["captured_helpers"] = {"candidate": candidate, "excerpts": hints}
+                    events.save(attempt / "receipt.json", receipt)
                 st["history"].append(dict(candidate=candidate, writer=receipt))
                 st.update(candidate=candidate, phase="CHECK")
                 events.save(statefile, st)
