@@ -183,33 +183,38 @@ def test_captured_materialization_uses_real_macos_clone_when_supported_and_is_in
     assert destination.read_bytes() == b"snapshot mutation"
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="Darwin clone API is macOS-specific")
-def test_actual_macos_clone_in_private_temp_root_when_metadata_allows():
+def test_native_materialization_selects_supported_method_in_private_temp_root():
     with tempfile.TemporaryDirectory(
-        prefix="source-materialization-clone-", dir="/private/tmp"
+        prefix="source-materialization-clone-", dir="/private/tmp" if sys.platform == "darwin" else None
     ) as root:
         directory = Path(root)
         source = _file(directory, payload=b"controlled APFS clone payload\n" * 128, mode=0o640)
         captured = source.read_bytes()
         destination = directory / "destination/source.py"
         result = M.write_captured(source, destination, captured, 0o640)
-        assert result == {"method": "clone", "reason": None, "bytes": len(captured)}
+        method, reason = ("clone", None) if sys.platform == "darwin" else ("copy", "platform_or_symbol_unavailable")
+        assert result == {"method": method, "reason": reason, "bytes": len(captured)}
         assert destination.read_bytes() == captured
         assert _inode(destination) != _inode(source)
         destination.write_bytes(b"destination changed")
         assert source.read_bytes() == captured
         source.write_bytes(b"source changed")
         assert destination.read_bytes() == b"destination changed"
-        assert not list(directory.glob(".materialization-*"))
+        assert not list(destination.parent.glob(".materialization-*"))
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="Darwin metadata observer is macOS-specific")
-def test_actual_darwin_metadata_observer_returns_complete_known_acl_state(tmp_path, monkeypatch):
+def test_native_metadata_observer_qualifies_only_its_supported_platform(tmp_path, monkeypatch):
     source = _file(tmp_path, payload=b"observer-owned fixture", mode=0o640)
     library = M._system()
-    assert library is not None
     descriptor = os.open(source, os.O_RDONLY | os.O_NOFOLLOW)
     try:
+        if sys.platform != "darwin":
+            assert library is None
+            with pytest.raises(N.UnsupportedObservation, match="metadata ABI unavailable"):
+                N.observe(descriptor, library)
+            assert os.pread(descriptor, 7, 0) == b"observe"
+            return
+        assert library is not None
         observed = N.observe(descriptor, library)
     finally:
         os.close(descriptor)

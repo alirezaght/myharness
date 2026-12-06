@@ -81,7 +81,7 @@ def validate(st, observation, obligations=None):
         "session_id": st["session_id"],
         "run_id": st["run_id"],
         "verification_authority_hash": authority["hash"],
-        "candidate_fingerprint": S.capture_candidate(st)["fingerprint"],
+        "candidate_fingerprint": S.candidate_fingerprint(st),
     }
     if any(binding[key] != value for key, value in expected.items()):
         refuse("behavior observation candidate/run/authority differs")
@@ -228,7 +228,7 @@ def behavior_packet(st):
         "verification_authority": {"hash": authority["hash"], "artifact": authority["artifact"]},
         "obligations": {"artifact": reference, "content": obligations},
         "document_hash": document_binding(st)["hash"],
-        "candidate_fingerprint": S.capture_candidate(st)["fingerprint"],
+        "candidate_fingerprint": S.candidate_fingerprint(st),
         "observations": observations,
         "evidence_scope_guidance": Items.SCOPE_GUIDANCE,
         "gaps": behavior_gaps(st),

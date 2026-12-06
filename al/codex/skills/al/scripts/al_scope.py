@@ -372,7 +372,7 @@ def _records(base,root=None,reuse=None):
     import time
     settled = time.time_ns() - _DIGEST_RACY_NS
     from al_snapshot import vouched as snapshot_vouched
-    vouched = snapshot_vouched(root, (lambda path: path not in reused or path in changed) if reused else (lambda path: True))
+    vouched = None
     progress.report('scope-worktree', count=0, total=len(raw_paths))
     for raw in sorted(raw_paths):
         if any(raw.rstrip(b'/') != parent and raw.startswith(parent + b'/') for parent in opaque):
@@ -392,7 +392,14 @@ def _records(base,root=None,reuse=None):
             row['worktree'] = obs['effective']
         elif p.is_symlink(): row['worktree'] = {'type':'symlink','text':os.readlink(p)}
         elif p.is_file():
-            mode, sha = _worktree_digest(p, vouched.get(rel.as_posix()), settled)
+            # A recent file must be hashed directly. Only pay for the Git snapshot
+            # when at least one remaining file could actually use its blob hash.
+            if vouched is None:
+                info = p.lstat()
+                if max(info.st_mtime_ns, info.st_ctime_ns) < settled:
+                    vouched = snapshot_vouched(root, lambda path: path not in reused or path in changed)
+            entry = vouched.get(rel.as_posix()) if vouched is not None else None
+            mode, sha = _worktree_digest(p, entry, settled)
             row['worktree'] = {'type':'file','executable':bool(mode & 0o111),'sha256':sha}
         elif not p.exists() or (obs and p.is_dir()): row['worktree'] = {'type':'deleted'}
         else: refuse('unsupported candidate file type: ' + str(rel))

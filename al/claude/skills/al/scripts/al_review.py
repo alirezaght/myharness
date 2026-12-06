@@ -30,7 +30,7 @@ def review_gaps(st, *, issuer_policy=None):
         return al_light_review.gaps(st)
     r=st.get('review')
     if not r or r.get('stage')!='comparison-saved': return ['latest Architect fresh/comparison review incomplete']
-    if r['candidate']['fingerprint']!=S.capture_candidate(st)['fingerprint']: return ['review candidate changed']
+    if r['candidate']['fingerprint']!=S.candidate_fingerprint(st): return ['review candidate changed']
     try:
         Behavior.validate_review_lineage(st,r)
         fresh=A.read_json(r['fresh']); comparison=A.read_json(r['comparison'])
@@ -242,7 +242,7 @@ def cmd_packet(a,sid):
                 else 'the light packet needs a light review')+stage_hint(r))
     if r.get('route')=='light' and r.get('light') and getattr(a,'replace_unavailable_attempt',False):
         refuse('only an issued unsaved attempt may be replaced')
-    if r['candidate']['fingerprint']!=S.capture_candidate(st)['fingerprint']: refuse('review candidate changed')
+    if r['candidate']['fingerprint']!=S.candidate_fingerprint(st): refuse('review candidate changed')
     if a.stage=='compare' and r['stage'] not in {'comparison','comparison-saved'}: refuse('comparison unavailable until independent fresh report saved and compare started'+stage_hint(r))
     binding,new=B.issue(st,sid,a.stage,getattr(a,'replace_unavailable_attempt',False))
     if not new:
@@ -367,11 +367,11 @@ def cmd_report(a,sid):
         saved=r['fresh' if stage=='fresh' else 'comparison']
         try:same=Path(a.file).read_bytes()==A.read(saved)
         except OSError:same=False
-        if same and r['candidate']['fingerprint']==S.capture_candidate(st)['fingerprint']:
+        if same and r['candidate']['fingerprint']==S.candidate_fingerprint(st):
             print('AL · '+('fresh' if stage=='fresh' else 'comparison')+' report already saved (identical resubmission)'+stage_hint(r))
             return
     if not r or st['phase']!='REVIEW' or r['stage']!=('fresh' if stage=='fresh' else 'comparison'): refuse('report is not allowed at this review stage'+stage_hint(r))
-    if r['candidate']['fingerprint']!=S.capture_candidate(st)['fingerprint']: refuse('candidate changed during review')
+    if r['candidate']['fingerprint']!=S.candidate_fingerprint(st): refuse('candidate changed during review')
     raw=Path(a.file).read_bytes()
     if Behavior.enabled(st):
         import al_proof_json as J
@@ -403,7 +403,7 @@ def cmd_report(a,sid):
 def cmd_compare(a,sid):
     st=al_store.load(sid); r=st.get('review')
     if not r or r['stage']!='fresh-saved': refuse('save independent fresh review first'+stage_hint(r))
-    if r['candidate']['fingerprint']!=S.capture_candidate(st)['fingerprint']: refuse('candidate changed')
+    if r['candidate']['fingerprint']!=S.candidate_fingerprint(st): refuse('candidate changed')
     A.read(r['fresh'])
     Behavior.validate_review_lineage(st,r,A.read_json(r['packets']['fresh']))
     fresh_history_compatible(st,A.read_json(r['fresh'])['findings'],saved=True)

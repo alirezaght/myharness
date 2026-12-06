@@ -47,11 +47,11 @@ def validate_review_lineage(st, review, packet=None):
     document = review["document_hash"]
     if (
         review["task_hash"] != document
-        or review["candidate"]["fingerprint"] != S.capture_candidate(st)["fingerprint"]
+        or review["candidate"]["fingerprint"] != S.candidate_fingerprint(st)
     ):
         refuse("review candidate/original document differs")
-    editorial_bridge(st, document, document_binding(st)["hash"], authority["hash"])
     if packet is not None:
+        editorial_bridge(st, document, document_binding(st)["hash"], authority["hash"])
         if (
             packet.get("schema_version") != 2
             or packet.get("kind") != "review-packet-v2"
@@ -217,11 +217,12 @@ def packet(st, data):
         refuse('fresh/comparison recovery lineage missing or changed')
     from al_verification_authority import document_binding
 
+    document_hash = document_binding(st)["hash"]
     data.update(
         schema_version=2,
         kind="review-packet-v2",
-        document_hash=document_binding(st)["hash"],
-        task_hash=document_binding(st)["hash"],
+        document_hash=document_hash,
+        task_hash=document_hash,
         verification_authority=review["verification_authority"],
         behavior=review_view(O.behavior_packet(st)),
         report_authoring_guidance=authoring_guidance(),

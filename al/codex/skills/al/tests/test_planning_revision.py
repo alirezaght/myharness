@@ -219,7 +219,10 @@ def test_refusals_leave_the_state_unchanged(cli, state_file, tmp_path, run_state
 
 
 def test_revision_is_refused_after_review_started(cli, state_file, run_state):
-    run_state("reviewed")
+    run_state("verified")
+    observe_behavior(cli)
+    ok(cli, "review-start")
+    ok(cli, "review-packet", "--stage", "fresh")
     message = refused(cli, state_file, "planning", "revise", "--reason", "Too late for this run.")
     assert "review has started and its packets are bound" in message and "fresh verification-only run" in message
 

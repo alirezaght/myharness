@@ -39,7 +39,7 @@ def light_run(cli, tmp_path, repo, spec=SPEC, owner=False, paths=("svc/app.py",)
             "--reason", "small and fully specified helper"]
     code, out, err = invoke(cli, *(args + (["--owner"] if owner else [])))
     # One applicable gate, so approval needs real base and candidate gate runs.
-    manifest = applicable_manifest(state(cli), repo, argv=[sys.executable, "-c", "print('gate ok')"],
+    manifest = applicable_manifest(cli.state(), repo, argv=[sys.executable, "-c", "print('gate ok')"],
                                    anticipated_paths=tuple(p for p in paths if p != "svc/app.py"))
     gates = tmp_path / "gates.json"
     gates.write_text(json.dumps(manifest))
@@ -99,30 +99,18 @@ def submit(cli, tmp_path, report, ok=True, name="light-report.json"):
     return invoke(cli, "review-result", "--file", str(path), ok=ok)
 
 
-def to_review(cli, tmp_path, repo, **kwargs):
-    light_run(cli, tmp_path, repo, **kwargs)
-    implement(cli, repo)
-    code, out, err = invoke(cli, "verify")
-    invoke(cli, "review-packet", "--stage", "light")
-    return out
-
-
 BLOCKER = {"id": "LF-1", "source": "R-3", "severity": "BLOCKING",
            "description": "A negative quantity is accepted instead of raising ValueError."}
 
 
-def test_light_happy_path_reaches_approved_without_planning_or_comparison(cli, tmp_path, repo):
-    out = light_run(cli, tmp_path, repo)
-    assert "Task classification: LIGHT" in out and "next:" in out
-    implement(cli, repo)
-    code, out, err = invoke(cli, "verify")
-    assert "light review R1 started" in out and "`review-packet --stage light`" in out
+def test_light_happy_path_reaches_approved_without_planning_or_comparison(cli, tmp_path, repo, run_state):
+    classified, verified, packet = packet_state(run_state, cli, tmp_path, repo)
+    assert "Task classification: LIGHT" in classified and "next:" in classified
+    assert "light review R1 started" in verified and "`review-packet --stage light`" in verified
     st = state(cli)
     assert st["classification"] == "SMALL" and st["light"]["status"] == "active"
     assert st["proof_admission"]["status"] == "pending" and "planning_authorship" not in st
     assert "behavior_observations" not in st
-    code, out, err = invoke(cli, "review-packet", "--stage", "light")
-    packet = json.loads(out)["content"]
     assert packet["kind"] == "light-review-packet-v1"
     assert {item["reference"] for item in packet["knowledge"]["items"]} == {
         "packet:#/task_package", "packet:#/amendments", "packet:#/candidate",
@@ -163,7 +151,14 @@ def planned_state(run_state, cli, tmp_path, repo):
 
 def packet_state(run_state, cli, tmp_path, repo):
     """A light run whose R1 light packet is issued (stage light)."""
-    run_state("light-packet", lambda: to_review(cli, tmp_path, repo))
+    def build():
+        classified = light_run(cli, tmp_path, repo)
+        implement(cli, repo)
+        _, verified, _ = invoke(cli, "verify")
+        _, output, _ = invoke(cli, "review-packet", "--stage", "light")
+        return classified, verified, json.loads(output)["content"]
+
+    return run_state("light-packet", build)
 
 
 def test_authored_review_assembles_only_fixed_fields_and_keeps_proof(cli, tmp_path, repo, run_state):
@@ -355,7 +350,7 @@ def test_itemised_package_criteria_with_text_take_precedence(cli, tmp_path, repo
     invoke(cli, "start", "--package-file", str(path))
     invoke(cli, "spec-gate", "SPEC_READY")
     invoke(cli, "classify", "LIGHT", "--designer", "no", "--reason", "small and fully specified helper")
-    manifest = applicable_manifest(state(cli), repo, argv=[sys.executable, "-c", "print('gate ok')"])
+    manifest = applicable_manifest(cli.state(), repo, argv=[sys.executable, "-c", "print('gate ok')"])
     (tmp_path / "gates.json").write_text(json.dumps(manifest))
     invoke(cli.raw, "gates", "plan", "--file", str(tmp_path / "gates.json"))
     invoke(cli, "gates", "run", "--stage", "base")
@@ -749,7 +744,7 @@ def test_a_reasonable_itemised_review_of_the_benchmark_spec_is_accepted(cli, tmp
     invoke(cli, "start", "--spec-file", str(BENCHMARK))
     invoke(cli, "spec-gate", "SPEC_READY")
     invoke(cli, "classify", "LIGHT", "--designer", "no", "--reason", "small and fully specified service")
-    manifest = applicable_manifest(state(cli), repo, argv=[sys.executable, "-c", "print('gate ok')"])
+    manifest = applicable_manifest(cli.state(), repo, argv=[sys.executable, "-c", "print('gate ok')"])
     (tmp_path / "gates.json").write_text(json.dumps(manifest))
     invoke(cli.raw, "gates", "plan", "--file", str(tmp_path / "gates.json"))
     invoke(cli, "gates", "run", "--stage", "base")
