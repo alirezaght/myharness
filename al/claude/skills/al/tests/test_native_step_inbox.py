@@ -52,7 +52,7 @@ def test_the_documented_start_names_no_session():
     assert "--session" not in state and "--platform claude" in state
 
 
-def test_the_documented_start_keeps_the_architects_inbox_progress_and_blocking_ask(repo, tmp_path):
+def test_the_documented_start_keeps_the_architects_inbox_progress_and_blocking_ask(repo, tmp_path, monkeypatch):
     from hook_regression_helpers import manifest_for
     ok(native(repo, "start", "--spec", SPEC))
     sid = N.active("conversation")
@@ -80,6 +80,14 @@ def test_the_documented_start_keeps_the_architects_inbox_progress_and_blocking_a
     # The step driver gives this run's Architect the inbox (not capture), with no session.
     import al_step
     assert al_step._inbox_available(st)
+    # The verifier's disposable HOME is under a temporary directory, where the guard
+    # rightly rejects any launcher. Model the installed plugin layout for the command
+    # rendering and hook decision only. The native run above used the real test pin.
+    home = Path("/nonexistent-al-home")
+    plugin = home / ".local/state/myharness-plugin/1.2.3"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("AL_DISTRIBUTION_STATE", str(plugin / "registry"))
+    monkeypatch.delenv("HARNESS_ALCTL", raising=False)
     command = al_step.inbox_command(st, sid, attempt, "al-architect")
     assert "--session" not in command
     # And the guard admits exactly that command for the Architect.
@@ -90,6 +98,7 @@ def test_the_documented_start_keeps_the_architects_inbox_progress_and_blocking_a
     assert guarded.returncode == 0, guarded.stdout
     output = json.loads(guarded.stdout)["hookSpecificOutput"]
     assert "permissionDecision" not in output
+    assert str(plugin / "bin/alctl") + " run " in output["updatedInput"]["command"]
     assert output["updatedInput"]["command"].endswith(command.split(" run ", 1)[1] + "\n{}\nAL_RESULT")
 
 
