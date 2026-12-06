@@ -396,8 +396,8 @@ def test_linux_worktree_observes_source_git_inputs_and_cookie(tmp_path, monkeypa
         image = os.environ.get('AL_TEST_LINUX_IMAGE')
         if not image:
             pytest.skip('native Linux inotify backend requires Linux or AL_TEST_LINUX_IMAGE')
-        from al.verification_plan import LINUX_INOTIFY_IMAGE
-        assert image == LINUX_INOTIFY_IMAGE, 'approved Linux test image required'
+        from al.verification_plan import APPROVED_LINUX_INOTIFY_IMAGES
+        assert image in APPROVED_LINUX_INOTIFY_IMAGES, 'approved Linux test image required'
         root = Path(__file__).resolve().parents[2]
         variant = 'external-git-dir' if external_git_dir else 'nested-dot-git'
         node = f'al/tests/test_runtime_service_unit.py::test_linux_worktree_observes_source_git_inputs_and_cookie[{variant}]'

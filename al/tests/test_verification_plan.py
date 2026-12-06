@@ -277,9 +277,12 @@ def test_storage_integrity_refusal_is_not_reclassified_as_permission(tmp_path, m
 
 
 def test_release_worker_only_inherits_approved_linux_image(tmp_path, monkeypatch):
-    from al.verification_plan import LINUX_INOTIFY_IMAGE
     monkeypatch.setenv('AL_TEST_LINUX_IMAGE', 'sha256:' + '0'*64)
     with pytest.raises(ValueError, match='approved Linux verification image'):
         environment(tmp_path, tmp_path/'invalid')
-    monkeypatch.setenv('AL_TEST_LINUX_IMAGE', LINUX_INOTIFY_IMAGE)
-    assert environment(tmp_path, tmp_path/'valid')['AL_TEST_LINUX_IMAGE'] == LINUX_INOTIFY_IMAGE
+    for image in (
+        'sha256:c2950bb67b33ecbd7df3250e2be953f24f447aa87a5327f066d98e653e959f05',
+        'sha256:80b6df8bd6b8864eb1fe567ba5c8c9e0b452a4f4f8c0d81c0a23c8aa25a0b460',
+    ):
+        monkeypatch.setenv('AL_TEST_LINUX_IMAGE', image)
+        assert environment(tmp_path, tmp_path/'valid')['AL_TEST_LINUX_IMAGE'] == image

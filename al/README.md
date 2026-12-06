@@ -272,7 +272,7 @@ capture and evidence stay available. A missing or mismatched digest leaves the h
 unverified. Modern protected pins and current repository checks retain their ordinary validation.
 
 
-On a macOS release host, set `AL_TEST_LINUX_IMAGE` to the approved local content ID in
-`al/verification_plan.py` (arm64 Python 3.13, pytest 8.4.2 and Git). The release worker runs each Linux
+On a macOS release host, set `AL_TEST_LINUX_IMAGE` to an exact local content ID from
+`APPROVED_LINUX_INOTIFY_IMAGES` in `al/verification_plan.py` (arm64 Python 3.13, pytest 8.4.2 and Git). The release worker runs each Linux
 inotify variant against that same source in a network-isolated container and requires a native
 passing result. Native Linux hosts execute the inotify cases directly.

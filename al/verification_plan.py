@@ -16,6 +16,11 @@ from al.verification_isolation import isolation_current, chunk_size
 
 # Reviewed local arm64 Python 3.13 / pytest 8.4.2 / Git Linux verification image.
 LINUX_INOTIFY_IMAGE = 'sha256:c2950bb67b33ecbd7df3250e2be953f24f447aa87a5327f066d98e653e959f05'
+APPROVED_LINUX_INOTIFY_IMAGES = frozenset({
+    LINUX_INOTIFY_IMAGE,
+    "sha256:80b6df8bd6b8864eb1fe567ba5c8c9e0b452a4f4f8c0d81c0a23c8aa25a0b460",
+})
+
 
 SUITES = {'installer': ('.', 'al/tests'), 'codex': ('al/codex/skills/al', 'tests'), 'claude': ('al/claude/skills/al', 'tests')}
 PLATFORM_BOUNDARIES = ('cli', 'execution', 'evidence', 'runtime', 'hook', 'recovery', 'gate', 'review', 'native', 'session', 'config', 'role', 'resource', 'parity', 'consistency', 'docs')
@@ -28,7 +33,7 @@ def environment(root, home, *, profile=False, cache_mode='cold'):
     env = {name: os.environ[name] for name in allowed if name in os.environ}
     linux_image = os.environ.get('AL_TEST_LINUX_IMAGE')
     if linux_image is not None:
-        if linux_image != LINUX_INOTIFY_IMAGE:
+        if linux_image not in APPROVED_LINUX_INOTIFY_IMAGES:
             raise ValueError('AL_TEST_LINUX_IMAGE requires the approved Linux verification image')
         env['AL_TEST_LINUX_IMAGE'] = linux_image
     go_executable = os.environ.get('AL_TEST_GO_EXECUTABLE')
