@@ -33,7 +33,8 @@ def document_binding(st):
 def expected(st, obligations, policy_ref):
     from al_new_origin import policy
 
-    if J.read(policy_ref) != policy():
+    current_policy = policy()
+    if J.read(policy_ref) != current_policy:
         refuse("authority verifier policy artifact differs from current pinned policy")
     behavior = J.read(obligations)
     return {
@@ -49,7 +50,7 @@ def expected(st, obligations, policy_ref):
         "constraints": Q.registry(st, "constraints"),
         "invariants": Q.registry(st, "invariants"),
         "behavior_obligations": obligations,
-        "verification_policy": dict(policy(), artifact_refs=[policy_ref]),
+        "verification_policy": dict(current_policy, artifact_refs=[policy_ref]),
         "invalidation_generation": st["proof_admission"]["invalidation_generation"],
     }
 

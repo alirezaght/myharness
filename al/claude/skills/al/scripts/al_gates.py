@@ -51,13 +51,19 @@ def stale_sources(m, root=None, only=None):
 
 
 @S.decision
+def _validate_retained_manifest(st, manifest):
+    D.validate_manifest(st, manifest, check_sources=False)
+
+
 def manifest(st):
     refs=st.get('gate_manifests',[])
     if not refs: return None
     # Full inventory validation runs at gates plan and review start, not on every read; the
     # structural validation of one exact manifest is done once per process.
     m=A.read_json(refs[-1]);key=(refs[-1]['sha256'],st['identity']['merge_base'])
-    if key not in _VALIDATED:D.validate_manifest(st,m,check_sources=False);_VALIDATED.add(key)
+    if key not in _VALIDATED:
+        _validate_retained_manifest(st, m)
+        _VALIDATED.add(key)
     return m
 
 def touched_units(st,m):

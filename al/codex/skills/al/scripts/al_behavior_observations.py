@@ -175,7 +175,6 @@ def validate_observation(st, observation, obligations=None):
     return []
 
 
-@S.decision
 def behavior_gaps(st):
     if "proof_admission" not in st:
         return []
@@ -184,6 +183,11 @@ def behavior_gaps(st):
         return []  # the light route has no behaviour obligations (#184)
     if st["proof_admission"]["status"] != "admitted":
         return ["task-owned behavior obligations are not admitted"]
+    return _admitted_behavior_gaps(st)
+
+
+@S.decision
+def _admitted_behavior_gaps(st):
     _, _, obligations = current(st)
     required = {
         (group["id"], scenario["id"])
@@ -210,6 +214,7 @@ def behavior_gaps(st):
     ]
 
 
+@S.decision
 def behavior_packet(st):
     from al_verification_authority import document_binding
 

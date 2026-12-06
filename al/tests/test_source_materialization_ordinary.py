@@ -21,6 +21,29 @@ def available(monkeypatch):
     monkeypatch.setattr(M, "_system", lambda: Library())
 
 
+def test_long_parent_paths_use_descriptor_relative_copy(tmp_path, monkeypatch):
+    available(monkeypatch)
+    native_flag = getattr(os, "O_NOFOLLOW_ANY", 1 << 29)
+    monkeypatch.setattr(os, "O_NOFOLLOW_ANY", native_flag, raising=False)
+    open_file = os.open
+
+    def limit_full_lookup(path, flags, *args, **kwargs):
+        if flags & native_flag:
+            raise OSError(errno.ENAMETOOLONG, "full parent exceeds pathname limit")
+        return open_file(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", limit_full_lookup)
+    source = _file(tmp_path)
+    destination = tmp_path / "new" / "nested" / "copied.py"
+    assert M.copy2(source, destination, allow_clone=False) == str(destination)
+    assert destination.read_bytes() == source.read_bytes()
+    linked = tmp_path / "link"
+    linked.symlink_to(destination.parent, target_is_directory=True)
+    with pytest.raises(OSError):
+        M.copy2(source, linked / "refused.py", allow_clone=False)
+    assert not (destination.parent / "refused.py").exists()
+
+
 def test_explicit_copy_keeps_metadata_without_clone_or_reference(tmp_path, monkeypatch):
     available(monkeypatch)
     source = _file(tmp_path, mode=0o751)

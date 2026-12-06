@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import errno
+from functools import cache
 import hashlib
 import os
 import secrets
@@ -39,6 +40,16 @@ def _parent(path, *, create=False):
     if ".." in path.parts or not path.name or path.name in {".", ".."}:
         raise ValueError("canonical source materialization path required")
     path = path.absolute()
+    if hasattr(os, "O_NOFOLLOW_ANY"):
+        # Darwin can open an existing directory and reject symlinks in every
+        # component in one lookup. Missing parents still use descriptor-relative creation.
+        try:
+            descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW_ANY)
+        except OSError as error:
+            if error.errno != errno.ENAMETOOLONG and not (create and error.errno == errno.ENOENT):
+                raise
+        else:
+            return descriptor, path.name, path
     descriptor = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         for name in path.parent.parts[1:]:
@@ -76,6 +87,7 @@ def _hash(fd):
     return result.hexdigest()
 
 
+@cache
 def _system():
     if sys.platform != "darwin":
         return None
@@ -459,6 +471,11 @@ def copy2(source, destination, *, follow_symlinks=True, allow_clone=True):
     return str(destination)
 
 
-def write_captured(source, destination, expected, mode):
+def write_captured(source, destination, expected, mode, *, allow_clone=True):
     """Publish verified captured bytes at an exclusive fresh destination."""
-    return _materialize(source, destination, expected=expected, mode=mode)
+    return _materialize(source, destination, expected=expected, mode=mode, allow_clone=allow_clone)
+
+
+def publish_runtime_file(source, destination, expected, mode):
+    """For small modules an ordinary verified copy costs less than qualifying a clone."""
+    return write_captured(source, destination, expected, mode, allow_clone=len(expected) >= 128 * 1024)
