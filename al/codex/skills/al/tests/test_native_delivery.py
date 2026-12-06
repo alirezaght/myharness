@@ -3,7 +3,9 @@
 import copy
 import hashlib
 import json
+import os
 import shlex
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -34,6 +36,14 @@ def native_records(tmp_path, monkeypatch, st, d, raw):
     def write(identifier, rows):
         path = sessions / ('rollout-' + identifier + '.jsonl')
         path.write_text(''.join(json.dumps({'type': kind, 'payload': value}) + '\n' for kind, value in rows))
+        # These newly generated host events follow issuance. Linux may timestamp
+        # their first write at the previous filesystem clock tick.
+        deadline = time.monotonic() + 2
+        while path.stat().st_mtime < d['at']:
+            if time.monotonic() >= deadline:
+                pytest.fail('filesystem clock did not reach dispatch time')
+            time.sleep(0.01)
+            path.touch()
         return path
     write(parent, [
         ('session_meta', {'id': parent, 'session_id': parent, 'source': 'exec', 'cwd': str(root)}),
@@ -99,7 +109,7 @@ def issued(tmp_path, monkeypatch, run_state, *, light=False):
     return st, d
 
 
-@pytest.mark.parametrize('fault', [None, 'agent', 'result', 'prompt', 'writer', 'attempt', 'mode', 'failed', 'role', 'home', 'policy', 'target', 'forged-result', 'parent-missing', 'parent-failed'])
+@pytest.mark.parametrize('fault', [None, 'agent', 'result', 'prompt', 'writer', 'attempt', 'mode', 'failed', 'role', 'home', 'policy', 'target', 'forged-result', 'parent-missing', 'parent-failed', 'stale-transcript'])
 @pytest.mark.parametrize("light", [False, True], ids=["standard", "light"])
 def test_native_writer_accepts_only_observed_bound_completion(tmp_path, monkeypatch, run_state, fault, light):
     st, d = issued(tmp_path, monkeypatch, run_state, light=light)
@@ -141,10 +151,14 @@ def test_native_writer_accepts_only_observed_bound_completion(tmp_path, monkeypa
         else:
             rows[-1]['payload']['type'] = 'turn_aborted'
         path.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+    elif fault == 'stale-transcript':
+        prior = int(d['at']) - 1
+        os.utime(transcript, (prior, prior))
     elif fault == 'role':
         transcript.write_text(transcript.read_text().replace('al-engineer', 'al-architect'))
     if fault:
-        with pytest.raises(SystemExit, match='native writer delivery refused'):
+        reason = 'transcript predates this dispatch' if fault == 'stale-transcript' else 'native writer delivery refused'
+        with pytest.raises(SystemExit, match=reason):
             delivery.verify(st, d, child, raw)
         # Authentication never records acceptance, closes the writer, or changes the other dispatch.
         assert st.get('inbox') == before.get('inbox')

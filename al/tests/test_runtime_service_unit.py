@@ -843,7 +843,6 @@ def test_late_cookie_is_measured_and_a_slow_live_watcher_proves_currentness_agai
     assert worktree.sync() is False  # the base wait expires: no proof
     assert worktree.cookie_misses == 1
     assert os.read(p.notice_read, 4096).decode().strip() == p.created[-1]
-    time.sleep(0.5)
     p.mode['hold'] = False
     p.command({'op': 'release', 'app': str(p.app)})
     # The late event arrives now; it is measured but certifies nothing.
@@ -853,7 +852,7 @@ def test_late_cookie_is_measured_and_a_slow_live_watcher_proves_currentness_agai
     assert worktree.cookie_timeout() == pytest.approx(min(R.COOKIE_TIMEOUT_MAX, R.COOKIE_LATENCY_MARGIN * late))
     # A cookie now delivered later than the old fixed wait still proves the watcher current.
     p.mode['hold'] = True
-    delay = R.COOKIE_TIMEOUT + 0.5
+    delay = R.COOKIE_TIMEOUT + 0.25
     releaser = threading.Timer(delay, lambda: (p.mode.update(hold=False),
                                                p.command({'op': 'release', 'app': str(p.app)})))
     releaser.start()

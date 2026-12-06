@@ -416,9 +416,24 @@ except AssertionError as error:
 else:raise AssertionError('full-read negative control did not fail')
 runtime_run.run(sys.argv[3],'codex','dispatch-fixture',['start'])
 '''
-        from al.tests.conftest import copy_al_source
-
-        issuer_source = copy_al_source(tmp_path / 'cache-issuer/al')
+        # Construct the issuer from the dispatch fixture. The reserved run already
+        # has its own pin. The issuer needs the real installer and both hosts'
+        # validator modules, but never executes a second application.
+        issuer_source = shutil.copytree(distribution, tmp_path / 'cache-issuer/al')
+        for host in ('codex', 'claude'):
+            package = issuer_source / host / 'skills/al'
+            package.mkdir(parents=True, exist_ok=True)
+            original = installer.parent / host / 'skills/al'
+            shutil.copyfile(original / 'SKILL.md', package / 'SKILL.md')
+            (package / 'scripts').mkdir(exist_ok=True)
+            for name in ('al_store.py', 'al_repo_python.py', 'al_runtime_resources.py'):
+                shutil.copyfile(original / 'scripts' / name, package / 'scripts' / name)
+        (issuer_source / 'codex/skills/al/scripts/al_state.py').write_text(
+            "def main():\n    raise AssertionError('issuer application was dispatched')\n"
+        )
+        # Instrumentation belongs to the target pin alone.
+        for name in ('runtime_pin.py', 'runtime_pin_cache.py'):
+            shutil.copyfile(installer / name, issuer_source / 'installer' / name)
         (issuer_source / 'alctl.py').write_text(driver)
         launcher = home / 'bin/cache-dispatch'
         issuer = bootstrap_cli(issuer_source, launcher, home / 'issuer')
@@ -471,7 +486,12 @@ def test_public_commands_reuse_the_record_and_refuse_a_changed_pin(readonly_laun
     _, home, _, _, _ = launched
     storage = home / "installer/al-run-pins/pins"
     path = record_path(storage, record["pin"]["pin_identity"])
-    time.sleep(runtime_pin_cache.RACY_NS / 1e9 + 0.1)
+    pin = storage / record["pin"]["pin_identity"]
+    stamps = (entry.stat() for entry in (pin, *pin.rglob("*")))
+    newest = max(max(stamp.st_mtime_ns, stamp.st_ctime_ns) for stamp in stamps)
+    remaining = (newest + runtime_pin_cache.RACY_NS - time.time_ns()) / 1e9
+    if remaining > 0:
+        time.sleep(min(remaining, runtime_pin_cache.RACY_NS / 1e9))
     first = public_run(launched, "codex", "show", "--line")
     assert first.returncode == 0, first.stderr[-2000:]
     assert oct(path.stat().st_mode & 0o777) == oct(0o600)

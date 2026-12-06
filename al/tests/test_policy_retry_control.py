@@ -68,9 +68,8 @@ print('guarded')
 
 def test_managed_isolated_no_site_bootstrap_ignores_startup_canaries(tmp_path):
     import venv
-    from al.tests.conftest import copy_al_source
 
-    source = copy_al_source(tmp_path / "source/al")
+    source = Path(__file__).resolve().parents[1]
     home = tmp_path / "home";home.mkdir()
     repository = tmp_path / "repository";repository.mkdir()
     virtual = tmp_path / "private-interpreter"

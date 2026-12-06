@@ -73,7 +73,7 @@ def writer_plan(tmp_path, writers=None):
 
 def plan_gates(cli, tmp_path, repo):
     """One applicable gate planned by the fine-grained route; `step` continues from it."""
-    manifest = applicable_manifest(state(cli), repo, argv=[PY, "-c", "print('gate ok')"])
+    manifest = applicable_manifest(cli.state(), repo, argv=[PY, "-c", "print('gate ok')"])
     (tmp_path / "gates.json").write_text(json.dumps(manifest))
     invoke(cli.raw, "gates", "plan", "--file", str(tmp_path / "gates.json"))
 
@@ -117,7 +117,7 @@ def packet_of(prompt):
 
 
 def light_report(cli, packet_path, findings=(), statuses=None, prior=()):
-    st = state(cli)
+    st = cli.state()
     review = st["review"]
     content = json.loads(packet_path.read_bytes())
     ref = review["packets"]["light"]
@@ -328,6 +328,13 @@ def test_full_route_runs_from_start_to_approved_with_parallel_writers_and_two_re
 
 
 # ---------------------------------------------------------------- shared states
+
+def planning_state(run_state, cli, tmp_path, repo):
+    def build():
+        stop, _ = begin(cli, tmp_path, repo, route="full", classification="STANDARD")
+        return only(stop, "planning")
+    return run_state("step-standard-planning", build)
+
 
 def writer_state(run_state, cli, tmp_path, repo):
     """A light run after `step --start`: the engineer is ACTIVE and dispatched (D1)."""
@@ -670,12 +677,22 @@ def test_the_guard_grammar_is_als_own_grammar_for_the_admitted_commands():
     assert all(not p.allow_abbrev for p in (R.GRAMMAR(),))
 
 
+def first_light_review(run_state, cli, tmp_path, repo, monkeypatch):
+    def build():
+        first = only(begin(cli, tmp_path, repo)[0], "writer")
+        with monkeypatch.context() as host:
+            claude_host(host)
+            (repo / "svc/app.py").write_text(BAD)
+            return only(deliver(cli, tmp_path, first, writer_result(), "agent-eng")[0], "review-light")
+
+    review = run_state("step-light-review-with-negative-quantity", build)
+    claude_host(monkeypatch)
+    return review
+
+
 def test_a_blocking_light_review_goes_back_to_the_writer_and_approval_waits_for_a_clean_review(
         cli, tmp_path, repo, run_state, monkeypatch, capsys):
-    first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
-    claude_host(monkeypatch)
-    (repo / "svc/app.py").write_text(BAD)
-    review = only(deliver(cli, tmp_path, first, writer_result(), "agent-eng")[0], "review-light")
+    review = first_light_review(run_state, cli, tmp_path, repo, monkeypatch)
     import al_step
     artifact = state(cli)["review"]["packets"]["light"]
     location = {"artifact": artifact, "explanation": "The packet records the expected negative input behavior."}
@@ -827,9 +844,8 @@ def test_host_driven_planning_uses_native_report_even_with_a_conversation_inbox(
     assert planning["parallel_step"] == ["step", "--baseline-for", planning["id"]]
 
 
-def test_standard_parallel_step_executes_a_required_base_gate_before_admission(cli, repo, tmp_path):
-    stop, _ = begin(cli, tmp_path, repo, route="full", classification="STANDARD")
-    planning = only(stop, "planning")
+def test_standard_parallel_step_executes_a_required_base_gate_before_admission(cli, repo, tmp_path, run_state):
+    planning = planning_state(run_state, cli, tmp_path, repo)
     assert not state(cli).get("gate_runs")
     invoke(cli, *planning["parallel_step"])
     st = state(cli)
@@ -840,8 +856,8 @@ def test_standard_parallel_step_executes_a_required_base_gate_before_admission(c
     assert only(result, "writer") and state(cli)["proof_admission"]["status"] == "admitted"
 
 
-def test_owner_can_expand_full_writer_scope_during_planning(cli, tmp_path, repo):
-    planning = only(begin(cli, tmp_path, repo, route="full", classification="STANDARD")[0], "planning")
+def test_owner_can_expand_full_writer_scope_during_planning(cli, tmp_path, repo, run_state):
+    planning = planning_state(run_state, cli, tmp_path, repo)
     before = state(cli)
     plan = writer_plan(tmp_path, [{"id": "engineer", "role": "al-engineer", "files": ["svc/app.py", "docs/new.md"],
                                    "task": "Implement the quantity parser and document it."}])
@@ -943,10 +959,7 @@ def test_corrections_route_core_findings_to_the_engineer_and_tests_findings_to_t
 
 def test_an_escalated_light_run_continues_under_step_to_full_approval(cli, tmp_path, repo, run_state, monkeypatch):
     from evidence_helpers import _review_report
-    first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
-    claude_host(monkeypatch)
-    (repo / "svc/app.py").write_text(BAD)
-    review = only(deliver(cli, tmp_path, first, writer_result(), "agent-eng")[0], "review-light")
+    review = first_light_review(run_state, cli, tmp_path, repo, monkeypatch)
     blocked = light_report(cli, packet_of(review["prompt"]), findings=[BLOCKER], statuses={"R-3": "UNSATISFIED"})
     fix = only(deliver(cli, tmp_path, review, blocked, "arch-1")[0], "writer")
     (repo / "svc/app.py").write_text(BAD + "\n# still accepts negatives\n")
@@ -1313,8 +1326,8 @@ def test_component_failure_omitted_from_writer_report_returns_to_its_owner(cli, 
     assert only(step(cli)[0], "writer")["requires_supervision"]
 
 
-def test_native_owner_question_without_result_returns_input_and_warm_answer(cli, tmp_path, repo):
-    planning = only(begin(cli, tmp_path, repo, route="full", classification="STANDARD")[0], "planning")
+def test_native_owner_question_without_result_returns_input_and_warm_answer(cli, tmp_path, repo, run_state):
+    planning = planning_state(run_state, cli, tmp_path, repo)
     writer = only(deliver(cli, tmp_path, planning, planning_report(planning), "native-planner")[0], "writer")
     invoke(cli, "ask", "--blocking", "--role", "al-engineer", "--question", "Is zero valid?")
     waiting, _ = step(cli, "--host-dispatch", "--dispatch", writer["id"], "--agent-id", "native-owner")
@@ -1394,8 +1407,8 @@ def test_writer_checkpoint_accepts_only_amended_rule_and_keeps_base(cli, tmp_pat
     assert (repo / "svc/AGENTS.md").read_text() == "Approved in the writer plan.\n"
 
 
-def test_resume_writer_executes_current_smoke_and_retains_assignment(cli, tmp_path, repo, monkeypatch):
-    planning = only(begin(cli, tmp_path, repo, route="full", classification="STANDARD")[0], "planning")
+def test_resume_writer_executes_current_smoke_and_retains_assignment(cli, tmp_path, repo, monkeypatch, run_state):
+    planning = planning_state(run_state, cli, tmp_path, repo)
     writer = only(deliver(cli, tmp_path, planning, planning_report(planning), "native-planner")[0], "writer")
     before = state(cli)
     code, out, err = cli("step", "--resume-writer", writer["id"])
@@ -1508,6 +1521,7 @@ def test_review_retains_oversized_evidence_and_bounds_rendered_candidate(repo):
 
 
 def test_evidence_admission_reloads_after_unconfirmed_owner_and_refuses_persistent_uncertainty(cli, run_state, monkeypatch):
+    from unittest.mock import Mock
     import al_evidence
     import al_process_observation as process
     import al_store
@@ -1525,12 +1539,14 @@ def test_evidence_admission_reloads_after_unconfirmed_owner_and_refuses_persiste
     # Another observer cannot authenticate this owner. Its terminal commit can land
     # only after the refused admission releases the ledger lock.
     monkeypatch.setattr(process, "domain", lambda: "different-host-instance")
-    monkeypatch.setattr(al_evidence.time, "sleep", lambda delay: al_evidence._commit(sid, first))
+    clock = Mock(wraps=al_evidence.time)
+    monkeypatch.setattr(al_evidence, "time", clock)
+    clock.sleep.side_effect = lambda delay: al_evidence._commit(sid, first)
     second = reserve("next-check", 0)
     entries = al_store.load(sid)["evidence"]["entries"]
     assert [(e["id"], e["status"]) for e in entries[-2:]] == [(first["id"], "FAIL"), (second["id"], "RUNNING")]
     monkeypatch.setattr(process, "domain", lambda: "unconfirmed-owner")
-    monkeypatch.setattr(al_evidence.time, "sleep", lambda delay: None)
+    clock.sleep.side_effect = lambda delay: None
     with pytest.raises(al_writers.UnconfirmedCheckOwner, match=second["id"]):
         reserve("refused-check", 0)
     assert al_store.load(sid)["evidence"]["entries"] == entries

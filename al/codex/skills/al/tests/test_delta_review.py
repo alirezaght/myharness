@@ -47,7 +47,7 @@ def _check_packet_transport(cli, state, state_file, directory, issued):
         reference = review["packets"][stage]
         raw = _packet_bytes(state, stage)
         content = json.loads(raw)
-        output = issued[(review["id"], stage)]
+        output = issued[review["id"]][stage]
         delivered = json.loads(output)
         assert delivered == {"packet": reference, "content": content}
         assert hashlib.sha256(raw).hexdigest() == reference["sha256"]
@@ -70,23 +70,46 @@ def _check_packet_transport(cli, state, state_file, directory, issued):
             assert cached == json.dumps(cached_value, indent=2) + "\n"
 
 
-def test_scripted_correction_loop_uses_a_small_delta_that_still_shows_the_regression(cli, tmp_path, state_file, repo, run_state):
-    run_state("implemented")
-    issued = {}
-    original_cli = cli
-
+def _capture_packets(cli, issued):
     def capture(*args):
-        result = original_cli(*args)
+        result = cli(*args)
         if args[:1] == ("review-packet",) and result[0] == 0:
             value = json.loads(result[1])["content"]
-            issued[(value["review_id"], value["stage"])] = result[1]
+            issued.setdefault(value["review_id"], {})[value["stage"]] = result[1]
         return result
+    return capture
 
-    cli = capture
-    (repo / "svc" / "app.py").write_text("x = 1\n" + "".join(f"keep_{i} = {i}\n" for i in range(40)))
-    assert plan_and_run_broad(cli) == 0
+
+def _blocked_first_review(cli, tmp_path, repo, run_state):
+    def build():
+        start_implementation(cli, tmp_path)
+        (repo / "svc/app.py").write_text("x = 1\n" + "".join(f"keep_{i} = {i}\n" for i in range(40)))
+        assert plan_and_run_broad(cli) == 0
+        assert cli("phase", "VERIFICATION")[0] == 0
+        issued = {}
+        complete_review(_capture_packets(cli, issued), tmp_path, blocking=True)
+        return issued
+
+    return run_state("blocked-full-review-with-packets", build)
+
+
+def test_full_review_requested_or_first_review_records_reasons(cli, tmp_path, state_file, repo, run_state):
+    _blocked_first_review(cli, tmp_path, repo, run_state)
+    assert cli("correction", "--route", "al-engineer")[0] == 0
     assert cli("phase", "VERIFICATION")[0] == 0
-    complete_review(cli, tmp_path, blocking=True)
+    st = json.loads(state_file().read_bytes())
+    mode, reasons, _ = Delta.plan(st, st["review"], st["review"]["candidate"], "full")
+    assert mode == "full" and reasons == ["full review requested"]
+    mode, reasons, _ = Delta.plan(st, None, st["review"]["candidate"], "delta")
+    assert mode == "full" and "no completed earlier review" in reasons[0]
+    changed = dict(st, classification="COMPLEX")
+    mode, reasons, _ = Delta.plan(changed, st["review"], st["review"]["candidate"], "delta")
+    assert mode == "full" and any("plan" in r for r in reasons)
+
+
+def test_scripted_correction_loop_uses_a_small_delta_that_still_shows_the_regression(cli, tmp_path, state_file, repo, run_state):
+    issued = _blocked_first_review(cli, tmp_path, repo, run_state)
+    cli = _capture_packets(cli, issued)
     first = json.loads(state_file().read_bytes())
     assert first["review"]["mode"] == "full" and first["review"]["snapshot"]
     full_input = sum(len(_packet_bytes(first, stage)) for stage in ("fresh", "compare"))
@@ -158,23 +181,6 @@ def test_legacy_spaced_delta_artifact_renders_compactly_without_rewriting(tmp_pa
     assert raw != json.dumps(content, sort_keys=True, separators=(",", ":")).encode()
     assert Artifacts.read(reference) == path.read_bytes() == raw
     assert reference == before
-
-
-def test_full_review_requested_or_first_review_records_reasons(cli, tmp_path, state_file, run_state):
-    run_state("implemented")
-    assert plan_and_run_broad(cli) == 0
-    assert cli("phase", "VERIFICATION")[0] == 0
-    complete_review(cli, tmp_path, blocking=True)
-    assert cli("correction", "--route", "al-engineer")[0] == 0
-    assert cli("phase", "VERIFICATION")[0] == 0
-    st = json.loads(state_file().read_bytes())
-    mode, reasons, _ = Delta.plan(st, st["review"], st["review"]["candidate"], "full")
-    assert mode == "full" and reasons == ["full review requested"]
-    mode, reasons, _ = Delta.plan(st, None, st["review"]["candidate"], "delta")
-    assert mode == "full" and "no completed earlier review" in reasons[0]
-    changed = dict(st, classification="COMPLEX")
-    mode, reasons, _ = Delta.plan(changed, st["review"], st["review"]["candidate"], "delta")
-    assert mode == "full" and any("plan" in r for r in reasons)
 
 
 CRITERIA = [{"id": "AC-01", "text": "AC-01"}, {"id": "AC-02", "text": "AC-02"}]

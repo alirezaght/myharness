@@ -62,7 +62,7 @@ def implement(cli, repo, files=("svc/app.py",), content=None, writer="engineer")
 
 
 def light_report(cli, findings=(), statuses=None, prior_resolutions=(), requirements=None, **overrides):
-    st = state(cli)
+    st = cli.state()
     review = st["review"]
     packet_ref = review["packets"]["light"]
     content = json.loads(Path(packet_ref["stored_path"]).read_bytes())
@@ -203,18 +203,14 @@ def test_authored_review_assembles_only_fixed_fields_and_keeps_proof(cli, tmp_pa
 
 def reviewed_state(run_state, cli, tmp_path, repo):
     """A light run whose R1 light review is saved with no findings (ready for `approved`)."""
-    def build():
-        to_review(cli, tmp_path, repo)
-        submit(cli, tmp_path, light_report(cli))
-    run_state("light-reviewed", build)
+    packet_state(run_state, cli, tmp_path, repo)
+    submit(cli, tmp_path, light_report(cli))
 
 
 def blocked_state(run_state, cli, tmp_path, repo):
     """A light run whose R1 light review is saved with one blocking finding."""
-    def build():
-        to_review(cli, tmp_path, repo)
-        submit(cli, tmp_path, light_report(cli, findings=[BLOCKER], statuses={"R-3": "UNSATISFIED"}))
-    run_state("light-blocked", build)
+    packet_state(run_state, cli, tmp_path, repo)
+    submit(cli, tmp_path, light_report(cli, findings=[BLOCKER], statuses={"R-3": "UNSATISFIED"}))
 
 
 def second_block(cli, tmp_path, repo):
@@ -832,14 +828,11 @@ def test_an_unstaged_move_is_one_file_and_a_gitlink_change_escalates(cli, tmp_pa
 
 
 def test_a_carried_blocker_left_unresolved_deferred_or_disputed_still_blocks(cli, tmp_path, repo, run_state):
-    def build():
-        to_review(cli, tmp_path, repo)
-        submit(cli, tmp_path, light_report(cli, findings=[BLOCKER], statuses={"R-3": "UNSATISFIED"}))
-        invoke(cli, "correction")
-        implement(cli, repo, writer="fix")
-        invoke(cli, "verify")
-        invoke(cli, "review-packet", "--stage", "light")
-    run_state("light-second-packet", build)
+    blocked_state(run_state, cli, tmp_path, repo)
+    invoke(cli, "correction")
+    implement(cli, repo, writer="fix")
+    invoke(cli, "verify")
+    invoke(cli, "review-packet", "--stage", "light")
     import al_light_review as Review
     st = loaded(cli)
     evidence = [e["id"] for e in st["evidence"]["entries"] if e["area"] == "suite" and e["status"] == "PASS"][-1:]

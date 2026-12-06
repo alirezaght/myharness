@@ -63,20 +63,22 @@ def implementation_digest():
     if _CONTEXT:
         # Verified context bytes are immutable for the life of the process.
         key = ('context', id(_CONTEXT['bytes']))
-        names = _CONTEXT['bytes']
-    else:
-        root = Path(__file__).resolve().parent
-        with os.scandir(root) as listing:
-            found = sorted(entry.name for entry in listing if entry.name.startswith('al_') and entry.name.endswith('.py'))
-        names = {name: root / name for name in found}
-        key = None
-    if _CONTEXT and _DIGEST is not None and _DIGEST[0] == key:
+        if _DIGEST is None or _DIGEST[0] != key:
+            names = _CONTEXT['bytes']
+            data = b''.join(names[name] for name in sorted(names)
+                            if name.startswith('al_') and name.endswith('.py') and '/' not in name)
+            _DIGEST = (key, hashlib.sha256(data).hexdigest())
         return _DIGEST[1]
-    value = hashlib.sha256(b''.join((names[name] if _CONTEXT else names[name].read_bytes()) for name in sorted(names)
-                                    if name.startswith('al_') and name.endswith('.py') and '/' not in name)).hexdigest()
-    if _CONTEXT:
-        _DIGEST = (key, value)
-    return value
+
+    root = Path(__file__).resolve().parent
+    with os.scandir(root) as listing:
+        paths = sorted(entry.path for entry in listing
+                       if entry.name.startswith('al_') and entry.name.endswith('.py'))
+    digest = hashlib.sha256()
+    for path in paths:
+        with open(path, 'rb', buffering=0) as source:
+            digest.update(source.read())
+    return digest.hexdigest()
 
 
 def binding_identity():
