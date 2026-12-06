@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -91,6 +92,30 @@ def interpreter():
     return None
 
 
+def bootstrap(python, vendor, destination, state):
+    result = subprocess.run(
+        [python, str(vendor / "alctl.py"), "bootstrap", "--source-root", str(vendor),
+         "--destination", str(destination), "--state-root", str(state / "registry"), "--retain-anchor", "--json"],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True,
+    )
+    if result.returncode or not destination.is_file():
+        detail = (result.stderr.strip() or result.stdout.strip())[-1500:]
+        raise SystemExit("myharness alctl: bootstrap of the plugin's AL failed: " + detail)
+
+
+def verified_anchor(state, launcher, expected):
+    if not isinstance(expected, str) or not re.fullmatch(r"[a-f0-9]{64}", expected):
+        return None
+    anchor = state / "registry/installer/cli/anchors" / expected / "alctl"
+    for path in (launcher, anchor):
+        if path.resolve() != path or not path.is_file():
+            return None
+        info = path.stat()
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o755 or file_sha(path) != expected:
+            return None
+    return anchor
+
+
 def ensure():
     """The private launcher path, bootstrapping it under a lock when needed."""
     state = state_dir()
@@ -104,48 +129,41 @@ def ensure():
             record = json.loads(record_path.read_text())
         except (OSError, ValueError):
             record = {}
-        if (
-            launcher.is_file()
-            and isinstance(record, dict)
-            and record.get("vendored_digest") == digest
-            and record.get("launcher_sha256") == file_sha(launcher)
-        ):
-            return launcher
+        if isinstance(record, dict) and record.get("vendored_digest") == digest:
+            anchor = verified_anchor(state, launcher, record.get("launcher_sha256"))
+            if anchor:
+                return launcher, anchor
         python = interpreter()
         if not python:
             raise SystemExit(
                 "myharness alctl: AL needs Python 3.11 or later; install it (for example "
                 "`uv python install 3.13`) and start a new session."
             )
-        result = subprocess.run(
-            [
-                python,
-                str(VENDOR / "alctl.py"),
-                "bootstrap",
-                "--source-root",
-                str(VENDOR),
-                "--destination",
-                str(launcher),
-                "--state-root",
-                str(state / "registry"),
-                "--json",
-            ],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode or not launcher.is_file():
-            detail = (result.stderr.strip() or result.stdout.strip())[-1500:]
-            raise SystemExit("myharness alctl: bootstrap of the plugin's AL failed: " + detail)
-        record = {"vendored_digest": digest, "launcher_sha256": file_sha(launcher)}
+        # Session-specific plugin roots can disappear, and two hosts can package
+        # different bytes under the same version. Bootstrap from a retained source.
+        if sys.version_info[:2] < MINIMUM:
+            # Re-enter on the selected Python before importing modern retention helpers.
+            # The close-on-exec lock descriptor is released during the transition.
+            os.execv(python, [python, "-I", "-B", str(ROOT / "scripts/alctl"), *sys.argv[1:]])
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from host_payload import retained_plugin
+
+        vendor = retained_plugin(ROOT) / "vendor/al"
+        bootstrap(python, vendor, launcher, state)
+        launcher_hash = file_sha(launcher)
+        anchor = verified_anchor(state, launcher, launcher_hash)
+        if anchor is None:
+            raise SystemExit("myharness alctl: bootstrap produced no intact snapshot-specific launcher")
+        record = {"vendored_digest": digest, "launcher_sha256": launcher_hash}
         temporary = record_path.with_name(".bootstrap.json.tmp")
         temporary.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
         os.replace(temporary, record_path)
-        return launcher
+        return launcher, anchor
 
 
 def main(argv):
-    launcher = ensure()
+    launcher, anchor = ensure()
     if os.environ.get("MYHARNESS_ALCTL_ENSURE_ONLY") == "1":
         print(launcher)
         return 0
@@ -156,7 +174,7 @@ def main(argv):
     # Registry commands default to the private registry, never the global one.
     environment["AL_DISTRIBUTION_STATE"] = str(state_dir() / "registry")
     environment.pop("MYHARNESS_ALCTL_ENSURE_ONLY", None)
-    os.execve(str(launcher), [str(launcher), *argv], environment)
+    os.execve(str(anchor), [str(anchor), *argv], environment)
     return 127  # pragma: no cover
 
 

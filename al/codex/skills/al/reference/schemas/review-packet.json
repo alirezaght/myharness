@@ -626,7 +626,9 @@
           }
         },
         "items_bytes": {
-          "const": 0
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 8192
         },
         "snapshot_id": {
           "type": "string",

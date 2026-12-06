@@ -33,6 +33,10 @@ def test_real_v2_fresh_and_comparison_schema_runtime_roundtrip(cli, tmp_path, st
         packet=json.loads(Path(st['review']['packets'][report['stage']]['stored_path']).read_bytes())
         guide=packet['report_authoring_guidance']
         assert set(c['id'] for c in report['criteria']) == {c['id'] for c in guide['report_ids']['criteria']}
+        if report["stage"] == "compare":
+            assert "omit counterexample_search" in guide["counterexamples"]
+            for field in ("id", "source", "status", "rationale", "locations", "evidence"):
+                assert field in guide["counterexamples"]
         assert guide['planned_evidence']
         report['criteria'][0]['evidence'] = [guide['planned_evidence'][0]['id']]
         assert all(r['area'] in st['evidence']['plan'] for r in guide['planned_evidence'])
@@ -93,6 +97,11 @@ def test_real_v2_fresh_and_comparison_schema_runtime_roundtrip(cli, tmp_path, st
         assert 'literal marker "FILL:"' in report['criteria'][0]['rationale']
         assert 'literal FILL:' in report['criteria'][0]['locations'][-1]['explanation']
         assert set(packet['report_authoring_guidance'])=={'locations','artifact_references','rollout','ui','invariants','counterexamples','placeholders','report_ids','planned_evidence','traceability'}
+        import al_proof_json as J
+        assert packet['knowledge_metadata']['items_bytes'] == len(J.raw(packet['knowledge']['items']))
+        for invalid_size in (0, 8193):
+            invalid = dict(packet, knowledge_metadata=dict(packet['knowledge_metadata'], items_bytes=invalid_size))
+            assert not _contract_validator('review-packet').is_valid(invalid)
         if stage=='fresh':
             assert packet['reserved_finding_ids']==[]
             assert not {'prior_findings','fresh','approved_inputs','comparison_contents'} & set(packet)

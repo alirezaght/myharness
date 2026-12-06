@@ -307,6 +307,14 @@ def test_full_route_runs_from_start_to_approved_with_parallel_writers_and_two_re
     review_id = st["review"]["id"]
     stop, out = deliver(cli, tmp_path, fresh, _review_report(cli, "fresh", review_id + "-fresh", False), "arch-fresh")
     compare = only(stop, "review-compare")
+    prompt = Path(compare["prompt"]).read_text()
+    schema = json.loads((Path(__file__).resolve().parents[1] / "reference/schemas/architect-report.json").read_bytes())
+    comparison = next(rule["then"] for rule in schema["allOf"]
+                      if rule["if"]["properties"]["stage"]["const"] == "compare")
+    required = set(schema["required"] + comparison["required"])
+    assert set(prompt.split("Required fields: ")[1].split(".")[0].split(", ")) == required
+    optional = set(schema["properties"]) - required - set(comparison["not"]["required"])
+    assert set(prompt.split("Optional fields: ")[1].split(".")[0].split(", ")) == optional
     # The comparison is a separate invocation: the fresh agent is refused and asked for a new one.
     stop, out = deliver(cli, tmp_path, compare, _review_report(cli, "compare", review_id + "-compare", False),
                         "arch-fresh", name="same-agent.json")
@@ -953,6 +961,8 @@ def test_an_escalated_light_run_continues_under_step_to_full_approval(cli, tmp_p
     st = state(cli)
     assert st["light"]["status"] == "escalated" and st["classification"] == "STANDARD" and st["phase"] == "CORRECTION"
     assert st["step"]["escalation"]["to_phase"] == "CORRECTION"
+    invoke(cli, *planning["parallel_step"])
+    assert state(cli)["proof_admission"]["status"] == "pending"
     packet = json.loads(packet_of(planning["prompt"]).read_bytes())
     assert [f["id"] for f in packet["authoring"]["light_escalation"]["carried_findings"]] == ["LF-1"]
     stop, out = deliver(cli, tmp_path, planning, planning_report(planning), "arch-plan")
@@ -1032,6 +1042,23 @@ def test_inbox_put_binds_to_the_run_that_issued_the_attempt(cli, tmp_path, repo,
     other = dict(st, step=dict(st["step"], dispatches=[]))
     assert attempt not in al_inbox.issued(other)
     assert "not an issued attempt" in refusal(al_inbox.put, other, st["session_id"], attempt, "al-engineer", b"{}")
+
+
+def test_private_launcher_dispatch_uses_pinned_storage_without_wrapper_environment(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    import al_step
+    home = tmp_path / "home"
+    version_dir = home / ".local/state/myharness-plugin/0.1.129"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("AL_DISTRIBUTION_STATE", raising=False)
+    monkeypatch.delenv("HARNESS_ALCTL", raising=False)
+    monkeypatch.setitem(sys.modules, "_al_run_pin_context",
+                        SimpleNamespace(storage=str(version_dir / "registry/al-run-pins")))
+    monkeypatch.setattr(al_step, "_platform", lambda: INBOX_HOST)
+    command = al_step.inbox_command({"identity": {"root": str(tmp_path)}}, "s1", "a" * 24, "al-architect")
+    assert command.startswith("/usr/bin/false && " + str(version_dir / "bin/alctl") + " run ")
+    assert "--session" not in command
 
 
 def test_the_architect_uses_the_inbox_only_in_the_conversations_own_run(monkeypatch):

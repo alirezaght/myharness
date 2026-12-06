@@ -124,6 +124,7 @@ def parser():
             p.add_argument('--apply', action='store_true',
                            help='move the named runs into runtime-archive/<timestamp>/ (never deletes)')
         if command == 'bootstrap':
+            p.add_argument('--retain-anchor', action='store_true', help='also retain a snapshot-specific managed launcher for rotating plugin hosts')
             p.add_argument('--source-root', default=str(Path(__file__).resolve().parents[1]))
             p.add_argument('--destination', default=str(Path.home() / '.local/bin/alctl'))
     return ap
@@ -236,7 +237,7 @@ def main(argv=None):
             errors = prerequisites()
             if errors:
                 raise ValueError('; '.join(errors))
-            result = bootstrap_cli(args.source_root, args.destination, state_root)
+            result = bootstrap_cli(args.source_root, args.destination, state_root, retain_anchor=args.retain_anchor)
         elif args.command == 'prune-stale-runs':
             from .runtime_stale_runs import prune_stale_runs
             result = prune_stale_runs(state_root, apply=args.apply)

@@ -349,7 +349,14 @@ def launcher_path():
     """The real launcher a dispatched agent runs: the plugin's private launcher in a plugin session
     (its registry is AL_DISTRIBUTION_STATE), else HARNESS_ALCTL, else the global one. These are the
     launchers the read-only guard trusts (al_readonly_inbox.trusted_launcher)."""
-    import os
+    pinned = sys.modules.get("_al_run_pin_context")
+    if pinned is not None:
+        storage = Path(pinned.storage)
+        version_dir = storage.parent.parent
+        if (storage == version_dir / "registry/al-run-pins"
+                and version_dir.parent == Path.home() / ".local/state/myharness-plugin"
+                and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version_dir.name)):
+            return str(version_dir / "bin/alctl")
     state = os.environ.get("AL_DISTRIBUTION_STATE")
     if state and Path(state).name == "registry":
         return str(Path(state).parent / "bin" / "alctl")
@@ -1488,6 +1495,12 @@ def _dispatch_review(parent, sid, st):
     packet_hash = st["review"]["packets"][stage]["sha256"]
     if stage != "light":
         body += f" Use {packet_hash} as packet_hash."
+    if stage == "compare":
+        import al_review_behavior as Behavior
+        if Behavior.enabled(st):
+            required, optional = Behavior.report_fields(stage)
+            body += (" Closed v2 report. Required fields: " + ", ".join(sorted(required))
+                     + ". Optional fields: " + ", ".join(sorted(optional)) + ". Omit all other fields.")
     if stage == "light":
         body += (f" Follow the packet's report_contract and use {packet_hash} as packet_hash. "
                  "Return only the fields listed in that contract.")
@@ -1940,9 +1953,11 @@ def _baseline_for(parent, sid, dispatch_id):
     """Run only base verification; the regular step driver owns planning and any recovery."""
     st = _load(sid)
     pending = issued(st) if st.get("step") else []
-    if (st["status"] != "RUNNING" or st["phase"] != "PLANNING" or not any(
-            d["id"] == dispatch_id and d.get("parallel_step") == ["step", "--baseline-for", dispatch_id]
-            for d in pending)):
+    if (st["status"] != "RUNNING" or st.get("classification") != "STANDARD"
+            or (st.get("proof_admission") or {}).get("status") != "pending"
+            or not any(d["id"] == dispatch_id and d["stage"] == "planning"
+                       and d.get("parallel_step") == ["step", "--baseline-for", dispatch_id]
+                       for d in pending)):
         refuse("baseline operation requires its outstanding STANDARD planning dispatch")
     if not st.get("gate_manifests"):
         ok, argv, why = _discover(parent, sid, st)

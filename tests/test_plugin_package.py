@@ -254,7 +254,7 @@ def run_wrapper(path, *args, home, extra=None, timeout=180):
     )
 
 
-def test_alctl_wrapper_bootstraps_a_private_launcher_once(plugin_copy, tmp_path):
+def test_alctl_wrapper_bootstraps_a_private_launcher_once(plugin_copy, tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     wrapper = plugin_copy / "scripts/alctl"
@@ -294,11 +294,32 @@ def test_alctl_wrapper_bootstraps_a_private_launcher_once(plugin_copy, tmp_path)
 
     # Other vendored content (a different plugin build) bootstraps again.
     reference = plugin_copy / "vendor/al/claude/skills/al/reference/routing.md"
-    reference.write_text(reference.read_text() + "\n")
-    ensured = run_wrapper(wrapper, home=home, extra={"MYHARNESS_ALCTL_ENSURE_ONLY": "1"})
-    assert ensured.returncode == 0 and ensured.stdout.strip() == str(launcher), ensured.stderr
+    def rotate_then_launch(path, argv, environment):
+        reference.write_text(reference.read_text() + "\n")
+        ensured = run_wrapper(wrapper, home=home, extra={"MYHARNESS_ALCTL_ENSURE_ONLY": "1"})
+        assert ensured.returncode == 0 and ensured.stdout.strip() == str(launcher), ensured.stderr
+        # The second host has published its launcher between selection and exec.
+        assert hashlib.sha256(launcher.read_bytes()).hexdigest() != record["launcher_sha256"]
+        assert hashlib.sha256(Path(path).read_bytes()).hexdigest() == record["launcher_sha256"]
+        result = subprocess.run(argv, env=environment, capture_output=True, text=True, timeout=180)
+        assert result.returncode == 0 and result.stdout.startswith("usage: alctl"), result.stderr
+        raise SystemExit(0)
+
+    with monkeypatch.context() as selecting:
+        selecting.setenv("HOME", str(home))
+        selecting.setattr(os, "execve", rotate_then_launch)
+        with pytest.raises(SystemExit) as launched:
+            runpy.run_path(str(wrapper))["main"](["--help"])
+        assert launched.value.code == 0
     changed = json.loads((state / "bootstrap.json").read_text())
     assert changed["vendored_digest"] != record["vendored_digest"]
+
+    # Two host builds of one version alternate. Returning to the original build must
+    # use its own verified snapshot even after the public launcher pointed elsewhere.
+    reference.write_text(reference.read_text().removesuffix("\n"))
+    restored = run_wrapper(wrapper, "--help", home=home)
+    assert restored.returncode == 0 and restored.stdout.startswith("usage: alctl"), restored.stderr
+    assert json.loads((state / "bootstrap.json").read_text())["vendored_digest"] == record["vendored_digest"]
 
 
 def test_alctl_wrapper_refuses_a_modified_launcher(plugin_copy, tmp_path):

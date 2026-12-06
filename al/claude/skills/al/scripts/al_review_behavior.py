@@ -158,6 +158,36 @@ def review_view(behavior):
     return out
 
 
+def report_fields(stage):
+    required = {
+        "schema_version",
+        "kind",
+        "review_id",
+        "stage",
+        "reviewer_role",
+        "model",
+        "invocation_id",
+        "candidate_hash",
+        "task_hash",
+        "packet_hash",
+        "inspected_artifacts",
+        "criteria",
+        "findings",
+        "status",
+        "verification_authority_hash",
+        "document_hash",
+        "attempt_id",
+        "effort",
+        "policy_digest",
+    }
+    optional = {"blocking", "nonblocking", "core", "tests", "both", "assessments", "plan_defects", "invariants"}
+    if stage == "fresh":
+        required.add("counterexample_search")
+    else:
+        required.update({"prior_resolutions", "plan_defects", "assessments"})
+    return required, optional - required
+
+
 def authoring_guidance():
     return {'locations': 'Existing repo-relative bare file or file:line>0; no ranges. Non-code: '
                   '{artifact,explanation}.',
@@ -171,7 +201,8 @@ def authoring_guidance():
            'all nonempty. If the host cannot attach or drive a browser: status UNVERIFIED with '
            'host_limitation (the exact host error) and attempted; reported, never passed.',
      'invariants': 'Only current authority IDs; empty registry => [].',
-     'counterexamples': 'Retain blocked fresh proof through comparison.',
+     'counterexamples': 'Retain blocked fresh proof and omit counterexample_search. For prior_resolutions, copy id and '
+                        'source from the prior finding; supply status and rationale. Fixed requires locations and evidence.',
      'placeholders': 'Complete template placeholders; literal FILL: is allowed. See review.md and '
                      'schemas.'}
 
@@ -257,32 +288,7 @@ def packet(st, data):
 def validate_report(st, report, stage, packet_value):
     if not enabled(st):
         return
-    required = {
-        "schema_version",
-        "kind",
-        "review_id",
-        "stage",
-        "reviewer_role",
-        "model",
-        "invocation_id",
-        "candidate_hash",
-        "task_hash",
-        "packet_hash",
-        "inspected_artifacts",
-        "criteria",
-        "findings",
-        "status",
-        "verification_authority_hash",
-        "document_hash",
-        "attempt_id",
-        "effort",
-        "policy_digest",
-    }
-    optional = {"blocking", "nonblocking", "core", "tests", "both", "assessments", "plan_defects", "invariants"}
-    if stage == "fresh":
-        required.add("counterexample_search")
-    else:
-        required.update({"prior_resolutions", "plan_defects", "assessments"})
+    required, optional = report_fields(stage)
     if not isinstance(report,dict):
         refuse("version-two Architect report must be an object")
     if type(report.get("schema_version")) is not int or report.get("schema_version")!=2 or report.get("kind")!="architect-review-report-v2":

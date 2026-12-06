@@ -17,7 +17,18 @@ def _verify(path, expected):
     except ValueError as exc:raise ValueError('CLI snapshot corrupt: '+str(exc)) from exc
 
 
-def bootstrap_cli(source_root, destination, state_root, *, held=None):
+def _destination_state(state_root, destination):
+    owner_path = namespace(state_root) / 'cli' / ('launcher-' + digest(str(destination).encode()) + '.json')
+    previous = read_json(owner_path) if owner_path.exists() else None
+    actual = T.state(destination)
+    if actual and (not previous or previous.get('destination') != str(destination) or previous.get('state') != actual):
+        raise ValueError('unmanaged or modified CLI launcher collision')
+    if previous and previous.get('state') != actual:
+        raise ValueError('managed CLI launcher drift')
+    return owner_path, actual
+
+
+def bootstrap_cli(source_root, destination, state_root, *, held=None, retain_anchor=False):
     root = R.safe_absolute(source_root)
     if not (root / 'alctl.py').is_file():
         root = R.safe_absolute(root / 'al')
@@ -56,13 +67,7 @@ def bootstrap_cli(source_root, destination, state_root, *, held=None):
                 'origin_sha256': digest(canonical(origin) + b'\n'),
                 'receipt_sha256': digest(canonical(receipt) + b'\n')}
     with coordination(state_root, held=held):
-        owner_path = namespace(state_root) / 'cli' / ('launcher-' + digest(str(destination).encode()) + '.json')
-        previous = read_json(owner_path) if owner_path.exists() else None
-        actual = T.state(destination)
-        if actual and (not previous or previous.get('destination') != str(destination) or previous.get('state') != actual):
-            raise ValueError('unmanaged or modified CLI launcher collision')
-        if previous and previous.get('state') != actual:
-            raise ValueError('managed CLI launcher drift')
+        owner_path, actual = _destination_state(state_root, destination)
         if snapshot.exists():
             try:
                 receipt, expected = existing_anchor(state_root, snapshot, receipt, expected,
@@ -93,12 +98,21 @@ def bootstrap_cli(source_root, destination, state_root, *, held=None):
         verify_origin_data(origin, content)
         request = {'mode': 'snapshot', 'root': str(snapshot), 'expected': expected, 'interpreter': origin['interpreter']['executable']}
         launcher = validator_launcher(request)
-        R.safe_absolute(destination)
-        if T.state(destination) != actual:
-            raise ValueError('CLI launcher changed before publication')
-        D.atomic(destination, launcher, 0o755)
-        result = {'schema_version': 1, 'destination': str(destination), 'state': T.state(destination),
-                  'snapshot': str(snapshot), 'receipt': receipt, 'validator_binding': expected,
-                  'bootstrap_observation': observation}
-        write_json(owner_path, result)
-        return result
+        def publish(path, owner, before):
+            R.safe_absolute(path)
+            if T.state(path) != before:
+                raise ValueError('CLI launcher changed before publication')
+            D.atomic(path, launcher, 0o755)
+            result = {'schema_version': 1, 'destination': str(path), 'state': T.state(path),
+                      'snapshot': str(snapshot), 'receipt': receipt, 'validator_binding': expected,
+                      'bootstrap_observation': observation}
+            write_json(owner, result)
+            return result
+
+        if retain_anchor:
+            # A versioned plugin launcher can rotate among several verified host builds.
+            # Keep each snapshot reachable through its own managed executable before rotation.
+            anchor = namespace(state_root) / 'cli' / 'anchors' / digest(launcher) / 'alctl'
+            anchor_owner, anchor_before = _destination_state(state_root, anchor)
+            publish(anchor, anchor_owner, anchor_before)
+        return publish(destination, owner_path, actual)

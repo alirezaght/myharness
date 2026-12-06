@@ -3,6 +3,7 @@ import hashlib
 import re
 import al_store
 import al_artifacts as A
+import al_ci_evidence as CIEvidence
 import al_gate_inventory as V
 import al_discovery_inputs as I
 import al_scope as S
@@ -86,10 +87,15 @@ def _discover_captured(st,inventory,ci_context):
         src={'path':job['source_path'],'sha256':job['source_sha256'],'job':job['job']}
         scope=sorted(set(job['inputs']+[d['path'] for d in job['dependencies']]))
         execution=job.get('execution') if job['applicability']=='APPLICABLE' else None
-        resolution='' if execution else ('; the pipeline verifies it (unverified locally): record its result with `gates ci-evidence`'
-                                         +(', or plan this gate as its verbatim script (`ci_recipe`)' if job.get('local_recipe') else ''))
-        gate('ci-'+hashlib.sha256((job['source_path']+'\0'+job['job']).encode()).hexdigest()[:12],'ci',execution['argv'] if execution else [],scope,src,reason=job['reason']+resolution)
-        gates[-1]['units']=job['units']
+        gate('ci-'+hashlib.sha256((job['source_path']+'\0'+job['job']).encode()).hexdigest()[:12],'ci',execution['argv'] if execution else [],scope,src,reason=job['reason'])
+        item=gates[-1]
+        item['units']=job['units']
+        if CIEvidence.eligible(item):
+            item['reason']+='; the pipeline verifies it (unverified locally): record its result with `gates ci-evidence`'
+            if job.get('local_recipe'):
+                item['reason']+=', or plan this gate as its verbatim script (`ci_recipe`)'
+        elif not execution:
+            item['reason']+='; CI job definitions are unresolved. To identify jobs locally, supply supported repository-local definitions and rediscover the gates. Keep any external pipeline result separate from this gate.'
         if job.get('local_recipe') and not execution:
             # Offered, not applied: the gate stays UNRESOLVED until a planner maps it (#17).
             gates[-1]['ci_recipe']=job['local_recipe']

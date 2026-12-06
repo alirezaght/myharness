@@ -125,6 +125,11 @@ def test_unknown_inventory_and_mapped_non_covering_jobs_keep_the_gap(cli, repo, 
     gaps = {g['code'] for g in m['service_coverage']['assessment']['gaps']}
     assert 'unknown-ci-inventory' in gaps and 'missing-verification-check' in gaps
 
+    placeholder = ci_gate(m, '<unresolved-definition-0>')
+    assert 'dynamic/nonlocal include' in placeholder['reason']
+    assert 'gates ci-evidence' not in placeholder['reason']
+    assert 'local' in placeholder['reason'] and 'rediscover' in placeholder['reason']
+
 
 @pytest.mark.parametrize('definition,offered', [
     ('job:\n  image: python:3.12\n  script: [pytest -q]\n', True),
