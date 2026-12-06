@@ -119,11 +119,21 @@ def test_sealed_control_qualifies_real_process_denial_profile(tmp_path):
     from harness.execution_isolation import prepare_operation_isolation
     from harness.policy.control_boundary import prepare
 
-    if sys.platform != 'darwin':pytest.skip('this qualified profile is macOS-specific')
     repository=tmp_path/'repository';repository.mkdir()
     operation=SimpleNamespace(envelope={'repository':str(repository)},
         profile=lambda writable:prepare_operation_isolation(repository,writable=writable,
             protected=[],hidden=[],directory=tmp_path/'strict-control-profile'))
+    if sys.platform.startswith("linux"):
+        from harness.policy.contracts import PolicyError
+
+        with pytest.raises(PolicyError) as refused:
+            prepare(operation, sys.executable, qualification_ref="1" * 32)
+        assert refused.value.code == "UNSUPPORTED_ENFORCEMENT_CAPABILITY"
+        assert refused.value.diagnostic["cause"] == "platform_unsupported"
+        assert not (tmp_path / "strict-control-profile").exists()
+        return
+    if sys.platform != "darwin":
+        pytest.skip("native boundary checks cover macOS and Linux")
     profile,state=prepare(operation,sys.executable)
     assert state['path']==profile.policy
     assert '(deny process-fork)' in Path(profile.policy).read_text()
