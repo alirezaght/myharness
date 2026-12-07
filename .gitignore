@@ -12,3 +12,6 @@ build/
 *.db-shm
 .claude/al-runtime/
 .DS_Store
+
+# benchmark run outputs (raw transcripts kept locally, not committed)
+/benchmarks/gate/runs/
