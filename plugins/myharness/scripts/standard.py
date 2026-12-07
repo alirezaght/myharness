@@ -418,11 +418,17 @@ def main():
                 or pending[0].get("id") != args.recover_dispatch
                 or pending[0].get("classification") != "STANDARD"
                 or pending[0].get("stage") != "writer"
-                or pending[0].get("resume")
                 or pending[0].get("requires_supervision")
                 or pending[0].get("delivery", {}).get("mode") != "native-final"
             ):
                 raise HostStop("the requested retained STANDARD writer is not pending")
+            if pending[0].get("resume"):
+                raise HostStop(
+                    f"Warm writer correction {args.recover_dispatch} is pending. "
+                    "Delivery requires the original authenticated launcher. If it has exited, "
+                    "settle outstanding work, reconcile the writer with evidence, and record "
+                    "the handoff before continuing."
+                )
             host.check_recovery_ready(pending[0])
             invoke(["--resume-writer", args.recover_dispatch])
 

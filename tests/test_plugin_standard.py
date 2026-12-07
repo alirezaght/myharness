@@ -1093,3 +1093,34 @@ def test_standard_requires_current_smoke_before_retained_writer_work(
         assert sorted(calls[1:-1]) == ["component", "launch"]
     else:
         assert calls == ["smoke"]
+
+
+@pytest.mark.parametrize("requested", ["D6", "D7"])
+def test_warm_correction_recovery_preserves_original_delivery(tmp_path, monkeypatch, capsys, requested):
+    scripts = Path(__file__).resolve().parents[1] / "plugins/myharness/scripts"
+    monkeypatch.syspath_prepend(str(scripts))
+    main = runpy.run_path(str(scripts / "standard.py"))["main"]
+    monkeypatch.setattr(sys, "argv", ["standard.py", "--platform", "codex", "--session", "original",
+                                     "--repository", str(tmp_path), "--drive-work", "--recover-dispatch", requested])
+    monkeypatch.setitem(main.__globals__, "step_launcher", lambda *args: ["alctl", "step", "--host-dispatch"])
+
+    class Host:
+        def complete(self, *args, **kwargs):
+            pytest.fail("warm dispatch was relaunched or collected")
+
+    monkeypatch.setitem(main.__globals__, "native_host", lambda *args: Host())
+    pending = dict(id="D6", classification="STANDARD", stage="writer", resume="original-engineer",
+                   delivery={"mode": "native-final"})
+    def observe(argv, **kwargs):
+        assert argv == ["alctl", "step", "--host-dispatch"]
+        return subprocess.CompletedProcess(argv, 0, "AL-STEP " + json.dumps(
+            {"stop": "DISPATCH", "dispatches": [pending]}), "")
+
+    monkeypatch.setattr(subprocess, "run", observe)
+    assert main() == 1
+    message = capsys.readouterr().err
+    if requested == "D6":
+        assert "Warm writer correction D6 is pending" in message
+        assert "original authenticated launcher" in message and "record the handoff" in message
+    else:
+        assert "requested retained STANDARD writer is not pending" in message
