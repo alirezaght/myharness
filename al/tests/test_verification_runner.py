@@ -54,7 +54,8 @@ def test_owned_cancellation_records_incomplete_and_reaps_children(tmp_path):
     try:result = run(plan, workers=3, artifact_root=tmp_path / 'workers', cache_mode='cold')
     finally:timer.cancel();timer.join()
     assert result['cause']['kind'] == 'KeyboardInterrupt'
-    assert result['cleanup']['complete'] and not result['reconciliation']['complete']
+    # #297: show the cleanup record (errors, unresolved, secondary signals) if this ever fails.
+    assert result['cleanup']['complete'] and not result['reconciliation']['complete'], result['cleanup']
 
 
 def test_missing_and_forged_child_reports_fail_accounting():
