@@ -27,6 +27,7 @@ CATALOGUE = {
     "tests_failed": (ADVISORY, "Delivered tests fail; findings go back to the writer."),
     "reviewer_unparsed": (ADVISORY, "The reviewer reply had no verdict; it counts as no findings."),
     "mutants_unsupported": (ADVISORY, "No mutable changed code was found; mutation was skipped."),
+    "reviewer_fallback": (ADVISORY, "The reviewer model was unavailable; the user's model reviewed."),
     "rounds_exhausted": (ADVISORY, "Findings remain after the last correction; they are reported."),
 }
 

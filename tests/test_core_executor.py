@@ -133,13 +133,13 @@ def test_spawned_agents_get_least_privilege(repo):
         assert c["env_gh"] is None, "no GitHub token reaches an agent"
         assert c["args"][c["args"].index("--setting-sources") + 1] == "project,local"
         assert "--strict-mcp-config" in c["args"]
-        assert c["settings"] == {
-            "model": "opus",
-            "effortLevel": c["settings"]["effortLevel"],
-            "permissions": {"defaultMode": "auto"},
-        }, "only posture, never user hooks"
+        assert set(c["settings"]) == {"model", "effortLevel", "permissions"}, "posture only, no hooks"
+        assert c["settings"]["permissions"] == {"defaultMode": "auto"}
     reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
     assert reviewers and all(c["settings"]["effortLevel"] == "medium" for c in reviewers)
+    # a different model reviews than the one that wrote
+    assert {c["settings"]["model"] for c in reviewers} == {"fable"}
+    assert {c["settings"]["model"] for c in calls(repo) if c["role"] == "writer"} == {"opus"}
     assert all("--resume" not in c["args"] for c in reviewers), "every review is a fresh session"
 
 

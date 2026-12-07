@@ -17,6 +17,9 @@ from .hosts import Session
 from .stops import ADVISORY, Stop
 
 ROUNDS = 3  # the first write and up to two corrections
+# A different, stronger model reviews than the one that wrote (independent blind spots); token
+# counts do not depend on the model. Falls back to the user's own model when it is unavailable.
+REVIEWER_MODEL = {"claude": "fable", "codex": None}
 
 WRITE = """{request}
 
@@ -58,6 +61,7 @@ class Run:
         self.writer = Session(
             host, "writer", repo, self.folder, executable, writer_model, home=home
         )
+        reviewer_model = reviewer_model or REVIEWER_MODEL.get(host)
         self.make_reviewer = lambda n: Session(
             host,
             f"reviewer{n}",
@@ -105,9 +109,15 @@ class Run:
         started = time.time()
         session = self.make_reviewer(len(self.reviewers) + 1)
         self.reviewers.append(session)
-        reply = session.send(
-            review.packet(self.spec, capture.diff(self.repo, base, commit), previous=previous)
-        )
+        text = review.packet(self.spec, capture.diff(self.repo, base, commit), previous=previous)
+        try:
+            reply = session.send(text)
+        except Stop as stop:
+            if stop.code != "writer_failed" or not session.model or "model" not in stop.detail.lower():
+                raise
+            self.note(Stop("reviewer_fallback", f"{session.model} unavailable: {stop.detail[:200]}"))
+            session.model, session.thread = None, None
+            reply = session.send(text)
         verdict, findings = review.parse(reply)
         if verdict is None:
             self.note(Stop("reviewer_unparsed", reply[:300]))
