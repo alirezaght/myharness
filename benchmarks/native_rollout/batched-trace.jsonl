@@ -1,8 +1,0 @@
-{"arm": "direct-off", "trial": 1, "phase": "build", "groups": [["edit"], ["test failed"], ["edit"], ["test passed"]], "edit_groups": 2, "tested_in_same_call": 0}
-{"arm": "native-off", "trial": 1, "phase": "build", "groups": [["edit", "test failed"], ["edit", "test passed"]], "edit_groups": 2, "tested_in_same_call": 2}
-{"arm": "native-off", "trial": 2, "phase": "build", "groups": [["edit", "test failed"], ["edit", "test passed"]], "edit_groups": 2, "tested_in_same_call": 2}
-{"arm": "direct-off", "trial": 2, "phase": "build", "groups": [["edit"], ["edit", "test failed"], ["edit", "test passed"]], "edit_groups": 3, "tested_in_same_call": 2}
-{"arm": "direct-off", "trial": 1, "phase": "maintenance", "groups": [["edit"], ["test passed"]], "edit_groups": 1, "tested_in_same_call": 0}
-{"arm": "native-off", "trial": 1, "phase": "maintenance", "groups": [["edit", "test failed"], ["edit", "test passed"]], "edit_groups": 2, "tested_in_same_call": 2}
-{"arm": "native-off", "trial": 2, "phase": "maintenance", "groups": [["edit", "test failed"], ["edit", "test passed"]], "edit_groups": 2, "tested_in_same_call": 2}
-{"arm": "direct-off", "trial": 2, "phase": "maintenance", "groups": [["edit"], ["test passed"]], "edit_groups": 1, "tested_in_same_call": 0}

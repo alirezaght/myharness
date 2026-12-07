@@ -1,6 +1,6 @@
 {
   "name": "myharness",
-  "version": "0.1.134",
+  "version": "0.2.0",
   "description": "Harness: /harness <request> implements it with one writer, then checks it in code (tests, diff-targeted mutants), a fresh review by a different model and bounded corrections, at near-direct cost.",
   "author": {
     "name": "alirezaght"

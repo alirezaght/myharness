@@ -1,4 +1,4 @@
-"""One fresh, tool-less review over a bounded packet: the request, the diff, and what the checks saw.
+"""One fresh, tool-less review over a bounded packet: the request, the diff and the checks.
 
 The reviewer cannot read or run anything; everything it judges is in the packet, so its cost is one
 call. It returns a verdict and concrete findings, which go back to the writer unchanged.

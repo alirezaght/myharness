@@ -1,51 +1,38 @@
 # Agent instructions
 
-## Implementation workflow
+## Layout
 
-Use the AL orchestrator for feature implementation.
+- `harness/core/`: the code-driven Harness (intake, store, executor, checks, mutants, review,
+  hosts, stops, context graph). `harness run` is the whole change in code.
+- `plugins/myharness/`: the Claude Code and Codex plugin. `vendor/` is generated from `harness/`
+  by `python3 scripts/build_plugin.py`; never edit it by hand.
+- `benchmarks/gate/`: the 2× gate (Harness against one plain direct session on the same task).
+- `docs/refactor/PLAN.md`: the refactoring plan and its status log.
 
-Standing user authorization permits direct, scoped self-repairs to AL and its test
-and verification tooling without AL orchestration or ledger stages. Run appropriate
-tests and obtain independent code review. Preserve existing work and failure history;
-do not weaken evidence integrity, ownership, schema, or security guards. This exception
-does not authorize bypassing AL for new features or claiming AL approval without the
-runtime's actual approval.
-
-Report functional results separately from timing-budget failures. Retain the raw
-results and keep performance issues open until their measured targets are met.
-
-## Verifying AL changes
-
-After a change under `al/`, run the fast tier and do not wait on the slow tier:
+## Verifying a change
 
 ```sh
-uv run python al/verify_changed.py
+uv run pytest -q tests
+uv run ruff check harness tests scripts benchmarks/gate
+python3 scripts/build_plugin.py --check
 ```
 
-The fast tier is the default. A typical change takes about 1 minute; the worst case (every fast file) about 3. It runs the affected fast test files of `al/tests` and
-both host suites in parallel, plus the byte-parity, consistency and docs guards. It ends with one `PASS` or `FAIL`
-line, and failures are printed with their pytest output and log paths. Add `--base REF` to compare against a ref
-other than `main`, or `--path FILE` to name the changed files.
+After changing anything under `harness/`, run `python3 scripts/build_plugin.py` so the vendored
+copy matches, then the tests.
 
-Do not run plain `pytest` serially per host (`cd al/<host>/skills/al && pytest ...`).
+Report functional results separately from timing. Keep raw benchmark results.
 
-The slow tier is listed in `al/verification-tiers.json` together with the acceptance tier. It covers end-to-end
-journeys, real Git-repository and runtime-pin fixtures, validator and launcher children, and installer and release
-flows. Plugin releases check the generated distribution and tagged payload. Run
-`verify_changed.py --tier all` only when you are asked to, or when you changed one of those slow flows on purpose.
-Elapsed time is reported, never judged.
+## Testing standards
 
-## Testing standards for all work
+Prove observable behavior and meaningful outcomes, including failure and regression risks.
+Understand production behavior first; avoid hollow existence or implementation-detail checks.
+Tests that need a host use the fake `claude` executable in `tests/test_core_executor.py`; never
+call a real model from a test.
 
-When authoring, changing, consolidating, or reviewing any test, follow the
-[AL testing standards](al/codex/skills/al/reference/evidence.md#testing-standards):
-prove observable behavior and meaningful outcomes, including relevant failure and
-regression risks; understand production behavior first; avoid hollow existence or
-implementation-detail checks; preserve valuable coverage; and document cleanup
-dispositions. Browser checks include visual alignment, focus, scrolling, and UI/UX.
+## Rules for the product
 
-When writing AL tests, start from a prebuilt run (`run_state("implemented")` and the other
-states) instead of rebuilding one, test decision functions directly, and put host-neutral tests
-only in the Codex suite (`single-run.json`). See [al/TESTS.md](al/TESTS.md).
-
-See [al/README.md](al/README.md#verifying-a-change).
+- Stay generic: fix the general class of a reported bug, never special-case one repository's
+  tools, layout or wording.
+- Refuse only for real safety (stops.SAFETY). Everything else is reported, not blocked.
+- Spawned agents get least privilege (`harness/core/hosts.py`): no user instructions, plugins,
+  MCP servers or credentials; the reviewer gets no tools.

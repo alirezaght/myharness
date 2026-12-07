@@ -1,3 +1,3 @@
-"""AL Engineering Harness."""
+"""Harness: verified implementation at near-direct cost. See harness/core."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

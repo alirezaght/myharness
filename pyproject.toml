@@ -1,19 +1,16 @@
 [project]
 name = "harness"
-version = "0.1.0"
-description = "AL Engineering Harness — spec-driven requirements discovery, design approval and AL supervision for Claude Code"
+version = "0.2.0"
+description = "Harness: implement a request with one writer, verify it in code (tests, diff-targeted mutants), a fresh review by a different model and bounded corrections, with a governed context graph, at near-direct cost"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = []
 
-[project.optional-dependencies]
-semantic = ["onnxruntime>=1.23,<2", "tokenizers>=0.22,<1", "numpy>=2,<3"]
-
 [project.scripts]
-harness = "harness.cli:main"
+harness = "harness.core.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.9", "jsonschema>=4,<5"]
+dev = ["pytest>=8", "ruff>=0.9"]
 
 [build-system]
 requires = ["uv_build>=0.10,<0.11"]
@@ -21,27 +18,17 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-root = ""
-module-name = ["harness", "al.installer"]
-source-include = ["harness/skills/harness/**", "harness/migrations/*.sql"]
+module-name = ["harness"]
 
 [tool.ruff]
 target-version = "py313"
 line-length = 100
-# al/ is the vendored AL orchestrator package; it keeps its own style. The plugin's generated copies
-# of AL (scripts/build_plugin.py) keep it too.
-extend-exclude = ["al", "plugins/myharness/vendor", "plugins/myharness/skills/al"]
+extend-exclude = ["plugins/myharness/vendor"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 
-[tool.ruff.format]
-# Retained captured planning artifacts are source records, not formatter input.
-# Keep this formatter-only so Python lint and format coverage remains unchanged.
-exclude = ["docs/reliability-platform/planning/**/*.md"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-markers = [
-    "browser: headless-Chrome end-to-end checks, run by the browser workflow",
-    "native: exact-version installed CLI integration; skipped when unavailable",
-]
+[tool.ruff.lint.per-file-ignores]
+# Fake host transcripts and fixtures are long string literals.
+"tests/*" = ["E501", "E731"]
+"benchmarks/*" = ["E501"]

@@ -5,15 +5,14 @@ The plugin (`plugins/myharness`) carries the Harness package so a plugin session
 install. Its skills (`skills/harness`, `codex-skills/harness`), hooks and launchers are hand-written
 sources. The only generated part is:
 
-  vendor/harness/harness/    the `harness` package (tracked files only), plus the paired storage
-                             modules it imports
+  vendor/harness/harness/    the `harness` package (tracked files only)
   version                    `version` in .claude-plugin/plugin.json and .codex-plugin/plugin.json
 
 Usage:
   python3 scripts/build_plugin.py [--version X.Y.Z]          write the generated parts
   python3 scripts/build_plugin.py --check [--version X.Y.Z]  exit 1 when the plugin differs
 
-`--version` is the AL release the plugin is built for (the release tag without `v`). Without it,
+`--version` is the release the plugin is built for (the release tag without `v`). Without it,
 the version already recorded in .claude-plugin/plugin.json is kept. Release: run
 `scripts/build_plugin.py --version X.Y.Z`, commit, then tag vX.Y.Z.
 """
@@ -27,22 +26,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins/myharness"
-AL = ROOT / "al"
 GENERATED_DIRS = ("vendor",)
 MANIFESTS = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json")
 VERSION = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 MANIFEST_VERSION = re.compile(r'("version"\s*:\s*")([^"]*)(")')
 
+
 class BuildError(Exception):
     pass
-
-
-def canonical_storage_modules():
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
-    from harness.storage import CANONICAL_MODULES
-
-    return CANONICAL_MODULES
 
 
 def mode_of(path):
@@ -80,10 +71,6 @@ def expected_files():
 
     for path in harness_files():
         put("vendor/harness/" + path.relative_to(ROOT).as_posix(), path.read_bytes(), mode_of(path))
-    paired_storage = AL / "installer"
-    for name in (*canonical_storage_modules(), "__init__.py"):
-        path = paired_storage / name
-        put("vendor/harness/al/installer/" + name, path.read_bytes(), mode_of(path))
     return files
 
 
@@ -161,7 +148,7 @@ def write(version):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="only compare; exit 1 on drift")
-    parser.add_argument("--version", help="AL release version X.Y.Z the plugin is built for")
+    parser.add_argument("--version", help="release version X.Y.Z the plugin is built for")
     args = parser.parse_args(argv)
     try:
         version = args.version or current_version()

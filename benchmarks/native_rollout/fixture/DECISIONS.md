@@ -1,1 +1,0 @@
-Inventory records have stable IDs. Display names may repeat. The HTTP handler delegates quantity validation and updates to stock.adjust. The domain owns state changes. A rejected request leaves every record unchanged.

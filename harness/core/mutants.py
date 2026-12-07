@@ -181,7 +181,8 @@ class _Python:
                     self._variant(
                         "compare",
                         node,
-                        f"the comparison `{ast.unparse(node)}` uses {FLIPS[op].__name__} instead of {op.__name__}",
+                        f"the comparison `{ast.unparse(node)}` uses {FLIPS[op].__name__} "
+                        f"instead of {op.__name__}",
                         lambda n, t: n.ops.__setitem__(0, FLIPS[type(n.ops[0])]()),
                     )
                 )
@@ -191,7 +192,8 @@ class _Python:
                             self._variant(
                                 "bound",
                                 side,
-                                f"the bound {side.value} in `{ast.unparse(node)}` becomes {side.value + 1}",
+                                f"the bound {side.value} in `{ast.unparse(node)}` "
+                                f"becomes {side.value + 1}",
                                 lambda n, t: setattr(n, "value", n.value + 1),
                             )
                         )

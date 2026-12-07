@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parents[3]
+ORACLE = HERE / "oracle"
 WIRE = """
 from inventory import create_app
 import json, sys
@@ -35,18 +35,13 @@ print(json.dumps(out))
 
 def grade(tree, task, oracle):
     image = task["image"]
-    contract = json.loads(
-        (REPO / "benchmarks/native_rollout/inventory-light-wire-contract.json").read_bytes()
-    )
+    contract = json.loads((ORACLE / "wire-contract.json").read_bytes())
     result = {}
     with tempfile.TemporaryDirectory() as temp:
         hidden = Path(temp) / "hidden"
         hidden.mkdir()
-        for rel in (
-            "benchmarks/al_speed/hidden/test_hidden_acceptance.py",
-            "benchmarks/al_speed/maintenance/test_transfers.py",
-        ):
-            shutil.copy(REPO / rel, hidden)
+        for name in ("test_hidden_acceptance.py", "test_transfers.py"):
+            shutil.copy(ORACLE / name, hidden)
         run = oracle.pytest_in_container(tree, hidden, image)
         result["acceptance"] = dict(
             exit=run["exit"], passed=len(run["passed"]), failed=run["assertion_failures"]

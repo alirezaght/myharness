@@ -1,9 +1,0 @@
-{
-  "blocking": true,
-  "counts": {
-    "answered": 0,
-    "decided": 0,
-    "skipped": 0,
-    "unresolved": 27
-  }
-}

@@ -3,12 +3,9 @@
 
 Harness needs Python 3.13 or later and has no third-party dependencies. The wrapper finds such an
 interpreter (python3.13, python3, then `uv python find 3.13` when uv exists) and runs
-`python -m harness.cli <args>` with the vendored package on PYTHONPATH. `-m harness.<module>`
-runs that Harness module instead (for example `-m harness.redesign`). Without a suitable
-interpreter it prints the remedy and exits 3.
-
-`intake`, `run`, `amend` and `status` go to the code-driven core (`harness.core`). The environment
-tells Harness it runs from the plugin (HARNESS_PLUGIN=1). With MYHARNESS_HARNESS_CHECK_ONLY=1 it
+`python -m harness.core <args>` with the vendored package on PYTHONPATH. Without a suitable
+interpreter it prints the remedy and exits 3. The environment tells Harness it runs from the
+plugin (HARNESS_PLUGIN=1). With MYHARNESS_HARNESS_CHECK_ONLY=1 it
 prints the interpreter it would use and exits.
 """
 
@@ -20,7 +17,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MODULE_PREFIX = "harness."
-CORE = {"intake", "run", "amend", "status"}
 REMEDY = (
     "myharness: Harness needs Python 3.13 or later and none was found. Install it (for example "
     "`uv python install 3.13`, or python3.13 from python.org or your package manager) and start a "
@@ -69,8 +65,7 @@ def main(argv):
     if os.environ.get("MYHARNESS_HARNESS_CHECK_ONLY") == "1":
         print(python)
         return 0
-    # The code-driven core owns the request path; the rest of the CLI is the legacy surface.
-    module = "harness.core" if argv[:1] and argv[0] in CORE else "harness.cli"
+    module = "harness.core"
     if argv[:1] == ["-m"]:
         if len(argv) < 2 or not argv[1].startswith(MODULE_PREFIX):
             print("myharness harness: -m takes a harness.<module> name", file=sys.stderr)

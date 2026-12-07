@@ -273,7 +273,8 @@ def compact(result):
         parts.append(f"mutants killed {m['killed']}/{m['total']}")
     parts.append(f"review {result['review'] or 'none'}")
     parts.append(
-        f"{result['rounds']} writer round(s), {result['usage']['tokens']:,} tokens, {result['seconds']:.0f} s"
+        f"{result['rounds']} writer round(s), {result['usage']['tokens']:,} tokens, "
+        f"{result['seconds']:.0f} s"
     )
     line = "; ".join(parts)
     if result["open_findings"]:

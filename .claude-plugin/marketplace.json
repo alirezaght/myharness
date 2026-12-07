@@ -1,13 +1,16 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
   "name": "myharness",
-  "description": "Harness planning and the AL orchestrator for Claude and Codex.",
-  "owner": {"name": "alirezaght", "url": "https://github.com/alirezaght"},
+  "description": "Harness: implement a request with independent verification at near-direct cost, for Claude and Codex.",
+  "owner": {
+    "name": "alirezaght",
+    "url": "https://github.com/alirezaght"
+  },
   "plugins": [
     {
       "name": "myharness",
       "source": "./plugins/myharness",
-      "description": "Harness planning and the AL orchestrator, self-contained: the AL skill, role agents, alctl and harness ship inside the plugin.",
+      "description": "/harness <request>: one writer, then tests, diff-targeted mutants, a fresh review by a different model and bounded corrections, with a governed context graph.",
       "homepage": "https://github.com/alirezaght/myharness",
       "category": "development"
     }
