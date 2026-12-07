@@ -613,7 +613,7 @@ def blob_sha256(root, oids, *, batch_bytes=4 * 1024 * 1024, sizes=None):
     return out
 
 
-def vouched(root, wanted):
+def vouched(root, wanted, *, observed=None):
     """{path: (sha256, size)} for working-copy files whose snapshot blob is their content.
 
     `wanted(path)` selects candidate paths. Only regular blobs within the per-file limit and
@@ -629,12 +629,21 @@ def vouched(root, wanted):
     root = _root(root)
     try:
         reused = _REUSE.get()
-        tree = reused[1] if reused is not None and reused[0] == str(root) else snapshot(root)
-        rows = {p: row for p, row in entries(root, tree).items()
+        if observed is not None and reused == (str(root), observed.tree) and observed.root == str(root):
+            # Conversion eligibility is part of the closing observation for every
+            # candidate (modes). Other paths and converted files get a direct read.
+            eligible = ((p, row) for p, row in observed.exact.items() if p in observed.modes)
+            check_conversions = False
+        else:
+            tree = reused[1] if reused is not None and reused[0] == str(root) else snapshot(root)
+            eligible = entries(root, tree).items()
+            check_conversions = True
+        rows = {p: row for p, row in eligible
                 if row[0] in ('100644', '100755') and row[1] == 'blob' and row[3] is not None
                 and row[3] <= FILE_BYTES and wanted(p)}
-        for p in convertible(root, sorted(rows)):
-            rows.pop(p, None)
+        if check_conversions:
+            for p in convertible(root, sorted(rows)):
+                rows.pop(p, None)
     except (Unavailable, OSError, ValueError, subprocess.SubprocessError):
         return {}
     # Only blobs whose sha256 is already a stored fact (recorded from verified object reads of
