@@ -10,17 +10,18 @@ open ones and `address` marks the ones a redesign handled (harness.redesign).
 import argparse
 
 from harness.cli_commands import _controller
-from harness.comments import CommentService
+from harness.comments import CommentService, element_labels
 from harness.diagram_mermaid import mermaid
 from harness.diagrams import DiagramService
 from harness.redesign import PROG, address, list_open
-from harness.state_comments import CommentKind
+from harness.state_comments import CommentKind, CommentStatus
 
 
 def _show(controller, args) -> None:
     service = DiagramService(controller, args.task_id)
-    recorded = None if args.version else service.sync()
-    version = service.version(args.version) if args.version else service.latest()
+    past = args.version is not None
+    recorded = None if past else service.sync()
+    version = service.version(args.version) if past else service.latest()
     if version is None:
         print(f"task {service.task_id} has no diagrams yet: no design entry has a notation line")
         return
@@ -39,6 +40,22 @@ def _show(controller, args) -> None:
         print(f"  {element_id} · {kind} · {label}")
 
 
+def _awaiting(controller, task_id: str) -> None:
+    """Addressed comments wait for the developer's verdict; name them so it can be asked."""
+    service = DiagramService(controller, task_id)
+    waiting = [c for c in service.ws.comments() if c.status == CommentStatus.ADDRESSED]
+    if not waiting:
+        return
+    labels = element_labels(service, waiting)
+    print("addressed, waiting for the developer to resolve or re-open:")
+    for comment in waiting:
+        kind, label = labels[comment.id]
+        element = f"{kind} {label} ({comment.element_id})" if kind else comment.element_id
+        print(f"#{comment.id} · {comment.kind} · {element}")
+        print("\n".join("    " + line for line in comment.text.splitlines() or [""]))
+    print(f"verdict: harness diagram resolve|reopen {service.task_id} <comment id>")
+
+
 def cmd_diagram(args: argparse.Namespace) -> int:
     with _controller(args) as controller:
         action = args.diagram_action
@@ -47,13 +64,16 @@ def cmd_diagram(args: argparse.Namespace) -> int:
         elif action == "comments":
             listing = list_open(controller, args.task_id)
             print(listing.replace(f"uv run {PROG} address", "harness diagram address"))
+            _awaiting(controller, args.task_id)
         elif action == "address":
             print(address(controller, args.task_id, args.comment_ids))
         else:
             comments = CommentService(controller, args.task_id)
             if action == "comment":
                 latest = comments.diagrams.latest()
-                version = args.version or (latest.version if latest else 0)
+                version = args.version
+                if version is None:
+                    version = latest.version if latest else 0
                 text = " ".join(args.text)
                 comment, _ = comments.add(version, args.element_id, args.kind, text)
                 print(f"#{comment.id} {comment.kind} on {comment.element_id} (version {version})")

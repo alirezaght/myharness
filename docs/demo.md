@@ -16,7 +16,7 @@ Mapped to the V1 acceptance criteria in [SPEC §14](SPEC.md#14-v1-acceptance-cri
 | `harness investigate` reads the sample repository and its approved DEC-0001 before any question | 2 |
 | The interview asks the questions the investigation could not settle; one answer is `unknown` and stays open | 3, 4 |
 | A recommendation is proposed and only the developer's `accept` records it as DEC-0002 | 5, 13 |
-| The session is interrupted with Q5 asked; `harness resume` lists the task, `harness resume <id>` shows the same Q5 and `interview next` asks it again | 12, 14 |
+| The session is interrupted with Q3 asked; `harness resume` lists the task, `harness resume <id>` shows the same Q3 and `interview next` asks it again | 12, 14 |
 | The design has an accepted recommendation, a stated entry, a `--delegated` entry and explicit "not applicable" sections | 5, 6 |
 | `harness approve` is refused (exit 1) before the approval phase | 11 |
 | A test scenario is proposed, accepted, reviewed and the test plan approved | 9 |
@@ -115,6 +115,8 @@ task t-xxxxxxxx · phase interview · complexity trivial (developer)
 
 ## 3. Interview: answer, unknown, recommendation and decision
 
+$ harness interview walk t-xxxxxxxx
+full interview: 3 catalogue question(s) opened; ask them with: harness interview next t-xxxxxxxx
 $ harness interview next t-xxxxxxxx
 Q1 [dependencies] No dependency manifest found; how are dependencies managed?
 $ harness interview answer t-xxxxxxxx 1 '[demo] Standard library only, no new packages'
@@ -124,25 +126,25 @@ Q2 [tests] No tests found; which framework and layout should new tests use?
 $ harness interview answer t-xxxxxxxx 2 '[demo] pytest with tests/ at the repository root'
 Q2 answered
 $ harness interview next t-xxxxxxxx
-Q3 [functional_behavior] What exactly should happen on the success path?
-$ harness interview unknown t-xxxxxxxx 3
-Q3 unresolved (developer does not know)
+Q4 [functional_behavior] What exactly should happen on the success path?
+$ harness interview unknown t-xxxxxxxx 4
+Q4 unresolved (developer does not know)
 $ harness interview next t-xxxxxxxx
-Q4 [functional_behavior] (decision) How should existing behaviour change, if at all?
-  recommendation needed: harness interview propose t-xxxxxxxx 4 --title ... --recommendation ... --rationale ...
-$ harness interview propose t-xxxxxxxx 4 --title '[demo] Existing exports stay unchanged' --recommendation '[demo] Keep export_rows as it is and add the CSV writer next to it' --rationale '[demo] The change is additive, so no caller has to change' --impact '[demo] export_rows keeps its current behaviour'
-P1 pending for Q4
+Q5 [functional_behavior] (decision) How should existing behaviour change, if at all?
+  recommendation needed: harness interview propose t-xxxxxxxx 5 --title ... --recommendation ... --rationale ...
+$ harness interview propose t-xxxxxxxx 5 --title '[demo] Existing exports stay unchanged' --recommendation '[demo] Keep export_rows as it is and add the CSV writer next to it' --rationale '[demo] The change is additive, so no caller has to change' --impact '[demo] export_rows keeps its current behaviour'
+P1 pending for Q5
 $ harness interview decide t-xxxxxxxx 1 accept
 P1 accepted
 recorded DEC-0002 v1 -> <demo>/repo/docs/decisions/DEC-0002-demo-existing-exports-stay-unchanged.md
 $ harness interview checklist t-xxxxxxxx
 unresolved decisions (3):
-  Q3 [functional_behavior] unanswered — What exactly should happen on the success path?
-  Q5 [acceptance_criteria] not_asked — What are the acceptance criteria for calling this done?
+  Q4 [functional_behavior] unanswered — What exactly should happen on the success path?
+  Q3 [acceptance_criteria] not_asked — What are the acceptance criteria for calling this done?
   Q6 [acceptance_criteria] not_asked — How will each criterion be verified?
 blocking: yes
 $ harness interview next t-xxxxxxxx
-Q5 [acceptance_criteria] What are the acceptance criteria for calling this done?
+Q3 [acceptance_criteria] What are the acceptance criteria for calling this done?
 
 ## Interrupt: the session ends here, the asked question stays unanswered
 
@@ -155,16 +157,16 @@ t-xxxxxxxx · phase interview · complexity trivial · updated <timestamp>
 $ harness resume t-xxxxxxxx
 task t-xxxxxxxx · phase interview · complexity trivial (developer)
 request: [demo] Add a CSV export of items in app/export.py
-checkpoint: interview <timestamp> (#12)
-Q5 [acceptance_criteria] What are the acceptance criteria for calling this done?
+checkpoint: interview <timestamp> (#13)
+Q3 [acceptance_criteria] What are the acceptance criteria for calling this done?
 next: harness interview next t-xxxxxxxx
 $ harness interview next t-xxxxxxxx
-Q5 [acceptance_criteria] What are the acceptance criteria for calling this done?
+Q3 [acceptance_criteria] What are the acceptance criteria for calling this done?
 
 ## 4. Finish the interview
 
-$ harness interview answer t-xxxxxxxx 5 '[demo] items.csv has one row per item'
-Q5 answered
+$ harness interview answer t-xxxxxxxx 3 '[demo] items.csv has one row per item'
+Q3 answered
 $ harness interview next t-xxxxxxxx
 Q6 [acceptance_criteria] (decision) How will each criterion be verified?
   recommendation needed: harness interview propose t-xxxxxxxx 6 --title ... --recommendation ... --rationale ...
@@ -172,8 +174,8 @@ $ harness interview answer t-xxxxxxxx 6 '[demo] A unit test reads items.csv back
 Q6 answered
 $ harness interview next t-xxxxxxxx
 no questions left to ask; 1 open question(s) stay unresolved (see: harness interview checklist t-xxxxxxxx)
-$ harness interview answer t-xxxxxxxx 3 '[demo] Write items.csv with a header row'
-Q3 answered
+$ harness interview answer t-xxxxxxxx 4 '[demo] Write items.csv with a header row'
+Q4 answered
 $ harness interview checklist t-xxxxxxxx
 unresolved decisions (0):
   (none)
@@ -264,7 +266,7 @@ task t-xxxxxxxx · phase approval · complexity trivial (developer)
 request: [demo] Add a CSV export of items in app/export.py
 created: <timestamp> · updated: <timestamp>
 approval: spec v1 sha256:<hash> (current)
-interview topics: functional_behavior, acceptance_criteria
+interview topics to check (asked only when unclear): functional_behavior, acceptance_criteria
 history:
   <timestamp> - -> investigation (task created)
   <timestamp> investigation -> interview
@@ -291,8 +293,8 @@ $ cat docs/specs/t-xxxxxxxx/v1.md
 
 - Q1 [dependencies] [demo] Standard library only, no new packages (developer)
 - Q2 [tests] [demo] pytest with tests/ at the repository root (developer)
-- Q3 [functional_behavior] [demo] Write items.csv with a header row (developer)
-- Q4 [functional_behavior] [demo] Keep export_rows as it is and add the CSV writer next to it (accepted_recommendation)
+- Q4 [functional_behavior] [demo] Write items.csv with a header row (developer)
+- Q5 [functional_behavior] [demo] Keep export_rows as it is and add the CSV writer next to it (accepted_recommendation)
 
 ## Architecture
 
@@ -322,7 +324,7 @@ $ cat docs/specs/t-xxxxxxxx/v1.md
 
 ## Acceptance criteria
 
-- Q5 [acceptance_criteria] [demo] items.csv has one row per item (developer)
+- Q3 [acceptance_criteria] [demo] items.csv has one row per item (developer)
 - Q6 [acceptance_criteria] [demo] A unit test reads items.csv back (developer)
 
 ## Test plan
@@ -355,7 +357,7 @@ $ cat docs/specs/t-xxxxxxxx/v1.md
 $ harness resume t-xxxxxxxx
 task t-xxxxxxxx · phase approval · complexity trivial (developer)
 request: [demo] Add a CSV export of items in app/export.py
-checkpoint: approval <timestamp> (#33)
+checkpoint: approval <timestamp> (#34)
 approval: spec v1 sha256:<hash> (current)
 next: harness execution start t-xxxxxxxx
 ```

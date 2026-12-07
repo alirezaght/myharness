@@ -161,6 +161,7 @@ def walkthrough(demo: Demo) -> None:
     demo.harness("phase", task, "next")
 
     demo.banner("3. Interview: answer, unknown, recommendation and decision")
+    demo.harness("interview", "walk", task)  # the developer asked for the full interview
     demo.harness("interview", "next", task)
     demo.harness("interview", "answer", task, "1", "[demo] Standard library only, no new packages")
     demo.harness("interview", "next", task)
@@ -168,7 +169,7 @@ def walkthrough(demo: Demo) -> None:
         "interview", "answer", task, "2", "[demo] pytest with tests/ at the repository root"
     )
     demo.harness("interview", "next", task)
-    demo.harness("interview", "unknown", task, "3")
+    demo.harness("interview", "unknown", task, "4")
     demo.harness("interview", "next", task)
     proposal = ident(
         r"P(\d+) pending",
@@ -176,7 +177,7 @@ def walkthrough(demo: Demo) -> None:
             "interview",
             "propose",
             task,
-            "4",
+            "5",
             "--title",
             "[demo] Existing exports stay unchanged",
             "--recommendation",
@@ -198,11 +199,11 @@ def walkthrough(demo: Demo) -> None:
     demo.harness("interview", "next", task)
 
     demo.banner("4. Finish the interview")
-    demo.harness("interview", "answer", task, "5", "[demo] items.csv has one row per item")
+    demo.harness("interview", "answer", task, "3", "[demo] items.csv has one row per item")
     demo.harness("interview", "next", task)
     demo.harness("interview", "answer", task, "6", "[demo] A unit test reads items.csv back")
     demo.harness("interview", "next", task)
-    demo.harness("interview", "answer", task, "3", "[demo] Write items.csv with a header row")
+    demo.harness("interview", "answer", task, "4", "[demo] Write items.csv with a header row")
     demo.harness("interview", "checklist", task)
     demo.harness("phase", task, "next")
 

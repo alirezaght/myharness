@@ -1,9 +1,13 @@
 ---
 name: harness
-description: Continue Harness planning in the current provider session and keep the browser dashboard connected to this same conversation.
+description: Run Harness planning in the current provider session; a browser dashboard connected to the same conversation only when the user asks for it.
 ---
 
 # Harness shared-session workflow
+
+Follow this shared-session workflow only when the user asks to plan with the browser
+dashboard. Otherwise plan in the conversation as described above: no session, server or
+browser.
 
 Use the already-running provider session. Do not delegate this task to a subagent,
 start another model, use a native session-resume API, or inspect private transcript

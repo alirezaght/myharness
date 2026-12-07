@@ -78,8 +78,19 @@ def cmd_skill_show(args):
     desktop = root / "desktop.md"
     if not desktop.is_file():
         raise ValueError("Bundled desktop opening reference is unavailable in this package.")
+    conversation = root / "conversation.md"
+    if not conversation.is_file():
+        raise ValueError("Bundled conversation flow is unavailable in this package.")
+    # #294: the conversation flow comes first and is the default; the shared browser session
+    # (SKILL.md's body) follows for a user who asks for the dashboard.
+    head, separator, body = shared.read_text().partition("\n---\n")
     print(
-        shared.read_text()
+        head
+        + separator
+        + "\n"
+        + conversation.read_text()
+        + "\n# Browser dashboard, only when the user asks for it\n"
+        + body
         + "\n"
         + protocol.read_text()
         + "\n"

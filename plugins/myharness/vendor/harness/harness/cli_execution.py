@@ -213,7 +213,13 @@ def cmd_execution(args):
             elif args.action == "answer":
                 # The developer's answer, given in chat, to an agent's open question (#294).
                 from harness.execution_al_live import answer_supervised
+                from harness.execution_in_session import IN_SESSION, execution_mode
 
+                if execution_mode(execution) == IN_SESSION:
+                    raise ValueError(
+                        "an in-session run asks its questions in your conversation; answer"
+                        " them there (execution answer is for a native run)"
+                    )
                 text = " ".join(args.text)
                 result = answer_supervised(execution, args.question_id, text, source="cli")
             elif args.action == "upgrade-bridge":

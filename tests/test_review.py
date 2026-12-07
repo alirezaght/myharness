@@ -6,7 +6,7 @@ from harness.controller import HarnessController
 from harness.db import transaction
 from harness.design import ArchitectureDesigner
 from harness.design_models import DesignSection, EntryStatus
-from harness.interview import InterviewEngine
+from harness.interview import ALWAYS_ASKED, InterviewEngine
 from harness.phases import Phase
 from harness.review import PASSED_EVENT, FinalReviewer, ReviewBlocked
 from harness.review_report import CHECK_TITLES, Check, ReviewState
@@ -52,9 +52,10 @@ def test_bare_task_reports_all_ten_items_in_spec_order(controller):
     assert [item.check for item in report.items] == list(Check)
     assert [item.title for item in report.items] == list(CHECK_TITLES.values())
     assert report.blocking
-    # #294: with nothing unclear no catalogue item blocks; missing acceptance criteria still do.
+    # #294: with nothing unclear only the always-asked acceptance criteria question is open.
     clear = _item(report, Check.REQUIREMENTS_CLEAR)
-    assert not any(f.startswith("catalogue:") for f in clear.findings)
+    catalogue = [f for f in clear.findings if f.startswith("catalogue:")]
+    assert all(ALWAYS_ASKED in f for f in catalogue), clear.findings
     criteria = _item(report, Check.ACCEPTANCE_CRITERIA_TESTABLE)
     assert criteria.state is ReviewState.BLOCKED and criteria.route is Phase.INTERVIEW
     plan = _item(report, Check.TEST_PLAN_SUFFICIENT)

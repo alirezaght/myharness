@@ -48,6 +48,12 @@ def _controller(args: argparse.Namespace, create: bool = False) -> Iterator[Harn
         v in {"show", "list", "summary", "checklist", "export", "preview", "history", "coverage"}
         for v in selectors
     )
+    diagram = getattr(args, "diagram_action", None)  # `show` records a version unless --version
+    readonly = (
+        readonly
+        or diagram == "comments"
+        or (diagram == "show" and getattr(args, "version", None) is not None)
+    )
     token = LEGACY_TASK.set(task_id if not readonly else None)
     try:
         owner = PlanningSessionStore(conn, task_id).owner() if task_id else None

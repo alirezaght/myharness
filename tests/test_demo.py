@@ -16,7 +16,7 @@ DEMO_MD = REPO_ROOT / "docs" / "demo.md"
 BLOCK = re.compile(
     r"<!-- demo-transcript:begin -->\n```text\n(.*)```\n<!-- demo-transcript:end -->", re.S
 )
-Q5 = "Q5 [acceptance_criteria] What are the acceptance criteria for calling this done?\n"
+CRITERIA = "Q3 [acceptance_criteria] What are the acceptance criteria for calling this done?\n"
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="the demo needs git")
 
@@ -60,10 +60,10 @@ def test_milestones(demo_run):
     out = demo_run[0].stdout
     interrupt = out.index("## Interrupt")
     finish = out.index("## 4. Finish the interview")
-    assert out[:interrupt].endswith(Q5 + "\n")
+    assert out[:interrupt].endswith(CRITERIA + "\n")
     resumed = out[interrupt:finish]
-    assert f"{Q5}next: harness interview next t-xxxxxxxx\n" in resumed
-    assert resumed.endswith(f"$ harness interview next t-xxxxxxxx\n{Q5}\n")
+    assert f"{CRITERIA}next: harness interview next t-xxxxxxxx\n" in resumed
+    assert resumed.endswith(f"$ harness interview next t-xxxxxxxx\n{CRITERIA}\n")
     assert "recorded DEC-0002 v1 -> <demo>/repo/docs/decisions/" in out
     assert (
         "$ harness approve t-xxxxxxxx\nharness approve: task t-xxxxxxxx is in phase test_plan"

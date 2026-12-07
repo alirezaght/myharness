@@ -34,6 +34,8 @@ from harness.state_models import (
 )
 
 WALK_EVENT = "interview.walk"
+# The final review blocks without acceptance criteria, so this one is always worth asking.
+ALWAYS_ASKED = "acceptance_criteria.list"
 
 __all__ = ["DEPTH_SKIP_REASON", "WALK_EVENT", "NON_ANSWERS", "InterviewEngine", "InterviewError"]
 
@@ -322,12 +324,16 @@ class InterviewEngine:
     def _seeded(self, task: Task) -> tuple:
         """Catalogue entries seeded as open questions (#294).
 
-        By default none: the interview asks only what is genuinely unclear (investigation
-        questions, the developer's unknowns and decisions someone actually raised), and the
+        By default only the acceptance criteria, which the final review always needs: the
+        interview otherwise asks only what is genuinely unclear (investigation questions, the
+        developer's unknowns and decisions someone actually raised), and the rest of the
         catalogue for the task's depth (`_topics`) is guidance for what to check. An earlier
         seeded entry nobody asked is skipped as outside the interview. Only when the developer
         asks for the full walk (`walk`) does the whole depth catalogue become open questions."""
-        return catalogue_for(self._topics(task)) if self._walking() else ()
+        entries = catalogue_for(self._topics(task))
+        if self._walking():
+            return entries
+        return tuple(entry for entry in entries if entry.key == ALWAYS_ASKED)
 
     def walk(self) -> int:
         """The developer's request to go through every catalogue question for this depth."""

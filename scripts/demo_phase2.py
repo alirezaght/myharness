@@ -311,6 +311,7 @@ def build_task(demo: Phase2Demo) -> tuple[str, str]:
     )
     demo.harness("investigate", task)
     demo.harness("phase", task, "next")
+    demo.harness("interview", "walk", task)  # the full interview, on the developer's request
     for number, answer in enumerate(ANSWERS, 1):
         demo.harness("interview", "next", task)
         demo.harness("interview", "answer", task, str(number), answer)

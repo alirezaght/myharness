@@ -75,3 +75,36 @@ def test_session_project_reports_canonical_identity_without_database(tmp_path):
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {"project": expected, "repository": str(tmp_path.resolve())}
     assert not missing_db.exists()
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+def test_skill_show_leads_with_the_conversation_flow_and_makes_the_dashboard_opt_in(
+    provider, capsys
+):
+    """#294: Codex and global skills get the same in-conversation /harness flow as Claude Code;
+    the shared browser session is only for a user who asks for the dashboard."""
+    from harness.cli import main
+
+    assert main(["skill", "show", "--provider", provider]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("---\nname: harness\n")
+    conversation = out.index("# Harness in this conversation")
+    opt_in = out.index("# Browser dashboard, only when the user asks for it")
+    assert conversation < opt_in < out.index("Foreground delivery loop")
+    flow = out[conversation:opt_in]
+    assert "By default start no dashboard, server or browser" in flow
+    assert "request_user_input" in flow and "`harness diagram show <id>`" in flow
+    assert "uv run" not in flow and '"$ARGUMENTS"' not in flow
+    assert "keep the browser dashboard connected" not in out
+
+
+def test_packaged_conversation_flow_is_generated_from_the_command():
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "sync_conversation_skill.py"
+    spec = importlib.util.spec_from_file_location("sync_conversation_skill", path)
+    sync = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sync)
+    assert sync.TARGET.read_text() == sync.conversation_flow(sync.COMMAND.read_text()), (
+        "run python3 scripts/sync_conversation_skill.py"
+    )

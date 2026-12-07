@@ -5,7 +5,7 @@ import pytest
 
 from harness.classification import INTERVIEW_TOPICS, Complexity, interview_depth
 from harness.decisions import DecisionRecord, DecisionStatus
-from harness.interview import DEPTH_SKIP_REASON, InterviewEngine, InterviewError
+from harness.interview import ALWAYS_ASKED, DEPTH_SKIP_REASON, InterviewEngine, InterviewError
 from harness.interview_catalogue import CATALOGUE, catalogue_for
 from harness.interview_report import ChecklistState, Provenance
 from harness.investigation import InvestigationReport, OpenQuestion
@@ -323,15 +323,23 @@ def test_deferred_questions_are_passed_over_but_stay_unresolved(controller):
 
 
 def test_by_default_only_genuinely_unclear_items_are_asked_and_block(controller):
-    """#294: no catalogue walk unless the developer asks; an open investigation question is."""
+    """#294: no catalogue walk unless the developer asks; an open investigation question is.
+
+    The one catalogue question always asked is the acceptance-criteria list, because the
+    final review blocks without it."""
     _, engine = _start(
         controller, Complexity.COMPLEX, questions=[("tests", "Which framework?")], walk=False
     )
-    [asked] = engine.next()
-    assert (asked.source, asked.text) == (QuestionSource.INVESTIGATION, "Which framework?")
-    assert [q.text for q in engine.ws.questions()] == ["Which framework?"]  # nothing seeded
-    assert [item.text for item in engine.checklist().items] == ["Which framework?"]
-    engine.answer(asked.id, "pytest")
+    asked = engine.next()
+    seeded = [q for q in engine.ws.questions() if q.catalogue_key]
+    assert [q.catalogue_key for q in seeded] == [ALWAYS_ASKED]  # nothing else from the catalogue
+    criteria = seeded[0].text
+    assert asked and {q.text for q in asked} <= {"Which framework?", criteria}
+    texts = [item.text for item in engine.checklist().items]
+    assert sorted(texts) == sorted(["Which framework?", criteria])
+    for question in [q for q in engine.ws.questions() if q.status.value == "open"]:
+        answer = "pytest" if question.text == "Which framework?" else "- it works"
+        engine.answer(question.id, answer)
     assert engine.next() == [] and engine.checklist().items == ()
     assert not engine.sync_due()
 
@@ -339,6 +347,7 @@ def test_by_default_only_genuinely_unclear_items_are_asked_and_block(controller)
 def test_the_full_walk_is_opt_in_and_opened_once(controller):
     _, engine = _start(controller, walk=False)
     trivial = catalogue_for(interview_depth(Complexity.TRIVIAL).topics)
-    assert engine.walk() == len(trivial)
+    assert ALWAYS_ASKED in {e.key for e in trivial}  # already seeded before the walk
+    assert engine.walk() == len(trivial) - 1
     assert {q.catalogue_key for q in engine.ws.questions()} == {e.key for e in trivial}
     assert engine.walk() == 0 and len(engine.ws.questions()) == len(trivial)

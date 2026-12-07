@@ -64,6 +64,7 @@ def admit(package, *, existing=None, stage=None):
                 "What is the read-only evaluation scope for " + stage["al_task_id"] + "?",
             )
             engine.answer(question.id, supplied["request"] + "\n" + PROVENANCE)
+        engine.walk()  # the case supplies answers for the depth's whole catalogue (#294)
         while questions := engine.next(group=True):
             for question in questions:
                 answer = supplied["answers"].get(question.text)

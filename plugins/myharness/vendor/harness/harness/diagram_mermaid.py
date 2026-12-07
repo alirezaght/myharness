@@ -9,11 +9,24 @@ from typing import Any
 
 from harness.diagram_model import TITLES, relevant_types
 
+# Mermaid ends a statement at ';', starts a comment or an entity (#name;) at '#', and reads
+# quotes, brackets and pipes as syntax, so labels carry look-alikes instead (#294 review).
+_SAFE = (
+    ('"', "'"),
+    ("|", "/"),
+    ("[", "("),
+    ("]", ")"),
+    ("{", "("),
+    ("}", ")"),
+    (";", ","),
+    ("#", "\uff03"),
+)
+
 
 def _quote(text: str) -> str:
-    """A label Mermaid shows literally: no quotes, brackets, pipes or line breaks."""
+    """A label Mermaid shows literally: no statement ends, comments, quotes or line breaks."""
     cleaned = " ".join(str(text).split())
-    for char, repl in (('"', "'"), ("|", "/"), ("[", "("), ("]", ")"), ("{", "("), ("}", ")")):
+    for char, repl in _SAFE:
         cleaned = cleaned.replace(char, repl)
     return cleaned
 
@@ -27,7 +40,7 @@ class _Ids:
 
 
 def _edge(ids: _Ids, edge: dict[str, Any], labels: list[str]) -> str:
-    text = "; ".join(_quote(label) for label in labels if label)
+    text = ", ".join(_quote(label) for label in labels if label)
     arrow = f' -->|"{text}"| ' if text else " --> "
     return f"    {ids(edge['from'])}{arrow}{ids(edge['to'])}"
 
@@ -55,7 +68,7 @@ def _sequence(data: dict[str, Any]) -> list[str]:
     names = {c["id"]: c["name"] for c in data["components"]}
     order = list(dict.fromkeys(end for m in data["messages"] for end in (m["from"], m["to"])))
     ids, lines = _Ids(), ["sequenceDiagram"]
-    lines += [f'    participant {ids(cid)} as "{_quote(names[cid])}"' for cid in order]
+    lines += [f"    participant {ids(cid)} as {_quote(names[cid])}" for cid in order]
     for message in data["messages"]:
         text = _quote(message["text"]).replace(":", " -") or " "
         lines.append(f"    {ids(message['from'])}->>{ids(message['to'])}: {text}")
@@ -69,7 +82,7 @@ def _state(data: dict[str, Any]) -> list[str]:
         for state in machine["states"]:
             lines.append(f'        state "{_quote(state["name"])}" as {ids(state["id"])}')
         for transition in machine["transitions"]:
-            events = "; ".join(_quote(event) for event in transition["events"] if event)
+            events = ", ".join(_quote(event) for event in transition["events"] if event)
             text = f": {events.replace(':', ' -')}" if events else ""
             lines.append(f"        {ids(transition['from'])} --> {ids(transition['to'])}{text}")
         lines.append("    }")

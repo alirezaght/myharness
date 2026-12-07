@@ -57,6 +57,8 @@ def test_investigation_and_interview_next_commands(controller, sample_repo):
     assert point.checkpoint.label == "investigation" and point.resumable
 
     controller.advance(task_id)
+    # #294: only what is unclear is asked: here the acceptance criteria, which the final review
+    # needs; the rest of the catalogue opens only on request.
     point = _point(controller, sample_repo, task_id)
     assert (point.next_command, point.pending_question, point.checkpoint) == (
         f"harness interview next {task_id}",
@@ -66,6 +68,7 @@ def test_investigation_and_interview_next_commands(controller, sample_repo):
     assert "checkpoint: none in this phase" in point.render()
 
     engine = InterviewEngine(controller, task_id)
+    engine.walk()  # the developer asked for the full interview
     [asked] = engine.next()
     before = _counts(controller.conn)
     point = _point(controller, sample_repo, task_id)

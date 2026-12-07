@@ -527,3 +527,20 @@ def test_in_session_start_initializes_once_and_prints_the_exact_continuation(
     assert reclaimed["al_run_id"] == execution["al_run_id"]
     assert reclaimed["status"] == "Interrupted" and "Developer paused the run" in reclaimed["error"]
     assert not controller.conn.execute("SELECT 1 FROM execution_attempts").fetchall()
+
+
+def test_cli_answer_points_an_in_session_run_to_the_conversation(
+    controller, sample_repo, monkeypatch, db_path, capsys
+):
+    """#294: an in-session run's agents ask in the conversation; nothing is queued for a
+    supervisor that does not exist there."""
+    from harness import execution_al_live as Live
+    from harness.cli import main
+
+    tid = _approved(controller, sample_repo, monkeypatch)
+    eid = start_execution(controller, tid, launch=False, mode=IN_SESSION)["execution"]["id"]
+    controller.conn.execute("UPDATE executions SET status='Running' WHERE id=?", (eid,))
+    controller.conn.commit()
+    code = main(["--db", str(db_path), "execution", "answer", tid, eid, "Q1", "8080"])
+    assert code == 1 and "answer them there" in capsys.readouterr().err
+    assert Live.pending_answers(get_execution(controller.conn, eid)) == []

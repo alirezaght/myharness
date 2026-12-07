@@ -74,6 +74,9 @@ def test_comment_resolve_reopen_and_address_follow_the_comment_rules(run, contro
     code, out, _ = run("diagram", "address", task, "1")
     assert code == 0 and "recorded diagram version 2" in out
     assert "#1 addressed in diagram version 2" in out
+    code, out, _ = run("diagram", "comments", task)
+    assert "addressed, waiting for the developer to resolve or re-open:" in out
+    assert "#1 · correction · component A (component:a)\n    wrong arrow" in out
     assert run("diagram", "reopen", task, "1")[1].strip() == "#1 re-opened"
     CommentService(controller, task).address(1)
     assert run("diagram", "resolve", task, "1")[1].strip() == "#1 resolved"
@@ -108,7 +111,22 @@ def test_mermaid_labels_cannot_break_out_of_their_quotes():
         "nodes": [],
         "deployments": [],
     }
-    (_, graph), (_, sequence) = mermaid(data)
+    data["messages"].append({"from": "c2", "to": "c1", "text": "save; then ack #2"})
+    data["connections"][0]["labels"].append("read #1; write")
+    data["machines"] = [
+        {
+            "id": "m1",
+            "name": "Order",
+            "states": [{"id": "s1", "name": "new"}, {"id": "s2", "name": "paid"}],
+            "transitions": [{"from": "s1", "to": "s2", "events": ["pay", "settle; now"]}],
+        }
+    ]
+    (_, graph), (_, sequence), (_, state) = mermaid(data)
+    for source in (graph, sequence, state):  # no statement end or comment start in any label
+        assert ";" not in source and "#" not in source
+    assert "n2->>n1: save, then ack \uff032" in sequence
+    assert "participant n1 as Pay 'gate' (x) / y" in sequence
+    assert "n2 --> n3: pay, settle, now" in state
     assert "[\"Pay 'gate' (x) / y\"]" in graph and '["Ledger store"]' in graph
-    assert "-->|\"a/b 'c'\"|" in graph
+    assert "-->|\"a/b 'c', read \uff031, write\"|" in graph
     assert "n1->>n2: pay - now" in sequence

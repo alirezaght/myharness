@@ -39,10 +39,11 @@ approve`, that resolving one of two comments keeps the button disabled, and that
 approval writes nothing. `tests/test_phase2_acceptance_browser.py` runs the comment, review,
 resolve and approve steps in a real headless Chrome.
 
-**Limitation (A2, DEC-0006, Q16).** Only the dashboard enforces "every diagram comment is
-resolved". The CLI `harness approve` does not check diagram comments (`harness review` keeps
-reporting `No unresolved diagram comments remain` as `n/a`, as in step 1), so it can approve while
-a comment is unresolved. Use the dashboard button when comments matter.
+**Approval guard (A2, DEC-0006, Q16; #294).** Every approval path enforces "every diagram
+comment is resolved": the dashboard button and the CLI `harness approve` both refuse while a
+comment is open or addressed, or while the design has changed since the last diagram version.
+(`harness review` still reports `No unresolved diagram comments remain` as `n/a`, as in step 1;
+the approval gate is where the check applies.)
 
 ## Reproduce
 
@@ -145,6 +146,8 @@ repository inventory not shown: 2 facts (components 1, decisions 1)
 every fact: `harness investigate t-xxxxxxxx --full` (or --json)
 $ harness phase t-xxxxxxxx next
 task t-xxxxxxxx · phase interview · complexity trivial (developer)
+$ harness interview walk t-xxxxxxxx
+full interview: 3 catalogue question(s) opened; ask them with: harness interview next t-xxxxxxxx
 $ harness interview next t-xxxxxxxx
 Q1 [dependencies] No dependency manifest found; how are dependencies managed?
 $ harness interview answer t-xxxxxxxx 1 '[demo] Standard library only, no new packages'
@@ -154,16 +157,16 @@ Q2 [tests] No tests found; which framework and layout should new tests use?
 $ harness interview answer t-xxxxxxxx 2 '[demo] pytest with tests/ at the repository root'
 Q2 answered
 $ harness interview next t-xxxxxxxx
-Q3 [functional_behavior] What exactly should happen on the success path?
+Q4 [functional_behavior] What exactly should happen on the success path?
 $ harness interview answer t-xxxxxxxx 3 '[demo] The exporter writes items.csv from the item store'
 Q3 answered
 $ harness interview next t-xxxxxxxx
-Q4 [functional_behavior] (decision) How should existing behaviour change, if at all?
-  recommendation needed: harness interview propose t-xxxxxxxx 4 --title ... --recommendation ... --rationale ...
+Q4 [functional_behavior] What exactly should happen on the success path?
 $ harness interview answer t-xxxxxxxx 4 '[demo] Existing exports stay unchanged'
 Q4 answered
 $ harness interview next t-xxxxxxxx
-Q5 [acceptance_criteria] What are the acceptance criteria for calling this done?
+Q5 [functional_behavior] (decision) How should existing behaviour change, if at all?
+  recommendation needed: harness interview propose t-xxxxxxxx 5 --title ... --recommendation ... --rationale ...
 $ harness interview answer t-xxxxxxxx 5 '[demo] items.csv has one row per item'
 Q5 answered
 $ harness interview next t-xxxxxxxx
@@ -306,7 +309,7 @@ task t-xxxxxxxx · phase approval · complexity trivial (developer)
 request: [demo] Add a CSV export of items in app/export.py
 created: <timestamp> · updated: <timestamp>
 approval: spec v1 sha256:<hash> (current)
-interview topics: functional_behavior, acceptance_criteria
+interview topics to check (asked only when unclear): functional_behavior, acceptance_criteria
 history:
   <timestamp> - -> investigation (task created)
   <timestamp> investigation -> interview
@@ -323,7 +326,7 @@ v1 ok
 $ harness resume t-xxxxxxxx
 task t-xxxxxxxx · phase approval · complexity trivial (developer)
 request: [demo] Add a CSV export of items in app/export.py
-checkpoint: approval <timestamp> (#31)
+checkpoint: approval <timestamp> (#32)
 approval: spec v1 sha256:<hash> (current)
 next: harness execution reconnect t-xxxxxxxx exec-xxxxxxxxxxxxxxxxxxxxxxxx
 ```
