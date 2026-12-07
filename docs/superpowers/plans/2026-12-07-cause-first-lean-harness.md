@@ -31,6 +31,8 @@
 - A first writer round that changed nothing, or ran in 0 s: no division error in the budget, `no_changes` as today → test in Task 5.
 - A risk pattern in tests or fixtures (`verify=False` in a test, `eval` in a fixture, a loop of calls in a test helper): never reported, since risk signals read source files only → test in Task 2.
 
+**Scope change (owner, 2026-12-08):** the model-free checks keep only exact patterns; judgment calls move to the reviewer's checklist (spec §2, §3). Task 1 is redone as Task 1b below; Task 2 keeps only `injection`, `tls_off`, `secret_literal`; Task 4's checklist carries the moved questions. Where an older line in a task below names a moved kind, Task 1b, this note and the spec win.
+
 ---
 
 ### Task 1: Model-free slop check
@@ -63,6 +65,18 @@
   - The section header is `## Removal candidates (Harness, from the diff)`, followed by one line: "Each is a question for you, not a finding."
 - [ ] **Step 4: Run the tests and make sure they pass.** Run `uv run pytest -q tests/test_core_slop.py`. Expected: all pass.
 - [ ] **Step 5: Commit.** Run `git add harness/core/slop.py tests/test_core_slop.py`, then `git commit -m "Add the model-free slop check (removal candidates)"`.
+
+### Task 1b: Narrow the slop check to exact patterns (owner, 2026-12-08)
+
+**Files:**
+- Modify: `harness/core/slop.py`, `tests/test_core_slop.py`
+
+**Interfaces:**
+- Produces: `candidates()` kinds become `new_file`, `dead_symbol`, `single_use`, `new_layer`, `broad_except`, `format_only`. `evidence` and `reviewer_section` are unchanged.
+
+- [ ] **Step 1:** Delete the `guaranteed_check`, `restating_comment`, `private_docstring` and `internal_test` rules: their code, helpers left without a user, and tests. Keep every remaining rule's positive and near-miss tests. The reviewer asks about these four in Task 4.
+- [ ] **Step 2:** Add a test that a diff containing each removed pattern (a None check every caller rules out, a restating comment, a private docstring, a test patching `_helper`) gives no candidate of those kinds.
+- [ ] **Step 3:** Rebuild the plugin, run the full suite and ruff, and commit: "Keep the slop check to exact patterns".
 
 ### Task 2: Model-free risk signals
 
@@ -132,7 +146,7 @@
   - `ownership(reply)` is unchanged.
 
 - [ ] **Step 1: Write the failing tests.**
-  - `test_the_checklist_asks_cause_removal_requirement_and_risk`: the packet contains the four numbered questions from spec §3, with "existing patterns" under removal, and contains neither "mutant" nor "boundary values".
+  - `test_the_checklist_asks_cause_removal_requirement_and_risk`: the packet contains the four numbered questions from spec §3, with "existing patterns" under removal, and contains neither "mutant" nor "boundary values". Question 2 names guaranteed checks, restating comments, private docstrings and tests on internals; question 4 names per-item calls in loops, unbounded reads and routes missing their siblings' guard (spec §3, 2026-12-08).
   - `test_findings_carry_their_kind`: parsing a reply with one finding of each kind returns those kinds in order, and each `text` starts with `where:`.
   - `test_a_finding_without_or_with_an_unknown_kind_is_a_requirement`: findings missing `kind`, or with `"style"`, come back as `"requirement"`. *(Review Focus)*
   - `test_the_packet_carries_analysis_candidates_risks_and_the_coordination_question`: all four sections appear when given. Without `analysis`, the packet contains `"The writer gave no CHANGE block"`.

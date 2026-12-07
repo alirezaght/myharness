@@ -152,6 +152,16 @@ files only, never tests or fixtures):
 - a new route or handler without the guard (decorator or middleware) that every sibling route in
   the same file has.
 
+**Exact patterns in code, judgment to the reviewer (owner, 2026-12-08).** The model-free checks keep
+only what a rule can tell exactly; judgment calls are questions in the reviewer's checklist
+(section 3), where the model reads them in context. Building Task 1 showed why: the "None check no
+caller needs" rule took three review rounds, each closing one false alarm and exposing another.
+So `slop.py` keeps new non-test files, dead or single-use new functions, new classes and
+forward-only functions, broad exception handlers and formatting-only files; checks on values the
+caller guarantees, restating comments, docstrings on private helpers and tests on internals move to
+the reviewer. `risk.py` keeps injection and unsafe execution, disabled TLS verification and secret
+literals; per-item calls in loops, unbounded reads and unguarded routes move to the reviewer.
+
 These are candidates, not findings: the reviewer decides. The checks are language-aware where the
 graph is (Python today) and line-based elsewhere, like the existing mutants and coordination
 modules.
@@ -170,8 +180,11 @@ checklist shrinks to:
 4. **Risk.** Does the change add a security hole, a per-item or unbounded cost, or a scalability
    limit on a real path? Only with evidence from the diff or the risk signals.
 
-Maintainability sits in question 2: code that breaks the existing patterns or names is a `reuse`
-finding. Its JSON adds a `kind` per finding: `cause`, `remove`, `reuse`, `requirement`, `risk`.
+Question 2 also asks about defensive checks on values every caller already guarantees, comments
+that restate the next line, docstrings on new private helpers, and tests that assert on internals.
+Question 4 also asks about a query, network or paid call made per item in a loop, an unbounded read
+on a request path, and a new route without the guard its sibling routes share. Maintainability sits
+in question 2: code that breaks the existing patterns or names is a `reuse` finding. Its JSON adds a `kind` per finding: `cause`, `remove`, `reuse`, `requirement`, `risk`.
 
 ### 4. The loop
 
