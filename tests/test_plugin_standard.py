@@ -1011,8 +1011,9 @@ def test_timed_out_standard_writer_is_collected_from_its_original_process(tmp_pa
 
 
 @pytest.mark.parametrize("authorized", [True, False])
-def test_standard_recovery_rechecks_smoke_before_collecting_original_dispatch(
-    tmp_path, monkeypatch, authorized
+@pytest.mark.parametrize("recover", [True, False], ids=["recover", "launch"])
+def test_standard_requires_current_smoke_before_retained_writer_work(
+    tmp_path, monkeypatch, authorized, recover
 ):
     scripts = Path(__file__).resolve().parents[1] / "plugins/myharness/scripts"
     monkeypatch.syspath_prepend(str(scripts))
@@ -1029,8 +1030,7 @@ def test_standard_recovery_rechecks_smoke_before_collecting_original_dispatch(
             "--repository",
             str(tmp_path),
             "--drive-work",
-            "--recover-dispatch",
-            "D2",
+            *(["--recover-dispatch", "D2"] if recover else []),
         ],
     )
     d = dict(
@@ -1050,16 +1050,22 @@ def test_standard_recovery_rechecks_smoke_before_collecting_original_dispatch(
             assert dispatch == d
             calls.append("ready")
 
-        def complete(self, dispatch, *, recover=False):
-            assert dispatch == d and recover
-            calls.append("collect")
+        def complete(self, dispatch, **options):
+            assert dispatch == d and options == ({"recover": True} if recover else {})
+            calls.append("collect" if recover else "launch")
             return "original-child", "original-report"
 
     monkeypatch.setitem(main.__globals__, "native_host", lambda *args: Host())
-    monkeypatch.setitem(main.__globals__, "step_launcher", lambda *args: ["protected-step"])
+    launcher = ["protected-alctl", "run", "--repository", str(tmp_path), "--platform", "codex",
+                "--session", "original", "--existing-run", "--", "step", "--host-dispatch"]
+    monkeypatch.setitem(main.__globals__, "step_launcher", lambda *args: launcher)
 
     def invoke(argv, **kwargs):
-        args = argv[1:]
+        if argv == [*launcher[:-2], "evidence", "run", "--area", "component"]:
+            calls.append("component")
+            return subprocess.CompletedProcess(argv, 0, "PASS", "")
+        assert argv[:len(launcher)] == launcher
+        args = argv[len(launcher):]
         if not args:
             stop = {"stop": "DISPATCH", "dispatches": [d]}
         elif args == ["--resume-writer", "D2"]:
@@ -1080,4 +1086,10 @@ def test_standard_recovery_rechecks_smoke_before_collecting_original_dispatch(
 
     monkeypatch.setattr(subprocess, "run", invoke)
     assert main() == (0 if authorized else 1)
-    assert calls == (["ready", "smoke", "collect", "submit"] if authorized else ["ready", "smoke"])
+    if recover:
+        assert calls == (["ready", "smoke", "collect", "submit"] if authorized else ["ready", "smoke"])
+    elif authorized:
+        assert calls[0] == "smoke" and calls[-1] == "submit"
+        assert sorted(calls[1:-1]) == ["component", "launch"]
+    else:
+        assert calls == ["smoke"]

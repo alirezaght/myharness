@@ -237,6 +237,13 @@ joins the checks, and submits the native identity and authored report through th
 step driver. By default it returns the next protected stop after the planning join. An explicit `--drive-work` opts into the persistent Engineer, focused component checks and fresh review. For a conversation-bound inbox, a warm correction,
 or an interrupted launch, continue through the issued native handoff and retained receipts.
 
+Before launching a retained Codex STANDARD writer, the driver exercises the same protected
+base smoke required to collect it after an interruption. Plan a local check for the assigned
+paths and verify it on the pinned base. If the check is missing, stale or failing, the driver
+returns the reason before launching the writer or starting its component checks. The issued
+dispatch remains available for supervision. Recovery rechecks the smoke before collecting
+the original authenticated completion.
+
 For a service, add `--startup-contract <absolute-contract-path> --startup-image sha256:<image-id>` to `--drive-work`. Keep the contract outside the writer checkout. Use the existing HTTP verifier contract format with one bodyless GET or HEAD and an expected 2xx status. The driver snapshots the listed source files and runs that probe in disposable Docker after the Engineer returns, before review. Each attempt writes a separate `D*-startup-*.json` receipt beside the dispatch prompt. A failed delivery retains its original error and gets a diagnostic probe when the listed sources exist.
 
 After a startup failure, the handback includes `recheck_argv` to repeat the HTTP probe without a model call. Before submitting a recovered writer result, the supervisor must reconcile the full candidate (including tests and unlisted files) and authenticate the original completion.

@@ -77,7 +77,7 @@ def drive_plan(step, baseline, complete):
     return step(delivery)
 
 
-def drive_work(step, complete, stop, component, startup=None, *, recovered_dispatch=None):
+def drive_work(step, complete, stop, component, startup=None, *, recovered_dispatch=None, prepare=None):
     """Continue the issued writer and independent review until an owner decision is needed."""
     submitted = set()
     writers = set()
@@ -125,6 +125,8 @@ def drive_work(step, complete, stop, component, startup=None, *, recovered_dispa
                         print(f"Startup diagnosis: {diagnosis}", file=sys.stderr)
                 raise
 
+        if prepare and identifier != recovered_dispatch:
+            prepare(dispatch)
         areas = (
             dispatch.get("component_areas", [])
             if stage == "writer" and identifier != recovered_dispatch
@@ -431,8 +433,23 @@ def main():
         else:
             stop = drive_plan(step, baseline, complete)
         if args.drive_work:
+            def prepare(dispatch):
+                if args.platform == "codex":
+                    from codex_light_host import retains_writer
+
+                    if retains_writer(dispatch):
+                        try:
+                            invoke(["--resume-writer", dispatch["id"]])
+                        except HostStop as exc:
+                            raise HostStop(
+                                f"Stopped before launching or starting component checks in this invocation. "
+                                f"Retained writer {dispatch['id']} needs a current passing local base smoke "
+                                f"for its assigned paths. {exc}"
+                            ) from exc
+
             stop = drive_work(
-                step, complete, stop, component, startup, recovered_dispatch=args.recover_dispatch
+                step, complete, stop, component, startup,
+                recovered_dispatch=args.recover_dispatch, prepare=prepare,
             )
     except (HostStop, ValueError, OSError, KeyError, TypeError) as exc:
         if emit_pending_host_dispatch(exc, session=args.session, repository=str(root)):

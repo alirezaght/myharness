@@ -37,6 +37,17 @@ from al_codex_native import (  # noqa: E402, F401 (public host verification help
 WRITER_WAIT_SECONDS = 900
 
 
+def retains_writer(dispatch):
+    """Whether this dispatch gets a retained launcher and is eligible for recovery."""
+    return (
+        dispatch.get("classification") == "STANDARD"
+        and dispatch.get("stage") == "writer"
+        and dispatch.get("agent") == "al-engineer"
+        and not dispatch.get("resume")
+        and dispatch.get("delivery", {}).get("mode") == "native-final"
+    )
+
+
 def retained_writer(argv, root, request, stdout, stderr, exit_file, host_exit):
     import tempfile
 
@@ -168,13 +179,7 @@ class CodexHost:
         if not isinstance(self.session_id, str) or not self.session_id.strip():
             raise CodexDeliveryError("Codex role dispatch requires its existing AL session ID")
         warm = dispatch.get("resume")
-        retained = (
-            dispatch.get("classification") == "STANDARD"
-            and dispatch.get("stage") == "writer"
-            and role == "al-engineer"
-            and not warm
-            and dispatch.get("delivery", {}).get("mode") == "native-final"
-        )
+        retained = retains_writer(dispatch)
         if recover and warm:
             raise CodexDeliveryError(
                 "a warm dispatch requires its live authenticated native launcher"
