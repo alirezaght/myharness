@@ -1,0 +1,244 @@
+"""`harness run`: the whole change in code, one compact result (#304).
+
+    writer → capture → (tests + mutants) ∥ review → findings? → same writer → … → result
+
+The run ends APPROVED when the captured commit's delivered tests pass, every generated mutant is
+killed and the reviewer approves. When the last correction round still leaves findings, the run
+ends NEEDS_ATTENTION with them: Harness reports instead of blocking. Only a safety stop
+(stops.SAFETY) ends a run early.
+"""
+
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from . import capture, checks, mutants, review
+from .hosts import Session
+from .stops import ADVISORY, Stop
+
+ROUNDS = 3  # the first write and up to two corrections
+
+WRITE = """{request}
+
+Implement this in the repository. Keep changes to what the request needs. Write or extend tests so
+that breaking any stated requirement would make a test fail: cover each error case, boundary values
+and, where the request asks for atomic or concurrent behavior, real contention. Run the tests.
+Finish your reply with one line: TEST_COMMAND: <the shell command, run from the repository root,
+that runs the whole test suite>."""
+
+CORRECT = """Independent checks of your last change found the problems below. Fix them within the
+original request, keep every test passing, and run the tests again. A surviving mutant that cannot
+change any observable behavior needs no test: instead write one line
+`UNOBSERVABLE: <path>:<line> <why>` (an independent reviewer checks the claim). Finish with the
+TEST_COMMAND line again.
+
+{findings}"""
+
+CLAIM = re.compile(r"^\s*UNOBSERVABLE:\s*(\S+?):(\d+)\s+(.+?)\s*$", re.MULTILINE)
+
+
+class Run:
+    def __init__(
+        self,
+        store,
+        task,
+        repo,
+        host="claude",
+        executable=None,
+        writer_model=None,
+        reviewer_model=None,
+        reviewer_effort="medium",
+        rounds=ROUNDS,
+        home=None,
+        log=print,
+    ):
+        self.store, self.task, self.repo = store, task, repo
+        self.folder = store.folder(task)
+        self.spec = store.get(task)["spec"]
+        self.writer = Session(
+            host, "writer", repo, self.folder, executable, writer_model, home=home
+        )
+        self.make_reviewer = lambda n: Session(
+            host,
+            f"reviewer{n}",
+            repo,
+            self.folder,
+            executable,
+            reviewer_model,
+            reviewer_effort,
+            home=home,
+        )
+        self.rounds = rounds
+        self.log = log
+        self.stages = []
+        self.notes = []
+        self.reviewers = []
+
+    def stage(self, name, started, **extra):
+        self.stages.append(dict(stage=name, seconds=round(time.time() - started, 1), **extra))
+        self.store.event(self.task, name, **extra)
+
+    def note(self, stop):
+        self.notes.append(stop.record())
+
+    def check(self, base, commit, command):
+        started = time.time()
+        with checks.frozen_copy(self.repo, commit) as tree:
+            tests = checks.run_tests(command, tree, self.repo)
+        result = dict(tests=tests, mutants=None)
+        if tests["passed"]:
+            generated = mutants.generate(self.repo, base, commit)
+            if generated:
+                result["mutants"] = mutants.run(self.repo, commit, command, generated)
+            else:
+                self.note(Stop("mutants_unsupported"))
+        self.stage(
+            "checks",
+            started,
+            tests=tests["passed"],
+            mutants=(result["mutants"] or {}).get("killed"),
+            total=(result["mutants"] or {}).get("total"),
+        )
+        return result
+
+    def review(self, base, commit, previous):
+        started = time.time()
+        session = self.make_reviewer(len(self.reviewers) + 1)
+        self.reviewers.append(session)
+        reply = session.send(
+            review.packet(self.spec, capture.diff(self.repo, base, commit), previous=previous)
+        )
+        verdict, findings = review.parse(reply)
+        if verdict is None:
+            self.note(Stop("reviewer_unparsed", reply[:300]))
+            verdict, findings = "APPROVE", []
+        self.stage("review", started, verdict=verdict, findings=len(findings))
+        return verdict, findings
+
+    def execute(self):
+        base = capture.head(self.repo)
+        branch = capture.branch(self.repo)
+        self.store.set_status(self.task, "running")
+        prompt = WRITE.format(request=self.spec.strip())
+        findings, command, commit, checked, verdict = [], None, base, None, None
+        claims = {}  # (path, line) -> the writer's reason a surviving mutant is unobservable
+        for round_ in range(1, self.rounds + 1):
+            started = time.time()
+            self.log(f"harness: round {round_}: writer")
+            reply = self.writer.send(prompt)
+            self.stage("write", started, round=round_)
+            if capture.branch(self.repo) != branch:
+                raise Stop("checkout_moved", "the writer switched branches")
+            commit = capture.snapshot(
+                self.repo,
+                base,
+                f"refs/myharness/{self.task}/round-{round_}",
+                f"Harness {self.task} round {round_}",
+            )
+            if not capture.changed_files(self.repo, base, commit):
+                self.note(Stop("no_changes"))
+                break
+            command = checks.reported_command(reply) or command or checks.detect_command(self.repo)
+            new_claims = {(p, int(n)): why for p, n, why in CLAIM.findall(reply)}
+            claims.update(new_claims)
+            to_verify = list(findings or [])
+            to_verify += [
+                f"The writer says a surviving mutant at {p}:{n} is unobservable: {why} "
+                "Raise a finding if that is wrong."
+                for (p, n), why in new_claims.items()
+            ]
+            self.log(f"harness: round {round_}: checks and review in parallel")
+            with ThreadPoolExecutor(2) as pool:
+                review_job = pool.submit(self.review, base, commit, to_verify or None)
+                checked = self.check(base, commit, command) if command else None
+                verdict, review_findings = review_job.result()
+            if not command:
+                self.note(Stop("no_test_command"))
+            findings = []
+            if checked and not checked["tests"]["passed"]:
+                self.note(Stop("tests_failed", checked["tests"]["tail"][-300:]))
+                findings.append(
+                    "The test suite fails on your change (`{}`):\n{}".format(
+                        checked["tests"]["command"], checked["tests"]["tail"][-2000:]
+                    )
+                )
+            if checked and checked["mutants"]:
+                findings += [
+                    f
+                    for m, f in zip(
+                        checked["mutants"]["survivors"], checked["mutants"]["findings"], strict=True
+                    )
+                    if (m["path"], m["line"]) not in claims
+                ]
+            findings += review_findings
+            if not findings:
+                break
+            if round_ == self.rounds:
+                self.note(Stop("rounds_exhausted", f"{len(findings)} finding(s) remain"))
+                break
+            prompt = CORRECT.format(
+                findings="\n".join(f"{i}. {f}" for i, f in enumerate(findings, 1))
+            )
+        status = (
+            "approved"
+            if commit != base and not findings and checked and checked["tests"]["passed"]
+            else "needs_attention"
+        )
+        self.claims = [dict(path=p, line=n, reason=why) for (p, n), why in claims.items()]
+        return self.result(status, base, commit, checked, verdict, findings)
+
+    def result(self, status, base, commit, checked, verdict, findings):
+        sessions = [self.writer, *self.reviewers]
+        result = dict(
+            task=self.task,
+            status=status,
+            base=base,
+            commit=commit,
+            files=capture.changed_files(self.repo, base, commit) if commit != base else [],
+            rounds=len(self.writer.turns),
+            tests=checked
+            and {k: checked["tests"][k] for k in ("command", "exit", "passed", "seconds")},
+            mutants=checked
+            and checked["mutants"]
+            and {k: checked["mutants"][k] for k in ("total", "killed", "survivors")},
+            review=verdict,
+            unobservable_claims=getattr(self, "claims", []),
+            open_findings=findings,
+            notes=[n for n in self.notes if n["kind"] == ADVISORY],
+            usage=dict(
+                tokens=sum(s.tokens for s in sessions),
+                sessions={
+                    s.role: dict(
+                        tokens=s.tokens, seconds=s.seconds, turns=len(s.turns), thread=s.thread
+                    )
+                    for s in sessions
+                },
+            ),
+            stages=self.stages,
+            seconds=round(sum(s["seconds"] for s in self.stages), 1),
+        )
+        self.store.finish(self.task, result)
+        return result
+
+
+def compact(result):
+    """The one line the conversation sees."""
+    m = result.get("mutants") or {}
+    t = result.get("tests") or {}
+    parts = [
+        f"task {result['task']}: {result['status'].upper()}",
+        f"{len(result['files'])} file(s) changed (uncommitted in your checkout)",
+        f"tests {'pass' if t.get('passed') else 'FAIL' if t else 'not run'}",
+    ]
+    if m:
+        parts.append(f"mutants killed {m['killed']}/{m['total']}")
+    parts.append(f"review {result['review'] or 'none'}")
+    parts.append(
+        f"{result['rounds']} writer round(s), {result['usage']['tokens']:,} tokens, {result['seconds']:.0f} s"
+    )
+    line = "; ".join(parts)
+    if result["open_findings"]:
+        line += "\nopen findings:\n" + "\n".join(f"- {f[:400]}" for f in result["open_findings"])
+    for n in result["notes"]:
+        line += f"\nnote: {n['code']}: {n['remedy']}"
+    return line

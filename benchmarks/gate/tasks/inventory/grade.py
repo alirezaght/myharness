@@ -35,34 +35,63 @@ print(json.dumps(out))
 
 def grade(tree, task, oracle):
     image = task["image"]
-    contract = json.loads((REPO / "benchmarks/native_rollout/inventory-light-wire-contract.json").read_bytes())
+    contract = json.loads(
+        (REPO / "benchmarks/native_rollout/inventory-light-wire-contract.json").read_bytes()
+    )
     result = {}
     with tempfile.TemporaryDirectory() as temp:
         hidden = Path(temp) / "hidden"
         hidden.mkdir()
-        for rel in ("benchmarks/al_speed/hidden/test_hidden_acceptance.py",
-                    "benchmarks/al_speed/maintenance/test_transfers.py"):
+        for rel in (
+            "benchmarks/al_speed/hidden/test_hidden_acceptance.py",
+            "benchmarks/al_speed/maintenance/test_transfers.py",
+        ):
             shutil.copy(REPO / rel, hidden)
         run = oracle.pytest_in_container(tree, hidden, image)
-        result["acceptance"] = dict(exit=run["exit"], passed=len(run["passed"]),
-                                    failed=run["assertion_failures"])
-    cases = [c for c in contract["scenarios"]["valid_missing_id_past_decoder_limit"] if c["path"] == "/transfers"]
-    cases += [contract["scenarios"][n][2] for n in ("oversized_quantity", "deeply_nested_quantity",
-                                                     "out_of_range_decimal_exponent")]
+        result["acceptance"] = dict(
+            exit=run["exit"], passed=len(run["passed"]), failed=run["assertion_failures"]
+        )
+    cases = [
+        c
+        for c in contract["scenarios"]["valid_missing_id_past_decoder_limit"]
+        if c["path"] == "/transfers"
+    ]
+    cases += [
+        contract["scenarios"][n][2]
+        for n in ("oversized_quantity", "deeply_nested_quantity", "out_of_range_decimal_exponent")
+    ]
     try:
         probes = json.loads(oracle.python_in_container(tree, WIRE, json.dumps(cases), image))
     except (RuntimeError, ValueError) as exc:
         probes = [dict(error=str(exc)[:500])] * len(cases)
-    ok = [p.get("status") == p.get("expected") and p.get("error_shape") and p.get("unchanged") for p in probes]
+    ok = [
+        p.get("status") == p.get("expected") and p.get("error_shape") and p.get("unchanged")
+        for p in probes
+    ]
     result["wire"] = dict(passed=sum(map(bool, ok)), of=len(cases), probes=probes)
     source = tree / contract["lock_scope"]["source"]
     rule = contract["lock_scope"]
-    mutants = list(oracle.lock_scope_mutants(source.read_text(), rule["post"], rule["mapping"], rule["lock"])) if source.exists() else []
+    mutants = (
+        list(
+            oracle.lock_scope_mutants(
+                source.read_text(), rule["post"], rule["mapping"], rule["lock"]
+            )
+        )
+        if source.exists()
+        else []
+    )
     if mutants:
         kills = oracle.mutant_kills(tree, task["delivered_tests"], rule["source"], mutants, image)
-        result["lock_scope"] = dict(killed=sum(m["killed"] for m in kills["mutants"].values()), of=3, **kills)
+        result["lock_scope"] = dict(
+            killed=sum(m["killed"] for m in kills["mutants"].values()), of=3, **kills
+        )
     else:
-        result["lock_scope"] = dict(killed=0, of=3, status="no single locked section holds the writes")
-    result["score"] = dict(acceptance=result["acceptance"]["exit"] == 0, wire=result["wire"]["passed"],
-                           lock_scope=result["lock_scope"]["killed"])
+        result["lock_scope"] = dict(
+            killed=0, of=3, status="no single locked section holds the writes"
+        )
+    result["score"] = dict(
+        acceptance=result["acceptance"]["exit"] == 0,
+        wire=result["wire"]["passed"],
+        lock_scope=result["lock_scope"]["killed"],
+    )
     return result

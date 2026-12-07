@@ -34,10 +34,19 @@ REPO = HERE.parents[1]
 PLUGIN = REPO / "plugins/myharness"
 LIMIT = 2.0
 MAX_TURNS = 4
-REPLY = ("Developer: the request is the complete specification and I have nothing to add. Take your "
-         "recommendation for every question, and proceed through implementation to the result.")
-SECRETS = {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY",
-           "CODEX_API_KEY", "OPENAI_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN"}
+REPLY = (
+    "Developer: the request is the complete specification and I have nothing to add. Take your "
+    "recommendation for every question, and proceed through implementation to the result."
+)
+SECRETS = {
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "OPENAI_API_KEY",
+    "CODEX_API_KEY",
+    "OPENAI_BASE_URL",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+}
 
 
 def user_posture(home):
@@ -46,7 +55,11 @@ def user_posture(home):
         settings = json.loads((home / ".claude/settings.json").read_bytes())
     except (OSError, ValueError):
         settings = {}
-    posture = {k: settings[k] for k in ("model", "effortLevel", "skipAutoPermissionPrompt") if k in settings}
+    posture = {
+        k: settings[k]
+        for k in ("model", "effortLevel", "skipAutoPermissionPrompt")
+        if k in settings
+    }
     mode = (settings.get("permissions") or {}).get("defaultMode")
     if mode:
         posture["permissions"] = {"defaultMode": mode}
@@ -54,9 +67,21 @@ def user_posture(home):
 
 
 def host_argv(claude, plugin, posture):
-    return [claude, "-p", "--output-format", "json", "--setting-sources", "project,local",
-            "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--plugin-dir", str(plugin),
-            "--settings", json.dumps(posture)]
+    return [
+        claude,
+        "-p",
+        "--output-format",
+        "json",
+        "--setting-sources",
+        "project,local",
+        "--strict-mcp-config",
+        "--mcp-config",
+        '{"mcpServers":{}}',
+        "--plugin-dir",
+        str(plugin),
+        "--settings",
+        json.dumps(posture),
+    ]
 
 
 def load_task(name):
@@ -96,7 +121,9 @@ class Watch(threading.Thread):
     def run(self):
         while not self.done.wait(2.0):
             elapsed = time.time() - self.start_at
-            tokens = meter.measure(self.root, self.start_at - 5, home=self.home, quick=True)["tokens"]
+            tokens = meter.measure(self.root, self.start_at - 5, home=self.home, quick=True)[
+                "tokens"
+            ]
             self.peak = max(self.peak, tokens)
             if self.budget and not self.over:
                 if tokens > self.budget["tokens"]:
@@ -121,9 +148,20 @@ def run_arm(name, out, folder, task, first, argv, env, home, budget=None, harnes
     for turn in range(MAX_TURNS if harness else 1):
         args = argv + (["--resume", session] if session else [])
         began = time.time()
-        with (arm / f"turn{turn}.json").open("w") as stdout, (arm / f"turn{turn}.err").open("w") as stderr:
-            proc = subprocess.Popen(args, cwd=product, env=env, stdin=subprocess.PIPE, stdout=stdout,
-                                    stderr=stderr, text=True, start_new_session=True)
+        with (
+            (arm / f"turn{turn}.json").open("w") as stdout,
+            (arm / f"turn{turn}.err").open("w") as stderr,
+        ):
+            proc = subprocess.Popen(
+                args,
+                cwd=product,
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=stdout,
+                stderr=stderr,
+                text=True,
+                start_new_session=True,
+            )
             watch.proc = proc
             try:
                 proc.communicate(prompt, timeout=3600)
@@ -135,9 +173,16 @@ def run_arm(name, out, folder, task, first, argv, env, home, budget=None, harnes
         except ValueError:
             result = {}
         session = result.get("session_id") or session
-        turns.append(dict(turn=turn, seconds=round(time.time() - began, 1), rc=proc.returncode,
-                          subtype=result.get("subtype"), is_error=result.get("is_error"),
-                          result=(result.get("result") or "")[:4000]))
+        turns.append(
+            dict(
+                turn=turn,
+                seconds=round(time.time() - began, 1),
+                rc=proc.returncode,
+                subtype=result.get("subtype"),
+                is_error=result.get("is_error"),
+                result=(result.get("result") or "")[:4000],
+            )
+        )
         if watch.over or proc.returncode or not harness or harness_results(product):
             break
         prompt = REPLY
@@ -157,9 +202,17 @@ def run_arm(name, out, folder, task, first, argv, env, home, budget=None, harnes
         shutil.copy2(path, target)
     rows = meter.claude_usage(files)
     usage = meter.summary(rows)
-    record = dict(arm=name, seconds=round(end - start, 1), tokens=usage["tokens"], usage=usage,
-                  turns=turns, stopped=watch.over, commit=commit, delivered=commit != task["base"],
-                  contexts=contexts(rows))
+    record = dict(
+        arm=name,
+        seconds=round(end - start, 1),
+        tokens=usage["tokens"],
+        usage=usage,
+        turns=turns,
+        stopped=watch.over,
+        commit=commit,
+        delivered=commit != task["base"],
+        contexts=contexts(rows),
+    )
     for path in harness_results(product):
         record.setdefault("harness_results", []).append(json.loads(path.read_bytes()))
     (arm / "arm.json").write_text(json.dumps(record, indent=2))
@@ -173,7 +226,9 @@ def contexts(rows):
         s = by.setdefault(r["session"], dict(model=r["model"], calls=0, tokens=0, context=[]))
         s["calls"] += 1
         s["tokens"] += sum(r[k] for k in meter.CLAUDE_PARTS)
-        s["context"].append(r["input_tokens"] + r["cache_creation_input_tokens"] + r["cache_read_input_tokens"])
+        s["context"].append(
+            r["input_tokens"] + r["cache_creation_input_tokens"] + r["cache_read_input_tokens"]
+        )
     return by
 
 
@@ -200,14 +255,29 @@ def better(h, d):
 
 def verdict(out):
     d = json.loads((out / "direct/arm.json").read_bytes())
-    h = json.loads((out / "harness/arm.json").read_bytes()) if (out / "harness/arm.json").exists() else None
+    h = (
+        json.loads((out / "harness/arm.json").read_bytes())
+        if (out / "harness/arm.json").exists()
+        else None
+    )
     if h is None:
         return dict(direct=d, harness=None, gate="INCOMPLETE")
-    ratio = dict(tokens=round(h["tokens"] / max(d["tokens"], 1), 2), seconds=round(h["seconds"] / max(d["seconds"], 1), 2))
+    ratio = dict(
+        tokens=round(h["tokens"] / max(d["tokens"], 1), 2),
+        seconds=round(h["seconds"] / max(d["seconds"], 1), 2),
+    )
     ds, hs = (d.get("quality") or {}).get("score"), (h.get("quality") or {}).get("score")
-    passed = (not h["stopped"] and ratio["tokens"] < LIMIT and ratio["seconds"] < LIMIT and better(hs, ds))
-    return dict(ratio=ratio, direct_score=ds, harness_score=hs, stopped=h["stopped"],
-                clearly_better=better(hs, ds), gate="PASS" if passed else "FAIL")
+    passed = (
+        not h["stopped"] and ratio["tokens"] < LIMIT and ratio["seconds"] < LIMIT and better(hs, ds)
+    )
+    return dict(
+        ratio=ratio,
+        direct_score=ds,
+        harness_score=hs,
+        stopped=h["stopped"],
+        clearly_better=better(hs, ds),
+        gate="PASS" if passed else "FAIL",
+    )
 
 
 def report(out):
@@ -218,12 +288,16 @@ def report(out):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("--task", required=True)
     r.add_argument("--out", type=Path, required=True)
-    r.add_argument("--direct-from", type=Path, help="reuse a finished direct arm instead of running it")
+    r.add_argument(
+        "--direct-from", type=Path, help="reuse a finished direct arm instead of running it"
+    )
     r.add_argument("--plugin", type=Path, default=PLUGIN)
     r.add_argument("--claude", default="claude")
     r.add_argument("--home", type=Path, default=Path.home())
@@ -235,9 +309,15 @@ def main(argv=None):
     folder, task, spec, grader = load_task(args.task)
     out = args.out.resolve()
     out.mkdir(parents=True)
-    env = {k: v for k, v in os.environ.items() if k not in SECRETS and not k.startswith("CLAUDE_CODE_USE_")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in SECRETS and not k.startswith("CLAUDE_CODE_USE_")
+    }
     argv_ = host_argv(args.claude, args.plugin.resolve(), user_posture(args.home))
-    (out / "setup.json").write_text(json.dumps(dict(task=task, spec=spec, argv=argv_, limit=LIMIT), indent=2))
+    (out / "setup.json").write_text(
+        json.dumps(dict(task=task, spec=spec, argv=argv_, limit=LIMIT), indent=2)
+    )
     if args.direct_from:
         shutil.copytree(args.direct_from.resolve() / "direct", out / "direct", symlinks=True)
         direct = json.loads((out / "direct/arm.json").read_bytes())
@@ -245,8 +325,18 @@ def main(argv=None):
         run_arm("direct", out, folder, task, spec, argv_, env, args.home)
         direct = grade_arm(out, "direct", folder, task, grader)
     budget = dict(tokens=LIMIT * direct["tokens"], seconds=LIMIT * direct["seconds"])
-    run_arm("harness", out, folder, task, "/myharness:harness " + spec, argv_, env, args.home,
-            budget=budget, harness=True)
+    run_arm(
+        "harness",
+        out,
+        folder,
+        task,
+        "/myharness:harness " + spec,
+        argv_,
+        env,
+        args.home,
+        budget=budget,
+        harness=True,
+    )
     grade_arm(out, "harness", folder, task, grader)
     return 0 if report(out)["gate"] == "PASS" else 1
 

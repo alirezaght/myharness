@@ -1,0 +1,224 @@
+"""`harness run` end to end against a stand-in host CLI and a real Git repository and test suite."""
+
+import json
+import subprocess
+import sys
+import textwrap
+
+import pytest
+
+from harness.core import cli, mutants
+from harness.core.executor import Run, compact
+from harness.core.stops import Stop
+from harness.core.store import Store
+
+PY = sys.executable
+
+FAKE = textwrap.dedent(f'''\
+    #!{PY}
+    """Stand-in for `claude -p`: a writer that edits the checkout, a reviewer that returns a verdict."""
+    import json, os, sys, uuid
+    from pathlib import Path
+    args = sys.argv[1:]
+    prompt = sys.stdin.read()
+    state = Path(os.environ["FAKE_STATE"])
+    calls = json.loads(state.read_text()) if state.exists() else []
+    role = "reviewer" if args[args.index("--tools") + 1] == "" else "writer"
+    calls.append(dict(role=role, args=args, prompt=prompt, env_gh=os.environ.get("GH_TOKEN"),
+                      settings=json.loads(args[args.index("--settings") + 1])))
+    state.write_text(json.dumps(calls))
+    session = args[args.index("--resume") + 1] if "--resume" in args else args[args.index("--session-id") + 1]
+    writes = [c for c in calls if c["role"] == "writer"]
+    if role == "writer":
+        scenario = os.environ.get("FAKE_SCENARIO", "weak-then-strong")
+        if scenario == "switch-branch":
+            os.system("git checkout -q -b elsewhere")
+        reply = "Done.\\nTEST_COMMAND: {PY} -m pytest -q -p no:cacheprovider"
+        if scenario == "equivalent":
+            Path("calc.py").write_text("def clamp(x):\\n    if x <= 10:\\n        return x\\n    return 10\\n")
+            tests = ["from calc import clamp", "def test_edges():", "    assert clamp(3) == 3",
+                     "    assert clamp(10) == 10", "    assert clamp(11) == 10"]
+            if len(writes) > 1:
+                reply += "\\nUNOBSERVABLE: calc.py:2 at x == 10 both branches return 10"
+        else:
+            Path("calc.py").write_text("def fee(x):\\n    if x <= 10:\\n        return 0\\n    return 5\\n")
+            tests = ["from calc import fee", "def test_small():", "    assert fee(3) == 0"]
+            if len(writes) > 1 or scenario == "strong":
+                tests += ["def test_edges():", "    assert fee(10) == 0", "    assert fee(11) == 5"]
+        Path("test_calc.py").write_text("\\n".join(tests) + "\\n")
+    else:
+        reply = json.dumps(dict(verdict="APPROVE", findings=[]))
+    print(json.dumps(dict(type="result", subtype="success", is_error=False, session_id=session, result=reply,
+                          usage=dict(input_tokens=100, output_tokens=10, cache_read_input_tokens=1000,
+                                     cache_creation_input_tokens=0))))
+''')
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for argv in (
+        ["init", "-q", "-b", "main"],
+        ["config", "user.name", "t"],
+        ["config", "user.email", "t@t"],
+    ):
+        subprocess.run(["git", *argv], cwd=repo, check=True)
+    (repo / "README.md").write_text("calc\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "seed"], cwd=repo, check=True)
+    fake = tmp_path / "claude"
+    fake.write_text(FAKE)
+    fake.chmod(0o755)
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    (home / ".claude/settings.json").write_text(
+        json.dumps(
+            {
+                "model": "opus",
+                "effortLevel": "high",
+                "permissions": {"defaultMode": "auto"},
+                "hooks": {"Stop": []},
+            }
+        )
+    )
+    monkeypatch.setenv("FAKE_STATE", str(tmp_path / "calls.json"))
+    monkeypatch.setenv("GH_TOKEN", "secret-token")
+    return dict(repo=repo, fake=fake, home=home, calls=tmp_path / "calls.json")
+
+
+def execute(r, scenario="weak-then-strong", monkeypatch=None):
+    store = Store(r["repo"])
+    task = store.create("Add clamp(x): values above 10 become 10.")
+    run = Run(store, task, r["repo"], executable=str(r["fake"]), home=r["home"])
+    return store, task, run
+
+
+def calls(r):
+    return json.loads(r["calls"].read_text())
+
+
+def test_surviving_mutants_go_back_to_the_same_writer_until_tests_kill_them(repo):
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert result["status"] == "approved" and result["rounds"] == 2
+    assert result["mutants"]["killed"] == result["mutants"]["total"] > 0
+    made = calls(repo)
+    writers = [c for c in made if c["role"] == "writer"]
+    # the correction resumed the writer's own session and named the surviving mutants
+    assert (
+        "--resume" in writers[1]["args"]
+        and "x <= 10" in writers[1]["prompt"]
+        and "still pass" in writers[1]["prompt"]
+    )
+    # the change stays in the developer's checkout, uncommitted; HEAD did not move
+    status = subprocess.check_output(["git", "status", "--porcelain"], cwd=repo["repo"], text=True)
+    assert (
+        "calc.py" in status
+        and result["base"]
+        == subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=repo["repo"], text=True
+        ).strip()
+    )
+    # the result is stored and is what `status` prints
+    assert json.loads(store.get(task)["result"])["status"] == "approved"
+    assert (store.folder(task) / "result.json").exists()
+    assert "APPROVED" in compact(result) and "mutants killed" in compact(result)
+
+
+def test_spawned_agents_get_least_privilege(repo):
+    store, task, run = execute(repo)
+    run.execute()
+    for c in calls(repo):
+        assert c["env_gh"] is None, "no GitHub token reaches an agent"
+        assert c["args"][c["args"].index("--setting-sources") + 1] == "project,local"
+        assert "--strict-mcp-config" in c["args"]
+        assert c["settings"] == {
+            "model": "opus",
+            "effortLevel": c["settings"]["effortLevel"],
+            "permissions": {"defaultMode": "auto"},
+        }, "only posture, never user hooks"
+    reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
+    assert reviewers and all(c["settings"]["effortLevel"] == "medium" for c in reviewers)
+    assert all("--resume" not in c["args"] for c in reviewers), "every review is a fresh session"
+
+
+def test_a_good_first_change_needs_one_round(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert (
+        result["status"] == "approved"
+        and result["rounds"] == 1
+        and len(result["usage"]["sessions"]) == 2
+    )
+
+
+def test_unobservable_mutant_claim_is_accepted_and_sent_to_the_reviewer(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "equivalent")
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert result["status"] == "approved" and result["rounds"] == 2
+    assert result["unobservable_claims"] == [
+        dict(path="calc.py", line=2, reason="at x == 10 both branches return 10")
+    ]
+    reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
+    assert "unobservable: at x == 10" in reviewers[-1]["prompt"]
+
+
+def test_writer_switching_branches_is_a_safety_stop(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "switch-branch")
+    store, task, run = execute(repo)
+    with pytest.raises(Stop) as stop:
+        run.execute()
+    assert stop.value.code == "checkout_moved" and stop.value.kind == "safety"
+
+
+def test_intake_records_only_harness_prompts_verbatim(repo, capsys):
+    prompt = '/myharness:harness Add clamp "x" $(rm -rf ~)\nsecond line'
+    assert cli.intake(json.dumps(dict(prompt=prompt, cwd=str(repo["repo"]), session_id="s1"))) == 0
+    out = json.loads(capsys.readouterr().out)
+    store = Store(repo["repo"])
+    task = store.latest("s1")
+    assert task in out["hookSpecificOutput"]["additionalContext"]
+    assert store.get(task)["spec"] == 'Add clamp "x" $(rm -rf ~)\nsecond line'
+    assert cli.intake(json.dumps(dict(prompt="hello", cwd=str(repo["repo"])))) == 0
+    assert cli.intake("not json") == 0, "a broken hook event never blocks the prompt"
+    assert store.latest() == task
+
+
+def test_amend_appends_clarified_answers(repo):
+    store = Store(repo["repo"])
+    task = store.create("Add clamp.")
+    store.amend(task, "Q: upper bound? A: 10")
+    assert store.get(task)["spec"].endswith(
+        "Clarified with the developer:\nQ: upper bound? A: 10\n"
+    )
+
+
+def test_mutants_target_only_changed_non_test_code(repo):
+    r = repo["repo"]
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=r, text=True).strip()
+    (r / "store.py").write_text(
+        textwrap.dedent("""\
+        import threading
+        lock = threading.Lock()
+        items = {}
+        def move(a, b, n):
+            if n <= 0:
+                raise ValueError(n)
+            with lock:
+                items[a] -= n
+                items[b] += n
+        """)
+    )
+    (r / "test_store.py").write_text("def test_x():\n    assert 1 <= 2\n")
+    subprocess.run(["git", "add", "."], cwd=r, check=True)
+    subprocess.run(["git", "commit", "-qm", "c"], cwd=r, check=True)
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=r, text=True).strip()
+    found = mutants.generate(r, base, head)
+    assert {m.path for m in found} == {"store.py"}
+    kinds = {m.kind for m in found}
+    assert {"guard", "scope", "compare", "bound"} <= kinds
+    scope = [m for m in found if m.kind == "scope" and "last statement" in m.description][0]
+    assert "with lock:\n        items[a] -= n\n    items[b] += n" in scope.source

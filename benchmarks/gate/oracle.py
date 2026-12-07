@@ -52,19 +52,54 @@ def frozen(repo, commit):
 
 def _sandbox(work, tests, image):
     name = "gate-" + uuid.uuid4().hex
-    return ["docker", "run", "--name", name, "--rm", "-i", "--network", "none", "--read-only",
-            "--user", "65534:65534", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-            "--pids-limit", "64", "--cpus", "1", "--memory", "256m",
-            "--tmpfs", "/tmp:rw,noexec,nosuid,size=32m",
-            "--mount", f"type=bind,source={work},target=/work,readonly",
-            "--mount", f"type=bind,source={tests},target=/tests,readonly",
-            "--env", "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1", "--env", "PYTHONDONTWRITEBYTECODE=1",
-            "--workdir", "/work", "--entrypoint", "python", image, "-I", "-B"]
+    return [
+        "docker",
+        "run",
+        "--name",
+        name,
+        "--rm",
+        "-i",
+        "--network",
+        "none",
+        "--read-only",
+        "--user",
+        "65534:65534",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--pids-limit",
+        "64",
+        "--cpus",
+        "1",
+        "--memory",
+        "256m",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,size=32m",
+        "--mount",
+        f"type=bind,source={work},target=/work,readonly",
+        "--mount",
+        f"type=bind,source={tests},target=/tests,readonly",
+        "--env",
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1",
+        "--env",
+        "PYTHONDONTWRITEBYTECODE=1",
+        "--workdir",
+        "/work",
+        "--entrypoint",
+        "python",
+        image,
+        "-I",
+        "-B",
+    ]
 
 
 def python_in_container(work, script, stdin="", image=None, timeout=300):
     """Run `script` with the snapshot importable; return its stdout."""
-    argv = _sandbox(work, work, image) + ["-c", "import sys; sys.path.insert(0, '/work')\n" + script]
+    argv = _sandbox(work, work, image) + [
+        "-c",
+        "import sys; sys.path.insert(0, '/work')\n" + script,
+    ]
     proc = subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=timeout)
     if proc.returncode:
         raise RuntimeError(proc.stderr[-2000:])
@@ -87,41 +122,68 @@ def lock_scope_mutants(source, post, mapping, lock):
     `with <lock>:` section holding every write to `<mapping>`.
     """
     tree = ast.parse(source)
-    handlers = [f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) and any(
-        isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr == "post"
-        and d.args and isinstance(d.args[0], ast.Constant) and d.args[0].value == post
-        for d in f.decorator_list)]
+    handlers = [
+        f
+        for f in ast.walk(tree)
+        if isinstance(f, ast.FunctionDef)
+        and any(
+            isinstance(d, ast.Call)
+            and isinstance(d.func, ast.Attribute)
+            and d.func.attr == "post"
+            and d.args
+            and isinstance(d.args[0], ast.Constant)
+            and d.args[0].value == post
+            for d in f.decorator_list
+        )
+    ]
     if len(handlers) != 1:
         return
     handler = handlers[0]
 
     def writes(stmt):
         for n in ast.walk(stmt):
-            if (isinstance(n, ast.Subscript) and isinstance(n.ctx, ast.Store)
-                    and isinstance(n.value, ast.Name) and n.value.id == mapping):
+            if (
+                isinstance(n, ast.Subscript)
+                and isinstance(n.ctx, ast.Store)
+                and isinstance(n.value, ast.Name)
+                and n.value.id == mapping
+            ):
                 return True
-            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
-                    and isinstance(n.func.value, ast.Name) and n.func.value.id == mapping
-                    and n.func.attr == "update"):
+            if (
+                isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Attribute)
+                and isinstance(n.func.value, ast.Name)
+                and n.func.value.id == mapping
+                and n.func.attr == "update"
+            ):
                 return True
         return False
 
-    sections = [n for n in handler.body if isinstance(n, ast.With) and len(n.items) == 1
-                and isinstance(n.items[0].context_expr, ast.Name)
-                and n.items[0].context_expr.id == lock and any(map(writes, n.body))]
+    sections = [
+        n
+        for n in handler.body
+        if isinstance(n, ast.With)
+        and len(n.items) == 1
+        and isinstance(n.items[0].context_expr, ast.Name)
+        and n.items[0].context_expr.id == lock
+        and any(map(writes, n.body))
+    ]
     if len(sections) != 1 or any(writes(s) for s in handler.body if s is not sections[0]):
         return
     section = sections[0]
     idx = handler.body.index(section)
     original = list(section.body)
     stores = [i for i, stmt in enumerate(original) if writes(stmt)]
-    for name, start in (("after_acquire", 0), ("before_writes", stores[0]),
-                        ("before_last_write", stores[-1])):
+    for name, start in (
+        ("after_acquire", 0),
+        ("before_writes", stores[0]),
+        ("before_last_write", stores[-1]),
+    ):
         tail = original[start:]
         section.body = original[:start] or [ast.Pass()]
-        handler.body[idx + 1:idx + 1] = tail
+        handler.body[idx + 1 : idx + 1] = tail
         yield name, ast.unparse(tree)
-        del handler.body[idx + 1:idx + 1 + len(tail)]
+        del handler.body[idx + 1 : idx + 1 + len(tail)]
     section.body = original
 
 
@@ -144,8 +206,13 @@ def mutant_kills(tree, tests, source_rel, mutants, image, repeats=3):
                 run = pytest_in_container(copy, copy / tests, image)
                 runs.append(sorted(set(run["assertion_failures"]) & set(control["passed"])))
             kills = sum(bool(r) for r in runs)
-            results[name] = dict(kills=kills, runs=repeats, killed=kills * 2 > repeats,
-                                 killed_by=sorted({n for r in runs for n in r}))
+            results[name] = dict(
+                kills=kills,
+                runs=repeats,
+                killed=kills * 2 > repeats,
+                killed_by=sorted({n for r in runs for n in r}),
+            )
         path.write_text(original)
-    return dict(control_exit=control["exit"], control_passed=len(control["passed"]),
-                mutants=results)
+    return dict(
+        control_exit=control["exit"], control_passed=len(control["passed"]), mutants=results
+    )

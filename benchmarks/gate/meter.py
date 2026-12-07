@@ -12,7 +12,12 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-CLAUDE_PARTS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+CLAUDE_PARTS = (
+    "input_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+    "output_tokens",
+)
 
 
 def _under(path, root):
@@ -90,7 +95,11 @@ def _mtime(path):
 def claude_usage(files):
     seen = {}
     for path in files:
-        session = path.stem if path.parent.name != "subagents" else path.parent.parent.name + "/" + path.stem
+        session = (
+            path.stem
+            if path.parent.name != "subagents"
+            else path.parent.parent.name + "/" + path.stem
+        )
         for entry in _lines(path):
             message = entry.get("message")
             if not isinstance(message, dict) or message.get("role") != "assistant":
@@ -99,8 +108,13 @@ def claude_usage(files):
             if not isinstance(usage, dict) or not mid:
                 continue
             parts = {k: int(usage.get(k) or 0) for k in CLAUDE_PARTS}
-            seen[mid] = dict(session=session, model=message.get("model"), cwd=entry.get("cwd"),
-                             at=entry.get("timestamp"), **parts)
+            seen[mid] = dict(
+                session=session,
+                model=message.get("model"),
+                cwd=entry.get("cwd"),
+                at=entry.get("timestamp"),
+                **parts,
+            )
     return list(seen.values())
 
 
@@ -113,7 +127,9 @@ def codex_files(sessions, root, since):
                 continue
         except OSError:
             continue
-        cwd = _first(path, lambda e: e.get("type") == "session_meta" and (e.get("payload") or {}).get("cwd"))
+        cwd = _first(
+            path, lambda e: e.get("type") == "session_meta" and (e.get("payload") or {}).get("cwd")
+        )
         if cwd and _under(cwd, root):
             found.append(path)
     return sorted(found)
@@ -131,9 +147,16 @@ def codex_usage(files):
         if last:
             cached = int(last.get("cached_input_tokens") or 0)
             fresh = int(last.get("input_tokens") or 0) - cached
-            rows.append(dict(session=path.stem, model="codex", input_tokens=max(fresh, 0),
-                             cache_creation_input_tokens=0, cache_read_input_tokens=cached,
-                             output_tokens=int(last.get("output_tokens") or 0)))
+            rows.append(
+                dict(
+                    session=path.stem,
+                    model="codex",
+                    input_tokens=max(fresh, 0),
+                    cache_creation_input_tokens=0,
+                    cache_read_input_tokens=cached,
+                    output_tokens=int(last.get("output_tokens") or 0),
+                )
+            )
     return rows
 
 
@@ -151,8 +174,14 @@ def summary(rows):
         by_model[r["model"]] += t
         calls[r["session"]] += 1
     parts = {k: sum(r[k] for r in rows) for k in CLAUDE_PARTS}
-    return dict(tokens=total(rows), parts=parts, responses=len(rows), by_session=dict(by_session),
-                calls=dict(calls), by_model=dict(by_model))
+    return dict(
+        tokens=total(rows),
+        parts=parts,
+        responses=len(rows),
+        by_session=dict(by_session),
+        calls=dict(calls),
+        by_model=dict(by_model),
+    )
 
 
 def measure(root, since, host="claude", home=None, quick=False):

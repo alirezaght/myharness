@@ -50,9 +50,9 @@ The new code lives in `harness/core/`. Modules:
   - A live meter over every transcript under that config dir, with an early stop past 2× direct.
   - The breakdown, the generic grader hook, and an inventory reference task with its oracle.
   - Dry-run tests with a fake CLI.
-- [ ] S2 #304 `harness/core` executor plus the `harness run` CLI. Fake-CLI tests for every stage.
-- [ ] S3 #305 `mutants.py`: diff-targeted mutants (Python AST, plus line-level for other languages). Survivors become writer findings.
-- [ ] S4 #310 Least privilege: an isolated config and home for spawned agents, a tool allowlist, no `gh` or credentials, no network for the writer where the host supports it. Tests.
+- [x] S2 #304 `harness/core` executor plus the `harness run` CLI. Fake-CLI tests for every stage.
+- [x] S3 #305 `mutants.py`: diff-targeted mutants (Python AST, plus line-level for other languages). Survivors become writer findings.
+- [x] S4 #310 Least privilege: an isolated config and home for spawned agents, a tool allowlist, no `gh` or credentials, no network for the writer where the host supports it. Tests.
 - [ ] S5 #307 and #309 New `/harness` skill (under 3k characters): the gap check and a direct proceed. Remove the old planning ceremony from the plugin surface, and remove the AL skills, agents and hooks from the plugin.
 - [ ] S6 #306 and #311 `stops.py`: an inventory of the remaining refusal sites, each classified as safety or advisory. Integrity is the final re-execution; the provenance guards leave with the AL runtime.
 - [ ] S7 #308 and #312 Delete the AL runtime copies, the vendored payloads, parity manifests, alctl, the installer, and the `execution_*` seam. Merge state into `store.py`. The plugin payload is built at release.
@@ -70,3 +70,5 @@ has uncommitted work in the knowledge modules; do not touch them beyond import f
 ## Status log
 (newest last; one line per iteration)
 - 2026-12-07 S1 done: benchmarks/gate (meter, oracle, inventory task + grader, driver with live 2× stop), fake-CLI tests. Baseline from the old run: direct writer's own delivery scores acceptance ✓, wire 5/8, lock 0/3. Isolation: `--setting-sources project,local --strict-mcp-config --plugin-dir` (a separate CLAUDE_CONFIG_DIR or HOME loses the OAuth sign-in); base context ≈34k tokens/call with default tools.
+- 2026-12-07 S2–S4 done: `harness/core` (store, stops, hosts, capture, checks, mutants, review, executor, cli: intake hook / run / amend / status), 8 fake-CLI tests on a real repo. Equivalent mutants: the writer may answer `UNOBSERVABLE: path:line why`; the claim leaves the blocking set and goes to the next fresh reviewer. Least privilege: `--setting-sources project,local`, strict MCP, posture-only settings, reviewer `--tools ""`, credential env stripped, `GH_CONFIG_DIR=/dev/null`. Gap: no network denial for the writer yet (Claude sandbox settings are a candidate; tests may need localhost).
+- Interview (owner asked): kept, proportional — the main session asks only outcome-changing questions before `harness run` and records answers with `harness amend`; a full walk only on request or a vague spec.

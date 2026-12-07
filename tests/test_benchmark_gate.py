@@ -46,18 +46,20 @@ FAKE = textwrap.dedent('''\
     print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "session_id": session, "result": "done"}))
 ''')
 
-GRADER = textwrap.dedent('''\
+GRADER = textwrap.dedent("""\
     def grade(tree, task, oracle):
         text = (tree / "feature.py").read_text() if (tree / "feature.py").exists() else ""
         return {"score": {"value": int(text.split("=")[1]) if text else 0}}
-''')
+""")
 
 
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
     home = tmp_path / "home"
     (home / ".claude").mkdir(parents=True)
-    (home / ".claude/settings.json").write_text(json.dumps({"model": "opus", "permissions": {"defaultMode": "auto"}}))
+    (home / ".claude/settings.json").write_text(
+        json.dumps({"model": "opus", "permissions": {"defaultMode": "auto"}})
+    )
     fake = tmp_path / "claude"
     fake.write_text(FAKE)
     fake.chmod(0o755)
@@ -66,29 +68,61 @@ def setup(tmp_path, monkeypatch):
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=seed, check=True)
     (seed / "README").write_text("seed\\n")
     subprocess.run(["git", "add", "."], cwd=seed, check=True)
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "seed"], cwd=seed, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "seed"],
+        cwd=seed,
+        check=True,
+    )
     base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=seed, text=True).strip()
     task = tmp_path / "task"
     task.mkdir()
-    subprocess.run(["git", "bundle", "create", str(task / "seed.bundle"), "HEAD", "main"], cwd=seed, check=True,
-                   capture_output=True)
+    subprocess.run(
+        ["git", "bundle", "create", str(task / "seed.bundle"), "HEAD", "main"],
+        cwd=seed,
+        check=True,
+        capture_output=True,
+    )
     (task / "spec.md").write_text("Add feature.py\\n")
     (task / "grade.py").write_text(GRADER)
-    (task / "task.json").write_text(json.dumps(dict(name="t", seed="seed.bundle", base=base, spec="spec.md",
-                                                    grader="grade.py", image="none", delivered_tests=".")))
+    (task / "task.json").write_text(
+        json.dumps(
+            dict(
+                name="t",
+                seed="seed.bundle",
+                base=base,
+                spec="spec.md",
+                grader="grade.py",
+                image="none",
+                delivered_tests=".",
+            )
+        )
+    )
     monkeypatch.setenv("HOME", str(home))
     return dict(home=home, fake=fake, task=task, out=tmp_path / "out")
 
 
 def run(s):
-    return gate.main(["run", "--task", str(s["task"]), "--out", str(s["out"]), "--claude", str(s["fake"]),
-                      "--home", str(s["home"])])
+    return gate.main(
+        [
+            "run",
+            "--task",
+            str(s["task"]),
+            "--out",
+            str(s["out"]),
+            "--claude",
+            str(s["fake"]),
+            "--home",
+            str(s["home"]),
+        ]
+    )
 
 
 def test_harness_within_budget_and_better_passes(setup):
     assert run(setup) == 0
     v = json.loads((setup["out"] / "gate.json").read_text())
-    assert v["ratio"]["tokens"] == 1.5 and v["harness_score"] == {"value": 2} and v["gate"] == "PASS"
+    assert (
+        v["ratio"]["tokens"] == 1.5 and v["harness_score"] == {"value": 2} and v["gate"] == "PASS"
+    )
     harness = json.loads((setup["out"] / "harness/arm.json").read_text())
     assert harness["harness_results"] == [{"status": "approved"}] and harness["tokens"] == 1500
     assert list((setup["out"] / "harness/raw").rglob("*.jsonl")), "the arm keeps its transcripts"
@@ -110,9 +144,20 @@ def test_meter_counts_each_response_once_and_includes_subagents(tmp_path):
     projects = tmp_path / "projects"
     folder = projects / "x"
     (folder / "s1/subagents").mkdir(parents=True)
-    line = lambda mid, n, cwd: json.dumps({"cwd": str(cwd), "message": {"role": "assistant", "id": mid, "model": "m",
-                                            "usage": {"input_tokens": n, "output_tokens": 1}}})
-    (folder / "s1.jsonl").write_text("\n".join([line("a", 10, root), line("a", 10, root), line("b", 5, root)]))
+    line = lambda mid, n, cwd: json.dumps(
+        {
+            "cwd": str(cwd),
+            "message": {
+                "role": "assistant",
+                "id": mid,
+                "model": "m",
+                "usage": {"input_tokens": n, "output_tokens": 1},
+            },
+        }
+    )
+    (folder / "s1.jsonl").write_text(
+        "\n".join([line("a", 10, root), line("a", 10, root), line("b", 5, root)])
+    )
     (folder / "s1/subagents/agent-1.jsonl").write_text(line("c", 7, tmp_path))  # worked elsewhere
     (folder / "other.jsonl").write_text(line("d", 99, tmp_path))  # a session that is not the arm's
     rows = meter.claude_usage(meter.claude_files(projects, root, 0))
