@@ -1,12 +1,18 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "myharness",
-  "mcpServers": "./claude-server.json",
   "version": "0.1.134",
-  "description": "Harness planning and the AL orchestrator, self-contained: the AL skill, role agents, alctl and harness ship inside the plugin.",
-  "author": {"name": "alirezaght"},
+  "description": "Harness: /harness <request> implements it with one writer, then checks it in code (tests, diff-targeted mutants), a fresh review by a different model and bounded corrections, at near-direct cost.",
+  "author": {
+    "name": "alirezaght"
+  },
   "homepage": "https://github.com/alirezaght/myharness",
   "repository": "https://github.com/alirezaght/myharness",
   "license": "UNLICENSED",
-  "keywords": ["harness", "al", "orchestration", "planning"]
+  "keywords": [
+    "harness",
+    "verification",
+    "mutation-testing",
+    "review"
+  ]
 }

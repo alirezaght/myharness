@@ -1,7 +1,7 @@
 {
   "name": "myharness",
   "version": "0.1.134",
-  "description": "Harness planning and the AL orchestrator, self-contained: the AL skill, role agents, alctl and harness ship inside the plugin.",
+  "description": "Harness: /harness <request> implements it with one writer, then checks it in code (tests, diff-targeted mutants), a fresh review by a different model and bounded corrections, at near-direct cost.",
   "author": {
     "name": "alirezaght"
   },
@@ -10,17 +10,16 @@
   "license": "UNLICENSED",
   "keywords": [
     "harness",
-    "al",
-    "orchestration",
-    "planning"
+    "verification",
+    "mutation-testing",
+    "review"
   ],
   "skills": "./codex-skills/",
   "hooks": "./hooks/codex-hooks.json",
   "interface": {
     "displayName": "myharness",
-    "shortDescription": "Harness + AL, kept at the newest release",
+    "shortDescription": "Verified implementation at near-direct cost",
     "developerName": "alirezaght",
     "category": "Developer Tools"
-  },
-  "mcpServers": "./codex-server.json"
+  }
 }

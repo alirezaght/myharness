@@ -8,12 +8,13 @@ from pathlib import Path
 
 from .executor import Run, compact
 from .stops import SAFETY, Stop
-from .store import Store
+from .store import Store, repository_of
 
-ENTRY = re.compile(r"^\s*/(?:myharness:)?harness(?:\s+|$)(.*)\Z", re.DOTALL)
+# `/harness`, `/myharness:harness` (Claude) and `$harness`, `$myharness:harness` (Codex).
+ENTRY = re.compile(r"^\s*[/$](?:myharness:)?harness(?:\s+|$)(.*)\Z", re.DOTALL)
 
 
-def intake(stdin):
+def intake(stdin, plain=False):
     """UserPromptSubmit hook: record a `/harness <request>` prompt as a task, byte for byte.
 
     The request never passes through a shell or the model's output; the conversation is told the
@@ -44,11 +45,12 @@ def intake(stdin):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="harness", description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("intake", help="UserPromptSubmit hook (reads the hook event on stdin)")
+    i = sub.add_parser("intake", help="UserPromptSubmit hook (reads the hook event on stdin)")
+    i.add_argument("--plain", action="store_true", help="print the note as plain text (Codex)")
     r = sub.add_parser("run", help="execute a recorded task and print one compact result")
     r.add_argument("task", nargs="?", help="task id (default: the latest task)")
     r.add_argument("--spec-file", type=Path, help="record this request as a new task first")
-    r.add_argument("--repository", type=Path, default=Path.cwd())
+    r.add_argument("--repository", type=Path, help="default: the task's own repository, else here")
     r.add_argument("--host", choices=("claude", "codex"), default="claude")
     r.add_argument("--executable")
     r.add_argument("--writer-model")
@@ -59,15 +61,18 @@ def main(argv=None):
     r.add_argument("--verbose", action="store_true", help="progress on stderr")
     a = sub.add_parser("amend", help="append clarified answers (stdin) to a task's request")
     a.add_argument("task", nargs="?")
-    a.add_argument("--repository", type=Path, default=Path.cwd())
+    a.add_argument("--repository", type=Path)
     s = sub.add_parser("status", help="print a task's result")
     s.add_argument("task", nargs="?")
-    s.add_argument("--repository", type=Path, default=Path.cwd())
+    s.add_argument("--repository", type=Path)
     args = parser.parse_args(argv)
     if args.cmd == "intake":
-        return intake(sys.stdin.read())
+        return intake(sys.stdin.read(), args.plain)
     try:
-        store = Store(args.repository)
+        # A recorded task runs in the repository it was recorded in, wherever this was started.
+        task_id = getattr(args, "task", None)
+        repo = (args.repository or (task_id and repository_of(task_id)) or Path.cwd()).resolve()
+        store = Store(repo)
         if args.cmd == "amend":
             task = args.task or store.latest()
             if not task:
@@ -82,17 +87,18 @@ def main(argv=None):
             row = store.get(task)
             print(row["result"] or json.dumps(dict(task=task, status=row["status"])))
             return 0
-        task = (
-            store.create(args.spec_file.read_text(), None)
-            if args.spec_file
-            else (args.task or store.latest())
-        )
+        spec_text = None
+        if args.spec_file:
+            spec_text = (
+                sys.stdin.read() if str(args.spec_file) == "-" else args.spec_file.read_text()
+            )
+        task = store.create(spec_text, None) if args.spec_file else (args.task or store.latest())
         if not task:
             raise Stop("unknown_task", "no recorded request")
         run = Run(
             store,
             task,
-            args.repository.resolve(),
+            repo,
             args.host,
             args.executable,
             args.writer_model,

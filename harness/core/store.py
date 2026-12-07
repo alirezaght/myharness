@@ -6,6 +6,7 @@ logs and a `result.json` written when the run ends.
 """
 
 import json
+import os
 import sqlite3
 import subprocess
 import time
@@ -38,6 +39,17 @@ def git_dir(repo):
     return Path(out.strip())
 
 
+def toplevel(repo):
+    out = subprocess.check_output(
+        ["git", "rev-parse", "--show-toplevel"],
+        cwd=repo,
+        text=True,
+        stderr=subprocess.DEVNULL,
+        timeout=15,
+    )
+    return Path(out.strip())
+
+
 class _Connection:
     def __init__(self, path):
         self.db = sqlite3.connect(path, timeout=30)
@@ -51,9 +63,25 @@ class _Connection:
                 self.db.commit()
 
 
+def task_index():
+    """Where each task's repository is recorded, so `harness run <task>` acts on that repository
+    whatever directory it is started from."""
+    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local/state")
+    return Path(base) / "myharness" / "tasks"
+
+
+def repository_of(task):
+    path = task_index() / task
+    try:
+        return Path(path.read_text().strip())
+    except OSError:
+        return None
+
+
 class Store:
     def __init__(self, repo):
         self.root = git_dir(repo) / "myharness"
+        self.repo = toplevel(repo)
         self.root.mkdir(parents=True, exist_ok=True)
         self.path = self.root / "state.db"
         with self._db() as db:
@@ -76,6 +104,9 @@ class Store:
                 (task, time.time(), spec, "new", session),
             )
         (self.folder(task) / "spec.md").write_text(spec)
+        index = task_index()
+        index.mkdir(parents=True, exist_ok=True)
+        (index / task).write_text(str(self.repo))
         return task
 
     def amend(self, task, text):

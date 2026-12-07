@@ -1,37 +1,12 @@
 {
   "hooks": {
-    "SessionStart": [
+    "UserPromptSubmit": [
       {
-        "matcher": "startup|resume|clear",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/bridge.py\" hook --host claude",
-            "timeout": 60
-          }
-        ]
-      }
-    ],
-    "PreToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/role_guard.py\"",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Edit|Write|NotebookEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "if [ -n \"${MYHARNESS_NATIVE_TASK:-}\" ]; then python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/native_events.py\" edit-hook; fi",
-            "timeout": 3
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/intake.py\"",
+            "timeout": 30
           }
         ]
       }

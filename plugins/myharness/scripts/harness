@@ -5,12 +5,11 @@ Harness needs Python 3.13 or later and has no third-party dependencies. The wrap
 interpreter (python3.13, python3, then `uv python find 3.13` when uv exists) and runs
 `python -m harness.cli <args>` with the vendored package on PYTHONPATH. `-m harness.<module>`
 runs that Harness module instead (for example `-m harness.redesign`). Without a suitable
-interpreter it prints the remedy and exits 3; AL keeps working (it needs only Python 3.11).
+interpreter it prints the remedy and exits 3.
 
-The environment tells Harness it runs from the plugin: HARNESS_PLUGIN=1, HARNESS_ALCTL (the
-plugin's private alctl), HARNESS_AL_PACKAGE (the plugin's AL skill directory) and HARNESS_AL_ROLES
-(the plugin's AL role definitions). With MYHARNESS_HARNESS_CHECK_ONLY=1 it prints the interpreter
-it would use and exits (the SessionStart hook uses this).
+`intake`, `run`, `amend` and `status` go to the code-driven core (`harness.core`). The environment
+tells Harness it runs from the plugin (HARNESS_PLUGIN=1). With MYHARNESS_HARNESS_CHECK_ONLY=1 it
+prints the interpreter it would use and exits.
 """
 
 import os
@@ -21,10 +20,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MODULE_PREFIX = "harness."
+CORE = {"intake", "run", "amend", "status"}
 REMEDY = (
     "myharness: Harness needs Python 3.13 or later and none was found. Install it (for example "
     "`uv python install 3.13`, or python3.13 from python.org or your package manager) and start a "
-    "new session. AL still works without it."
+    "new session."
 )
 
 
@@ -69,7 +69,8 @@ def main(argv):
     if os.environ.get("MYHARNESS_HARNESS_CHECK_ONLY") == "1":
         print(python)
         return 0
-    module = "harness.cli"
+    # The code-driven core owns the request path; the rest of the CLI is the legacy surface.
+    module = "harness.core" if argv[:1] and argv[0] in CORE else "harness.cli"
     if argv[:1] == ["-m"]:
         if len(argv) < 2 or not argv[1].startswith(MODULE_PREFIX):
             print("myharness harness: -m takes a harness.<module> name", file=sys.stderr)
@@ -83,9 +84,6 @@ def main(argv):
         PYTHONPATH=vendored + (os.pathsep + existing if existing else ""),
         PYTHONDONTWRITEBYTECODE="1",  # never write into the installed plugin
         HARNESS_PLUGIN="1",
-        HARNESS_ALCTL=str(ROOT / "scripts/alctl"),
-        HARNESS_AL_PACKAGE=str(ROOT / "skills/al"),
-        HARNESS_AL_ROLES=str(ROOT / "agents"),
     )
     os.execve(python, [python, "-m", module, *argv], environment)
     return 127  # pragma: no cover

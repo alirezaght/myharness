@@ -1,0 +1,229 @@
+"""Least-privilege host sessions for the writer and the reviewer (#310).
+
+Every agent Harness starts gets only what its role needs:
+- the task and the repository's own project instructions; never the user's global instructions,
+  user plugins, user hooks or MCP servers (`--setting-sources project,local`, strict MCP);
+- the user's sign-in, model, effort and permission mode, so it behaves like the user's session;
+- a role tool allowlist: the writer edits and runs commands in the repository, the reviewer has no
+  tools at all (everything it needs is in its packet);
+- an environment without API keys, GitHub or cloud tokens, so it cannot act outward as the user.
+
+Outward actions (issues, pushes, releases) are left to the developer's own session.
+"""
+
+import json
+import os
+import subprocess
+import time
+import uuid
+from pathlib import Path
+
+from .stops import Stop
+
+# Credentials no spawned agent needs: model API keys (the CLI uses the signed-in account) and
+# tokens that would let it act outward as the user.
+_DROP_EXACT = {
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+    "CODEX_API_KEY",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "GITLAB_TOKEN",
+    "GLAB_TOKEN",
+    "NPM_TOKEN",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "AZURE_CLIENT_SECRET",
+    "SSH_AUTH_SOCK",
+}
+_DROP_PREFIX = ("CLAUDE_CODE_USE_", "MYHARNESS_", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")
+WRITER_TOOLS = "Read,Glob,Grep,Edit,Write,Bash"
+
+
+def agent_env(base=None):
+    env = dict(os.environ if base is None else base)
+    for key in list(env):
+        if key in _DROP_EXACT or key.startswith(_DROP_PREFIX):
+            del env[key]
+    # GitHub CLI: no stored login either.
+    env["GH_CONFIG_DIR"] = os.devnull
+    return env
+
+
+def claude_posture(home=None):
+    """The user's model, effort and permission mode, and nothing else from their settings."""
+    home = Path(home or Path.home())
+    try:
+        settings = json.loads((home / ".claude/settings.json").read_bytes())
+    except (OSError, ValueError):
+        settings = {}
+    posture = {
+        k: settings[k]
+        for k in ("model", "effortLevel", "skipAutoPermissionPrompt")
+        if k in settings
+    }
+    mode = (settings.get("permissions") or {}).get("defaultMode")
+    posture["permissions"] = {"defaultMode": mode or "acceptEdits"}
+    return posture
+
+
+class Session:
+    """One agent conversation. `send` runs one turn and returns its reply; usage accumulates."""
+
+    def __init__(
+        self, host, role, repo, folder, executable=None, model=None, effort=None, home=None
+    ):
+        self.host, self.role, self.repo, self.folder = host, role, Path(repo), Path(folder)
+        self.executable = executable or host
+        self.model, self.effort, self.home = model, effort, home
+        self.thread = None
+        self.turns = []
+
+    # -- argv -----------------------------------------------------------------------------
+    def _claude(self):
+        posture = claude_posture(self.home)
+        if self.model:
+            posture["model"] = self.model
+        if self.effort:
+            posture["effortLevel"] = self.effort
+        argv = [
+            self.executable,
+            "-p",
+            "--output-format",
+            "json",
+            "--setting-sources",
+            "project,local",
+            "--strict-mcp-config",
+            "--mcp-config",
+            '{"mcpServers":{}}',
+            "--settings",
+            json.dumps(posture),
+            "--tools",
+            WRITER_TOOLS if self.role == "writer" else "",
+        ]
+        if self.thread:
+            argv += ["--resume", self.thread]
+        else:
+            self.thread = str(uuid.uuid4())
+            argv += ["--session-id", self.thread]
+        return argv
+
+    def _codex(self):
+        argv = [
+            self.executable,
+            "-a",
+            "never",
+            "exec",
+            "--ignore-user-config",
+            "--json",
+            "-s",
+            "workspace-write" if self.role == "writer" else "read-only",
+            "-c",
+            'web_search="disabled"',
+            "-c",
+            'forced_login_method="chatgpt"',
+        ]
+        if self.model:
+            argv += ["-m", self.model]
+        if self.effort:
+            argv += ["-c", f'model_reasoning_effort="{self.effort}"']
+        for feature in ("plugins", "apps", "multi_agent", "multi_agent_v2"):
+            argv += ["--disable", feature]
+        if self.thread:
+            argv += ["resume", self.thread]
+        argv.append("-")
+        return argv
+
+    # -- one turn ---------------------------------------------------------------------------
+    def send(self, prompt, timeout=1800):
+        n = len(self.turns) + 1
+        log = self.folder / f"{self.role}-{n}.log"
+        argv = self._claude() if self.host == "claude" else self._codex()
+        start = time.time()
+        with log.open("w") as out, (self.folder / f"{self.role}-{n}.err").open("w") as err:
+            try:
+                proc = subprocess.run(
+                    argv,
+                    cwd=self.repo,
+                    env=agent_env(),
+                    input=prompt,
+                    text=True,
+                    stdout=out,
+                    stderr=err,
+                    timeout=timeout,
+                )
+            except subprocess.TimeoutExpired:
+                raise Stop("writer_failed", f"{self.role} timed out; see {log}") from None
+            except FileNotFoundError:
+                raise Stop("host_signed_out", f"{self.executable} is not installed") from None
+        reply, usage = self._parse(log, proc.returncode)
+        self.turns.append(
+            dict(n=n, seconds=round(time.time() - start, 1), tokens=usage, log=str(log))
+        )
+        return reply
+
+    def _parse(self, log, code):
+        text = log.read_text()
+        if self.host == "claude":
+            try:
+                event = json.loads(text)
+            except ValueError:
+                event = {}
+            if code or event.get("is_error") or event.get("subtype") != "success":
+                detail = (event.get("result") or text[-500:] or "no output").strip()
+                kind = (
+                    "host_signed_out"
+                    if "login" in detail.lower() or "auth" in detail.lower()
+                    else "writer_failed"
+                )
+                raise Stop(kind, f"{self.role}: {detail[:300]} (log {log})")
+            if event.get("session_id"):
+                self.thread = event["session_id"]
+            u = event.get("usage") or {}
+            tokens = sum(
+                int(u.get(k) or 0)
+                for k in (
+                    "input_tokens",
+                    "cache_creation_input_tokens",
+                    "cache_read_input_tokens",
+                    "output_tokens",
+                )
+            )
+            return event.get("result") or "", tokens
+        events = []
+        for line in text.splitlines():
+            try:
+                events.append(json.loads(line))
+            except ValueError:
+                pass
+        if code or any(e.get("type") in ("turn.failed", "error") for e in events):
+            raise Stop("writer_failed", f"{self.role}: codex exited {code} (log {log})")
+        for e in events:
+            if e.get("type") == "thread.started":
+                self.thread = e.get("thread_id") or self.thread
+        reply = ""
+        tokens = 0
+        for e in events:
+            item = e.get("item") or {}
+            if e.get("type") == "item.completed" and item.get("type") == "agent_message":
+                reply = item.get("text") or reply
+            if e.get("type") == "turn.completed":
+                u = e.get("usage") or {}
+                tokens += int(u.get("input_tokens") or 0) + int(u.get("output_tokens") or 0)
+        return reply, tokens
+
+    @property
+    def tokens(self):
+        return sum(t["tokens"] for t in self.turns)
+
+    @property
+    def seconds(self):
+        return round(sum(t["seconds"] for t in self.turns), 1)

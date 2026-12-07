@@ -30,13 +30,20 @@ def branch(repo):
         return None  # detached
 
 
-def snapshot(repo, base, ref, message):
-    """Commit the working tree (tracked changes and untracked, non-ignored files) onto `base`."""
-    if head(repo) != base:
-        raise Stop("checkout_moved", f"HEAD is {head(repo)[:12]}, the run started at {base[:12]}")
+def snapshot(repo, start_head, parent, ref, message):
+    """Commit the working tree (tracked changes and untracked, non-ignored files) onto `parent`.
+
+    `start_head` is the HEAD the run started on; a moved HEAD is a safety stop. The run's first
+    snapshot (parent = HEAD) records what was already uncommitted, so later diffs show only the
+    writer's work, never the developer's unrelated edits.
+    """
+    if head(repo) != start_head:
+        raise Stop(
+            "checkout_moved", f"HEAD is {head(repo)[:12]}, the run started at {start_head[:12]}"
+        )
     with tempfile.TemporaryDirectory() as temp:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(temp) / "index")}
-        git(repo, "read-tree", base, env=env)
+        git(repo, "read-tree", parent, env=env)
         git(repo, "add", "-A", "--", ".", env=env)
         tree = git(repo, "write-tree", env=env).strip()
     commit = git(
@@ -48,7 +55,7 @@ def snapshot(repo, base, ref, message):
         "commit-tree",
         tree,
         "-p",
-        base,
+        parent,
         "-m",
         message,
     ).strip()

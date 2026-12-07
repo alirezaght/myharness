@@ -19,7 +19,11 @@ from .stops import ADVISORY, Stop
 ROUNDS = 3  # the first write and up to two corrections
 # A different, stronger model reviews than the one that wrote (independent blind spots); token
 # counts do not depend on the model. Falls back to the user's own model when it is unavailable.
-REVIEWER_MODEL = {"claude": "fable", "codex": None}
+# Each role gets the model that is best at it (owner's choice, 2026-12-07). Claude: the user's
+# default (Opus) writes, Fable reviews. Codex: Sol writes, Astra reviews. (model, effort); None
+# keeps the user's own setting.
+WRITER_MODEL = {"claude": (None, None), "codex": ("gpt-6.2-sol", "medium")}
+REVIEWER_MODEL = {"claude": "fable", "codex": "gpt-6.2-astra"}
 
 WRITE = """{request}
 
@@ -56,10 +60,18 @@ class Run:
         log=print,
     ):
         self.store, self.task, self.repo = store, task, repo
-        self.folder = store.folder(task)
         self.spec = store.get(task)["spec"]
+        self.folder = store.folder(task)
+        default_model, default_effort = WRITER_MODEL.get(host, (None, None))
         self.writer = Session(
-            host, "writer", repo, self.folder, executable, writer_model, home=home
+            host,
+            "writer",
+            repo,
+            self.folder,
+            executable,
+            writer_model or default_model,
+            None if writer_model else default_effort,
+            home=home,
         )
         reviewer_model = reviewer_model or REVIEWER_MODEL.get(host)
         self.make_reviewer = lambda n: Session(
@@ -113,9 +125,15 @@ class Run:
         try:
             reply = session.send(text)
         except Stop as stop:
-            if stop.code != "writer_failed" or not session.model or "model" not in stop.detail.lower():
+            if (
+                stop.code != "writer_failed"
+                or not session.model
+                or "model" not in stop.detail.lower()
+            ):
                 raise
-            self.note(Stop("reviewer_fallback", f"{session.model} unavailable: {stop.detail[:200]}"))
+            self.note(
+                Stop("reviewer_fallback", f"{session.model} unavailable: {stop.detail[:200]}")
+            )
             session.model, session.thread = None, None
             reply = session.send(text)
         verdict, findings = review.parse(reply)
@@ -126,8 +144,16 @@ class Run:
         return verdict, findings
 
     def execute(self):
-        base = capture.head(self.repo)
+        start_head = capture.head(self.repo)
         branch = capture.branch(self.repo)
+        # What was already uncommitted is the starting point, not part of the change.
+        base = capture.snapshot(
+            self.repo,
+            start_head,
+            start_head,
+            f"refs/myharness/{self.task}/start",
+            f"Harness {self.task} start",
+        )
         self.store.set_status(self.task, "running")
         prompt = WRITE.format(request=self.spec.strip())
         findings, command, commit, checked, verdict = [], None, base, None, None
@@ -141,6 +167,7 @@ class Run:
                 raise Stop("checkout_moved", "the writer switched branches")
             commit = capture.snapshot(
                 self.repo,
+                start_head,
                 base,
                 f"refs/myharness/{self.task}/round-{round_}",
                 f"Harness {self.task} round {round_}",
@@ -195,6 +222,7 @@ class Run:
             else "needs_attention"
         )
         self.claims = [dict(path=p, line=n, reason=why) for (p, n), why in claims.items()]
+        self.start_head = start_head
         return self.result(status, base, commit, checked, verdict, findings)
 
     def result(self, status, base, commit, checked, verdict, findings):
@@ -202,6 +230,7 @@ class Run:
         result = dict(
             task=self.task,
             status=status,
+            head=getattr(self, "start_head", None),
             base=base,
             commit=commit,
             files=capture.changed_files(self.repo, base, commit) if commit != base else [],

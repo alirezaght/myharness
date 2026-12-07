@@ -1,13 +1,12 @@
 {
   "hooks": {
-    "SessionStart": [
+    "UserPromptSubmit": [
       {
-        "matcher": "startup|resume|clear",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/bridge.py\" hook --host codex",
-            "timeoutSec": 15
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/intake.py\" --plain",
+            "timeoutSec": 30
           }
         ]
       }

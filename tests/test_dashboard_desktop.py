@@ -265,67 +265,6 @@ def test_owner_edit_during_setup_is_not_overwritten(tmp_path, capsys, monkeypatc
     assert sorted(p.name for p in directory.iterdir()) == ["launch.json"]
 
 
-def test_installed_desktop_reference_and_preview_helper_work_outside_repository(tmp_path):
-    plugin_copy = tmp_path / "installed plugin"
-    shutil.copytree(ROOT / "plugins/myharness", plugin_copy)
-    skill = (plugin_copy / "skills/harness/SKILL.md").read_text()
-    reference = (plugin_copy / "skills/harness/desktop.md").read_text()
-    assert "[desktop opening reference](desktop.md)" in skill
-    assert "${CLAUDE_PLUGIN_ROOT}/scripts/harness dashboard-desktop prepare-claude" in reference
-    assert "${CLAUDE_PLUGIN_ROOT}/scripts/harness dashboard-desktop external" in reference
-    assert "visible: true" in reference and "Opening it does not answer" in reference
-    project = tmp_path / "project with spaces"
-    (project / ".claude").mkdir(parents=True)
-    path = project / ".claude/launch.json"
-    original = {"autoVerify": False, "configurations": [{"name": "owner-app", "port": 3456}]}
-    path.write_text(json.dumps(original))
-    wrapper = plugin_copy / "scripts/harness"
-    environment = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
-    prepared = subprocess.run(
-        [
-            sys.executable,
-            str(wrapper),
-            "dashboard-desktop",
-            "prepare-claude",
-            "--project",
-            str(project),
-            "--task",
-            "installed-task",
-            "--origin",
-            "http://127.0.0.1:49123",
-        ],
-        cwd=tmp_path,
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert prepared.returncode == 0, prepared.stdout + prepared.stderr
-    receipt = json.loads(prepared.stdout)
-    assert json.loads(path.read_text())["configurations"] == original["configurations"] + [
-        receipt["entry"]
-    ]
-    receipt_path = tmp_path / "preview-receipt.json"
-    receipt_path.write_text(prepared.stdout)
-    cleaned = subprocess.run(
-        [
-            sys.executable,
-            str(wrapper),
-            "dashboard-desktop",
-            "cleanup-claude",
-            "--receipt",
-            str(receipt_path),
-        ],
-        cwd=tmp_path,
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert cleaned.returncode == 0, cleaned.stdout + cleaned.stderr
-    assert json.loads(path.read_text()) == original
-
-
 def test_owner_edit_during_cleanup_is_not_deleted(tmp_path, capsys, monkeypatch):
     from contextlib import contextmanager
 

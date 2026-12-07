@@ -1,6 +1,0 @@
-{
-  "schema_version": 1,
-  "default": "existing-workflow",
-  "qualified": [],
-  "evaluation": "https://github.com/alirezaght/myharness/issues/240"
-}

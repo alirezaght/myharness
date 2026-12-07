@@ -84,6 +84,7 @@ def repo(tmp_path, monkeypatch):
     )
     monkeypatch.setenv("FAKE_STATE", str(tmp_path / "calls.json"))
     monkeypatch.setenv("GH_TOKEN", "secret-token")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     return dict(repo=repo, fake=fake, home=home, calls=tmp_path / "calls.json")
 
 
@@ -115,7 +116,7 @@ def test_surviving_mutants_go_back_to_the_same_writer_until_tests_kill_them(repo
     status = subprocess.check_output(["git", "status", "--porcelain"], cwd=repo["repo"], text=True)
     assert (
         "calc.py" in status
-        and result["base"]
+        and result["head"]
         == subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=repo["repo"], text=True
         ).strip()
@@ -133,7 +134,9 @@ def test_spawned_agents_get_least_privilege(repo):
         assert c["env_gh"] is None, "no GitHub token reaches an agent"
         assert c["args"][c["args"].index("--setting-sources") + 1] == "project,local"
         assert "--strict-mcp-config" in c["args"]
-        assert set(c["settings"]) == {"model", "effortLevel", "permissions"}, "posture only, no hooks"
+        assert set(c["settings"]) == {"model", "effortLevel", "permissions"}, (
+            "posture only, no hooks"
+        )
         assert c["settings"]["permissions"] == {"defaultMode": "auto"}
     reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
     assert reviewers and all(c["settings"]["effortLevel"] == "medium" for c in reviewers)
@@ -222,3 +225,31 @@ def test_mutants_target_only_changed_non_test_code(repo):
     assert {"guard", "scope", "compare", "bound"} <= kinds
     scope = [m for m in found if m.kind == "scope" and "last statement" in m.description][0]
     assert "with lock:\n        items[a] -= n\n    items[b] += n" in scope.source
+
+
+def test_uncommitted_work_present_before_the_run_is_not_part_of_the_change(repo):
+    (repo["repo"] / "README.md").write_text("developer's own edit\n")
+    (repo["repo"] / "notes.txt").write_text("untracked notes\n")
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert sorted(result["files"]) == ["calc.py", "test_calc.py"]
+    reviewer = [c for c in calls(repo) if c["role"] == "reviewer"][0]
+    assert (
+        "notes.txt" not in reviewer["prompt"] and "developer's own edit" not in reviewer["prompt"]
+    )
+    assert (repo["repo"] / "README.md").read_text() == "developer's own edit\n", "left untouched"
+
+
+def test_run_by_task_id_acts_on_the_tasks_repository_from_anywhere(
+    repo, monkeypatch, tmp_path, capsys
+):
+    store = Store(repo["repo"])
+    task = store.create("Add fee(x).")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=elsewhere, check=True)
+    monkeypatch.chdir(elsewhere)
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    code = cli.main(["run", task, "--executable", str(repo["fake"])])
+    assert code == 0, capsys.readouterr()
+    assert (repo["repo"] / "calc.py").exists() and not (elsewhere / "calc.py").exists()

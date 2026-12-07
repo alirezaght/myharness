@@ -1,9 +1,0 @@
-{
-  "mcpServers": {
-    "harness-review": {
-      "command": "./scripts/harness-native-ui",
-      "args": ["--provider", "codex", "--in-session"],
-      "cwd": "."
-    }
-  }
-}

@@ -1,34 +1,13 @@
 #!/usr/bin/env python3
 """Generate the self-contained parts of the myharness plugin from this source tree (#177).
 
-The plugin (`plugins/myharness`) carries AL and Harness so that a plugin session has the AL skill,
-the AL role agents, `alctl` and `harness` without any global install. Those parts are generated
-here, never edited by hand:
+The plugin (`plugins/myharness`) carries the Harness package so a plugin session needs no global
+install. Its skills (`skills/harness`, `codex-skills/harness`), hooks and launchers are hand-written
+sources. The only generated part is:
 
-  skills/al/                 al/claude/skills/al (SKILL.md, scripts/*.py, reference/**), rewritten
-  skills/harness/SKILL.md    .claude/commands/harness.md as a skill, rewritten
-  agents/al-*.md             al/claude/agents/al-*.md without the frontmatter `hooks:` block
-  vendor/al/                 exactly al/installer/validator_origin.py:closure_paths(al)
-  vendor/review/             the standalone reference adapter for repository review hooks
-  vendor/harness/harness/    the `harness` package (tracked files only)
-  codex-skills/myharness/    a copy of skills/myharness for Codex, which must not load the
-                             Claude-only AL and Harness skills
+  vendor/harness/harness/    the `harness` package (tracked files only), plus the paired storage
+                             modules it imports
   version                    `version` in .claude-plugin/plugin.json and .codex-plugin/plugin.json
-
-Rewrites (deterministic; the build fails if a source form it does not know remains). Runtime
-scripts and data files are copied byte for byte:
-
-  skills/al/**.md    "$HOME/.local/bin/alctl", $HOME/.local/bin/alctl, ~/.local/bin/alctl
-                     -> ${CLAUDE_PLUGIN_ROOT}/scripts/alctl (the plugin's private launcher)
-                     $HOME/.claude/skills/al/ -> ${CLAUDE_PLUGIN_ROOT}/skills/al/
-                     the `/al` skill self-reference -> /myharness:al
-  skills/harness     (H = ${CLAUDE_PLUGIN_ROOT}/scripts/harness)
-                     uv run python -m harness.dashboard -> H dashboard
-                     uv run python -m harness.<m> -> H -m harness.<m>
-                     uv run harness / `harness ... -> H
-                     /al -> /myharness:al
-  agents             only the frontmatter `hooks:` block is removed (plugin agents ignore it; the
-                     Architect read-only guard runs from hooks/hooks.json instead)
 
 Usage:
   python3 scripts/build_plugin.py [--version X.Y.Z]          write the generated parts
@@ -40,7 +19,6 @@ the version already recorded in .claude-plugin/plugin.json is kept. Release: run
 """
 
 import argparse
-import importlib
 import re
 import shutil
 import subprocess
@@ -50,44 +28,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins/myharness"
 AL = ROOT / "al"
-GENERATED_DIRS = ("skills/al", "skills/harness", "agents", "vendor", "codex-skills")
+GENERATED_DIRS = ("vendor",)
 MANIFESTS = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json")
 VERSION = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 MANIFEST_VERSION = re.compile(r'("version"\s*:\s*")([^"]*)(")')
 
-ROOT_VAR = "${CLAUDE_PLUGIN_ROOT}"
-ALCTL = ROOT_VAR + "/scripts/alctl"
-HARNESS = ROOT_VAR + "/scripts/harness"
-AL_SKILL_REWRITES = (
-    ('"$HOME/.local/bin/alctl"', '"' + ALCTL + '"'),
-    ("$HOME/.local/bin/alctl", ALCTL),
-    ("${HOME}/.local/bin/alctl", ALCTL),
-    ("~/.local/bin/alctl", ALCTL),
-    ("$HOME/.claude/skills/al/", ROOT_VAR + "/skills/al/"),
-)
-# `/al` as a command: not part of a path (`skills/al/`, `al/claude`) or a longer word.
-SLASH_AL = re.compile(r"(?<![\w/.:$-])/al(?![\w/.:-])")
-HARNESS_REWRITES = (
-    ("../../harness/skills/harness/desktop.md", "desktop.md"),
-    ("../../../docs/native-ui.md", "native-ui.md"),
-    ("uv run python -m harness.dashboard", HARNESS + " dashboard"),
-    ("uv run python -m harness.", HARNESS + " -m harness."),
-    ("uv run harness", HARNESS),
-    ("`harness ", "`" + HARNESS + " "),
-    ("\n   harness dashboard-desktop ", "\n   " + HARNESS + " dashboard-desktop "),
-)
-
-
 class BuildError(Exception):
     pass
-
-
-def closure_paths():
-    """The bootstrap closure, from the same function `alctl bootstrap` uses."""
-    if str(AL) not in sys.path:
-        sys.path.insert(0, str(AL))
-    origin = importlib.import_module("installer.validator_origin")
-    return [Path(p) for p in origin.closure_paths(AL)]
 
 
 def canonical_storage_modules():
@@ -100,49 +47,6 @@ def canonical_storage_modules():
 
 def mode_of(path):
     return 0o755 if path.stat().st_mode & 0o111 else 0o644
-
-
-def rewrite_al_skill(text):
-    for old, new in AL_SKILL_REWRITES:
-        text = text.replace(old, new)
-    text = SLASH_AL.sub("/myharness:al", text)
-    if ".local/bin/alctl" in text or "$HOME/.claude/skills/al" in text:
-        raise BuildError("AL skill keeps a global path the build does not know how to rewrite")
-    return text
-
-
-def rewrite_harness_skill(text):
-    match = re.match(r"---\n(.*?)\n---\n", text, re.S)
-    if not match:
-        raise BuildError(".claude/commands/harness.md has no frontmatter")
-    head = [line for line in match.group(1).splitlines() if not line.startswith("name:")]
-    body = rewrite_harness_body(text[match.end() :])
-    return "---\nname: harness\n" + "\n".join(head) + "\n---\n" + body
-
-
-def rewrite_harness_body(body):
-    for old, new in HARNESS_REWRITES:
-        body = body.replace(old, new)
-    body = SLASH_AL.sub("/myharness:al", body)
-    if "uv run" in body or "python -m harness" in body:
-        raise BuildError("Harness skill keeps a `uv run` form the build does not know")
-    return body
-
-
-def strip_hooks(text, name):
-    match = re.match(r"---\n(.*?\n)---\n", text, re.S)
-    if not match:
-        raise BuildError(name + " has no frontmatter")
-    lines, kept, skipping = match.group(1).splitlines(keepends=True), [], False
-    for line in lines:
-        if line.startswith("hooks:"):
-            skipping = True
-            continue
-        if skipping and (line.startswith((" ", "\t")) or not line.strip()):
-            continue
-        skipping = False
-        kept.append(line)
-    return "---\n" + "".join(kept) + "---\n" + text[match.end() :]
 
 
 def harness_files():
@@ -163,7 +67,10 @@ def harness_files():
 
 
 def expected_files():
-    """{plugin-relative path: (bytes, mode)} for every generated file."""
+    """{plugin-relative path: (bytes, mode)} for every generated file: the vendored package only.
+
+    The skills, hooks and launcher in the plugin are hand-written sources, not copies.
+    """
     files = {}
 
     def put(name, data, mode=0o644):
@@ -171,46 +78,12 @@ def expected_files():
             raise BuildError("duplicate generated path " + name)
         files[name] = (data if isinstance(data, bytes) else data.encode(), mode)
 
-    put(
-        "vendor/review/verification_review_handoff.py",
-        (AL / "verification_review_handoff.py").read_bytes(),
-    )
-    skill_root = AL / "claude/skills/al"
-    for path in closure_paths():
-        relative = path.relative_to(AL).as_posix()
-        raw = path.read_bytes()
-        put("vendor/al/" + relative, raw, mode_of(path))
-        if skill_root in path.parents:
-            name = "skills/al/" + path.relative_to(skill_root).as_posix()
-            if path.suffix == ".md":
-                put(name, rewrite_al_skill(raw.decode("utf-8")), mode_of(path))
-            elif b".local/bin/alctl" in raw:
-                raise BuildError(name + " names the global alctl outside the skill's Markdown")
-            else:
-                put(name, raw, mode_of(path))
-    for path in sorted((AL / "claude/agents").glob("al-*.md")):
-        put("agents/" + path.name, strip_hooks(path.read_text(), path.name))
-    put(
-        "skills/harness/SKILL.md",
-        rewrite_harness_skill((ROOT / ".claude/commands/harness.md").read_text()),
-    )
-    put(
-        "skills/harness/desktop.md",
-        rewrite_harness_body((ROOT / "harness/skills/harness/desktop.md").read_text()),
-    )
-    put("skills/harness/native-ui.md", (ROOT / "docs/native-ui.md").read_bytes())
     for path in harness_files():
         put("vendor/harness/" + path.relative_to(ROOT).as_posix(), path.read_bytes(), mode_of(path))
     paired_storage = AL / "installer"
     for name in (*canonical_storage_modules(), "__init__.py"):
         path = paired_storage / name
-        put(
-            "vendor/harness/al/installer/" + name,
-            path.read_bytes(),
-            mode_of(path),
-        )
-    for name in ("myharness", "native-work", "light", "work"):
-        put(f"codex-skills/{name}/SKILL.md", (PLUGIN / f"skills/{name}/SKILL.md").read_bytes())
+        put("vendor/harness/al/installer/" + name, path.read_bytes(), mode_of(path))
     return files
 
 

@@ -1,0 +1,48 @@
+"""The only reasons Harness stops a run, classified once (#306).
+
+SAFETY stops end the run: continuing could lose the developer's work, act outside the repository,
+expose credentials, or report a result nobody verified. Everything else is ADVISORY: recorded in
+the result and the run continues. A new stop must name its kind; there is no third kind.
+"""
+
+SAFETY = "safety"
+ADVISORY = "advisory"
+
+# Every stop the core can raise, with its kind and the remedy printed to the developer.
+CATALOGUE = {
+    "not_a_repository": (SAFETY, "Run harness from inside a Git repository."),
+    "checkout_moved": (
+        SAFETY,
+        "The branch or HEAD changed while Harness ran; inspect the checkout "
+        "and run `harness run <task>` again.",
+    ),
+    "writer_failed": (
+        SAFETY,
+        "The writer session did not finish; read its log under the task folder and rerun.",
+    ),
+    "host_signed_out": (SAFETY, "Sign in to the host CLI (claude or codex) and rerun."),
+    "unknown_task": (SAFETY, "Start the task with /harness <request>, or pass --spec-file."),
+    "no_changes": (ADVISORY, "The writer changed nothing; the result reports it."),
+    "no_test_command": (ADVISORY, "No test command was found; checks were skipped."),
+    "tests_failed": (ADVISORY, "Delivered tests fail; findings go back to the writer."),
+    "reviewer_unparsed": (ADVISORY, "The reviewer reply had no verdict; it counts as no findings."),
+    "mutants_unsupported": (ADVISORY, "No mutable changed code was found; mutation was skipped."),
+    "reviewer_fallback": (
+        ADVISORY,
+        "The reviewer model was unavailable; the user's model reviewed.",
+    ),
+    "rounds_exhausted": (ADVISORY, "Findings remain after the last correction; they are reported."),
+}
+
+
+class Stop(Exception):
+    def __init__(self, code, detail=""):
+        if code not in CATALOGUE:
+            raise ValueError(f"unclassified stop {code!r}")
+        self.code = code
+        self.kind, self.remedy = CATALOGUE[code]
+        self.detail = detail
+        super().__init__(f"{code}: {detail}" if detail else code)
+
+    def record(self):
+        return dict(code=self.code, kind=self.kind, detail=self.detail, remedy=self.remedy)
