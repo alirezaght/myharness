@@ -25,9 +25,11 @@ task and actual agent invocation IDs.
 
 A writer handoff declares the typed `implementation-result` it expects. A
 native worker submits it through its operations channel. In an in-session run
-the conversation is the worker: publish it with `artifact output --name
-<name> --file <result> --contract-file <contract> --writer <writer id>` before
-`integration task-authored`, which releases dependent tasks.
+the conversation is the worker: while the writer is still active (before
+`writer finish`), publish it with `artifact output --name <name> --file <result>
+--writer <writer id> --result`. AL builds the typed result from the writer's
+handoff, so the conversation never writes the contract by hand. Then finish the
+writer and run `integration task-authored`, which releases dependent tasks.
 
 A check's scope may include read-only inputs that no task owns (a shared
 library, a lockfile, root CI or rule files); it must intersect at least one

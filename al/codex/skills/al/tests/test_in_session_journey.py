@@ -1,15 +1,13 @@
 """#298: an in-session run reaches dependent work and checks through supported commands only.
 
 The conversation is the worker: no native `submit_output`, no draft store. A writer's typed
-result goes through `artifact output --contract-file`, the core task's authored output releases
+result goes through `artifact output --result` while the writer is active, the core task's authored output releases
 its dependent, and a CI-style check that reads both tasks plus files no task owns (a lockfile,
 root CI config) is admitted. Every step is a public command; none is a fixture shortcut.
 """
 import json
 import sys
 
-import al_agent_contracts as C
-import al_agent_exchange as X
 import al_store as S
 from execution_helpers import bound, register_task, report
 
@@ -52,22 +50,37 @@ def test_in_session_typed_result_releases_the_dependent_task_and_checks_span_bot
     ok(cli, 'writer', 'handoff', '--id', 'write-core', '--body-file', str(body))
     (repo / 'svc/app.py').write_text('answer = 42\n')
 
-    # The typed result, through AL's validated channel (no worker in an in-session run).
+    # The typed result, through AL's validated channel (no worker in an in-session run):
+    # AL derives it from the writer's handoff, so the conversation never hand-builds a contract.
     st = S.load(sid)
-    writer = st['writers']['write-core']
-    assignment = writer['handoffs'][-1]['contract']
-    content = 'Core implemented: svc/app.py answers 42.'
-    result = C.make('implementation-result', X.context(st, 'engineer', 'core'), X.specification(st),
-                    'implementation-result', content, status='authored',
-                    inputs=assignment['required_inputs'], criteria=assignment['acceptance_criteria'],
-                    constraints=assignment['constraints'])
-    (tmp_path / 'result.md').write_text(content)
-    (tmp_path / 'contract.json').write_text(json.dumps(result))
+    (tmp_path / 'result.md').write_text('Core implemented: svc/app.py answers 42.')
     ok(cli, 'artifact', 'output', '--name', 'result.md', '--file', str(tmp_path / 'result.md'),
-       '--contract-file', str(tmp_path / 'contract.json'), '--writer', 'write-core')
+       '--writer', 'write-core', '--result')
+    published = S.load(sid)['agent_outputs']['result.md']
+    assert published['contract']['kind'] == 'implementation-result'
+    assert published['contract']['acceptance_criteria'] == \
+        st['writers']['write-core']['handoffs'][-1]['contract']['acceptance_criteria']
     assert S.load(sid)['agent_outputs']['result.md']['graph_revision'] == st['integration']['graph_revision']
 
+    again = ok(cli, 'artifact', 'output', '--name', 'result.md', '--file', str(tmp_path / 'result.md'),
+               '--writer', 'write-core', '--result')  # same bytes, same handoff: the same record
+    assert json.loads(again[1]) == published
+    body.write_text('Engineer owns svc/app.py; keep the answer stable.\n')  # a regenerated handoff
+    ok(cli, 'writer', 'handoff', '--id', 'write-core', '--body-file', str(body))
+    again = ok(cli, 'artifact', 'output', '--name', 'result.md', '--file', str(tmp_path / 'result.md'),
+               '--writer', 'write-core', '--result')  # same bytes, new contract: a new version
+    current = S.load(sid)
+    assert current['agent_output_history'][-1] == published
+    assert current['agent_outputs']['result.md']['contract'] != published['contract']
+    nowriter = cli('artifact', 'output', '--name', 'x.md', '--file', str(tmp_path / 'result.md'), '--result')
+    assert 'pass --writer' in str(nowriter[0]), nowriter
+    late = cli('artifact', 'output', '--name', 'both.md', '--file', str(tmp_path / 'result.md'),
+               '--writer', 'write-core', '--result', '--contract-file', str(tmp_path / 'result.md'))
+    assert 'not both' in str(late[0]), late
     ok(cli, 'writer', 'finish', '--id', 'write-core', '--outcome', 'success')
+    late = cli('artifact', 'output', '--name', 'late.md', '--file', str(tmp_path / 'result.md'),
+               '--writer', 'write-core', '--result')
+    assert 'before `writer finish`' in str(late[0]), late  # the refusal names its remedy
     assert report(cli, tmp_path, 'agent-update', {'id': 'engineer', 'status': 'Completed'})[0] == 0
     request = tmp_path / 'authored.json'
     request.write_text(json.dumps({'schema_version': 1, 'task_id': 'core',

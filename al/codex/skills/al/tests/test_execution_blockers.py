@@ -86,11 +86,11 @@ def test_missing_integration_fields_have_structured_recovery_without_mutation(cl
     controller.conn.close()
 
 
-def test_a_check_spanning_a_task_and_its_unfinished_dependent_runs_but_cannot_credit_early(
+def test_a_check_spanning_a_task_and_its_unfinished_dependent_runs_while_the_dependent_stays_blocked(
         cli, tmp_path, repo, monkeypatch):
     """#298: a CI-style check reads the core and the docs task that depends on it. It runs
     before the core is done (a check only reads), with read-only inputs no task owns; the
-    dependent task still cannot finish until its dependency is current."""
+    dependent task's own admission still refuses until its dependency is current."""
     controller, _, sid = bound(cli, tmp_path, repo, monkeypatch)
     assert cli('spec-gate', 'SPEC_READY')[0] == 0
     assert cli('classify', 'STANDARD', '--designer', 'no', '--implementers', 'al-engineer')[0] == 0

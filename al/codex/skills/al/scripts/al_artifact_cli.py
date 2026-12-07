@@ -33,6 +33,27 @@ def read_input(a):
     return raw, source
 
 
+def _result_contract(st, writer, raw):
+    """The implementation-result the writer's current handoff declares, for these bytes.
+
+    An in-session writer has no worker channel that writes it, so AL derives it from the
+    handoff contract instead of the conversation hand-building one (#298)."""
+    import al_agent_contracts as C
+    import al_agent_exchange as X
+    declared = (writer.get('handoffs') or [{}])[-1].get('contract')
+    if not declared:
+        refuse('--result needs a writer handoff that declares its typed result: run'
+               ' `writer handoff --id ' + writer['id'] + '` first')
+    try:
+        text = raw.decode('utf-8')
+    except UnicodeDecodeError:
+        refuse('--result content must be UTF-8 text')
+    return C.make('implementation-result', X.context(st, writer.get('agent') or writer['id'], writer.get('task')),
+                  X.specification(st), 'implementation-result', text, status='authored',
+                  inputs=declared['required_inputs'], criteria=declared['acceptance_criteria'],
+                  constraints=declared['constraints'])
+
+
 def cmd_artifact(a, sid):
     st = al_store.load(sid)
     if a.action == 'show':
@@ -63,14 +84,22 @@ def cmd_artifact(a, sid):
         import al_proof_json as J
         J.loads(raw)
     contract = None
-    if getattr(a, 'contract_file', None):
+    if getattr(a, 'contract_file', None) and getattr(a, 'result', False):
+        refuse('give either --result or --contract-file, not both')
+    if getattr(a, 'contract_file', None) or getattr(a, 'result', False):
         from al_agent_exchange import context, specification, reader
         from al_agent_contracts import validate
         import al_proof_json as J
+        if not a.writer:
+            refuse('typed output names its writer: pass --writer <writer id>')
         writer = st['writers'].get(a.writer)
         if not writer or writer['state'] != 'ACTIVE':
-            refuse('typed output requires its current active writer')
-        contract = J.loads(Path(a.contract_file).read_bytes())
+            refuse('typed output requires its current active writer: publish it before'
+                   ' `writer finish`, or start the writer again and regenerate its handoff')
+        if a.result:
+            contract = _result_contract(st, writer, raw)
+        else:
+            contract = J.loads(Path(a.contract_file).read_bytes())
         validate(contract, context=context(st, writer.get('agent') or writer['id'], writer.get('task')),
                  specification=specification(st), resolve=reader(st))
         from al_agent_contracts import fingerprint, ContractError
@@ -87,9 +116,12 @@ def cmd_artifact(a, sid):
             raise ContractError('/acceptance_criteria', kind='implementation-result')
     prior = st.get('agent_outputs', {}).get(a.name)
     if prior:
-        if A.digest(raw) == prior['artifact']['sha256']:
+        same_bytes = A.digest(raw) == prior['artifact']['sha256']
+        if same_bytes and (contract is None or contract == prior.get('contract')):
             A.read(prior['artifact']);print(json.dumps(prior, sort_keys=True));return
-        if a.expected_sha256 != prior['artifact']['sha256']:
+        # The same bytes under a new typed contract (a regenerated handoff) are a new version,
+        # not a silent no-op that keeps the stale contract (#298).
+        if not same_bytes and a.expected_sha256 != prior['artifact']['sha256']:
             refuse('named output already exists; provide its current --expected-sha256 to publish a new version')
     elif a.expected_sha256:
         refuse('named output has no previous version for --expected-sha256')
@@ -123,5 +155,7 @@ def register(sub):
     p = children.add_parser('output');p.add_argument('--name', required=True)
     source = p.add_mutually_exclusive_group(required=True)
     source.add_argument('--file');source.add_argument('--stdin', action='store_true')
-    p.add_argument('--expected-sha256');p.add_argument('--contract-file');p.add_argument('--writer');p.set_defaults(fn=cmd_artifact)
+    p.add_argument('--expected-sha256');p.add_argument('--contract-file');p.add_argument('--writer')
+    p.add_argument('--result', action='store_true', help="publish the writer's typed implementation result from its handoff")
+    p.set_defaults(fn=cmd_artifact)
     p = children.add_parser('show');p.add_argument('--name', required=True);p.set_defaults(fn=cmd_artifact)

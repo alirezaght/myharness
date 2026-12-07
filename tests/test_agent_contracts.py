@@ -394,6 +394,13 @@ def test_in_session_typed_result_comes_from_als_validated_output_record(
     foreign["agent_outputs"]["result.md"]["contract"]["context"]["epoch"] = "earlier-epoch"
     with pytest.raises(C.ContractError):
         require_typed_result(execution, foreign, "handoff-task")
+    superseded = copy.deepcopy(state)  # a later writer reused the name; the earlier result stays
+    superseded["agent_output_history"] = [superseded["agent_outputs"].pop("result.md")]
+    superseded["agent_outputs"] = {
+        "result.md": {"name": "result.md", "artifact": record["artifact"], "contract": None},
+        "broken.md": {"name": "broken.md", "contract": {"kind": "implementation-result"}},
+    }
+    require_typed_result(execution, superseded, "handoff-task")
     stale = copy.deepcopy(state)
     stale["agent_outputs"]["result.md"]["graph_revision"] -= 1
     with pytest.raises(C.ContractError, match="expected_outputs"):
@@ -401,3 +408,31 @@ def test_in_session_typed_result_comes_from_als_validated_output_record(
     path.write_text(content + " (changed)")
     with pytest.raises((C.ContractError, ValueError)):
         require_typed_result(execution, state, "handoff-task")
+
+
+def test_only_an_in_session_result_may_leave_its_epoch_unobserved():
+    """#298: AL's in-session context carries no epoch; a native worker's result must carry the
+    current one, so an unobserved epoch never passes for a native run."""
+    from harness.agent_results import _same_epoch
+
+    execution = {"epoch_id": "e-2", "authority_generation": 3}
+    unobserved = {
+        "epoch": None,
+        "authority_generation": None,
+        "applicability": {"epoch": "not-observed", "authority_generation": "not-observed"},
+    }
+    assert _same_epoch(unobserved, execution, observed=False)
+    assert not _same_epoch(unobserved, execution, observed=True)
+    assert not _same_epoch({**unobserved, "epoch": "e-1"}, execution, observed=False)
+    assert _same_epoch({"epoch": "e-2", "authority_generation": 3}, execution, observed=True)
+
+
+def test_an_in_session_report_reference_names_its_remedy(monkeypatch):
+    """#298: an in-session run has no worker report channel; a `report` output names the route
+    that works instead of an unexplained provenance refusal."""
+    import harness.execution_in_session as in_session
+    from harness.execution_authority import ExecutionConflict, require_authored_report
+
+    monkeypatch.setattr(in_session, "execution_mode", lambda execution: in_session.IN_SESSION)
+    with pytest.raises(ExecutionConflict, match="Engineer or Builder task owns"):
+        require_authored_report({"handoff_path": "/nonexistent/handoff.json"}, {}, "core", "r")

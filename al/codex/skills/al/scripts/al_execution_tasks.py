@@ -99,7 +99,11 @@ def authority(st, operation, task=None, delivery=None):
         if len(output) > 65536 or proc.returncode != 0 or reply != expected:
             raise ValueError('authority response mismatch')
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        refuse('execution authority unavailable: ' + (_authority_reason(errors) or str(exc)))
+        reason = _authority_reason(errors)
+        # The authority's own reason; the exception only names its kind (its text may be parse
+        # noise or the child's argv).
+        refuse('execution authority unavailable: '
+               + (f'{reason} ({type(exc).__name__})' if reason else str(exc)))
     return reply
 
 
@@ -217,9 +221,9 @@ def admit_check(st, spec, *, gate_context=None):
         if saved == 'Completed':
             task['status'] = 'Waiting'
         try:
-            # A check only reads (#298): its result credits a task at `task-finish`, which
-            # requires current dependencies again and binds their receipts, so a check may
-            # run before a dependency is done. Blockers, revalidation and authority still apply.
+            # A check only reads (#298): its result credits a task only at `task-finish`,
+            # which requires current dependencies again, so a check may run before a
+            # dependency is done. Blockers, revalidation and authority still apply.
             require_task_admission(st, tid, check_scope=spec['scope'], dependencies=False)
         finally:
             task['status'] = saved

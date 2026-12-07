@@ -122,6 +122,14 @@ def require_execution_authority(
 
 def require_authored_report(execution, state, task_id, resource):
     from harness.execution_artifacts import output_reports
+    from harness.execution_in_session import IN_SESSION, execution_mode
+
+    if execution_mode(execution) == IN_SESSION:  # no worker report channel: name the remedy (#298)
+        raise ExecutionConflict(
+            "an in-session run has no worker report channel, so it cannot take report outputs;"
+            " make the deliverable a file an Engineer or Builder task owns and declare it as a"
+            " `source` output_ref"
+        )
 
     reports = output_reports(Path(execution["handoff_path"]).parent / "operations/drafts")
     row = next((r for r in reports if r["resource"] == resource), None)
