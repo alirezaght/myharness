@@ -163,6 +163,20 @@ def test_without_a_change_block_or_signals_the_packet_says_so_and_skips_their_se
     assert "## The writer's CHANGE block" not in prose
 
 
+@pytest.mark.parametrize(
+    "analysis, block",
+    [
+        ("", False),
+        (None, False),
+        ("CHANGE: I updated calc.py", False),
+        ("OWNER: the server\nCHOICE: settle on its own", True),
+    ],
+)
+def test_a_change_block_needs_two_fields(analysis, block):
+    # one predicate for the review packet, the correction prompt and the result's root cause
+    assert review.has_change_block(analysis) is block
+
+
 def test_test_evidence_is_carried_only_when_given():
     tests = dict(command="pytest -q", exit=1, tail="FAILED test_calc.py::test_edges")
     assert "FAILED test_calc.py::test_edges" in review.packet(REQUEST, DIFF, tests=tests)

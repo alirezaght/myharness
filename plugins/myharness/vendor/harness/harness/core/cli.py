@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from .executor import Run, compact
+from .executor import ROUNDS, Run, compact
 from .stops import Stop
 from .store import Store, repository_of
 
@@ -143,6 +143,7 @@ def start_worker(store, task, repo, args):
         if value:
             argv += [flag, value]
     argv += ["--no-context"] * bool(args.no_context) + ["--verbose"] * bool(args.verbose)
+    argv += ["--mutants"] * bool(args.mutants)
     with (folder / "worker.log").open("w") as log:
         proc = subprocess.Popen(
             argv,
@@ -171,11 +172,14 @@ def main(argv=None):
     r.add_argument("--writer-model")
     r.add_argument("--reviewer-model")
     r.add_argument("--reviewer-effort", default="medium")
-    r.add_argument("--rounds", type=int, default=3)
+    r.add_argument("--rounds", type=int, default=ROUNDS)
     r.add_argument("--json", action="store_true", help="print the full result")
     r.add_argument("--verbose", action="store_true", help="progress on stderr")
     r.add_argument(
         "--no-context", action="store_true", help="run without the context graph (ablation)"
+    )
+    r.add_argument(
+        "--mutants", action="store_true", help="also run diff-targeted mutants on the tests"
     )
     r.add_argument("--wait", type=int, default=WAIT, help="seconds to wait for the result")
     r.add_argument("--foreground", action="store_true", help="run in this process (the worker)")
@@ -263,6 +267,7 @@ def main(argv=None):
             args.rounds,
             log=(lambda m: print(m, file=sys.stderr)) if args.verbose else (lambda m: None),
             use_context=not args.no_context,
+            use_mutants=args.mutants,
         )
         try:
             result = run.execute()  # records a stopped result itself before raising

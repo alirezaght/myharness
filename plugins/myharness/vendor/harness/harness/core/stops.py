@@ -84,6 +84,20 @@ CATALOGUE = {
         ADVISORY,
         "The right fix belongs to a component outside the request; decide and amend the task.",
     ),
+    "check_unavailable": (
+        ADVISORY,
+        "A model-free check (slop, risk or coordination) failed; the run went on without it.",
+    ),
+    "cut_failed": (
+        ADVISORY,
+        "The removal round failed the suite or grew the change. Your checkout keeps it; the "
+        "result's restore command brings back the last passing capture.",
+    ),
+    "cut_skipped": (
+        ADVISORY,
+        "A removal round would likely have taken the run past its time budget; the change is "
+        "approved and the removal candidates are listed for you.",
+    ),
 }
 
 

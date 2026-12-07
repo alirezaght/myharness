@@ -1,11 +1,13 @@
-"""`harness run`: the whole change in code, one compact result (#304).
+"""`harness run`: the whole change in code, one compact result (#304, #313).
 
-    writer → capture → (tests + mutants) ∥ review → findings? → same writer → … → result
+    writer → capture → slop, risk, coordination → tests ∥ review → findings? → same writer → result
 
-The run ends APPROVED when the captured commit's delivered tests pass, every generated mutant is
-killed and the reviewer approves. When the last correction round still leaves findings, the run
-ends NEEDS_ATTENTION with them: Harness reports instead of blocking. Only a safety stop
-(stops.SAFETY) ends a run early.
+The run ends APPROVED when the captured commit's delivered tests pass and the reviewer approves.
+Findings go back to the same writer for one correction round. A round that answers only `remove`
+and `reuse` findings is a cut: it may add nothing, gets no second review, and is skipped (its
+findings listed) when it would likely take the run past its own time budget. When findings
+remain, the run ends NEEDS_ATTENTION with them: Harness reports instead of blocking. Mutation
+testing runs only when asked (--mutants). Only a safety stop (stops.SAFETY) ends a run early.
 """
 
 import re
@@ -14,11 +16,17 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
-from . import capture, checks, context, coordination, mutants, review
+from . import capture, checks, context, coordination, mutants, review, risk, slop
 from .hosts import Session
 from .stops import ADVISORY, Stop
 
-ROUNDS = 3  # the first write and up to two corrections
+ROUNDS = 2  # the first write and one correction
+# The run's own time budget (owner, 2026-12-07), from what the run measured: BUDGET times the
+# writer's first round. A removal round is estimated at CUT_ESTIMATE of that round.
+BUDGET = 2.0
+CUT_ESTIMATE = 0.5
+CUTS = ("remove", "reuse")  # the finding kinds a removal round answers
+RESTORE = "git restore --source={ref} --worktree -- :/"
 # A different, stronger model reviews than the one that wrote (independent blind spots); token
 # counts do not depend on the model. Falls back to the user's own model when it is unavailable.
 # Each role gets the model that is best at it (owner's choice, 2026-12-07). Claude: the user's
@@ -74,13 +82,22 @@ block.""",
 )
 PACKET = "Existing code related to this request. Use these before adding anything:"
 
-CORRECT = """Independent checks of your last change found the problems below. Fix them within the
-original request, keep every test passing, and run the tests again. A surviving mutant that cannot
-change any observable behavior needs no test: instead write one line
-`UNOBSERVABLE: <path>:<line> <why>` (an independent reviewer checks the claim). Finish with the
-TEST_COMMAND line again.
+CORRECT = """Independent checks of your last change found the problems below. {task} Run the
+tests again.{claim}
 
-{findings}"""
+{findings}
+
+End your reply with {ending}"""
+FIX = "Fix them within the original request and keep every test passing."
+CUT = "Make these deletions or replacements, add nothing else, and keep the suite passing."
+CLAIM_LINE = """
+A surviving mutant that cannot change any observable behavior needs no test: instead write one
+line `UNOBSERVABLE: <path>:<line> <why>` (an independent reviewer checks the claim)."""
+ENDING = "the TEST_COMMAND line."
+CHANGE_ENDING = (
+    "the CHANGE block again, updated to the change you now deliver, then the TEST_COMMAND line "
+    "last."
+)
 
 CLAIM = re.compile(r"^\s*UNOBSERVABLE:\s*(\S+?):(\d+)\s+(.+?)\s*$", re.MULTILINE)
 FIELDS = (
@@ -140,6 +157,22 @@ def analysis(reply):
     return "\n".join(f"{k}: {fields[k]}" for k in FIELDS if k in fields)
 
 
+def correction(findings, cut, change_block, claims):
+    """The writer's correction prompt: a cut (only `remove`/`reuse` findings) adds nothing."""
+    return CORRECT.format(
+        task=CUT if cut else FIX,
+        claim=CLAIM_LINE if claims else "",
+        findings="\n".join(f"{i}. {f}" for i, f in enumerate(findings, 1)),
+        ending=CHANGE_ENDING if change_block else ENDING,
+    )
+
+
+def over_budget(elapsed, first):
+    """Whether a removal round would likely take the run past its budget. `elapsed` is the run's
+    wall time so far and `first` the writer's first round, in seconds; under 1 s counts as 1 s."""
+    return elapsed + CUT_ESTIMATE * first > BUDGET * max(first, 1)
+
+
 def out_of_scope(reply):
     """The owner-side fix the writer says lies outside the request, or None."""
     match = OUT_OF_SCOPE.search(reply or "")
@@ -162,6 +195,7 @@ class Run:
         home=None,
         log=print,
         use_context=True,
+        use_mutants=False,
     ):
         self.store, self.task, self.repo = store, task, repo
         self.spec = store.get(task)["spec"]
@@ -194,10 +228,14 @@ class Run:
         self.notes = []
         self.reviewers = []
         self.use_context = use_context
+        self.use_mutants = use_mutants
         self.raised = []  # (source, finding) across rounds, written back to the context graph
         self.analysis = ""  # the writer's CHANGE block
         self.coordination = None  # the last round's coordination report
         self.ownership = None  # the reviewer's answer to the ownership question
+        self.review_partial = False
+        self.removal_candidates = []  # `remove`/`reuse` findings left unmade to stay in budget
+        self.restore = None  # the command that restores the last passing capture after a cut
         self.context_stats = dict(writer=None, reviewers=[], remembered=0)
 
     def stage(self, name, started, **extra):
@@ -227,7 +265,7 @@ class Run:
         with checks.frozen_copy(self.repo, commit) as tree:
             tests = checks.run_tests(command, tree, self.repo)
         result = dict(tests=tests, mutants=None, unverified=[])
-        if tests["passed"]:
+        if self.use_mutants and tests["passed"]:
             generated = mutants.generate(self.repo, base, commit)
             if generated:
                 try:
@@ -256,7 +294,37 @@ class Run:
         )
         return result
 
-    def review(self, base, commit, previous, command=None):
+    def signals(self, base, commit, reviewed):
+        """The model-free checks on the capture, read-only and quick: the coordination report and,
+        for a round that is `reviewed`, the slop candidates and risk signals for the reviewer. A
+        check that fails is noted and left out; it never stops the run."""
+
+        def safely(name, check):
+            try:
+                return check()
+            except Exception as exc:  # noqa: BLE001 - an unverified check reports, never blocks
+                self.note(Stop("check_unavailable", f"{name}: {type(exc).__name__}: {exc}"[:300]))
+                return None
+
+        self.coordination = safely(
+            "coordination", lambda: coordination.detect(self.repo, base, commit, self.spec)
+        )
+        if self.coordination and self.coordination["suspected"]:
+            keys = ", ".join(self.coordination["keys"]) or "side channel"
+            self.note(Stop("coordination_patch", keys))
+        if not reviewed:
+            return None, None
+        return (
+            safely("slop", lambda: slop.candidates(self.store, self.repo, base, commit)),
+            safely("risk", lambda: risk.signals(self.repo, base, commit)),
+        )
+
+    def added(self, base, commit):
+        """Non-test lines the change adds; a line that only moved is not added."""
+        lines = coordination.added_lines(self.repo, base, commit)
+        return sum(1 for path, _, _ in lines if not coordination.TEST.search(path))
+
+    def review(self, base, commit, previous, command=None, candidates=None, risks=None):
         started = time.time()
         session = self.make_reviewer(len(self.reviewers) + 1)
         self.reviewers.append(session)
@@ -277,6 +345,8 @@ class Run:
             diff,
             analysis=self.analysis,
             context=packet or None,
+            candidates=candidates,
+            risks=risks,
             coordination=self.coordination,
             previous=previous,
             command=command,
@@ -345,6 +415,7 @@ class Run:
             raise
 
     def _execute(self):
+        run_started = time.time()
         try:
             start_head = capture.head(self.repo)
         except subprocess.CalledProcessError:
@@ -377,6 +448,9 @@ class Run:
         # line is a new finding.
         claims = {}
         last_survivors = []
+        first = 0.0  # the writer's first round, in seconds: the run's own budget unit
+        cut = False  # this round answers only `remove`/`reuse` findings
+        settled = False  # the last review's findings were all removals, made or listed
         for round_ in range(1, self.rounds + 1):
             started = time.time()
             self.log(f"harness: round {round_}: writer")
@@ -389,9 +463,12 @@ class Run:
                 # findings: reported, not thrown away.
                 self.note(Stop("correction_failed", stop.detail[:300]))
                 break
+            if round_ == 1:
+                first = time.time() - started
             self.stage("write", started, round=round_)
             if capture.branch(self.repo) != branch:
                 raise Stop("checkout_moved", "the writer switched branches")
+            previous = commit  # the last round's capture, which a cut is measured against
             commit = capture.snapshot(
                 self.repo,
                 start_head,
@@ -411,17 +488,8 @@ class Run:
             if proposal := out_of_scope(reply):
                 outside = proposal
                 self.note(Stop("owner_fix_outside_scope", outside[:300]))
-            try:
-                self.coordination = coordination.detect(self.repo, base, commit, self.spec)
-            except (OSError, subprocess.SubprocessError) as exc:
-                self.coordination = None
-                self.note(Stop("context_unavailable", f"coordination check: {exc}"[:300]))
-            if self.coordination and self.coordination["suspected"]:
-                self.note(
-                    Stop(
-                        "coordination_patch", ", ".join(self.coordination["keys"]) or "side channel"
-                    )
-                )
+            # A cut is not reviewed again: the slop and risk checks only feed a review.
+            candidates, risks = self.signals(base, commit, reviewed=not cut)
             new_claims = {}
             for p, n, why in CLAIM.findall(reply):
                 for m in last_survivors:
@@ -434,16 +502,22 @@ class Run:
                 f"{why} Raise a finding if that is wrong."
                 for (p, n, desc), why in new_claims.items()
             ]
-            self.log(f"harness: round {round_}: checks and review in parallel")
+            self.log(f"harness: round {round_}: checks" + ("" if cut else " and review"))
             with ThreadPoolExecutor(2) as pool:
-                review_job = pool.submit(self.review, base, commit, to_verify or None, command)
+                review_job = None
+                if not cut:
+                    review_job = pool.submit(
+                        self.review, base, commit, to_verify or None, command, candidates, risks
+                    )
                 checked = self.check(base, commit, command) if command else None
-                verdict, review_findings = review_job.result()
+                if review_job:
+                    verdict, review_findings = review_job.result()
+                else:
+                    self.ownership, review_findings = None, []  # this capture was not asked
             last_survivors = (checked and checked["mutants"] or {}).get("survivors", [])
             if not command:
                 self.note(Stop("no_test_command"))
-            findings = []
-            sources = []
+            sent, findings, sources, kinds = findings, [], [], []
             if checked and not checked["tests"]["passed"]:
                 self.note(Stop("tests_failed", checked["tests"]["tail"][-300:]))
                 findings.append(
@@ -461,8 +535,10 @@ class Run:
                     if (m["path"], m["line"], m["description"]) not in claims
                 ]
                 sources += ["mutants"] * (len(findings) - len(sources))
+            kinds += ["requirement"] * len(findings)
             findings += [f["text"] for f in review_findings]
             sources += ["reviewer"] * len(review_findings)
+            kinds += [f["kind"] for f in review_findings]
             if checked and (checked["mutants"] or {}).get("unreliable") and round_ < self.rounds:
                 findings.append(
                     UNRELIABLE_FINDING.format(
@@ -470,6 +546,7 @@ class Run:
                     )
                 )
                 sources.append("mutants")
+                kinds.append("requirement")
             # The detector only asks; the reviewer's answer decides.
             if (
                 self.coordination
@@ -484,28 +561,51 @@ class Run:
                     )
                 )
                 sources.append("coordination")
+                kinds.append("cause")
             self.raised += list(zip(sources, findings, strict=True))
+            settled = cut and not findings
+            if cut:
+                failed = bool(checked) and not checked["tests"]["passed"]
+                before, after = self.added(base, previous), self.added(base, commit)
+                if failed or after > before:
+                    # The checkout keeps the cut (Harness never rewrites it); the result names
+                    # the capture to go back to.
+                    self.restore = RESTORE.format(
+                        ref=f"refs/myharness/{self.task}/round-{round_ - 1}"
+                    )
+                    why = (
+                        "the suite fails"
+                        if failed
+                        else f"the change grew from {before} to {after} non-test lines"
+                    )
+                    self.note(Stop("cut_failed", f"{why} after the removal round"))
+                    findings = sent + findings
+                    break
             if not findings or outside:
                 break  # an owner-side fix outside the request is the developer's decision
             if round_ == self.rounds:
                 self.note(Stop("rounds_exhausted", f"{len(findings)} finding(s) remain"))
                 break
-            prompt = CORRECT.format(
-                findings="\n".join(f"{i}. {f}" for i, f in enumerate(findings, 1))
+            cut = all(k in CUTS for k in kinds)
+            if cut and over_budget(time.time() - run_started, first):
+                self.note(Stop("cut_skipped", f"{len(findings)} removal candidate(s)"))
+                self.removal_candidates, findings, settled = findings, [], True
+                break
+            prompt = correction(
+                findings,
+                cut,
+                review.has_change_block(self.analysis),
+                claims=self.use_mutants and not cut,
             )
-            if self.analysis:
-                prompt += (
-                    "\n\nEnd with the CHANGE block again, updated to the change you now deliver."
-                )
         status = (
             "approved"
             if commit != base
             and not findings
             and checked
             and checked["tests"]["passed"]
-            and verdict == "APPROVE"
+            and (verdict == "APPROVE" or settled)
             and not checked["unverified"]
-            and not getattr(self, "review_partial", False)
+            and not self.review_partial
             and not outside
             and not withheld
             else "needs_attention"
@@ -535,7 +635,9 @@ class Run:
             review=verdict,
             unobservable_claims=getattr(self, "claims", []),
             open_findings=findings,
-            root_cause=self.analysis or None,
+            removal_candidates=self.removal_candidates,
+            restore=self.restore,
+            root_cause=self.analysis if review.has_change_block(self.analysis) else None,
             coordination=self.coordination
             and dict(
                 suspected=self.coordination["suspected"],
@@ -579,7 +681,10 @@ def compact(result):
     ]
     if m:
         parts.append(f"mutants killed {m['killed']}/{m['total']}")
-    parts.append(f"review {result['review'] or 'none'}")
+    review = result["review"] or "none"
+    if result["status"] == "approved" and review != "APPROVE":
+        review += " (removals only)"  # made in a cut round, or listed below
+    parts.append(f"review {review}")
     parts.append(
         f"{result['rounds']} writer round(s), {result['usage']['tokens']:,} tokens, "
         f"{result['seconds']:.0f} s"
@@ -587,6 +692,12 @@ def compact(result):
     line = "; ".join(parts)
     if result["open_findings"]:
         line += "\nopen findings:\n" + "\n".join(f"- {f[:400]}" for f in result["open_findings"])
+    if result.get("removal_candidates"):
+        line += "\nremoval candidates (not made):\n" + "\n".join(
+            f"- {f[:400]}" for f in result["removal_candidates"]
+        )
+    if result.get("restore"):
+        line += f"\nrestore the last passing change: {result['restore']}"
     for n in result["notes"]:
         line += f"\nnote: {n['code']}: {n['remedy']}"
     return line

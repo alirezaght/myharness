@@ -47,10 +47,15 @@ OWNERSHIP_FORMAT = (
 )
 
 
+def has_change_block(analysis):
+    """Whether the writer's analysis (executor.analysis) is a CHANGE block: two fields or more.
+    One matched field is a prose line that happens to start with a field name, not a block."""
+    return bool(analysis) and "\n" in analysis.strip()
+
+
 def _change_block(analysis):
-    """The writer's CHANGE block, or the note that it gave none: one matched field is a prose
-    line that happens to start with a field name, not a block."""
-    if analysis and "\n" in analysis.strip():
+    """The writer's CHANGE block, or the note that it gave none."""
+    if has_change_block(analysis):
         return "## The writer's CHANGE block\n" + analysis.strip()
     note = "The writer gave no CHANGE block."
     return f"{note} The one field it gave: {analysis.strip()}" if analysis else note

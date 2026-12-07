@@ -64,6 +64,26 @@ FAKE = textwrap.dedent(f'''\
                 reply += ("\\nCHANGE:\\n- CAUSE: the server waits for a follow-up\\n"
                           "- OWNER: the server holds the state\\n"
                           "- CHOICE: the server settles on its own")
+        elif scenario.startswith("bloated"):
+            # Round 1 adds a single-use helper and a comment that restates the code; round 2
+            # removes them, breaks the suite (-break) or adds more (-grow).
+            tests = ["from calc import fee", "def test_fee():", "    assert fee(3) == 0",
+                     "    assert fee(10) == 0", "    assert fee(11) == 5"]
+            bloated = ("def _is_small(x):\\n    return x <= 10\\n\\n\\n"
+                       "def fee(x):\\n    # return 0 for small values, else 5\\n"
+                       "    if _is_small(x):\\n        return 0\\n    return 5\\n")
+            if len(writes) == 1:
+                Path("calc.py").write_text(bloated)
+            elif scenario == "bloated-break":
+                Path("calc.py").write_text("def fee(x):\\n    return 0\\n")
+            elif scenario == "bloated-grow":
+                Path("calc.py").write_text(
+                    "def _limit():\\n    return 10\\n\\n\\n" + bloated.replace("<= 10", "<= _limit()"))
+            else:
+                Path("calc.py").write_text(
+                    "def fee(x):\\n    if x <= 10:\\n        return 0\\n    return 5\\n")
+        elif scenario == "nothing":
+            tests = None
         elif scenario == "claim-then-new":
             cond = "x <= 10" if len(writes) == 1 else "10 >= x"
             Path("calc.py").write_text(f"def clamp(x):\\n    if {{cond}}:\\n        return x\\n    return 10\\n")
@@ -82,15 +102,24 @@ FAKE = textwrap.dedent(f'''\
             tests = ["from calc import fee", "def test_small():", "    assert fee(3) == 0"]
             if len(writes) > 1 or scenario == "strong":
                 tests += ["def test_edges():", "    assert fee(10) == 0", "    assert fee(11) == 5"]
-        Path("test_calc.py").write_text("\\n".join(tests) + "\\n")
+        if tests:
+            Path("test_calc.py").write_text("\\n".join(tests) + "\\n")
     else:
         review = os.environ.get("FAKE_REVIEW", "approve")
         if review == "fail":
             print(json.dumps(dict(type="result", subtype="error_during_execution", is_error=True,
                                   result="overloaded")))
             sys.exit(1)
-        reply = "Looks fine to me." if review == "garbage" else json.dumps(
-            dict(verdict="APPROVE", findings=[], **(dict(ownership=review) if review in ("owner", "coordination") else {{}})))
+        first = len([c for c in calls if c["role"] == "reviewer"]) == 1
+        if review in ("remove", "risk") and first:
+            # One finding of that kind on the first review; later reviews approve.
+            problem = dict(remove="`_is_small` is a single-use helper and the comment restates the code.",
+                           risk="the fee is read once per item in a loop.")[review]
+            reply = json.dumps(dict(verdict="REQUEST_CHANGES", findings=[dict(
+                kind=review, where="calc.py:1", problem=problem, fix="Inline it.")]))
+        else:
+            reply = "Looks fine to me." if review == "garbage" else json.dumps(
+                dict(verdict="APPROVE", findings=[], **(dict(ownership=review) if review in ("owner", "coordination") else {{}})))
     print(json.dumps(dict(type="result", subtype="success", is_error=False, session_id=session, result=reply,
                           usage=dict(input_tokens=100, output_tokens=10, cache_read_input_tokens=1000,
                                      cache_creation_input_tokens=0))))
@@ -131,10 +160,10 @@ def repo(tmp_path, monkeypatch):
     return dict(repo=repo, fake=fake, home=home, calls=tmp_path / "calls.json")
 
 
-def execute(r, scenario="weak-then-strong", monkeypatch=None):
+def execute(r, **options):
     store = Store(r["repo"])
     task = store.create("Add clamp(x): values above 10 become 10.")
-    run = Run(store, task, r["repo"], executable=str(r["fake"]), home=r["home"])
+    run = Run(store, task, r["repo"], executable=str(r["fake"]), home=r["home"], **options)
     return store, task, run
 
 
@@ -143,7 +172,7 @@ def calls(r):
 
 
 def test_surviving_mutants_go_back_to_the_same_writer_until_tests_kill_them(repo):
-    store, task, run = execute(repo)
+    store, task, run = execute(repo, use_mutants=True)
     result = run.execute()
     assert result["status"] == "approved" and result["rounds"] == 2
     assert result["mutants"]["killed"] == result["mutants"]["total"] > 0
@@ -212,7 +241,7 @@ def test_a_good_first_change_needs_one_round(repo, monkeypatch):
 
 def test_unobservable_mutant_claim_is_accepted_and_sent_to_the_reviewer(repo, monkeypatch):
     monkeypatch.setenv("FAKE_SCENARIO", "equivalent")
-    store, task, run = execute(repo)
+    store, task, run = execute(repo, use_mutants=True)
     result = run.execute()
     assert result["status"] == "approved" and result["rounds"] == 2
     assert result["unobservable_claims"] == [
@@ -314,7 +343,7 @@ def test_run_by_task_id_acts_on_the_tasks_repository_from_anywhere(
 
 
 def test_context_graph_feeds_both_roles_and_carries_findings_to_the_next_task(repo):
-    store, first, run = execute(repo)
+    store, first, run = execute(repo, use_mutants=True)
     result = run.execute()
     assert result["status"] == "approved" and result["rounds"] == 2
     reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
@@ -405,7 +434,7 @@ def test_an_unexpected_error_is_recorded_with_its_traceback(repo, monkeypatch):
         raise RuntimeError("generator bug")
 
     monkeypatch.setattr(mutants, "generate", broken)
-    store, task, run = execute(repo)
+    store, task, run = execute(repo, use_mutants=True)
     with pytest.raises(Stop) as stop:
         run.execute()
     assert stop.value.code == "internal_error" and "generator bug" in stop.value.detail
@@ -419,7 +448,7 @@ def test_a_failed_mutant_run_is_reported_never_approved(repo, monkeypatch):
 
     monkeypatch.setattr(mutants, "run", broken)
     monkeypatch.setenv("FAKE_SCENARIO", "strong")
-    store, task, run = execute(repo)
+    store, task, run = execute(repo, use_mutants=True)
     result = run.execute()
     assert result["status"] == "needs_attention" and result["mutants"] is None
     assert result["rounds"] == 1 and result["tests"]["passed"]
@@ -504,7 +533,7 @@ def test_a_claim_covers_only_the_mutant_it_answered(repo, monkeypatch):
     # Round 2 claims the round-1 survivor on calc.py:2 and rewrites that line; the rewritten
     # line's own survivor is new, so it is a finding and the next reviewer checks its claim.
     monkeypatch.setenv("FAKE_SCENARIO", "claim-then-new")
-    store, task, run = execute(repo)
+    store, task, run = execute(repo, use_mutants=True, rounds=3)
     result = run.execute()
     assert result["status"] == "approved" and result["rounds"] == 3
     assert {c["mutant"] for c in result["unobservable_claims"]} == {
@@ -522,7 +551,7 @@ def test_a_claim_covers_only_the_mutant_it_answered(repo, monkeypatch):
 
 def test_a_failed_correction_reports_the_last_checked_change(repo, monkeypatch):
     monkeypatch.setenv("FAKE_WRITER_FAIL_ON", "2")
-    store, task, run = execute(repo)
+    store, task, run = execute(repo, use_mutants=True)
     result = run.execute()
     assert result["status"] == "needs_attention"
     assert "correction_failed" in {n["code"] for n in result["notes"]}
@@ -569,7 +598,7 @@ def test_mutants_dropped_because_the_command_rejects_reformatting_are_never_appr
 
     monkeypatch.setattr(mutants, "run", dropped)
     monkeypatch.setenv("FAKE_SCENARIO", "strong")
-    store, task, run = execute(repo)
+    store, task, run = execute(repo, use_mutants=True)
     result = run.execute()
     assert result["status"] == "needs_attention" and result["tests"]["passed"]
     assert "mutants_unreliable" in {n["code"] for n in result["notes"]}
@@ -627,7 +656,15 @@ def test_a_coordination_patch_goes_back_to_the_writer_until_the_owner_settles(re
     # the reviewer answered "coordination": the check goes back to the same writer, which is
     # asked for its updated analysis
     assert "Harness coordination check" in writers[1]["prompt"]
-    assert "CHANGE block again" in writers[1]["prompt"]
+    # the prompt ends with the updated CHANGE block, then the test command last
+    assert (
+        writers[1]["prompt"]
+        .rstrip()
+        .endswith(
+            "the CHANGE block again, updated to the change you now deliver, then the TEST_COMMAND "
+            "line last."
+        )
+    )
     # the second change has no coordination left, so the reviewer is not asked again
     assert '"ownership"' not in reviewers[1]["prompt"]
     assert result["status"] == "approved" and result["rounds"] == 2
@@ -816,3 +853,212 @@ def test_docker_reaches_agents_only_when_the_developer_opts_in(monkeypatch):
     assert opted["DOCKER_HOST"] == "unix:///Users/me/.colima/docker.sock"
     assert hosts.DOCKER_OPT_IN not in opted  # the flag itself is not passed on
     assert hosts.agent_env({"PATH": "/bin"})["DOCKER_HOST"] != opted["DOCKER_HOST"]
+
+
+# -- the lean loop: the run's own budget, one cut round, opt-in mutants -------------------------
+def clock(monkeypatch, run, write=0.0, review=0.0):
+    """Run `run` on a clock that moves only while the writer writes (`write` s per turn) and while
+    a review runs (`review` s each); otherwise frozen, so the machine's speed never decides."""
+    from types import SimpleNamespace
+
+    from harness.core import executor
+
+    now = [1000.0]
+    monkeypatch.setattr(executor, "time", SimpleNamespace(time=lambda: now[0]))
+    send, reviewed = run.writer.send, run.review
+
+    def timed_send(prompt):
+        reply = send(prompt)
+        now[0] += write
+        return reply
+
+    def timed_review(*args, **kwargs):
+        verdict = reviewed(*args, **kwargs)
+        now[0] += review
+        return verdict
+
+    monkeypatch.setattr(run.writer, "send", timed_send)
+    monkeypatch.setattr(run, "review", timed_review)
+
+
+def added_source_lines(r, base, commit):
+    out = subprocess.check_output(
+        ["git", "diff", "--numstat", base, commit, "--", "calc.py"], cwd=r["repo"], text=True
+    )
+    return int(out.split()[0])
+
+
+def test_a_removal_round_makes_the_change_smaller_without_a_second_review(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "bloated")
+    monkeypatch.setenv("FAKE_REVIEW", "remove")
+    store, task, run = execute(repo)
+    clock(monkeypatch, run)  # the writer takes 0 s: the budget never divides by it
+    result = run.execute()
+    assert result["status"] == "approved" and result["rounds"] == 2
+    assert [c["role"] for c in calls(repo)].count("reviewer") == 1, "no second review"
+    assert result["removal_candidates"] == [] and result["restore"] is None
+    assert result["open_findings"] == []
+    round_1 = f"refs/myharness/{task}/round-1"
+    assert added_source_lines(repo, result["base"], result["commit"]) < added_source_lines(
+        repo, result["base"], round_1
+    )
+    writers = [c for c in calls(repo) if c["role"] == "writer"]
+    assert "add nothing else" in writers[1]["prompt"]
+    assert "`_is_small` is a single-use helper" in writers[1]["prompt"]
+    # the writer gave no CHANGE block, so it is asked only for the test command
+    assert "CHANGE block" not in writers[1]["prompt"]
+    assert writers[1]["prompt"].rstrip().endswith("TEST_COMMAND line.")
+    assert "APPROVED" in compact(result)
+
+
+def test_a_cause_finding_gets_a_second_review(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "flag")
+    monkeypatch.setenv("FAKE_REVIEW", "coordination")
+    store = Store(repo["repo"])
+    task = store.create(DEFECT)
+    run = Run(store, task, repo["repo"], executable=str(repo["fake"]), home=repo["home"])
+    clock(monkeypatch, run, write=10, review=20)  # past the budget: a cause still gets its round
+    result = run.execute()
+    assert result["status"] == "approved" and result["rounds"] == 2
+    assert [c["role"] for c in calls(repo)].count("reviewer") == 2
+    writers = [c for c in calls(repo) if c["role"] == "writer"]
+    assert "add nothing else" not in writers[1]["prompt"]
+
+
+def test_a_risk_finding_gets_its_round_even_past_the_budget(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_REVIEW", "risk")
+    store, task, run = execute(repo)
+    clock(monkeypatch, run, write=10, review=20)
+    result = run.execute()
+    assert result["status"] == "approved" and result["rounds"] == 2
+    reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
+    assert len(reviewers) == 2
+    assert "read once per item" in reviewers[1]["prompt"], "the re-review checks the finding"
+    assert "cut_skipped" not in {n["code"] for n in result["notes"]}
+
+
+def test_a_removal_round_that_breaks_the_suite_ends_cut_failed_with_a_restore_command(
+    repo, monkeypatch
+):
+    monkeypatch.setenv("FAKE_SCENARIO", "bloated-break")
+    monkeypatch.setenv("FAKE_REVIEW", "remove")
+    store, task, run = execute(repo)
+    clock(monkeypatch, run)
+    result = run.execute()
+    assert result["status"] == "needs_attention" and result["rounds"] == 2
+    assert not result["tests"]["passed"]
+    assert "cut_failed" in {n["code"] for n in result["notes"]}
+    assert f"refs/myharness/{task}/round-1" in result["restore"]
+    # Harness rewrote nothing: the checkout still holds round 2's files and HEAD did not move
+    assert (repo["repo"] / "calc.py").read_text() == "def fee(x):\n    return 0\n"
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo["repo"], text=True)
+    assert head.strip() == result["head"]
+    # the command it names brings back the last passing capture
+    subprocess.run(result["restore"], shell=True, cwd=repo["repo"], check=True)
+    assert "_is_small" in (repo["repo"] / "calc.py").read_text()
+
+
+def test_a_removal_round_that_grows_the_change_ends_cut_failed(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "bloated-grow")
+    monkeypatch.setenv("FAKE_REVIEW", "remove")
+    store, task, run = execute(repo)
+    clock(monkeypatch, run)
+    result = run.execute()
+    assert result["status"] == "needs_attention" and result["tests"]["passed"]
+    notes = {n["code"]: n for n in result["notes"]}
+    assert "cut_failed" in notes and "grew" in notes["cut_failed"]["detail"]
+    assert f"refs/myharness/{task}/round-1" in result["restore"]
+    assert [c["role"] for c in calls(repo)].count("reviewer") == 1
+
+
+def test_a_removal_only_round_is_skipped_past_the_budget(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "bloated")
+    monkeypatch.setenv("FAKE_REVIEW", "remove")
+    store, task, run = execute(repo)
+    # 10 s of writing and 20 s of checks and review: a cut round would pass 2x the writer's time
+    clock(monkeypatch, run, write=10, review=20)
+    result = run.execute()
+    assert result["status"] == "approved" and result["rounds"] == 1
+    assert "cut_skipped" in {n["code"] for n in result["notes"]}
+    assert len(result["removal_candidates"]) == 1
+    assert "`_is_small` is a single-use helper" in result["removal_candidates"][0]
+    assert result["open_findings"] == [] and result["restore"] is None
+    assert "_is_small" in compact(result), "the developer sees the candidate"
+    # the next task about this code learns the candidate is still open, not resolved
+    from harness.core import context
+
+    later = store.create("Change fee for small values.")
+    text, _ = context.writer_packet(store, repo["repo"], result["commit"], "fee small", later)
+    assert f"[finding, reviewer, open, task {task}] calc.py:1: `_is_small`" in text
+
+
+def test_mutants_run_only_when_asked(repo, monkeypatch):
+    ran = []
+
+    def recorded(*args, **kwargs):
+        ran.append(args)
+        return dict(total=1, killed=1, survivors=[], findings=[], unreliable=[], skipped=0)
+
+    monkeypatch.setattr(mutants, "run", recorded)
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert ran == [] and result["mutants"] is None and result["status"] == "approved"
+    assert not {"mutants_unsupported", "mutants_failed"} & {n["code"] for n in result["notes"]}
+    for name in ("calc.py", "test_calc.py"):  # the next task starts from a clean checkout
+        (repo["repo"] / name).unlink()
+    store, task, run = execute(repo, use_mutants=True)
+    result = run.execute()
+    assert len(ran) == 1 and result["mutants"]["killed"] == 1
+
+
+def test_the_worker_gets_mutants_only_with_the_flag(repo, monkeypatch):
+    from types import SimpleNamespace
+
+    started = []
+    popen = lambda argv, **kw: started.append(argv) or SimpleNamespace(pid=1, wait=lambda: None)  # noqa: E731
+    monkeypatch.setattr(cli, "subprocess", SimpleNamespace(Popen=popen, DEVNULL=None))
+    monkeypatch.setattr(cli, "_worker", lambda store, task: None)
+    store = Store(repo["repo"])
+    task = store.create("Add fee(x).")
+    parser_defaults = dict(
+        host="claude",
+        rounds=2,
+        reviewer_effort="medium",
+        executable=None,
+        writer_model=None,
+        reviewer_model=None,
+        no_context=False,
+        verbose=False,
+    )
+    for on in (False, True):
+        args = SimpleNamespace(**parser_defaults, mutants=on)
+        cli.start_worker(store, task, repo["repo"], args)
+    assert ["--mutants" in argv for argv in started] == [False, True]
+
+
+def test_a_writer_that_changed_nothing_never_divides_by_zero(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "nothing")
+    store, task, run = execute(repo)
+    clock(monkeypatch, run)  # 0 s of writing
+    result = run.execute()
+    assert result["status"] == "needs_attention" and result["rounds"] == 1
+    assert "no_changes" in {n["code"] for n in result["notes"]}
+    assert result["removal_candidates"] == [] and result["restore"] is None
+
+
+def test_a_failing_model_free_check_never_blocks_the_run(repo, monkeypatch):
+    from harness.core import coordination, risk, slop
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("check bug")
+
+    for module, name in ((slop, "candidates"), (risk, "signals"), (coordination, "detect")):
+        monkeypatch.setattr(module, name, broken)
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert result["status"] == "approved"
+    notes = [n for n in result["notes"] if n["code"] == "check_unavailable"]
+    assert {n["detail"].split(":")[0] for n in notes} == {"slop", "risk", "coordination"}

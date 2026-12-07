@@ -541,7 +541,7 @@ def remember(store, repo, task, spec, result, raised):
         return 0
     blobs = _tree(repo, commit)
     known = set(git(repo, "ls-tree", "-r", "--name-only", "--full-tree", commit).split("\n"))
-    open_ = set(result.get("open_findings") or [])
+    open_ = set(result.get("open_findings") or []) | set(result.get("removal_candidates") or [])
     rows = []
 
     def add(kind, source, text, paths, status):
