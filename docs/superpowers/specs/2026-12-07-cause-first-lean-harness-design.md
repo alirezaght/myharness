@@ -14,9 +14,12 @@ When the owner uses a model directly, two things go wrong in real work:
    extra code that does nothing; new helpers or layers where an existing one would do; defensive
    checks for impossible cases; comments and docs that restate the code; tests that mirror the
    implementation; touching files the fix did not need.
+3. **It ignores engineering qualities.** The owner judges every change on maintainability,
+   scalability, security and efficiency (performance and billing) as well, and these show up at
+   every stage: the gap check, the writing and the review (owner, 2026-12-07).
 
-Harness exists to deliver **the smallest change that fixes the real cause**, at no more than
-2× a plain session (one ordinary session given the same request, nothing else) in tokens and
+Harness exists to deliver **the smallest change that fixes the real cause and adds no security,
+scalability or cost risk**, at no more than 2× a plain session (one ordinary session given the same request, nothing else) in tokens and
 in wall time.
 
 Why the redesign: the S10 benchmark (docs/refactor/PLAN.md, 2026-12-07) showed the current loop
@@ -31,6 +34,9 @@ already succeeds, and the graders measure neither of the owner's two problems.
   cause fix passes).
 - The delivered change is leaner than plain use's (measured by a slop score against a known
   minimal fix).
+- The delivered change adds no security hole, per-item or unbounded cost (queries, network or
+  paid API calls in a loop, unbounded reads) or pattern break that plain use avoids (measured by
+  hidden risk tests on the seeds). Maintainability is measured by the slop score and reuse.
 - Tokens and wall time stay under 2× the plain session on every benchmark task.
 - Correctness does not regress: the repository's suite passes; acceptance tests still pass.
 
@@ -74,6 +80,15 @@ already succeeds, and the graders measure neither of the owner's two problems.
 
 ## Design (approach A)
 
+The four qualities are folded into the stages that already run (gap check, brief, model-free
+checks, review); no stage is added for them, so they cost lines of prompt, not rounds.
+
+### 0. Gap check (the skill's step 1)
+
+The questions that change what gets built now include scale (how many items, how often), trust
+(who calls it, what input is untrusted) and cost (paid APIs, quotas) — asked only when unknown and
+outcome-changing, like the rest (memory: interview only when unclear).
+
 ### 1. The writer's brief (replaces `WRITE` in harness/core/executor.py)
 
 For every request, the writer is told to, before its first edit:
@@ -85,7 +100,11 @@ For every request, the writer is told to, before its first edit:
   anything";
 - add nothing on the slop list (the six items above, stated plainly);
 - test each stated behavior and the regression once, through public behavior; no tests that
-  restate the implementation.
+  restate the implementation;
+- keep the four qualities: follow the code's existing patterns and names (maintainability);
+  validate untrusted input at the boundary and keep the existing auth, secrets and injection
+  guards (security); no query, network or paid call per item when a batch or existing cache
+  exists, and no unbounded read on a request path (scalability, performance, billing).
 
 Its final reply carries a short block, parsed like today's ROOT CAUSE block:
 
@@ -120,6 +139,19 @@ evidence:
 - tests that assert on internals (private names, mocks of the changed code) rather than public
   behavior.
 
+A second small module, `harness/core/risk.py`, reports **risk signals** the same way (source
+files only, never tests or fixtures):
+
+- a query, network or paid-API call inside an added loop (per-item cost, N+1);
+- an unbounded read added on a request path (`.all()`, `SELECT` without a limit, reading a whole
+  stream or file into memory);
+- injection and unsafe execution: SQL built by string formatting, `shell=True`, `os.system`,
+  `eval`/`exec`;
+- disabled TLS verification, and a secret-shaped literal assigned to a key/secret/token/password
+  name;
+- a new route or handler without the guard (decorator or middleware) that every sibling route in
+  the same file has.
+
 These are candidates, not findings: the reviewer decides. The checks are language-aware where the
 graph is (Python today) and line-based elsewhere, like the existing mutants and coordination
 modules.
@@ -135,8 +167,11 @@ checklist shrinks to:
 2. **Removal.** What can be deleted or replaced with existing code without losing a stated
    behavior? Each such finding names the lines to delete or the existing code to use.
 3. **Requirement.** Is a stated requirement broken or untested? (Only what the request states.)
+4. **Risk.** Does the change add a security hole, a per-item or unbounded cost, or a scalability
+   limit on a real path? Only with evidence from the diff or the risk signals.
 
-Its JSON adds a `kind` per finding: `cause`, `remove`, `reuse`, `requirement`.
+Maintainability sits in question 2: code that breaks the existing patterns or names is a `reuse`
+finding. Its JSON adds a `kind` per finding: `cause`, `remove`, `reuse`, `requirement`, `risk`.
 
 ### 4. The loop
 
@@ -144,7 +179,7 @@ Its JSON adds a `kind` per finding: `cause`, `remove`, `reuse`, `requirement`.
 writer (brief) → capture → [tests ∥ slop + coordination] ∥ review → findings?
    none  → APPROVED (tests pass, review APPROVE)
    some  → one correction round by the same writer → capture → tests + slop
-             → re-review only if a cause or requirement finding was raised
+             → re-review only if a cause, requirement or risk finding was raised
              → APPROVED if tests pass and (no re-review, or re-review approves)
              → otherwise NEEDS_ATTENTION with the open findings
 ```
@@ -155,7 +190,8 @@ writer (brief) → capture → [tests ∥ slop + coordination] ∥ review → fi
   time (b): it measures the writer's first round, and when a correction round would likely push
   the run past the budget, it skips a round that has only `remove`/`reuse` findings and reports
   them as removal candidates instead (NEEDS_ATTENTION is not used for this: the change is
-  approved with the candidates listed). A `cause` or `requirement` finding still gets its round.
+  approved with the candidates listed). A `cause`, `requirement` or `risk` finding still gets its
+  round.
   The budget estimate is the builder's call, as long as it uses only what the run itself measured
   (the writer's first-round time and tokens), never a benchmark number.
 - The correction prompt for `remove`/`reuse` findings says: make these deletions or
@@ -163,8 +199,8 @@ writer (brief) → capture → [tests ∥ slop + coordination] ∥ review → fi
 - A correction round that fails the suite, or (when every finding was `remove`/`reuse`) grows
   the diff, ends NEEDS_ATTENTION with `cut_failed` (advisory). Harness never rewrites the
   developer's checkout: the result names the last passing capture
-  (`refs/myharness/<task>/round-1`) and the command that restores it. A round with a `cause` or
-  `requirement` finding may grow the diff. (Builder's-call settled in review.)
+  (`refs/myharness/<task>/round-1`) and the command that restores it. A round with a `cause`,
+  `requirement` or `risk` finding may grow the diff. (Builder's-call settled in review.)
 
 ### 5. Mutation testing
 
@@ -197,6 +233,11 @@ diagnostic `--no-stop` run stay.
   is enough when no task can be made to fool plain use on the cause.
 - **Cause tests.** Each defect task has hidden tests that only a cause fix passes (as
   `attribution`'s `no_follow_up` does today).
+- **Risk tests.** Seeds carry hidden `risk_*` tests where plain use tends to slip: the feature
+  seed has an existing batch lookup and a counting fake for a paid client (a per-item call fails
+  the call-count test), and existing routes guarded by an auth decorator (an unguarded new route
+  fails an anonymous-request test). The double-processing seed's duplicate charge is the billing
+  case. `risk` is higher-is-better and counts like `cause` in "better".
 - **Tasks.** Keep `inventory` (correctness regression) and `attribution`. Add at least two
   defect seeds in larger code (roughly 15–30 files), where the obvious fix is a symptom patch
   and the owner is not in the failing file; and one feature seed whose codebase already has the
@@ -228,6 +269,7 @@ diagnostic `--no-stop` run stay.
 
 ## Verification
 
+- `risk.py` tests: each signal on a positive and a negative example; nothing reported in tests.
 - Fake-CLI executor tests: a slop-heavy first change gets `remove` findings and the second
   capture is smaller with the suite green; a cause finding triggers re-review; a removal round
   that breaks the suite is reverted; mutants run only with `--mutants`.
