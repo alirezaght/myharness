@@ -86,6 +86,9 @@ class Store:
         self.path = self.root / "state.db"
         with self._db() as db:
             db.executescript(SCHEMA)
+            columns = {row[1] for row in db.execute("pragma table_info(tasks)")}
+            if "repo" not in columns:  # tasks recorded before worktrees were told apart
+                db.execute("alter table tasks add column repo text")
 
     def _db(self):
         """A connection used as `with`: commits on success, then closes."""
@@ -100,8 +103,9 @@ class Store:
         task = time.strftime("t%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
         with self._db() as db:
             db.execute(
-                "insert into tasks values (?,?,?,?,?,null)",
-                (task, time.time(), spec, "new", session),
+                "insert into tasks (id, created, spec, status, session, result, repo) "
+                "values (?,?,?,?,?,null,?)",
+                (task, time.time(), spec, "new", session, str(self.repo)),
             )
         (self.folder(task) / "spec.md").write_text(spec)
         index = task_index()
@@ -132,13 +136,12 @@ class Store:
         return dict(zip(("id", "created", "spec", "status", "session", "result"), row, strict=True))
 
     def latest(self, session=None):
-        query = (
-            "select id from tasks"
-            + (" where session=?" if session else "")
-            + " order by created desc limit 1"
-        )
+        """The newest task of this worktree (worktrees share one store), or of `session`."""
+        query, params = "select id from tasks where (repo=? or repo is null)", [str(self.repo)]
+        if session:
+            query, params = query + " and session=?", [*params, session]
         with self._db() as db:
-            row = db.execute(query, (session,) if session else ()).fetchone()
+            row = db.execute(query + " order by created desc limit 1", params).fetchone()
         return row[0] if row else None
 
     def event(self, task, stage, **data):

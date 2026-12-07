@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .capture import git
-from .checks import frozen_copy, run_tests
+from .checks import frozen_copy, inside, run_tests
 
 LIMIT = 24
 TEST_PATH = re.compile(
@@ -78,6 +78,7 @@ class Mutant:
     kind: str
     description: str
     source: str  # the whole mutated file
+    control: str | None = None  # the file reformatted the same way, unmutated (Python)
 
     def finding(self):
         return (
@@ -296,11 +297,17 @@ def generate(repo, base, commit, limit=LIMIT):
             text = git(repo, "show", f"{commit}:{path}")
         except subprocess.CalledProcessError:
             continue  # deleted
+        if "\ufffd" in text:
+            continue  # not UTF-8: a rewritten file would change more than the mutant
         if path.endswith(".py"):
             try:
-                mutants += _Python(path, text, lines).generate()
+                found = _Python(path, text, lines).generate()
+                control = ast.unparse(ast.parse(text))
             except SyntaxError:
                 continue
+            for m in found:
+                m.control = control
+            mutants += found
         elif Path(path).suffix in LINE_LANGS:
             mutants += _line_mutants(path, text, lines)
     unique, seen = [], set()
@@ -311,29 +318,47 @@ def generate(repo, base, commit, limit=LIMIT):
     return unique[:limit]
 
 
-def run(repo, commit, command, mutants, workers=None, confirm=2):
-    """Run the tests against each mutant in its own frozen copy. A mutant survives only if the
-    tests pass on it in 1 + `confirm` runs (concurrency tests are probabilistic)."""
+def run(repo, commit, command, mutants, workers=None, confirm=2, baseline_seconds=None):
+    """Run the tests against each mutant in its own frozen copy.
+
+    A mutant survives only if the tests pass on it in 1 + `confirm` runs (concurrency tests are
+    probabilistic). A mutant that makes the suite run past its limit counts as killed, as in
+    mutation testing generally, so the limit is generous: five times the unmutated run plus a
+    minute. Python mutants rewrite the whole file, so each such file first gets an unmutated
+    control rewritten the same way; when the tests fail on the control (a formatter or a type
+    check in the test command), that file's mutants prove nothing and are left out."""
     workers = workers or max(1, min(8, (os.cpu_count() or 2) // 2))
+    limit = int(5 * (baseline_seconds or 60) + 60)
 
-    def one(m):
+    def passes(path, source, repeats):
         with frozen_copy(repo, commit) as tree:
-            (tree / m.path).write_text(m.source)
-            for _ in range(1 + confirm):
-                result = run_tests(command, tree, repo, timeout=300)
-                if not result["passed"]:
-                    return m, True
-        return m, False
+            if not inside(tree, path):
+                return None  # the file sits behind a link to the checkout: never write it
+            (tree / path).write_text(source)
+            for _ in range(repeats):
+                if not run_tests(command, tree, repo, timeout=limit)["passed"]:
+                    return False
+        return True
 
+    controls = {m.path: m.control for m in mutants if m.control is not None}
     with ThreadPoolExecutor(workers) as pool:
-        outcomes = list(pool.map(one, mutants))
-    survivors = [m for m, killed in outcomes if not killed]
+        checked = dict(
+            zip(controls, pool.map(lambda p: passes(p, controls[p], 1), controls), strict=True)
+        )
+        unreliable = sorted(p for p, ok in checked.items() if not ok)
+        usable = [m for m in mutants if m.path not in unreliable]
+        outcomes = list(pool.map(lambda m: (m, passes(m.path, m.source, 1 + confirm)), usable))
+    skipped = [m for m, survived in outcomes if survived is None]
+    survivors = [m for m, survived in outcomes if survived]
+    tested = len(outcomes) - len(skipped)
     return dict(
-        total=len(mutants),
-        killed=len(mutants) - len(survivors),
+        total=tested,
+        killed=tested - len(survivors),
         survivors=[
             dict(path=m.path, line=m.line, kind=m.kind, description=m.description)
             for m in survivors
         ],
         findings=[m.finding() for m in survivors],
+        unreliable=unreliable,
+        skipped=len(skipped) + len(mutants) - len(usable),
     )

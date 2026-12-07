@@ -162,3 +162,21 @@ def test_meter_counts_each_response_once_and_includes_subagents(tmp_path):
     (folder / "other.jsonl").write_text(line("d", 99, tmp_path))  # a session that is not the arm's
     rows = meter.claude_usage(meter.claude_files(projects, root, 0))
     assert meter.total(rows) == 11 + 6 + 8
+
+
+def test_only_the_harness_arm_loads_the_plugin_and_both_get_the_same_posture(tmp_path):
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    (home / ".claude/settings.json").write_text(json.dumps({"model": "opus"}))
+    posture = gate.user_posture(home)
+    assert posture["permissions"] == {"defaultMode": "acceptEdits"}, "the writer's default too"
+    direct = gate.host_argv("claude", None, posture)
+    harness = gate.host_argv("claude", tmp_path / "plugin", posture)
+    assert "--plugin-dir" not in direct and "--plugin-dir" in harness
+    assert [a for a in harness if a not in ("--plugin-dir", str(tmp_path / "plugin"))] == direct
+
+
+def test_a_harness_delivery_beats_a_direct_arm_that_delivered_nothing():
+    assert gate.better({"acceptance": 1, "wire": 3}, None)
+    assert not gate.better({"acceptance": 0}, None)
+    assert not gate.better(None, {"acceptance": 1})

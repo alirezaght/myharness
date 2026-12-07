@@ -57,6 +57,19 @@ CATALOGUE = {
         ADVISORY,
         "The context graph could not be built; the run went on without it.",
     ),
+    "mutants_unreliable": (
+        ADVISORY,
+        "The tests fail on a reformatted but unmutated copy of these files (a formatter or type "
+        "check in the test command); their mutants were left out.",
+    ),
+    "review_partial": (
+        ADVISORY,
+        "The diff was too large to review in full; the change is reported as needs attention.",
+    ),
+    "correction_failed": (
+        ADVISORY,
+        "A correction round did not finish; the last checked change and its findings are reported.",
+    ),
     "rounds_exhausted": (ADVISORY, "Findings remain after the last correction; they are reported."),
 }
 

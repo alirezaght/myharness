@@ -9,7 +9,12 @@ Every agent Harness starts gets only what its role needs:
 - a role tool allowlist: the writer edits, runs commands and uses the repository's own skills and
   agents, like the developer's session there; the reviewer has no tools at all (everything it
   needs is in its packet, and the repository's instructions are in its context);
-- an environment without API keys, GitHub or cloud tokens, so it cannot act outward as the user.
+- an environment without API keys, GitHub or cloud tokens; stored logins (gh, cloud CLIs, Docker,
+  npm, kube) are redirected away, and Git has no credential helper, no SSH keys and cannot push;
+- for a Claude writer, deny rules on the user's key and login files and on push-like commands.
+
+Known gaps: Codex has no tool-less mode (its reviewer runs read-only, with a shell), and Codex
+still loads the user's ~/.codex/AGENTS.md; files the shell can read are not sandboxed.
 
 Outward actions (issues, pushes, releases) are left to the developer's own session.
 """
@@ -50,6 +55,34 @@ _DROP_EXACT = {
 _DROP_PREFIX = ("CLAUDE_CODE_USE_", "MYHARNESS_", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")
 # The writer works like the developer's own session in this repository: its skills and agents
 # included. The reviewer stays tool-less (everything it judges is in its packet).
+_MISSING = "/nonexistent/myharness-no-credentials"
+_CONFIG_REDIRECTS = {
+    "GH_CONFIG_DIR": os.devnull,
+    "AWS_SHARED_CREDENTIALS_FILE": os.devnull,
+    "AWS_CONFIG_FILE": os.devnull,
+    "CLOUDSDK_CONFIG": _MISSING,
+    "AZURE_CONFIG_DIR": _MISSING,
+    "DOCKER_CONFIG": _MISSING,
+    "KUBECONFIG": os.devnull,
+    "NPM_CONFIG_USERCONFIG": os.devnull,
+    "GIT_SSH_COMMAND": "ssh -F /dev/null -o IdentitiesOnly=yes -o IdentityFile=/dev/null "
+    "-o BatchMode=yes",
+}
+# What a Claude writer must not open even with its file tools: the user's keys and logins.
+WRITER_DENY = [
+    "Read(~/.ssh/**)",
+    "Read(~/.aws/**)",
+    "Read(~/.config/gh/**)",
+    "Read(~/.codex/**)",
+    "Read(~/.claude/**)",
+    "Read(~/.netrc)",
+    "Read(~/.docker/**)",
+    "Read(~/.kube/**)",
+    "Bash(git push:*)",
+    "Bash(gh:*)",
+    "Bash(ssh:*)",
+    "Bash(scp:*)",
+]
 WRITER_TOOLS = "Read,Glob,Grep,Edit,Write,Bash,Skill,Agent"
 
 
@@ -58,8 +91,24 @@ def agent_env(base=None):
     for key in list(env):
         if key in _DROP_EXACT or key.startswith(_DROP_PREFIX):
             del env[key]
-    # GitHub CLI: no stored login either.
-    env["GH_CONFIG_DIR"] = os.devnull
+    # Stored logins stay out of reach of the agent's shell: GitHub CLI, cloud CLIs, registries.
+    for key, value in _CONFIG_REDIRECTS.items():
+        env[key] = value
+    # Git: no prompts, no stored credentials (an empty helper resets the list), no SSH keys, and
+    # every push URL rewritten to one that cannot be reached.
+    extra = [
+        ("credential.helper", ""),
+        ("url.harness-push-blocked:/.pushInsteadOf", ""),
+        (
+            "core.sshCommand",
+            "ssh -F /dev/null -o IdentitiesOnly=yes -o IdentityFile=/dev/null -o BatchMode=yes",
+        ),
+    ]
+    start = int(env.get("GIT_CONFIG_COUNT") or 0)
+    for i, (k, v) in enumerate(extra, start):
+        env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = k, v
+    env["GIT_CONFIG_COUNT"] = str(start + len(extra))
+    env["GIT_TERMINAL_PROMPT"] = "0"
     return env
 
 
@@ -104,6 +153,8 @@ class Session:
             posture["model"] = self.model
         if self.effort:
             posture["effortLevel"] = self.effort
+        if self.role == "writer":
+            posture["permissions"] = {**posture["permissions"], "deny": WRITER_DENY}
         argv = [
             self.executable,
             "-p",

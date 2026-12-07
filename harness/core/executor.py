@@ -122,14 +122,22 @@ class Run:
         started = time.time()
         with checks.frozen_copy(self.repo, commit) as tree:
             tests = checks.run_tests(command, tree, self.repo)
-        result = dict(tests=tests, mutants=None)
+        result = dict(tests=tests, mutants=None, unverified=[])
         if tests["passed"]:
             generated = mutants.generate(self.repo, base, commit)
             if generated:
                 try:
-                    result["mutants"] = mutants.run(self.repo, commit, command, generated)
+                    result["mutants"] = mutants.run(
+                        self.repo, commit, command, generated, baseline_seconds=tests["seconds"]
+                    )
                 except (OSError, subprocess.SubprocessError) as exc:
+                    # Mutants were due and never ran: the tests' strength is unknown.
                     self.note(Stop("mutants_failed", f"{type(exc).__name__}: {exc}"[:300]))
+                    result["unverified"].append("mutants_failed")
+                if result["mutants"] and result["mutants"]["unreliable"]:
+                    self.note(
+                        Stop("mutants_unreliable", ", ".join(result["mutants"]["unreliable"]))
+                    )
             else:
                 self.note(Stop("mutants_unsupported"))
         self.stage(
@@ -141,7 +149,7 @@ class Run:
         )
         return result
 
-    def review(self, base, commit, previous):
+    def review(self, base, commit, previous, command=None):
         started = time.time()
         session = self.make_reviewer(len(self.reviewers) + 1)
         self.reviewers.append(session)
@@ -152,9 +160,11 @@ class Run:
         if packet:
             packet, stats = packet
             self.context_stats["reviewers"].append(stats)
-        text = review.packet(
-            self.spec, capture.diff(self.repo, base, commit), previous=previous, context=packet
-        )
+        diff, complete = capture.review_diff(self.repo, base, commit)
+        self.review_partial = not complete
+        if not complete:
+            self.note(Stop("review_partial", "the diff exceeded the review limit"))
+        text = review.packet(self.spec, diff, previous=previous, context=packet, command=command)
         try:
             try:
                 reply = session.send(text)
@@ -192,7 +202,11 @@ class Run:
                 return self._execute()
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
                 cmd = exc.cmd if isinstance(exc.cmd, list) else [exc.cmd]
-                err = exc.stderr.decode() if isinstance(exc.stderr, bytes) else exc.stderr or ""
+                err = (
+                    exc.stderr.decode("utf-8", "replace")
+                    if isinstance(exc.stderr, bytes)
+                    else exc.stderr or ""
+                )
                 detail = f"{' '.join(map(str, cmd))[:200]}: {err.strip()[:300]}"
                 raise Stop("git_failed", detail) from None
             except Stop:
@@ -236,11 +250,23 @@ class Run:
             packet, self.context_stats["writer"] = packet
         prompt = WRITE.format(request=self.spec.strip(), context=f"\n{packet}\n" if packet else "")
         findings, command, commit, checked, verdict = [], None, base, None, None
-        claims = {}  # (path, line) -> the writer's reason a surviving mutant is unobservable
+        # (path, line, mutant description) -> the writer's reason that surviving mutant is
+        # unobservable. A claim covers only the survivors it answered; a new mutant on the same
+        # line is a new finding.
+        claims = {}
+        last_survivors = []
         for round_ in range(1, self.rounds + 1):
             started = time.time()
             self.log(f"harness: round {round_}: writer")
-            reply = self.writer.send(prompt)
+            try:
+                reply = self.writer.send(prompt)
+            except Stop as stop:
+                if round_ == 1 or stop.code != "writer_failed":
+                    raise
+                # A correction that did not finish leaves the last checked change and its open
+                # findings: reported, not thrown away.
+                self.note(Stop("correction_failed", stop.detail[:300]))
+                break
             self.stage("write", started, round=round_)
             if capture.branch(self.repo) != branch:
                 raise Stop("checkout_moved", "the writer switched branches")
@@ -255,19 +281,24 @@ class Run:
                 self.note(Stop("no_changes"))
                 break
             command = checks.reported_command(reply) or command or checks.detect_command(self.repo)
-            new_claims = {(p, int(n)): why for p, n, why in CLAIM.findall(reply)}
+            new_claims = {}
+            for p, n, why in CLAIM.findall(reply):
+                for m in last_survivors:
+                    if (m["path"], m["line"]) == (p, int(n)):
+                        new_claims[(p, int(n), m["description"])] = why
             claims.update(new_claims)
             to_verify = list(findings or [])
             to_verify += [
-                f"The writer says a surviving mutant at {p}:{n} is unobservable: {why} "
-                "Raise a finding if that is wrong."
-                for (p, n), why in new_claims.items()
+                f"The writer says the surviving mutant at {p}:{n} ({desc}) is unobservable: "
+                f"{why} Raise a finding if that is wrong."
+                for (p, n, desc), why in new_claims.items()
             ]
             self.log(f"harness: round {round_}: checks and review in parallel")
             with ThreadPoolExecutor(2) as pool:
-                review_job = pool.submit(self.review, base, commit, to_verify or None)
+                review_job = pool.submit(self.review, base, commit, to_verify or None, command)
                 checked = self.check(base, commit, command) if command else None
                 verdict, review_findings = review_job.result()
+            last_survivors = (checked and checked["mutants"] or {}).get("survivors", [])
             if not command:
                 self.note(Stop("no_test_command"))
             findings = []
@@ -286,7 +317,7 @@ class Run:
                     for m, f in zip(
                         checked["mutants"]["survivors"], checked["mutants"]["findings"], strict=True
                     )
-                    if (m["path"], m["line"]) not in claims
+                    if (m["path"], m["line"], m["description"]) not in claims
                 ]
                 sources += ["mutants"] * (len(findings) - len(sources))
             findings += review_findings
@@ -307,9 +338,13 @@ class Run:
             and checked
             and checked["tests"]["passed"]
             and verdict == "APPROVE"
+            and not checked["unverified"]
+            and not getattr(self, "review_partial", False)
             else "needs_attention"
         )
-        self.claims = [dict(path=p, line=n, reason=why) for (p, n), why in claims.items()]
+        self.claims = [
+            dict(path=p, line=n, mutant=desc, reason=why) for (p, n, desc), why in claims.items()
+        ]
         self.start_head = start_head
         return self.result(status, base, commit, checked, verdict, findings)
 

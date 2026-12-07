@@ -13,7 +13,7 @@ Request: $ARGUMENTS
    - Open points: ask them together with AskUserQuestion, your recommendation first. Record the answers verbatim before running:
      `"${CLAUDE_PLUGIN_ROOT}/scripts/harness" amend <task> <<'HARNESS_EOF'` … `HARNESS_EOF`
    - If the developer asks for a full interview, or the request is too vague to build, interview until the behavior is clear. Confirm a 3–5 line plan and record it the same way.
-2. **Run.** Run `"${CLAUDE_PLUGIN_ROOT}/scripts/harness" run <task>` exactly as written, without `cd`, with a 600000 ms timeout. The task already knows its repository. Do not write the code yourself. Harness runs the writer, the tests, the mutants, an independent review and the corrections, then prints one result line.
+2. **Run.** Run `"${CLAUDE_PLUGIN_ROOT}/scripts/harness" run <task>` exactly as written, without `cd`, with a 600000 ms timeout. The task already knows its repository. Do not write the code yourself. Harness runs the writer, the tests, the mutants, an independent review and the corrections, then prints one result line. If it prints `still running`, run `"${CLAUDE_PLUGIN_ROOT}/scripts/harness" wait <task>` the same way until it prints the result.
 3. **Report.** Relay the result line verbatim, with at most two sentences of summary. The change is left uncommitted in the checkout.
    - On NEEDS_ATTENTION or open findings, show them. Ask whether to accept, or to clarify (`amend`) and run again.
    - On a stop, relay its remedy.

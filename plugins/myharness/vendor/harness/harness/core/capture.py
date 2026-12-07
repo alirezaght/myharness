@@ -6,6 +6,8 @@ what is verified is exactly what was captured.
 """
 
 import os
+import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -13,10 +15,18 @@ from pathlib import Path
 from .stops import Stop
 
 
-def git(repo, *args, env=None, text=True):
-    return subprocess.check_output(
-        ["git", *args], cwd=repo, env=env, text=text, stderr=subprocess.PIPE, timeout=60
+def git(repo, *args, env=None, text=True, timeout=120):
+    """Run git in `repo`. Text output is decoded as UTF-8 with replacement, so a file in another
+    encoding never stops a run."""
+    out = subprocess.check_output(
+        ["git", *args], cwd=repo, env=env, stderr=subprocess.PIPE, timeout=timeout
     )
+    return out.decode("utf-8", "replace") if text else out
+
+
+def _index_path(repo):
+    path = Path(git(repo, "rev-parse", "--git-path", "index").strip())
+    return path if path.is_absolute() else Path(repo) / path
 
 
 def head(repo):
@@ -42,10 +52,17 @@ def snapshot(repo, start_head, parent, ref, message):
             "checkout_moved", f"HEAD is {head(repo)[:12]}, the run started at {start_head[:12]}"
         )
     with tempfile.TemporaryDirectory() as temp:
-        env = {**os.environ, "GIT_INDEX_FILE": str(Path(temp) / "index")}
-        git(repo, "read-tree", parent, env=env)
-        git(repo, "add", "-A", "--", ".", env=env)
-        tree = git(repo, "write-tree", env=env).strip()
+        index = Path(temp) / "index"
+        env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+        # Start from a copy of the developer's index so unchanged files are not hashed again;
+        # `add -A` from the top level then makes it match the whole working tree.
+        real = _index_path(repo)
+        if real.exists():
+            shutil.copyfile(real, index)
+        else:
+            git(repo, "read-tree", parent, env=env)
+        git(repo, "add", "-A", "--", ":/", env=env, timeout=900)
+        tree = git(repo, "write-tree", env=env, timeout=900).strip()
     commit = git(
         repo,
         "-c",
@@ -68,14 +85,39 @@ def changed_files(repo, base, commit):
     return [p for p in out.split("\0") if p]
 
 
+LOCKFILE = re.compile(
+    r"(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|"
+    r"poetry\.lock|uv\.lock|Pipfile\.lock|Cargo\.lock|go\.sum|Gemfile\.lock|composer\.lock|"
+    r"Package\.resolved|packages\.lock\.json|gradle\.lockfile)$"
+)
+
+
+def review_diff(repo, base, commit, limit=60000):
+    """(text, complete): the diff a reviewer reads. Lockfiles are summarized, not shown, so they
+    cannot crowd the code out; `complete` is False when the rest still exceeds `limit`."""
+    files = changed_files(repo, base, commit)
+    locks = [f for f in files if LOCKFILE.search(f)]
+    code = [f for f in files if f not in locks]
+    text = (
+        git(repo, "diff", "--no-color", "--no-ext-diff", base, commit, "--", *code) if code else ""
+    )
+    if locks:
+        stat = git(repo, "diff", "--numstat", base, commit, "--", *locks).strip()
+        text += "\nLockfiles changed (not shown; added/removed lines):\n" + stat + "\n"
+    if len(text) <= limit:
+        return text, True
+    return text[:limit] + "\n[diff truncated: the rest was not shown]\n", False
+
+
 def diff(repo, base, commit, limit=60000):
     text = git(repo, "diff", "--no-color", "--no-ext-diff", base, commit)
     return text if len(text) <= limit else text[:limit] + "\n[diff truncated]\n"
 
 
 def materialize(repo, commit, dest):
-    """Write exactly the committed tree into `dest` (a fresh directory)."""
-    data = subprocess.check_output(
-        ["git", "archive", "--format=tar", commit], cwd=repo, timeout=120
-    )
-    subprocess.run(["tar", "-xf", "-", "-C", str(dest)], input=data, check=True, timeout=120)
+    """Write exactly the committed tree, every tracked path of it, into `dest` (a fresh
+    directory). Unlike `git archive`, `export-ignore` attributes leave nothing out."""
+    with tempfile.TemporaryDirectory() as temp:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(temp) / "index")}
+        git(repo, "read-tree", commit, env=env, timeout=600)
+        git(repo, "checkout-index", "-a", "-f", f"--prefix={dest}/", env=env, timeout=900)

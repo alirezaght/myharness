@@ -1,9 +1,18 @@
-"""Harness command line: `intake` (prompt hook), `run`, `amend`, `status`, `context`."""
+"""Harness command line: `intake` (prompt hook), `run`, `wait`, `amend`, `status`, `context`.
+
+`run` starts the task in a detached worker (its own process group, logging to the task folder)
+and waits for it up to `--wait` seconds, so a run is never cut short by the caller's own command
+time limit. When the wait ends first it says so; `harness wait <task>` keeps waiting.
+"""
 
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 from .executor import Run, compact
@@ -27,19 +36,107 @@ def intake(stdin, plain=False):
             return 0
         store = Store(event.get("cwd") or ".")
         task = store.create(match[1].strip(), session=event.get("session_id"))
-        print(
-            json.dumps(
-                {
-                    "hookSpecificOutput": {
-                        "hookEventName": "UserPromptSubmit",
-                        "additionalContext": f"Harness recorded this request as task {task}.",
+        note = f"Harness recorded this request as task {task}."
+        if plain:  # Codex adds a hook's plain standard output to the context
+            print(note)
+        else:
+            print(
+                json.dumps(
+                    {
+                        "hookSpecificOutput": {
+                            "hookEventName": "UserPromptSubmit",
+                            "additionalContext": note,
+                        }
                     }
-                }
+                )
             )
-        )
     except Exception as exc:  # noqa: BLE001 - the developer's prompt must go through regardless
         print(f"harness intake skipped: {exc}", file=sys.stderr)
     return 0
+
+
+FINAL = ("approved", "needs_attention", "stopped")
+WAIT = 540  # under the 10-minute limit of an agent's shell command
+EXIT = {"approved": 0, "needs_attention": 2, "stopped": 3}
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _worker(store, task):
+    try:
+        pid = int((store.folder(task) / "worker.pid").read_text())
+    except (OSError, ValueError):
+        return None
+    return pid if _alive(pid) else None
+
+
+def _report(result, as_json, store):
+    if result["status"] == "stopped":
+        stop = result["stop"]
+        print(f"harness stopped ({stop['kind']}): {stop['code']}: {stop['detail']}")
+        print(stop["remedy"], file=sys.stderr)
+    else:
+        print(json.dumps(result, indent=2) if as_json else compact(result))
+    print(f"details: {store.folder(result['task']) / 'result.json'}")
+    return EXIT[result["status"]]
+
+
+def wait_for(store, task, seconds, as_json=False):
+    deadline = time.time() + seconds
+    while True:
+        row = store.get(task)
+        if row["status"] in FINAL and row["result"]:
+            return _report(json.loads(row["result"]), as_json, store)
+        if not _worker(store, task):
+            log = store.folder(task) / "worker.log"
+            print(f"task {task}: not running and no result; see {log}", file=sys.stderr)
+            return 3
+        if time.time() >= deadline:
+            stages = store.events(task)
+            last = stages[-1]["stage"] if stages else "starting"
+            print(
+                f"task {task}: still running (last stage: {last}); run "
+                f"`harness wait {task}` the same way to keep waiting"
+            )
+            return 4
+        time.sleep(1.0)
+
+
+def start_worker(store, task, repo, args):
+    """Start the run in its own process group, unless one is already running for the task."""
+    if _worker(store, task):
+        return
+    folder = store.folder(task)
+    store.set_status(task, "queued")
+    argv = [sys.executable, "-m", "harness.core", "run", task, "--foreground"]
+    argv += ["--repository", str(repo), "--host", args.host, "--rounds", str(args.rounds)]
+    argv += ["--reviewer-effort", args.reviewer_effort]
+    for flag, value in (
+        ("--executable", args.executable),
+        ("--writer-model", args.writer_model),
+        ("--reviewer-model", args.reviewer_model),
+    ):
+        if value:
+            argv += [flag, value]
+    argv += ["--no-context"] * bool(args.no_context) + ["--verbose"] * bool(args.verbose)
+    with (folder / "worker.log").open("w") as log:
+        proc = subprocess.Popen(
+            argv,
+            cwd=repo,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+            start_new_session=True,
+        )
+    (folder / "worker.pid").write_text(str(proc.pid))
+    # The parent never reaps a detached worker; a zombie would look alive to `os.kill(pid, 0)`.
+    threading.Thread(target=proc.wait, daemon=True).start()
 
 
 def main(argv=None):
@@ -62,6 +159,13 @@ def main(argv=None):
     r.add_argument(
         "--no-context", action="store_true", help="run without the context graph (ablation)"
     )
+    r.add_argument("--wait", type=int, default=WAIT, help="seconds to wait for the result")
+    r.add_argument("--foreground", action="store_true", help="run in this process (the worker)")
+    w = sub.add_parser("wait", help="keep waiting for a running task's result")
+    w.add_argument("task", nargs="?")
+    w.add_argument("--repository", type=Path)
+    w.add_argument("--wait", type=int, default=WAIT)
+    w.add_argument("--json", action="store_true")
     a = sub.add_parser("amend", help="append clarified answers (stdin) to a task's request")
     a.add_argument("task", nargs="?")
     a.add_argument("--repository", type=Path)
@@ -77,8 +181,9 @@ def main(argv=None):
     try:
         # A recorded task runs in the repository it was recorded in, wherever this was started.
         task_id = getattr(args, "task", None)
-        repo = (args.repository or (task_id and repository_of(task_id)) or Path.cwd()).resolve()
-        store = Store(repo)
+        where = (args.repository or (task_id and repository_of(task_id)) or Path.cwd()).resolve()
+        store = Store(where)
+        repo = store.repo  # always the top level: a run started in a subdirectory sees it all
         if args.cmd == "amend":
             task = args.task or store.latest()
             if not task:
@@ -86,6 +191,11 @@ def main(argv=None):
             store.amend(task, sys.stdin.read())
             print(f"task {task}: request updated")
             return 0
+        if args.cmd == "wait":
+            task = args.task or store.latest()
+            if not task:
+                raise Stop("unknown_task", "no tasks yet")
+            return wait_for(store, task, args.wait, args.json)
         if args.cmd == "status":
             task = args.task or store.latest()
             if not task:
@@ -110,6 +220,9 @@ def main(argv=None):
         task = store.create(spec_text, None) if args.spec_file else (args.task or store.latest())
         if not task:
             raise Stop("unknown_task", "no recorded request")
+        if not args.foreground:
+            start_worker(store, task, repo, args)
+            return wait_for(store, task, args.wait, args.json)
         run = Run(
             store,
             task,
@@ -124,9 +237,7 @@ def main(argv=None):
             use_context=not args.no_context,
         )
         result = run.execute()  # records a stopped result itself before raising
-        print(json.dumps(result, indent=2) if args.json else compact(result))
-        print(f"details: {store.folder(task) / 'result.json'}")
-        return 0 if result["status"] == "approved" else 2
+        return _report(result, args.json, store)
     except Stop as stop:
         print(f"harness stopped ({stop.kind}): {stop}\n{stop.remedy}", file=sys.stderr)
         return 3

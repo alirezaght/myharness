@@ -63,8 +63,8 @@ def user_posture(home):
         if k in settings
     }
     mode = (settings.get("permissions") or {}).get("defaultMode")
-    if mode:
-        posture["permissions"] = {"defaultMode": mode}
+    # The same default Harness gives its writer, so neither arm is refused edits the other gets.
+    posture["permissions"] = {"defaultMode": mode or "acceptEdits"}
     posture["claudeMdExcludes"] = [
         str(home / ".claude/CLAUDE.md"),
         str(home / ".claude/rules/**"),
@@ -73,6 +73,9 @@ def user_posture(home):
 
 
 def host_argv(claude, plugin, posture):
+    """The command for one arm. Only the harness arm loads the plugin: the direct arm is one
+    plain session, with nothing of Harness in its context."""
+    plugin_args = ["--plugin-dir", str(plugin)] if plugin else []
     return [
         claude,
         "-p",
@@ -83,8 +86,7 @@ def host_argv(claude, plugin, posture):
         "--strict-mcp-config",
         "--mcp-config",
         '{"mcpServers":{}}',
-        "--plugin-dir",
-        str(plugin),
+        *plugin_args,
         "--settings",
         json.dumps(posture),
     ]
@@ -113,6 +115,29 @@ def harness_results(product):
     return sorted(git.glob("*/result.json")) if git.is_dir() else []
 
 
+def workers(product):
+    """Process groups of Harness workers running for this arm (each runs in its own group)."""
+    pids = []
+    for path in (product / ".git/myharness/tasks").glob("*/worker.pid"):
+        try:
+            pid = int(path.read_text())
+            os.kill(pid, 0)
+        except (OSError, ValueError):
+            continue
+        pids.append(pid)
+    return pids
+
+
+def stop_all(proc, product):
+    if proc and proc.poll() is None:
+        os.killpg(proc.pid, signal.SIGTERM)
+    for pid in workers(product):
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except OSError:
+            pass
+
+
 class Watch(threading.Thread):
     """Poll the arm's transcripts; stop the running turn once the arm passes its budget."""
 
@@ -136,8 +161,8 @@ class Watch(threading.Thread):
                     self.over = dict(reason="tokens", tokens=tokens, seconds=round(elapsed, 1))
                 elif elapsed > self.budget["seconds"]:
                     self.over = dict(reason="time", tokens=tokens, seconds=round(elapsed, 1))
-                if self.over and self.proc and self.proc.poll() is None:
-                    os.killpg(self.proc.pid, signal.SIGTERM)
+                if self.over:
+                    stop_all(self.proc, self.root / "product")
 
 
 def run_arm(name, out, folder, task, first, argv, env, home, budget=None, harness=False):
@@ -192,6 +217,11 @@ def run_arm(name, out, folder, task, first, argv, env, home, budget=None, harnes
         if watch.over or proc.returncode or not harness or harness_results(product):
             break
         prompt = REPLY
+    # A detached Harness worker may outlive the session's last turn: the arm ends with it.
+    while workers(product) and not watch.over and time.time() - start < 3600:
+        time.sleep(2)
+    if watch.over:
+        stop_all(None, product)
     end = time.time()
     watch.done.set()
     watch.join()
@@ -252,8 +282,10 @@ def grade_arm(out, name, folder, task, grader):
 
 def better(h, d):
     """The harness delivery is clearly better: no grading category worse, at least one better."""
-    if not h or not d:
+    if not h:
         return False
+    if not d:  # the direct arm delivered nothing gradable
+        return any(v > 0 for v in h.values())
     keys = set(h) | set(d)
     worse = any(h.get(k, 0) < d.get(k, 0) for k in keys)
     return not worse and any(h.get(k, 0) > d.get(k, 0) for k in keys)
@@ -320,15 +352,20 @@ def main(argv=None):
         for k, v in os.environ.items()
         if k not in SECRETS and not k.startswith("CLAUDE_CODE_USE_")
     }
-    argv_ = host_argv(args.claude, args.plugin.resolve(), user_posture(args.home))
+    posture = user_posture(args.home)
+    direct_argv = host_argv(args.claude, None, posture)
+    harness_argv = host_argv(args.claude, args.plugin.resolve(), posture)
     (out / "setup.json").write_text(
-        json.dumps(dict(task=task, spec=spec, argv=argv_, limit=LIMIT), indent=2)
+        json.dumps(
+            dict(task=task, spec=spec, direct=direct_argv, harness=harness_argv, limit=LIMIT),
+            indent=2,
+        )
     )
     if args.direct_from:
         shutil.copytree(args.direct_from.resolve() / "direct", out / "direct", symlinks=True)
         direct = json.loads((out / "direct/arm.json").read_bytes())
     else:
-        run_arm("direct", out, folder, task, spec, argv_, env, args.home)
+        run_arm("direct", out, folder, task, spec, direct_argv, env, args.home)
         direct = grade_arm(out, "direct", folder, task, grader)
     budget = dict(tokens=LIMIT * direct["tokens"], seconds=LIMIT * direct["seconds"])
     run_arm(
@@ -337,7 +374,7 @@ def main(argv=None):
         folder,
         task,
         "/myharness:harness " + spec,
-        argv_,
+        harness_argv,
         env,
         args.home,
         budget=budget,

@@ -83,6 +83,11 @@ def repo(tmp_path, monkeypatch):
     (r / "secrets_quantity.py").write_text("def quantity_secret():\n    return 'hunter2'\n")
     (r / "vendor").mkdir()
     (r / "vendor/quantity_lib.py").write_text("def quantity_vendor():\n    pass\n")
+    for folder in ("secrets", "config/credentials", "third-party"):
+        (r / folder).mkdir(parents=True)
+        (r / folder / "quantity_store.py").write_text(
+            "def quantity_hidden():\n    return 'prod-key'\n"
+        )
     git(r, "add", "-A")
     git(r, "commit", "-qm", "seed")
     return r
@@ -102,7 +107,14 @@ def test_writer_packet_cites_the_related_code_and_its_tests_and_nothing_private(
     assert "tests/test_shop.py:8 test_quantity_bounds" in text
     assert "tests/test_shop.py:4 test_adjust_route" in text
     assert "unrelated_report" not in text
-    for private in ("hunter2", "quantity_secret", "QUANTITY_TOKEN", "quantity_vendor"):
+    for private in (
+        "hunter2",
+        "quantity_secret",
+        "QUANTITY_TOKEN",
+        "quantity_vendor",
+        "quantity_hidden",
+        "prod-key",
+    ):
         assert private not in text
     assert stats["symbols"] >= 2 and stats["tests"] >= 2
 

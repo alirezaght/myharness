@@ -1,6 +1,7 @@
 """`harness run` end to end against a stand-in host CLI and a real Git repository and test suite."""
 
 import json
+import os
 import subprocess
 import sys
 import textwrap
@@ -31,10 +32,21 @@ FAKE = textwrap.dedent(f'''\
     writes = [c for c in calls if c["role"] == "writer"]
     if role == "writer":
         scenario = os.environ.get("FAKE_SCENARIO", "weak-then-strong")
+        if os.environ.get("FAKE_WRITER_FAIL_ON") == str(len(writes)):
+            print(json.dumps(dict(type="result", subtype="error_during_execution", is_error=True,
+                                  result="overloaded")))
+            sys.exit(1)
         if scenario == "switch-branch":
             os.system("git checkout -q -b elsewhere")
         reply = "Done.\\nTEST_COMMAND: {PY} -m pytest -q -p no:cacheprovider"
-        if scenario == "equivalent":
+        if scenario == "claim-then-new":
+            cond = "x <= 10" if len(writes) == 1 else "10 >= x"
+            Path("calc.py").write_text(f"def clamp(x):\\n    if {{cond}}:\\n        return x\\n    return 10\\n")
+            tests = ["from calc import clamp", "def test_edges():", "    assert clamp(3) == 3",
+                     "    assert clamp(10) == 10", "    assert clamp(11) == 10"]
+            if len(writes) > 1:
+                reply += "\\nUNOBSERVABLE: calc.py:2 at x == 10 both branches return 10"
+        elif scenario == "equivalent":
             Path("calc.py").write_text("def clamp(x):\\n    if x <= 10:\\n        return x\\n    return 10\\n")
             tests = ["from calc import clamp", "def test_edges():", "    assert clamp(3) == 3",
                      "    assert clamp(10) == 10", "    assert clamp(11) == 10"]
@@ -148,7 +160,12 @@ def test_spawned_agents_get_least_privilege(repo):
             str(repo["home"] / ".claude/CLAUDE.md"),
             str(repo["home"] / ".claude/rules/**"),
         ]
-        assert c["settings"]["permissions"] == {"defaultMode": "auto"}
+        assert c["settings"]["permissions"]["defaultMode"] == "auto"
+        if c["role"] == "writer":
+            assert "Read(~/.ssh/**)" in c["settings"]["permissions"]["deny"]
+            assert "Bash(git push:*)" in c["settings"]["permissions"]["deny"]
+        else:
+            assert "deny" not in c["settings"]["permissions"]
     reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
     assert reviewers and all(c["settings"]["effortLevel"] == "medium" for c in reviewers)
     # a different model reviews than the one that wrote
@@ -174,7 +191,12 @@ def test_unobservable_mutant_claim_is_accepted_and_sent_to_the_reviewer(repo, mo
     result = run.execute()
     assert result["status"] == "approved" and result["rounds"] == 2
     assert result["unobservable_claims"] == [
-        dict(path="calc.py", line=2, reason="at x == 10 both branches return 10")
+        dict(
+            path="calc.py",
+            line=2,
+            mutant="the comparison `x <= 10` uses Lt instead of LtE",
+            reason="at x == 10 both branches return 10",
+        )
     ]
     reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
     assert "unobservable: at x == 10" in reviewers[-1]["prompt"]
@@ -363,7 +385,7 @@ def test_an_unexpected_error_is_recorded_with_its_traceback(repo, monkeypatch):
     assert json.loads(store.get(task)["result"])["status"] == "stopped"
 
 
-def test_a_failed_mutant_run_is_advisory(repo, monkeypatch):
+def test_a_failed_mutant_run_is_reported_never_approved(repo, monkeypatch):
     def broken(*args, **kwargs):
         raise OSError("no space left")
 
@@ -371,7 +393,8 @@ def test_a_failed_mutant_run_is_advisory(repo, monkeypatch):
     monkeypatch.setenv("FAKE_SCENARIO", "strong")
     store, task, run = execute(repo)
     result = run.execute()
-    assert result["status"] == "approved" and result["mutants"] is None
+    assert result["status"] == "needs_attention" and result["mutants"] is None
+    assert result["rounds"] == 1 and result["tests"]["passed"]
     assert "mutants_failed" in {n["code"] for n in result["notes"]}
 
 
@@ -387,3 +410,102 @@ def test_every_stop_the_core_raises_is_catalogued_and_every_entry_is_used():
     assert raised <= set(stops.CATALOGUE), raised - set(stops.CATALOGUE)
     unused = {code for code in stops.CATALOGUE if f'"{code}"' not in source}
     assert not unused, f"catalogued but never raised: {unused}"
+
+
+def test_an_agent_environment_cannot_push_or_use_stored_git_credentials(tmp_path):
+    from harness.core.hosts import agent_env
+
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+    work = tmp_path / "work"
+    subprocess.run(["git", "init", "-q", str(work)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "x",
+        ],
+        cwd=work,
+        check=True,
+    )
+    subprocess.run(["git", "remote", "add", "origin", str(remote)], cwd=work, check=True)
+    env = agent_env()
+    push = subprocess.run(
+        ["git", "push", "origin", "HEAD:main"], cwd=work, env=env, capture_output=True
+    )
+    assert push.returncode != 0
+    heads = subprocess.check_output(["git", "ls-remote", str(remote)], text=True)
+    assert heads == "", "nothing reached the remote"
+    helpers = subprocess.check_output(
+        ["git", "config", "--get-all", "credential.helper"], cwd=work, env=env, text=True
+    ).split("\n")
+    assert helpers[-2:] == ["", ""], "an empty helper last resets every stored credential helper"
+    assert env["AWS_SHARED_CREDENTIALS_FILE"] == os.devnull and env["GH_CONFIG_DIR"] == os.devnull
+
+
+def test_a_claim_covers_only_the_mutant_it_answered(repo, monkeypatch):
+    # Round 2 claims the round-1 survivor on calc.py:2 and rewrites that line; the rewritten
+    # line's own survivor is new, so it is a finding and the next reviewer checks its claim.
+    monkeypatch.setenv("FAKE_SCENARIO", "claim-then-new")
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert result["status"] == "approved" and result["rounds"] == 3
+    assert {c["mutant"] for c in result["unobservable_claims"]} == {
+        "the comparison `x <= 10` uses Lt instead of LtE",
+        "the comparison `10 >= x` uses Gt instead of GtE",
+    }
+    writers = [c for c in calls(repo) if c["role"] == "writer"]
+    assert "10 >= x" in writers[2]["prompt"], "the new survivor went back to the writer"
+    reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
+    assert (
+        "(the comparison `10 >= x` uses Gt instead of GtE) is unobservable"
+        in reviewers[2]["prompt"]
+    )
+
+
+def test_a_failed_correction_reports_the_last_checked_change(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_WRITER_FAIL_ON", "2")
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert result["status"] == "needs_attention"
+    assert "correction_failed" in {n["code"] for n in result["notes"]}
+    assert result["open_findings"] and "still pass" in result["open_findings"][0]
+    assert result["tests"]["passed"], "round 1's checks are kept, not thrown away"
+
+
+def test_a_run_started_in_a_subdirectory_captures_the_whole_repository(repo, monkeypatch, capsys):
+    import io
+
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    sub = repo["repo"] / "services" / "api"
+    sub.mkdir(parents=True)
+    (sub / "README.md").write_text("api\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo["repo"], check=True)
+    subprocess.run(["git", "commit", "-qm", "sub"], cwd=repo["repo"], check=True)
+    monkeypatch.chdir(sub)
+    monkeypatch.setattr("sys.stdin", io.StringIO("Add fee(x)."))
+    code = cli.main(["run", "--spec-file", "-", "--executable", str(repo["fake"])])
+    out = capsys.readouterr().out
+    assert code == 0, out
+    task = Store(repo["repo"]).latest()
+    result = json.loads(Store(repo["repo"]).get(task)["result"])
+    assert set(result["files"]) == {"calc.py", "test_calc.py"}, "files at the top level"
+    assert (repo["repo"] / "calc.py").exists() and not (sub / "calc.py").exists()
+
+
+def test_worktrees_share_the_store_but_not_their_latest_task(repo, tmp_path):
+    other = tmp_path / "wt"
+    subprocess.run(
+        ["git", "worktree", "add", "-q", "-b", "other", str(other)], cwd=repo["repo"], check=True
+    )
+    main_store, wt_store = Store(repo["repo"]), Store(other)
+    assert main_store.root == wt_store.root
+    task = main_store.create("in the main checkout")
+    assert main_store.latest() == task and wt_store.latest() is None

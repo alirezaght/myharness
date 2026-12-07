@@ -16,7 +16,9 @@ CHECKLIST = """Check, against the request:
    atomic happens under the same lock or transaction, and concurrent paths share it.
 4. Existing behavior is retained.
 5. The delivered tests would fail if each requirement above were broken: they exercise the
-   boundaries and, for writes, check the right records changed and bystanders did not."""
+   boundaries and, for writes, check the right records changed and bystanders did not.
+6. The test command Harness runs covers the repository's existing tests as well as the new ones;
+   a command that runs only the new tests, or no tests, is a finding."""
 
 FORMAT = """Reply with only a JSON object:
 {"verdict": "APPROVE" | "REQUEST_CHANGES",
@@ -26,7 +28,7 @@ Use REQUEST_CHANGES only for a defect or a missing test you can point to in the 
 6 findings, most important first. No style remarks."""
 
 
-def packet(request, diff, tests=None, previous=None, context=None):
+def packet(request, diff, tests=None, previous=None, context=None, command=None):
     parts = [
         "You are reviewing a change made for this request.",
         "## Request",
@@ -36,6 +38,8 @@ def packet(request, diff, tests=None, previous=None, context=None):
     ]
     if context:
         parts.append(context)
+    if command:
+        parts += ["## Test command Harness runs on the captured commit", f"`{command}`"]
     if tests:
         parts += [
             "## Delivered tests on the captured commit",

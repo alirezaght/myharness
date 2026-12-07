@@ -48,13 +48,16 @@ create table if not exists context_memory (
   status text not null, created real not null);
 """
 
+# Never read: a secret-like file name, or anything under a secret-like directory.
 SECRET = re.compile(
-    r"(^|/)(\.env(\.[^/]*)?|[^/]*\.(pem|key|p12|pfx|jks|keystore)|id_(rsa|dsa|ecdsa|ed25519)[^/]*"
-    r"|[^/]*(secret|credential|password)[^/]*)$",
+    r"(^|/)(\.env(\.[^/]*)?|[^/]*\.(pem|key|p12|pfx|jks|keystore|kdbx|tfstate)|"
+    r"id_(rsa|dsa|ecdsa|ed25519)[^/]*|[^/]*(secret|credential|password|passwd)[^/]*)$"
+    r"|(^|/)(\.ssh|\.aws|\.gnupg|\.docker|[^/]*secrets?|[^/]*credentials?|private[-_]?keys?)/",
     re.IGNORECASE,
 )
 SKIP = re.compile(
-    r"(^|/)(vendor|node_modules|third_party|dist|build|\.venv|venv|site-packages|__pycache__)/"
+    r"(^|/)(vendor|vendors|node_modules|bower_components|jspm_packages|third[-_]party|external|"
+    r"Pods|Carthage|dist|build|\.venv|venv|site-packages|__pycache__|\.yarn)/"
 )
 CODE = {
     ".py",

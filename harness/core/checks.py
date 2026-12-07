@@ -1,8 +1,9 @@
 """Run the delivered tests on a frozen copy of a captured commit, never in the developer's checkout.
 
 The test command comes from the writer's report (`TEST_COMMAND: ...`), or is detected from the
-repository. Ignored top-level folders the tests may need (a virtualenv, node_modules) are linked
-into the copy read-only by reference; nothing is installed.
+repository. Top-level folders Git ignores that the tests may need (a virtualenv, node_modules) are
+linked into the copy by reference; nothing is installed. Caches and build output are never linked
+(each copy gets its own), and a tracked path is always a real copy.
 """
 
 import json
@@ -14,10 +15,34 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from .capture import materialize
+from .capture import git, materialize
 from .hosts import agent_env
 
 TAIL = 4000
+# Ignored folders that hold state a test run writes; each copy gets its own instead of a link.
+NOT_LINKED = {
+    ".git",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".hypothesis",
+    "__pycache__",
+    ".cache",
+    ".coverage",
+    "coverage",
+    "htmlcov",
+    "target",
+    "build",
+    "dist",
+    "out",
+    ".next",
+    ".nuxt",
+    ".turbo",
+    ".gradle",
+    "tmp",
+    "temp",
+    "logs",
+}
 
 
 def reported_command(reply):
@@ -58,10 +83,37 @@ def frozen_copy(repo, commit):
         dest = Path(temp) / "tree"
         dest.mkdir()
         materialize(repo, commit, dest)
-        for entry in repo.iterdir():
-            if entry.name != ".git" and not (dest / entry.name).exists() and entry.is_dir():
-                (dest / entry.name).symlink_to(entry, target_is_directory=True)
+        for entry in _linkable(repo, dest):
+            (dest / entry.name).symlink_to(entry, target_is_directory=True)
         yield dest
+
+
+def _linkable(repo, dest):
+    """Top-level directories Git ignores (dependency environments), excluding caches and output."""
+    candidates = [
+        e
+        for e in repo.iterdir()
+        if e.is_dir()
+        and not e.is_symlink()
+        and e.name not in NOT_LINKED
+        and not (dest / e.name).exists()
+    ]
+    if not candidates:
+        return []
+    try:
+        ignored = git(
+            repo, "check-ignore", "--no-index", *[e.name + "/" for e in candidates]
+        ).split()
+    except subprocess.CalledProcessError:  # exit 1: none of them is ignored
+        return []
+    names = {n.rstrip("/") for n in ignored}
+    return [e for e in candidates if e.name in names]
+
+
+def inside(tree, path):
+    """Whether writing `path` under `tree` stays in the copy (never through a link)."""
+    target = (Path(tree) / path).resolve()
+    return target.is_relative_to(Path(tree).resolve())
 
 
 def run_tests(command, tree, repo, timeout=900):
