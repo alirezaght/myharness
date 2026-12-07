@@ -8,7 +8,9 @@ vendored content. The user's global ~/.local/bin/alctl and its registry are neve
 
 `alctl --version` prints the plugin's AL version and the launcher; every other argument goes to
 the private launcher unchanged. With MYHARNESS_ALCTL_ENSURE_ONLY=1 the wrapper only makes sure the
-launcher exists and prints its path (the SessionStart hook uses this).
+launcher exists and prints its path (the SessionStart hook uses this). With
+MYHARNESS_ALCTL_CHECK_ONLY=1 it bootstraps nothing: it prints the launcher and exits 0 when the
+launcher and its snapshot anchor are intact, or prints why not and exits 1 (`bridge.py status`).
 """
 
 import hashlib
@@ -116,6 +118,21 @@ def verified_anchor(state, launcher, expected):
     return anchor
 
 
+def check():
+    """(launcher, problem) without bootstrapping: whether the private launcher is intact now."""
+    state = state_dir()
+    launcher, record_path = state / "bin/alctl", state / "bootstrap.json"
+    try:
+        record = json.loads(record_path.read_text())
+    except (OSError, ValueError):
+        return None, "no bootstrap record; it is bootstrapped at next session start"
+    if not isinstance(record, dict) or record.get("vendored_digest") != vendored_digest():
+        return None, "bootstrapped from other vendored AL; it is re-bootstrapped at next use"
+    if verified_anchor(state, launcher, record.get("launcher_sha256")) is None:
+        return None, "the launcher or its snapshot anchor is not intact (CLI snapshot corrupt)"
+    return launcher, None
+
+
 def ensure():
     """The private launcher path, bootstrapping it under a lock when needed."""
     state = state_dir()
@@ -163,6 +180,10 @@ def ensure():
 
 
 def main(argv):
+    if os.environ.get("MYHARNESS_ALCTL_CHECK_ONLY") == "1":
+        launcher, problem = check()
+        print(launcher if launcher else problem)
+        return 0 if launcher else 1
     launcher, anchor = ensure()
     if os.environ.get("MYHARNESS_ALCTL_ENSURE_ONLY") == "1":
         print(launcher)

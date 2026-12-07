@@ -328,7 +328,15 @@ def test_alctl_wrapper_refuses_a_modified_launcher(plugin_copy, tmp_path):
     wrapper = plugin_copy / "scripts/alctl"
     assert run_wrapper(wrapper, "--version", home=home).returncode == 0
     launcher = home / ".local/state/myharness-plugin" / plugin_version() / "bin/alctl"
+    check = {"MYHARNESS_ALCTL_CHECK_ONLY": "1"}
+    intact = run_wrapper(wrapper, home=home, extra=check)
+    assert (intact.returncode, intact.stdout.strip()) == (0, str(launcher)), intact.stderr
     launcher.write_text(launcher.read_text() + "# edited\n")
+    edited = launcher.read_bytes()
+    # #296: the status check reports the broken anchor and bootstraps nothing.
+    broken = run_wrapper(wrapper, home=home, extra=check)
+    assert broken.returncode == 1 and "anchor is not intact" in broken.stdout
+    assert launcher.read_bytes() == edited
     result = run_wrapper(wrapper, "--version", home=home)
     assert result.returncode != 0
     assert "bootstrap of the plugin's AL failed" in result.stderr

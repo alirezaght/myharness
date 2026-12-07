@@ -682,9 +682,15 @@ def test_selected_runtime_missing_protected_transaction_is_not_a_first_start(
 
 
 @pytest.mark.parametrize(
-    "reason", ["issuer permission denied", "corrupt registry", "unsupported option"]
+    ("reason", "upgrade"),
+    [
+        ("issuer permission denied", False),
+        ("CLI snapshot corrupt: CLI snapshot lacks an intact managed launcher anchor", False),
+        ("alctl: error: unrecognized arguments: --allow-absent", True),
+    ],
 )
-def test_origin_call_refusal_never_admits_first_start(operations, monkeypatch, reason):
+def test_origin_call_refusal_never_admits_first_start(operations, monkeypatch, reason, upgrade):
+    """#296: the refusal keeps the launcher's reason; only a rejected option suggests an upgrade."""
     import harness.execution_initialization as service
 
     _, _, controller, initial, package, execution, envelope = operations
@@ -700,10 +706,31 @@ def test_origin_call_refusal_never_admits_first_start(operations, monkeypatch, r
 
     monkeypatch.setattr("harness.execution_runtime_recovery._launcher_call", refused)
     monkeypatch.setattr(service, "run_owned", forbidden)
-    with pytest.raises(ExecutionConflict, match="upgrade AL"):
+    with pytest.raises(ExecutionConflict) as refused_start:
         service.initialize_execution(controller, execution, package, envelope)
+    message = str(refused_start.value)
+    assert reason in message and "No initialization was started" in message
+    assert ("upgrade AL" in message) is upgrade
     assert not marker.exists()
     assert Path(initial["source"]).read_bytes() == previous
+
+
+def test_launcher_refusal_keeps_its_exit_and_error_text(tmp_path):
+    """#296: a launcher that fails reports its own exit status and redacted error text."""
+    from harness.execution_runtime_recovery import _launcher_call
+
+    launcher = tmp_path / "alctl"
+    launcher.write_text(
+        "#!/bin/sh\n"
+        "echo 'myharness alctl: bootstrap of the plugin AL failed:' >&2\n"
+        "echo 'CLI snapshot corrupt: CLI snapshot lacks an intact managed launcher anchor' >&2\n"
+        "exit 3\n"
+    )
+    launcher.chmod(0o700)
+    with pytest.raises(ExecutionConflict) as refused:
+        _launcher_call(str(launcher), str(tmp_path), "origin", "--allow-absent")
+    message = str(refused.value)
+    assert "exit 3" in message and "CLI snapshot lacks an intact managed launcher anchor" in message
 
 
 @pytest.mark.parametrize(

@@ -61,7 +61,14 @@ def _launcher_call(launcher, repository, *arguments):
         timeout=120,
     )
     if result.returncode or len(result.stdout) > 1024 * 1024:
-        raise ExecutionConflict("protected runtime issuer refused; inspect the preparation journal")
+        from harness.execution_logs import redact
+
+        # Keep the launcher's own reason (#296): a bootstrap failure must read as one.
+        detail = " ".join(redact((result.stderr or b"").decode(errors="replace")[-2048:]).split())
+        raise ExecutionConflict(
+            f"protected runtime issuer refused (exit {result.returncode}); "
+            "inspect the preparation journal" + (f": {detail}" if detail else "")
+        )
     return loads(result.stdout, max_bytes=1024 * 1024)
 
 

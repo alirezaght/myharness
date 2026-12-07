@@ -150,6 +150,24 @@ def ensure_private_launcher(deadline=None):
     return result.stdout.strip(), None
 
 
+def launcher_readiness():
+    """' (ready)' only when the wrapper confirms an intact launcher and anchor (#296)."""
+    try:
+        result = subprocess.run(
+            [sys.executable, str(PLUGIN_ROOT / "scripts/alctl")],
+            env=dict(os.environ, MYHARNESS_ALCTL_CHECK_ONLY="1"),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return " (readiness unknown: " + type(exc).__name__ + ")"
+    if result.returncode:
+        return " (not ready: " + details(result.stdout, result.stderr, 300) + ")"
+    return " (ready)"
+
+
 def harness_runtime(deadline=None):
     """(python, problem) for the plugin's harness wrapper (needs Python 3.13)."""
     wrapper = PLUGIN_ROOT / "scripts/harness"
@@ -853,7 +871,9 @@ def status(as_json):
     version = plugin_version()
     if version:
         launcher = private_launcher()
-        readiness = " (ready)" if launcher.is_file() else " (bootstrapped at next session start)"
+        readiness = (
+            launcher_readiness() if launcher.is_file() else " (bootstrapped at next session start)"
+        )
         python, problem = harness_runtime()
         rows += [
             ("plugin", version + " (" + str(PLUGIN_ROOT) + ")"),

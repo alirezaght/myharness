@@ -12,6 +12,7 @@ from pathlib import Path
 from harness.db import utcnow
 from harness.decisions import (
     HISTORY_DIR,
+    DecisionParseError,
     DecisionRecord,
     DecisionStatus,
     decision_files,
@@ -23,8 +24,29 @@ from harness.decisions import (
     render_record,
     slug,
 )
+from harness.md_record import scan_record
 
 _ID_IN_NAME = re.compile(r"^DEC-(\d+)")
+_ID_NUMBER = re.compile(r"^DEC-(\d+)$")
+
+
+def _number(decision_id: str | None) -> int | None:
+    match = _ID_NUMBER.match((decision_id or "").strip())
+    return int(match.group(1)) if match else None
+
+
+def _owners(path: Path) -> set[int]:
+    """Decision numbers an unreadable file may hold: its ID field, if any, and its file name."""
+    owners = set()
+    if match := _ID_IN_NAME.match(path.name):
+        owners.add(int(match.group(1)))
+    try:
+        _, fields, _ = scan_record(path.read_text(encoding="utf-8").splitlines())
+    except (OSError, UnicodeDecodeError, ValueError):
+        return owners
+    if (number := _number(fields.get("id"))) is not None:
+        owners.add(number)
+    return owners
 
 
 def _create(path: Path, text: str) -> None:
@@ -43,8 +65,20 @@ class DecisionRegistry:
     def records(self) -> list[DecisionRecord]:
         return load_decisions(self.directory)
 
+    def readable(self) -> tuple[list[DecisionRecord], list[DecisionParseError]]:
+        """Records that parse, and the errors of those that do not (each names its file)."""
+        unreadable: list[DecisionParseError] = []
+        return load_decisions(self.directory, unreadable), unreadable
+
     def get(self, decision_id: str) -> DecisionRecord:
-        found = [r for r in self.records() if r.id == decision_id]
+        records, unreadable = self.readable()
+        # An unreadable file that may hold this id is reported as itself: never as absent, and
+        # never hidden behind a readable record of the same id that a write could then replace.
+        number = _number(decision_id)
+        own = [e for e in unreadable if number is not None and number in _owners(e.path)]
+        if own:
+            raise own[0]
+        found = [r for r in records if r.id == decision_id]
         if not found:
             raise ValueError(f"{decision_id} is not a decision in {self.directory}")
         if len(found) > 1:
@@ -68,7 +102,7 @@ class DecisionRegistry:
         pattern = re.compile(rf"\b{re.escape(decision_id)}\b")
         return [
             r
-            for r in self.records()
+            for r in self.readable()[0]
             if r.id != decision_id
             and any(pattern.search(text) for text in (r.decision, r.rationale, r.impact))
         ]

@@ -203,10 +203,16 @@ def initialize_execution(controller, execution, package, envelope):
                 "--allow-absent",
             )
         except ExecutionConflict as error:
+            # The launcher's own reason stays first (#296); only a rejected option is an
+            # AL coordinator too old for --allow-absent.
+            upgrade = (
+                " The AL coordinator does not support --allow-absent: upgrade AL."
+                if "--allow-absent" in str(error)
+                else ""
+            )
             raise ExecutionConflict(
-                "Runtime origin observation refused; ensure the AL coordinator supports "
-                "--allow-absent (upgrade AL if needed), then reconcile its protected origin. "
-                "No initialization was started."
+                f"Runtime origin observation refused: {error}.{upgrade} Reconcile its "
+                "protected origin. No initialization was started."
             ) from error
         absent = {
             "schema_version": 1,

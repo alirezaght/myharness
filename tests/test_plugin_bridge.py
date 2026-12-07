@@ -78,6 +78,10 @@ PLUGIN_ALCTL = textwrap.dedent("""\
         print("bootstrap refused: launcher drift", file=sys.stderr); sys.exit(1)
     version = json.loads((Path(__file__).resolve().parent.parent / ".claude-plugin/plugin.json").read_text())["version"]
     launcher = home / ".local/state/myharness-plugin" / version / "bin/alctl"
+    if os.environ.get("MYHARNESS_ALCTL_CHECK_ONLY") == "1":
+        if (home / "plugin-alctl-anchor-broken").exists():
+            print("the launcher or its snapshot anchor is not intact (CLI snapshot corrupt)"); sys.exit(1)
+        print(launcher); sys.exit(0)
     launcher.parent.mkdir(parents=True, exist_ok=True); launcher.write_text("private launcher\\n")
     print(launcher)
     """)
@@ -401,6 +405,11 @@ def test_status_says_which_al_plugin_sessions_and_bare_al_use(world):
     assert (
         "bare /al:         global AL skill " + str(world.home / ".claude/skills/al/SKILL.md") in out
     )
+    # #296: a launcher whose snapshot anchor no longer matches is not reported ready.
+    (world.home / "plugin-alctl-anchor-broken").write_text("")
+    out = world.bridge("status").stdout
+    assert str(launcher) + " (ready)" not in out
+    assert str(launcher) + " (not ready: " in out and "anchor is not intact" in out
 
 
 def test_new_release_moves_al_first_then_its_coordinator(world):
