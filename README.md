@@ -5,8 +5,9 @@ model directly, and with a clearly better result.
 
 `/harness <request>` in Claude Code or Codex records the request, asks only what would change what
 gets built, and then runs the whole change in code: one writer implements it with tests; Harness
-runs the tests and diff-targeted mutants on a frozen copy and asks a fresh reviewer on a different
-model; findings go back to the same writer for at most two corrections. A governed context graph
+runs the tests on a frozen copy (diff-targeted mutants too, only with `harness run --mutants`) and
+asks a fresh reviewer on a different model; findings go back to the same writer for one
+correction (2 rounds by default). A governed context graph
 gives the writer and the reviewer the cited code, tests, decisions and past findings that matter.
 
 - Plugin and usage: [plugins/myharness/README.md](plugins/myharness/README.md)

@@ -110,13 +110,16 @@ FAKE = textwrap.dedent(f'''\
             print(json.dumps(dict(type="result", subtype="error_during_execution", is_error=True,
                                   result="overloaded")))
             sys.exit(1)
-        first = len([c for c in calls if c["role"] == "reviewer"]) == 1
-        if review in ("remove", "risk") and first:
-            # One finding of that kind on the first review; later reviews approve.
+        # "remove", "risk" or "risk,remove": the n-th review raises one finding of the n-th kind;
+        # later reviews approve.
+        kinds = review.split(",") if review in ("remove", "risk") or "," in review else []
+        nth = len([c for c in calls if c["role"] == "reviewer"])
+        if nth <= len(kinds):
+            kind = kinds[nth - 1]
             problem = dict(remove="`_is_small` is a single-use helper and the comment restates the code.",
-                           risk="the fee is read once per item in a loop.")[review]
+                           risk="the fee is read once per item in a loop.")[kind]
             reply = json.dumps(dict(verdict="REQUEST_CHANGES", findings=[dict(
-                kind=review, where="calc.py:1", problem=problem, fix="Inline it.")]))
+                kind=kind, where="calc.py:1", problem=problem, fix="Inline it.")]))
         else:
             reply = "Looks fine to me." if review == "garbage" else json.dumps(
                 dict(verdict="APPROVE", findings=[], **(dict(ownership=review) if review in ("owner", "coordination") else {{}})))
@@ -936,6 +939,32 @@ def test_a_risk_finding_gets_its_round_even_past_the_budget(repo, monkeypatch):
     assert len(reviewers) == 2
     assert "read once per item" in reviewers[1]["prompt"], "the re-review checks the finding"
     assert "cut_skipped" not in {n["code"] for n in result["notes"]}
+
+
+@pytest.mark.parametrize(
+    "reviews, status, candidates",
+    [("risk,remove", "approved", 1), ("risk,risk", "needs_attention", 0)],
+)
+def test_the_last_re_review_lists_removals_but_reports_a_risk(
+    repo, monkeypatch, reviews, status, candidates
+):
+    # No round is left after the re-review: removals alone are listed and the change approved; a
+    # risk still needs attention.
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_REVIEW", reviews)
+    store, task, run = execute(repo)
+    clock(monkeypatch, run)
+    result = run.execute()
+    assert result["rounds"] == 2 and [c["role"] for c in calls(repo)].count("reviewer") == 2
+    assert result["status"] == status
+    assert len(result["removal_candidates"]) == candidates
+    codes = {n["code"] for n in result["notes"]}
+    if candidates:
+        assert "cut_skipped" in codes and "rounds_exhausted" not in codes
+        assert result["open_findings"] == []
+    else:
+        assert "rounds_exhausted" in codes and "cut_skipped" not in codes
+        assert "read once per item" in result["open_findings"][0]
 
 
 def test_a_removal_round_that_breaks_the_suite_ends_cut_failed_with_a_restore_command(

@@ -583,13 +583,17 @@ class Run:
                     break
             if not findings or outside:
                 break  # an owner-side fix outside the request is the developer's decision
-            if round_ == self.rounds:
-                self.note(Stop("rounds_exhausted", f"{len(findings)} finding(s) remain"))
-                break
             cut = all(k in CUTS for k in kinds)
-            if cut and over_budget(time.time() - run_started, first):
-                self.note(Stop("cut_skipped", f"{len(findings)} removal candidate(s)"))
+            last = round_ == self.rounds
+            # Removals alone never need attention: past the budget, or with no round left, they
+            # are listed and the change is approved.
+            if cut and (last or over_budget(time.time() - run_started, first)):
+                why = "no correction round left" if last else "past the time budget"
+                self.note(Stop("cut_skipped", f"{len(findings)} removal candidate(s), {why}"))
                 self.removal_candidates, findings, settled = findings, [], True
+                break
+            if last:
+                self.note(Stop("rounds_exhausted", f"{len(findings)} finding(s) remain"))
                 break
             prompt = correction(
                 findings,

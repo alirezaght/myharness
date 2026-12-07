@@ -30,9 +30,10 @@ Prerequisites: `git` and Python 3.11 or later.
    the answers with `harness amend`, and runs `harness run <task>`.
 3. `harness run` does the rest in code:
    - one writer session (restricted tools, least privilege) implements the request and its tests;
-   - Harness captures the change, then in parallel runs the delivered tests and diff-targeted
-     mutants on a frozen copy, and asks a fresh, tool-less reviewer on a different model;
-   - findings go back to the same writer session, at most two corrections;
+   - Harness captures the change, then in parallel runs the delivered tests on a frozen copy
+     (diff-targeted mutants too, only with `harness run --mutants`) and asks a fresh, tool-less
+     reviewer on a different model;
+   - findings go back to the same writer session for one correction (2 rounds by default);
    - the context graph gives the writer and the reviewer the cited code, tests, decisions and past
      findings that matter for the request.
 4. The session gets one result line: APPROVED or NEEDS_ATTENTION, the open findings, the tokens and
