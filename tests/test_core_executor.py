@@ -490,8 +490,9 @@ def test_an_agent_environment_cannot_push_or_use_stored_git_credentials(tmp_path
     ).split("\n")
     assert helpers[-2:] == ["", ""], "an empty helper last resets every stored credential helper"
     assert env["AWS_SHARED_CREDENTIALS_FILE"] == os.devnull and env["GH_CONFIG_DIR"] == os.devnull
-    # Docker can mount any of the user's files: agents reach it only when the developer opts in
-    assert "DOCKER_HOST" not in agent_env({"PATH": os.environ["PATH"]})
+    # Docker can mount any of the user's files: agents reach no daemon (not even Docker
+    # Desktop's default socket) unless the developer opts in
+    assert agent_env({"PATH": "/bin"})["DOCKER_HOST"].startswith("unix:///nonexistent/")
 
 
 def test_a_claim_covers_only_the_mutant_it_answered(repo, monkeypatch):
@@ -700,6 +701,10 @@ def test_a_feature_request_never_gets_the_root_cause_step(repo, monkeypatch):
         ),
         ("**OUT_OF_SCOPE:** move it to Profile", "", "move it to Profile"),
         ("OUT_OF_SCOPE: N/A (the fix is in scope)", "", None),
+        ("OUT_OF_SCOPE: Not applicable; the fix is in scope", "", None),
+        ("OUT_OF_SCOPE: `none`", "", None),
+        ("OUT_OF_SCOPE: No - the profile must settle", "", "No - the profile must settle"),
+        ("Owner: the team\nchoice: later", "", None),
         ("Done, no analysis.", "", None),
     ],
 )
@@ -723,3 +728,13 @@ def test_a_stopped_task_runs_again_without_an_amendment(repo, monkeypatch):
     monkeypatch.setenv("FAKE_WRITER_FAIL_ON", "0")
     assert cli.main(argv) == 0
     assert "Clarified with the developer" not in store.get(task)["spec"]
+
+
+def test_docker_reaches_agents_only_when_the_developer_opts_in(monkeypatch):
+    from harness.core import hosts
+
+    monkeypatch.setattr(hosts, "_docker_endpoint", lambda: "unix:///Users/me/.colima/docker.sock")
+    opted = hosts.agent_env({"PATH": "/bin", hosts.DOCKER_OPT_IN: "1"})
+    assert opted["DOCKER_HOST"] == "unix:///Users/me/.colima/docker.sock"
+    assert hosts.DOCKER_OPT_IN not in opted  # the flag itself is not passed on
+    assert hosts.agent_env({"PATH": "/bin"})["DOCKER_HOST"] != opted["DOCKER_HOST"]

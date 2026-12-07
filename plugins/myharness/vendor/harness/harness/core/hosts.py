@@ -118,6 +118,7 @@ def _docker_endpoint():
 
 def agent_env(base=None):
     env = dict(os.environ if base is None else base)
+    docker = env.get(DOCKER_OPT_IN) == "1"  # read before the MYHARNESS_ keys are dropped
     for key in list(env):
         if key in _DROP_EXACT or key.startswith(_DROP_PREFIX):
             del env[key]
@@ -126,9 +127,11 @@ def agent_env(base=None):
         env[key] = value
     # Docker access lets an agent mount any of the user's files, so the agents get the active
     # context's socket only when the developer opts in (tests that need containers).
-    if env.get(DOCKER_OPT_IN) == "1" and "DOCKER_HOST" not in env:
-        if endpoint := _docker_endpoint():
-            env["DOCKER_HOST"] = endpoint
+    # Without the opt-in, no daemon either: Docker Desktop's default socket would otherwise answer.
+    if not docker:
+        env["DOCKER_HOST"] = "unix://" + _MISSING
+    elif "DOCKER_HOST" not in env and (endpoint := _docker_endpoint()):
+        env["DOCKER_HOST"] = endpoint
     # Git: no prompts, no stored credentials (an empty helper resets the list), no SSH keys, and
     # every push sent nowhere except to a local repository.
     extra = [("credential.helper", "")]

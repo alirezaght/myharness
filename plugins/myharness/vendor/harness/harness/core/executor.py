@@ -70,11 +70,13 @@ ANALYSIS = re.compile(
     + _LABEL.replace("(%s)", "(?:%s)")
     % ("|".join(FIELDS) + "|OUT_OF_SCOPE|TEST_COMMAND|ROOT CAUSE")
     + r"|[ \t]*$).+)*)",
-    re.MULTILINE | re.IGNORECASE,
+    re.MULTILINE,
 )
-OUT_OF_SCOPE = re.compile(_LABEL % "OUT_OF_SCOPE" + r"(.+?)[ \t]*$", re.MULTILINE | re.IGNORECASE)
+OUT_OF_SCOPE = re.compile(_LABEL % "OUT_OF_SCOPE" + r"(.+?)[ \t]*$", re.MULTILINE)
 # "OUT_OF_SCOPE: none" or "n/a (the fix is in scope)" is not a proposal.
-NOT_A_PROPOSAL = re.compile(r"^(none|n/?a|nothing|no|-|in scope)\b", re.IGNORECASE)
+NOT_A_PROPOSAL = re.compile(
+    r"^(none|n/?a|not applicable|nothing|nil|in scope|-+)(\W|$)|^no\W*$", re.IGNORECASE
+)
 COORDINATION_FINDING = (
     "Harness coordination check: the reviewer found that this defect fix coordinates components "
     "({keys}) instead of repairing the component that owns the facts:\n{evidence}\nMake the owner "
@@ -100,7 +102,7 @@ def root_cause(reply):
 def out_of_scope(reply):
     """The owner-side fix the writer says lies outside the request, or None."""
     match = OUT_OF_SCOPE.search(reply or "")
-    value = match and match[2].replace("**", "").strip()
+    value = match and match[2].replace("**", "").strip().strip("`'\"").strip()
     return value if value and not NOT_A_PROPOSAL.match(value) else None
 
 
@@ -315,6 +317,7 @@ class Run:
         # Files the developer hid from Git (skip-worktree, assume-unchanged) as they are now:
         # only the writer's changes to them are captured.
         hidden = capture.hidden_state(self.repo)
+        withheld = []  # hidden files with the developer's local edits that the writer changed
         # What was already uncommitted is the starting point, not part of the change.
         base = capture.snapshot(
             self.repo,
@@ -362,7 +365,10 @@ class Run:
                 f"refs/myharness/{self.task}/round-{round_}",
                 f"Harness {self.task} round {round_}",
                 hidden_before=hidden,
+                withheld=withheld,
             )
+            if withheld:
+                self.note(Stop("hidden_edit_withheld", ", ".join(sorted(set(withheld)))[:300]))
             if not capture.changed_files(self.repo, base, commit):
                 self.note(Stop("no_changes"))
                 break
@@ -468,6 +474,7 @@ class Run:
             and not checked["unverified"]
             and not getattr(self, "review_partial", False)
             and not outside
+            and not withheld
             else "needs_attention"
         )
         self.claims = [

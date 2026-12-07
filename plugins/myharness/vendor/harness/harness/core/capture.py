@@ -56,42 +56,67 @@ def _hidden(repo, env=None):
 def hidden_state(repo):
     """{path: content hash} of the hidden files, taken before the writer starts (nothing is
     written to the object store)."""
-    paths = _hidden(repo)
-    if not paths:
-        return {}
-    hashes = (
-        subprocess.run(
-            ["git", "hash-object", "--no-filters", "--stdin-paths"],
-            cwd=repo,
-            input="\n".join(paths).encode(),
-            capture_output=True,
-            check=True,
-            timeout=900,
+    state = {}
+    files = []
+    for path in _hidden(repo):
+        full = Path(repo, path)
+        if full.is_symlink():  # a link (dangling or not) is its target text
+            state[path] = "link:" + os.readlink(full)
+        else:
+            files.append(path)
+    if files:
+        hashes = (
+            subprocess.run(
+                ["git", "hash-object", "--stdin-paths"],
+                cwd=repo,
+                input="\n".join(files).encode(),
+                capture_output=True,
+                check=True,
+                timeout=900,
+            )
+            .stdout.decode()
+            .split()
         )
-        .stdout.decode()
-        .split()
-    )
-    return dict(zip(paths, hashes, strict=True))
+        state.update(zip(files, hashes, strict=True))
+    return state
 
 
-def _reveal(repo, env, before):
+def _index_blobs(repo, env, paths):
+    out = git(repo, "ls-files", "-s", "-z", "--", *paths, env=env) if paths else ""
+    blobs = {}
+    for entry in out.split("\0"):
+        if "\t" in entry:
+            meta, path = entry.split("\t", 1)
+            blobs[path] = meta.split()[1]
+    return blobs
+
+
+def _reveal(repo, env, before, withheld):
     """Clear the marks on the copied index for hidden files whose content changed since `before`,
     so a writer's edit to one is captured; untouched hidden files stay out of every snapshot."""
     now = hidden_state(repo)
     changed = [p for p, h in now.items() if before.get(p) != h]
+    # A file the developer had already changed while hiding it holds their hidden lines too:
+    # it is withheld from the snapshot (the result says so) rather than shown to anyone.
+    index = _index_blobs(repo, env, changed)
+    edited = {p for p in changed if before.get(p) not in (None, index.get(p))}
+    edited = {p for p in edited if not before[p].startswith("link:")}
+    withheld.extend(sorted(edited))
+    changed = [p for p in changed if p not in edited]
     # One flag per call: given both, update-index applies only the last.
     for flag in ("--no-skip-worktree", "--no-assume-unchanged"):
         for i in range(0, len(changed), 500):
             git(repo, "update-index", flag, "--", *changed[i : i + 500], env=env)
 
 
-def snapshot(repo, start_head, parent, ref, message, hidden_before=None):
+def snapshot(repo, start_head, parent, ref, message, hidden_before=None, withheld=None):
     """Commit the working tree (tracked changes and untracked, non-ignored files) onto `parent`.
 
     `start_head` is the HEAD the run started on; a moved HEAD is a safety stop. The run's first
     snapshot (parent = HEAD) records what was already uncommitted, so later diffs show only the
     writer's work, never the developer's unrelated edits. With `hidden_before` (from
-    `hidden_state` at the start), hidden files the writer changed are captured too.
+    `hidden_state` at the start), hidden files the writer changed are captured too, except those
+    the developer had changed locally, which are added to `withheld`.
     """
     if head(repo) != start_head:
         raise Stop(
@@ -108,7 +133,7 @@ def snapshot(repo, start_head, parent, ref, message, hidden_before=None):
         else:
             git(repo, "read-tree", parent, env=env)
         if hidden_before is not None:
-            _reveal(repo, env, hidden_before)
+            _reveal(repo, env, hidden_before, withheld if withheld is not None else [])
         git(repo, "add", "-A", "--", ":/", env=env, timeout=900)
         tree = git(repo, "write-tree", env=env, timeout=900).strip()
     commit = git(

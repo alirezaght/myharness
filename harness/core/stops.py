@@ -75,6 +75,11 @@ CATALOGUE = {
         ADVISORY,
         "The fix adds coordination between components; the reviewer was asked who owns the facts.",
     ),
+    "hidden_edit_withheld": (
+        ADVISORY,
+        "The writer changed a file you hid from Git (skip-worktree or assume-unchanged) after "
+        "editing it yourself; that change was not checked or reviewed.",
+    ),
     "owner_fix_outside_scope": (
         ADVISORY,
         "The right fix belongs to a component outside the request; decide and amend the task.",

@@ -30,7 +30,11 @@ import subprocess
 # "CI fails on …", "a bug", "flaky", "broken", "crashes" and "regressed" are.
 DEFECT = re.compile(
     r"\b(bugs?|defects?|broken|flaky|intermittent(ly)?|crash(es|ed|ing)?|regress(ed|es)|"
-    r"hotfix|does(n't| not) work|no longer work\w*)\b"
+    r"hotfix|does(n't| not) work|no longer work\w*|sometimes|occasionally|exceptions?|"
+    r"traceback|stack trace)\b"
+    r"|^\s*fix(es|ed)?\b"
+    r"|\b(is|are|was|were|comes? out|shows?|looks?)\s+(now\s+)?(wrong|incorrect)\b"
+    r"|\b(returns?|throws?|gives?|responds? with)\s+(an?\s+)?(HTTP\s+)?5\d\d\b"
     r"|\b(CI|build|pipeline|tests?|suite|job|checks?)\b[^.\n]{0,40}\b(fails?|failing|failed|red)\b"
     r"|\b(fails?|failing|failed)\b[^.\n]{0,20}\b(on|in) (CI|the pipeline|tests?[/:.])",
     re.IGNORECASE,
