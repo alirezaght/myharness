@@ -687,6 +687,12 @@ def test_selected_runtime_missing_protected_transaction_is_not_a_first_start(
         ("issuer permission denied", False),
         ("CLI snapshot corrupt: CLI snapshot lacks an intact managed launcher anchor", False),
         ("alctl: error: unrecognized arguments: --allow-absent", True),
+        # A current AL's usage line names the option without rejecting it.
+        (
+            "usage: alctl origin [--allow-absent]\nalctl: error: the following arguments are "
+            "required: --session",
+            False,
+        ),
     ],
 )
 def test_origin_call_refusal_never_admits_first_start(operations, monkeypatch, reason, upgrade):

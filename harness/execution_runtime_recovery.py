@@ -64,7 +64,8 @@ def _launcher_call(launcher, repository, *arguments):
         from harness.execution_logs import redact
 
         # Keep the launcher's own reason (#296): a bootstrap failure must read as one.
-        detail = " ".join(redact((result.stderr or b"").decode(errors="replace")[-2048:]).split())
+        # Redact before cutting: a cut inside a secret would hide it from the redactor.
+        detail = " ".join(redact((result.stderr or b"").decode(errors="replace")).split())[-2048:]
         raise ExecutionConflict(
             f"protected runtime issuer refused (exit {result.returncode}); "
             "inspect the preparation journal" + (f": {detail}" if detail else "")

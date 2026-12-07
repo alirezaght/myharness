@@ -98,10 +98,13 @@ def decisions_section(controller: HarnessController, task: Task) -> dict[str, An
         "open": open_decisions(controller, task),
     }
     try:
-        records = registry.records()
+        records, unreadable = registry.readable()
     except (OSError, ValueError) as error:
         section["unavailable"] = str(error)
         return section
+    if unreadable:
+        # One malformed record never hides the others (#295); it is named here instead.
+        section["unavailable"] = "; ".join(f"skipped {error}" for error in unreadable)
     section["approved"] = [
         _decision_dict(r)
         | {"decision": r.decision, "recorded_by_task": (r.id, r.version) in recorded}

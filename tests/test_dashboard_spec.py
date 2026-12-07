@@ -280,7 +280,9 @@ def test_a_malformed_decision_marks_the_approved_list_only(db_path, sample_repo)
     with serve(db_path, task_id) as server:
         data = api(server)
     decisions = data["task"]["decisions"]
-    assert decisions["approved"] == [] and decisions["unavailable"].startswith(str(bad))
+    # #295: the malformed record is named and skipped; the readable records still show.
+    assert [r["id"] for r in decisions["approved"]] == ["DEC-0001"]
+    assert decisions["unavailable"].startswith(f"skipped {bad}")
     assert [i["ref"] for i in decisions["open"]] == _checklist_refs(db_path, task_id)
     assert f"harness interview decide {task_id} 1 {VERDICTS}" in [
         i["command"] for i in decisions["open"]
