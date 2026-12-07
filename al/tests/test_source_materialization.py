@@ -457,6 +457,12 @@ def test_destination_replacement_is_not_deleted_during_failure_cleanup(tmp_path,
 def test_reference_replacement_is_not_deleted_during_failure_cleanup(tmp_path, monkeypatch):
     source = _file(tmp_path)
     _install_fake_native(monkeypatch)
+    if sys.platform != "darwin":
+        # A clone-eligible attempt creates the scratch reference whose custody
+        # this case checks. All entry replacement and cleanup use the real FS.
+        class Clone:
+            fclonefileat = staticmethod(_fake_clone)
+        monkeypatch.setattr(M, "_system", Clone)
     destination = tmp_path / "result.py"
     parked = tmp_path / "parked-reference"
     original = M._require_owned_entry

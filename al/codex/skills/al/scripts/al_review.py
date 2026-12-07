@@ -35,8 +35,8 @@ def review_gaps(st, *, issuer_policy=None):
         Behavior.validate_review_lineage(st,r)
         fresh=A.read_json(r['fresh']); comparison=A.read_json(r['comparison'])
         if Behavior.enabled(st) and any(row['result']=='blocked' for row in fresh['counterexample_search']):return ['independent fresh counterexample assessment remains blocked']
-        validate_report(st,fresh,'fresh',issuer_policy=issuer_policy); validate_report(st,comparison,'compare',issuer_policy=issuer_policy)
-        blocking,_=T.validate(st,comparison,T.obligations(prior_findings(st),fresh['findings'],fresh=True))
+        validate_report(st,fresh,'fresh',issuer_policy=issuer_policy)
+        blocking,_=validate_report(st,comparison,'compare',issuer_policy=issuer_policy)
         al_assessments.validate(comparison,r['candidate'])
         if blocking: return ['latest review has blocking findings']
     except (OSError,ValueError,KeyError,SystemExit) as exc: return ['review artifact invalid: '+str(exc)]
@@ -286,10 +286,10 @@ def cmd_packet(a,sid):
     if a.output: Path(a.output).write_bytes(raw)
     print(_render_packet(ref,data))
 
+@S.decision
 def validate_report(st,report,stage, *, issuer_policy=None):
     r=st['review']; packet=r['packets'].get(stage)
     if not packet: refuse('review packet must be captured before report')
-    A.read(packet)
     packet_value=A.read_json(packet)
     from al_rework_recovery_contract import lineage,required_hashes
     if packet_value.get("rework_recovery_lineage")!=lineage(st):refuse("review recovery lineage changed")

@@ -121,8 +121,7 @@ class Setup:
                            verified["origin"]["closure"][name]["mode"])
         return root
 
-    def restore_service(self):
-        self.stop_services()
+    def start_verified_service(self):
         code, out, err = self.run("s1", "show", "--json")
         assert code == 0, (out[-2000:], err[-2000:])
         rows = self.wait_ready()
@@ -222,11 +221,12 @@ def setup(tmp_path_factory):
 @pytest.fixture
 def restored_service(setup):
     yield
-    setup.restore_service()
+    setup.stop_services()
+    setup.start_verified_service()
 
 
 @pytest.fixture
-def restored_pin(setup, restored_service):
+def restored_pin(setup):
     pin = setup.pin_of("s1")
     member = setup.home / "installer/al-run-pins/pins" / pin["pin_identity"] / "payload/codex/skills/al/scripts/al_state.py"
     original, mode = member.read_bytes(), member.stat().st_mode & 0o777
@@ -235,6 +235,7 @@ def restored_pin(setup, restored_service):
     member.chmod(0o600)
     member.write_bytes(original)
     member.chmod(mode)
+    setup.start_verified_service()
 
 
 def _timeless(result):
@@ -423,13 +424,13 @@ def test_idle_service_exits(setup, restored_service):
 
 def test_tampered_pin_is_detected(setup, restored_pin):
     """Damage run 1's pin, then restore its real bytes before the next case."""
-    setup.control("stop")
-    setup.wait(lambda: not setup.control("status"))
-    assert setup.run("s1", "show", "--json")[0] == 0
-    service = Path(setup.wait(lambda: setup.control("status"))[0]["directory"])
     pin = setup.pin_of("s1")
+    rows = setup.wait_ready()
+    assert [row["pin_identity"] for row in rows] == [pin["pin_identity"]]
+    service = Path(rows[0]["directory"])
+    log = service / "log"
+    prior_log = log.read_bytes() if log.exists() else b""
     member = setup.home / "installer/al-run-pins/pins" / pin["pin_identity"] / "payload/codex/skills/al/scripts/al_state.py"
-    assert setup.control("status")[0]["pin_identity"] == pin["pin_identity"]
     mode = member.stat().st_mode
     member.chmod(0o600)
     with member.open("a") as handle:
@@ -438,9 +439,9 @@ def test_tampered_pin_is_detected(setup, restored_pin):
     # A running service re-verifies on any change in its pin and stops. The full re-verification
     # can take long on a loaded machine, so wait for the service's own record of it (the event),
     # with a bound far above its cost, before expecting it gone.
-    log = service / "log"
     try:
-        setup.wait(lambda: log.is_file() and "failed verification" in log.read_text(), seconds=180)
+        setup.wait(lambda: log.is_file() and b"failed verification" in log.read_bytes()[len(prior_log):],
+                   seconds=180)
     except AssertionError as exc:
         raise AssertionError({"service": str(service), "pin": pin, "status": setup.control("status"),
                               "service_log": log.read_text() if log.is_file() else "missing"}) from exc

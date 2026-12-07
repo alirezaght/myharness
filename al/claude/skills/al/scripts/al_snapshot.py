@@ -613,7 +613,7 @@ def blob_sha256(root, oids, *, batch_bytes=4 * 1024 * 1024, sizes=None):
     return out
 
 
-def vouched(root, wanted, *, observed=None):
+def vouched(root, wanted, *, observed=None, indexed_hashes=None):
     """{path: (sha256, size)} for working-copy files whose snapshot blob is their content.
 
     `wanted(path)` selects candidate paths. Only regular blobs within the per-file limit and
@@ -648,9 +648,13 @@ def vouched(root, wanted, *, observed=None):
         return {}
     # Only blobs whose sha256 is already a stored fact (recorded from verified object reads of
     # the index and the base); anything else is read from the working copy by the caller.
-    oids = sorted({r[2] for r in rows.values()})
-    known = index.lookup('git-blob-sha256', BLOB_SHA256, oids, root=root)
-    digests = {oids[i]: v for i, v in known.items() if isinstance(v, str) and len(v) == 64}
+    # The caller may have already verified these exact blob IDs for this
+    # repository's index during the same capture.
+    digests = dict(indexed_hashes or {})
+    missing = sorted({r[2] for r in rows.values()} - digests.keys())
+    if missing:
+        known = index.lookup('git-blob-sha256', BLOB_SHA256, missing, root=root)
+        digests.update((missing[i], v) for i, v in known.items() if isinstance(v, str) and len(v) == 64)
     return {p: (digests[r[2]], r[3]) for p, r in rows.items() if r[2] in digests}
 
 

@@ -295,6 +295,10 @@ def records(base,root=None):
 # hashed once. Recently modified files are never reused (racy-clean, as in Git's index).
 _DIGESTS = {}
 _DIGEST_RACY_NS = 2_000_000_000
+# For a handful of small files, opening an additional Git snapshot costs more than
+# reading the candidate bytes. A checked bracket already owns its snapshot.
+_DIRECT_PATH_LIMIT = 8
+_DIRECT_FILE_LIMIT = 64 * 1024
 
 
 def _file_digest(p):
@@ -405,12 +409,14 @@ def _records(base,root=None,reuse=None):
             # when at least one remaining file could actually use its blob hash.
             if vouched is None:
                 info = p.lstat()
-                if max(info.st_mtime_ns, info.st_ctime_ns) < settled:
+                use_snapshot = (opening is not None or len(raw_paths) > _DIRECT_PATH_LIMIT
+                                or info.st_size > _DIRECT_FILE_LIMIT)
+                if use_snapshot and max(info.st_mtime_ns, info.st_ctime_ns) < settled:
                     wanted = lambda path: path not in reused or path in changed
                     if opening is None:
-                        vouched = al_snapshot.vouched(root, wanted)
+                        vouched = al_snapshot.vouched(root, wanted, indexed_hashes=hashes)
                     else:
-                        vouched = al_snapshot.vouched(root, wanted, observed=opening)
+                        vouched = al_snapshot.vouched(root, wanted, observed=opening, indexed_hashes=hashes)
             entry = vouched.get(rel.as_posix()) if vouched is not None else None
             mode, sha = _worktree_digest(p, entry, settled)
             row['worktree'] = {'type':'file','executable':bool(mode & 0o111),'sha256':sha}

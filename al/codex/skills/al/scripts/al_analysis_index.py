@@ -152,12 +152,13 @@ def _common_dir(root):
     source = operator_source(root)
     if source is not None:
         return str(source.common_dir)
-    result = subprocess.run(['git', '--no-optional-locks', 'rev-parse', '--path-format=absolute', '--git-common-dir'],
-                            cwd=str(root), capture_output=True, timeout=10)
-    if result.returncode:
+    # Resolve the shared object store through the same repository binding used
+    # for its verified Git blobs. Linked and redirected repositories still ask Git.
+    from al_git_cache import object_binding
+    try:
+        return object_binding(root)[1]
+    except (ValueError, subprocess.SubprocessError):
         return None
-    value = result.stdout.decode().strip()
-    return os.path.realpath(value) if value else None
 
 
 def _private_directory(path, create):

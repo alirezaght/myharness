@@ -43,7 +43,7 @@ def _object_binding(root):
         common,algorithm=controlled.decode().strip().splitlines()
         if algorithm not in {"sha1","sha256"}:raise ValueError("unsupported Git object format")
         return [str(Path(root).resolve()),str((Path(root)/common).resolve()),algorithm]
-    result = subprocess.run(['git', '--no-optional-locks', 'rev-parse', '--git-common-dir', '--show-object-format'], cwd=root, capture_output=True, check=True)
+    result = subprocess.run(['git', '--no-optional-locks', 'rev-parse', '--git-common-dir', '--show-object-format'], cwd=root, capture_output=True, check=True, timeout=10)
     common, algorithm = result.stdout.decode().strip().splitlines()
     if algorithm not in {'sha1', 'sha256'}:
         raise ValueError('unsupported Git object format')

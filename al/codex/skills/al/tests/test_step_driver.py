@@ -474,6 +474,22 @@ def test_failing_checks_send_the_writer_back_before_it_finishes(cli, tmp_path, r
     assert state(cli)["writers"]["engineer"]["state"] == "FINISHED"
 
 
+def test_preflight_refusal_after_a_failed_writer_check_reports_the_current_attempt(cli, tmp_path, repo, run_state):
+    first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
+    (repo / "svc/app.py").write_text("def broken(:\n")
+    again = only(deliver(cli, tmp_path, first, writer_result(), "agent-eng")[0], "writer")
+    old = next(entry for entry in reversed(cli.state()["evidence"]["entries"]) if entry["area"] == "suite")
+    assert old["status"] == "FAIL" and old["id"] in Path(again["prompt"]).read_text()
+    invoke(cli, "evidence", "plan", "--area", "suite", "--tier", "broad", "--kind", "check",
+           "--scope", "svc", "--preflight", "writer-env", "--", PY, "-m", "compileall", "-q", "svc")
+    before = cli.state()["evidence"]["entries"]
+    refused = only(deliver(cli, tmp_path, again, writer_result(), "agent-eng", name="retry.json")[0], "writer")
+    prompt = Path(refused["prompt"]).read_text()
+    assert "check did not start" in prompt and "preflight `writer-env` has not passed" in prompt
+    assert old["id"] + " FAIL; log tail" not in prompt
+    assert cli.state()["evidence"]["entries"] == before
+
+
 def test_an_operational_blocker_goes_to_a_builder_dispatch_never_to_the_owner(cli, tmp_path, repo, run_state):
     first = only(writer_state(run_state, cli, tmp_path, repo), "writer")
     blocked = writer_result(tests=[], blockers=[{"kind": "operational", "text": "pytest is not installed"}])

@@ -316,11 +316,9 @@ def test_requirement_analysis_tracks_real_amendment_lineage_and_captured_produce
         X.require_analysis(changed)
 
 
-def test_common_verification_envelope_cannot_replace_actual_independent_review(cli, tmp_path, state_file):
-    from evidence_helpers import start_implementation, plan_and_run_broad, complete_review
-    start_implementation(cli, tmp_path)
-    assert plan_and_run_broad(cli) == 0
-    invoke(cli, 'phase', 'VERIFICATION')
+def test_common_verification_envelope_cannot_replace_actual_independent_review(cli, tmp_path, state_file, run_state):
+    from evidence_helpers import complete_review
+    run_state("verified")
     def inspect(report):
         st = state(cli)
         envelope = C.make('verification-result', X.context(st), X.specification(st),

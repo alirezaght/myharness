@@ -20,12 +20,16 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-import al_state  # noqa: E402
-import al_store  # noqa: E402
 import run_templates  # noqa: E402
 
-# Memo tables are found while they are still empty, before any test runs (#36).
-run_templates.register_memo_tables()
+def pytest_configure(config):
+    suite = Path(__file__).parent
+    files = {config.invocation_params.dir.joinpath(arg.split("::", 1)[0]).resolve()
+             for arg in config.args}
+    config.al_pinned_journey = len(files) == 1 and files <= {
+        suite / "test_step_driver.py", suite / "test_light_route.py"}
+    if not config.al_pinned_journey:
+        run_templates.register_memo_tables()
 
 
 def _git(repo, *args):
@@ -78,7 +82,8 @@ def repo(tmp_path, seed_repo, request, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
-def isolated_runtime(tmp_path, monkeypatch, repo):
+def isolated_runtime(tmp_path, monkeypatch, repo, journey_launcher):
+    import al_store
     # Protected run bindings require state in the repository's own runtime layout.
     runtime = repo / ".codex" / "al-runtime"
     monkeypatch.chdir(repo)
@@ -95,8 +100,49 @@ def isolated_runtime(tmp_path, monkeypatch, repo):
 
 
 @pytest.fixture(scope="session")
-def launcher(tmp_path_factory):
+def journey_launcher(tmp_path_factory, request):
+    """Load a dedicated journey worker from the same verified payload as its children."""
+    if not request.config.al_pinned_journey:
+        return None
+    import importlib.machinery
+    import importlib.util
+    compiled = {}
+
+    class SourceLoader(importlib.machinery.SourceFileLoader):
+        def get_code(self, fullname):
+            raw = self.get_data(self.path)
+            compiled[fullname] = raw
+            return self.source_to_code(raw, self.path)
+
+    class BootstrapImports:
+        def find_spec(self, fullname, path=None, target=None):
+            if fullname.startswith("al_distribution") and "." not in fullname:
+                source = SCRIPTS / (fullname + ".py")
+                if source.is_file():
+                    return importlib.util.spec_from_file_location(
+                        fullname, source, loader=SourceLoader(fullname, str(source)))
+
+    # Pin preparation imports the installer's distribution engine. Keep the actual
+    # compiled input for the checkout comparison, independent of Python's pyc cache.
+    finder = BootstrapImports()
+    sys.meta_path.insert(0, finder)
+    try:
+        from launcher_context import AL_ROOT, Launcher, bind_pinned_resources, pinned_storage
+    finally:
+        sys.meta_path.remove(finder)
+    root = tmp_path_factory.mktemp("al-launcher")
+    root.chmod(0o700)
+    storage, pin = pinned_storage(root, "codex", distribution=AL_ROOT)
+    bind_pinned_resources(storage, pin, "codex", checkout=AL_ROOT, compiled=compiled)
+    run_templates.register_memo_tables()
+    return Launcher(storage, pin, "codex")
+
+
+@pytest.fixture(scope="session")
+def launcher(tmp_path_factory, journey_launcher):
     """Managed-launcher admission for in-process commands (one pin per test session)."""
+    if journey_launcher:
+        return journey_launcher
     from launcher_context import Launcher, pinned_storage
     root = tmp_path_factory.mktemp("al-launcher")
     root.chmod(0o700)
@@ -120,6 +166,7 @@ def state_file(isolated_runtime):
 @pytest.fixture
 def cli_process(repo, launcher):
     """Start one admitted al_state command as a real child process (for runs that must overlap)."""
+    import al_store
     def _start(*args):
         if args[:1] == ("--session",):
             session, args = args[1], args[2:]
@@ -140,6 +187,8 @@ def cli(monkeypatch, capsys, launcher, repo):
     `sys.exit(<int>)`, or the string passed to an argument-error
     `sys.exit(<message>)` (Python does not stringify/print that for us inside
     a try/except — the caller compares against the message directly)."""
+    import al_state
+    import al_store
     from fixture_state import StateObserver
     observer = StateObserver(None)
     def _run(*args):

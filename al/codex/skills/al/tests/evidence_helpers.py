@@ -14,6 +14,11 @@ def ok_cmd(text, marker=None):
         body = f"open({str(marker)!r}, 'a').write('x'); " + body
     return [PY, "-c", body]
 
+def fixture_state(cli):
+    """Read the current run to construct test inputs, including for CLI-only adapters."""
+    return cli.state() if hasattr(cli, "state") else json.loads(cli("show")[1])
+
+
 def entries(state_file):
     return json.loads(state_file().read_text())["evidence"]["entries"]
 
@@ -68,7 +73,7 @@ def start_implementation(cli, tmp_path, anticipated_paths=("svc/app.py", "svc/fi
 
 def plan_na_gates(cli, tmp_path, anticipated_paths=("svc/app.py", "svc/fixed")):
     import json
-    state = json.loads(cli("show")[1])
+    state = fixture_state(cli)
     manifest = manifest_for(state, Path.cwd(), anticipated_paths)
     gates = tmp_path / "gates.json"
     gates.write_text(json.dumps(manifest))
@@ -85,7 +90,7 @@ def plan_and_run_broad(cli, area="suite"):
 
 
 def _review_report(cli, stage, invocation, blocking):
-    state = json.loads(cli("show")[1])
+    state = fixture_state(cli)
     review = state["review"]
     packet = review["packets"][stage]
     evidence_id = state["evidence"]["entries"][-1]["id"]
@@ -156,7 +161,7 @@ def _review_report_v2(state, stage, invocation, findings, prior_resolutions, ins
 
 
 def complete_review(cli, tmp_path, blocking=True, inspect_report=None):
-    state = json.loads(cli("show")[1])
+    state = fixture_state(cli)
     if any(item.get("blocking", 0) for item in state["review_history"]):
         source = Path.cwd() / "svc/app.py"
         source.write_text(f"x = {len(state['review_history']) + 1}\n")
@@ -164,10 +169,10 @@ def complete_review(cli, tmp_path, blocking=True, inspect_report=None):
         assert result == 0, f"corrected candidate verification failed: {result} {out}{err}"
     result, out, err = cli("gates", "run", "--stage", "candidate")
     assert result == 0, f"required candidate gates failed: {result} {out}{err}"
-    observe_behavior(cli, directory=tmp_path)
+    observe_behavior(cli, directory=tmp_path, compact=True)
     result, out, err = cli("review-start")
     assert result == 0, f"review-start failed with {result}: {out}{err}"
-    review_id = json.loads(cli("show")[1])["review"]["id"]
+    review_id = fixture_state(cli)["review"]["id"]
     result, out, err = cli("review-packet", "--stage", "fresh")
     assert result == 0, f"fresh packet failed: {result} {out}{err}"
     fresh = tmp_path / "fresh-review.json"

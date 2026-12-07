@@ -210,6 +210,13 @@ def authoring_guidance():
 def packet(st, data):
     if not enabled(st):
         return data
+    return _versioned_packet(st, data)
+
+
+@S.decision
+def _versioned_packet(st, data):
+    # A moving candidate retries the read with the original packet inputs.
+    data = dict(data)
     review = st["review"]
     validate_review_lineage(st, review)
     from al_rework_recovery_contract import lineage

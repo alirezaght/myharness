@@ -138,7 +138,7 @@ def test_report_lineage_is_validated_against_the_recorded_revision(cli, state_fi
 def test_observations_under_the_old_authority_no_longer_count(cli, state_file, tmp_path, run_state):
     from al_behavior_observations import behavior_gaps
     run_state("verified")
-    observe_behavior(cli)
+    observe_behavior(cli, compact=True)
     sid = load(state_file)["session_id"]
     assert behavior_gaps(al_store.load(sid)) == []
     recorded = load(state_file)["behavior_observations"]
@@ -150,7 +150,7 @@ def test_observations_under_the_old_authority_no_longer_count(cli, state_file, t
     gaps = behavior_gaps(st)
     assert gaps and all(gap.startswith("missing current behavior scenario: ") for gap in gaps)
     walk(cli, "IMPLEMENTATION", "VERIFICATION")
-    observe_behavior(cli)
+    observe_behavior(cli, compact=True)
     assert behavior_gaps(al_store.load(sid)) == []
 
 
@@ -220,7 +220,7 @@ def test_refusals_leave_the_state_unchanged(cli, state_file, tmp_path, run_state
 
 def test_revision_is_refused_after_review_started(cli, state_file, run_state):
     run_state("verified")
-    observe_behavior(cli)
+    observe_behavior(cli, compact=True)
     ok(cli, "review-start")
     ok(cli, "review-packet", "--stage", "fresh")
     message = refused(cli, state_file, "planning", "revise", "--reason", "Too late for this run.")

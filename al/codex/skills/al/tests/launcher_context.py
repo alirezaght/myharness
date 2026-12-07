@@ -357,7 +357,7 @@ def observe_behavior(cli, path=None, line=1, directory=None, compact=False, scen
         return json.loads(out)
 
 
-def bind_pinned_resources(storage, pin, platform):
+def bind_pinned_resources(storage, pin, platform, *, checkout=None, compiled=None):
     """Bind runtime resources to the verified pin payload, as the launcher child does.
 
     Call once, in a dedicated process, before any AL runtime module is imported;
@@ -367,6 +367,29 @@ def bind_pinned_resources(storage, pin, platform):
     verified = verify_pin(storage / "pins", pin)
     manifest, captured = verified["manifest"], verified["bytes"]
     payload = storage / "pins" / pin["pin_identity"] / "payload"
+    if checkout is not None:
+        from installer import engine
+        from installer.runtime_pin_capture import stable_distribution
+        identity, files, raw, mapping = stable_distribution(checkout, platform)
+        if (platform != manifest["platform"] or raw != captured or mapping != manifest["resource_map"]
+                or files != manifest["complete_file_manifest"]
+                or identity["layout_sha256"] != manifest["distribution_identity"]["layout_sha256"]):
+            raise ValueError("journey launcher pin differs from the tested checkout")
+        # Use the same private verified script files in this worker and its children.
+        scripts = payload / platform / "skills/al/scripts"
+        for path in scripts.glob("al_*.py"):
+            loaded = sys.modules.get(path.stem)
+            if loaded is None:
+                continue
+            # The installer imports its four distribution-engine modules to build
+            # the pin. They must come from this same freshly compared checkout.
+            origin = Path(checkout) / platform / "skills/al/scripts" / path.name
+            if (path.stem not in engine.MODULES or Path(loaded.__file__).resolve() != origin
+                    or compiled.get(path.stem) != captured[origin.relative_to(checkout).as_posix()]):
+                raise ValueError("journey runtime was imported before its verified pin: " + path.stem)
+        # Match the managed child's -B. Imports must leave the verified payload intact.
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(scripts))
     resources, identities = {}, {}
     for logical, name in manifest["resource_map"].items():
         key = logical[len("scripts/"):] if logical.startswith("scripts/") else logical

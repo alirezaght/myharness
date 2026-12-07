@@ -77,6 +77,7 @@ def _capture_packets(cli, issued):
             value = json.loads(result[1])["content"]
             issued.setdefault(value["review_id"], {})[value["stage"]] = result[1]
         return result
+    capture.state = cli.state
     return capture
 
 
@@ -93,18 +94,25 @@ def _blocked_first_review(cli, tmp_path, repo, run_state):
     return run_state("blocked-full-review-with-packets", build)
 
 
-def test_full_review_requested_or_first_review_records_reasons(cli, tmp_path, state_file, repo, run_state):
-    _blocked_first_review(cli, tmp_path, repo, run_state)
-    assert cli("correction", "--route", "al-engineer")[0] == 0
-    assert cli("phase", "VERIFICATION")[0] == 0
-    st = json.loads(state_file().read_bytes())
-    mode, reasons, _ = Delta.plan(st, st["review"], st["review"]["candidate"], "full")
+def test_full_review_requested_or_first_review_records_reasons(cli, run_state):
+    import al_artifacts as artifacts
+    import al_task
+
+    run_state("implemented")
+    st = cli.state()
+    candidate = {"base": st["baseline_head"], "fingerprint": "a" * 64}
+    prior = {"id": "R1", "stage": "comparison-saved", "task_hash": al_task.task_hash(st),
+             "plan_basis": Delta.plan_basis(st),
+             "snapshot": Delta.snapshot(st, st["session_id"], candidate),
+             "comparison": artifacts.snapshot_bytes(st["session_id"], b'{"status":"CHANGES_REQUIRED"}',
+                                                    "comparison-report", "fixture")}
+    mode, reasons, _ = Delta.plan(st, prior, candidate, "full")
     assert mode == "full" and reasons == ["full review requested"]
-    mode, reasons, _ = Delta.plan(st, None, st["review"]["candidate"], "delta")
+    mode, reasons, _ = Delta.plan(st, None, candidate, "delta")
     assert mode == "full" and "no completed earlier review" in reasons[0]
     changed = dict(st, classification="COMPLEX")
-    mode, reasons, _ = Delta.plan(changed, st["review"], st["review"]["candidate"], "delta")
-    assert mode == "full" and any("plan" in r for r in reasons)
+    mode, reasons, _ = Delta.plan(changed, prior, candidate, "delta")
+    assert mode == "full" and reasons == ["plan, amendments or classification changed since R1"]
 
 
 def test_scripted_correction_loop_uses_a_small_delta_that_still_shows_the_regression(cli, tmp_path, state_file, repo, run_state):

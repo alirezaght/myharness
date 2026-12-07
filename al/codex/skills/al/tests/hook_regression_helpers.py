@@ -3,10 +3,6 @@ import json
 import hashlib
 import sys
 from pathlib import Path
-import al_gate_inventory as gate_inventory
-import al_service_coverage as Coverage
-import al_gate_discovery as Discovery
-from launcher_context import admit_planning
 
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -14,6 +10,9 @@ CATEGORIES = ("lint-imports", "loc", "contracts", "pre-commit", "ci")
 
 
 def manifest_for(state, repo, anticipated_paths=(), category=None, argv=None, source=None):
+    import al_gate_inventory as gate_inventory
+    import al_gate_discovery as Discovery
+    import al_service_coverage as Coverage
     inventory = gate_inventory.inventory(state, anticipated_paths)
     paths, units, rules = inventory["paths"], inventory["units"], inventory["rules"]
     root = Path(repo)
@@ -83,6 +82,7 @@ def begin(cli, tmp_path, repo, spec="Verify the guarded candidate before approva
     path.write_text(json.dumps(manifest))
     invoke(cli, "gates", "plan", "--file", str(path))
     invoke(cli, "gates", "run", "--stage", "base")
+    from launcher_context import admit_planning
     admit_planning(cli)
     invoke(cli, "phase", "IMPLEMENTATION")
     invoke(cli, "writer", "start", "--id", "engineer", "--role", "al-engineer", "--files", "svc/app.py")
