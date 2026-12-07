@@ -257,8 +257,8 @@ def _callee(func):
 
 def _call_sites(new, tree, name):
     """Counter of (path, line) of the calls to `name` in the non-test Python files at the commit,
-    or None when a file reads the name without calling it (a callback, an alias) or cannot be
-    searched or parsed. Imports, comments and strings are not uses."""
+    or None when a file reads the name without calling it (a callback, an alias), imports it under
+    another name, or cannot be searched or parsed. Imports, comments and strings are not uses."""
     try:
         out = git(new.repo, "grep", "-l", "-w", "-F", "-e", name, new.commit, "--", "*.py")
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
@@ -271,6 +271,12 @@ def _call_sites(new, tree, name):
         t = tree(path) if path in new.blobs else None  # an unindexed file cannot be checked
         if t is None:
             return None
+        if any(
+            isinstance(n, ast.ImportFrom)
+            and any(a.name == name and a.asname not in (None, name) for a in n.names)
+            for n in ast.walk(t)
+        ):
+            return None  # calls through the alias are invisible here and to the graph
         calls = [n for n in ast.walk(t) if isinstance(n, ast.Call) and _callee(n.func) == name]
         funcs = {id(c.func) for c in calls}
         for n in ast.walk(t):

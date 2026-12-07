@@ -322,6 +322,19 @@ def test_a_none_check_with_a_caller_in_another_module(repo, monkeypatch):
         ("orders.py", line_of(repo, "orders.py", "if order is None:"), "checkout")
     ]
 
+    # a caller passing None through an aliased import or a module alias, in a function or at
+    # module level, leaves the check alone
+    for caller in (
+        "from orders import checkout as co\n\n\ndef buy():\n    return co(None)\n",
+        "from orders import checkout as co\n\nRESULT = co(None)\n",
+        "import orders as o\n\n\ndef buy():\n    return o.checkout(None)\n",
+        "import orders as o\n\nRESULT = o.checkout(None)\n",
+    ):
+        git(repo, "reset", "-q", "--hard", base)
+        base2, commit2 = change(repo, {"orders.py": check, "shop.py": caller})
+        assert "guaranteed_check" not in {c["kind"] for c in found(repo, base2, commit2)}
+    git(repo, "reset", "-q", "--hard", commit)
+
     # when the search for other uses cannot finish, nothing is reported and nothing raises
     real = slop.git
 
