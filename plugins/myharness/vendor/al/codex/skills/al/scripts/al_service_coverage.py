@@ -161,6 +161,12 @@ def coverage_notes(st):
 
 
 def admission_gaps(st,*,current=False):
+    """raw_admission_gaps less the ones a developer override covers (al_overrides, #298)."""
+    from al_overrides import waive
+    return waive(st,'coverage',raw_admission_gaps(st,current=current))
+
+
+def raw_admission_gaps(st,*,current=False):
     import al_artifacts as A
     refs=st.get('gate_manifests',[])
     if not refs:return ['repository gate manifest missing']

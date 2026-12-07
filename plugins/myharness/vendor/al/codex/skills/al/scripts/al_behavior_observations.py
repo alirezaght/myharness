@@ -176,6 +176,12 @@ def validate_observation(st, observation, obligations=None):
 
 
 def behavior_gaps(st):
+    """raw_behavior_gaps less the ones a developer override covers (al_overrides, #298)."""
+    from al_overrides import waive
+    return waive(st, "behavior", raw_behavior_gaps(st))
+
+
+def raw_behavior_gaps(st):
     if "proof_admission" not in st:
         return []
     import al_light

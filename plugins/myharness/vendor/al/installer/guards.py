@@ -83,7 +83,8 @@ def scan_activity(roots):
                         if entry.get('run') != st['run_id'] or not re.fullmatch(r'E[1-9][0-9]*', entry.get('id', '')) or not isinstance(entry.get('argv'), list) or not entry.get('reservation'):
                             raise ValueError('malformed evidence identity')
                     if st.get('status') not in {'RUNNING', 'APPROVED', 'STOPPED_WITH_BLOCKERS', 'SPEC_BLOCKED',
-                                               'AGENT_FAILED', 'WAITING_FOR_USER', 'INTERRUPTED', 'TRANSFERRED'}:
+                                               'AGENT_FAILED', 'WAITING_FOR_USER', 'INTERRUPTED', 'TRANSFERRED',
+                                               'CLOSED_BY_OVERRIDE'}:
                         raise ValueError('unknown runtime status')
                     if st.get('phase') not in {'PLANNING', 'PSEUDOCODE', 'IMPLEMENTATION', 'FINALIZATION',
                                               'VERIFICATION', 'REVIEW', 'REWORK_REASSESSMENT', 'PLAN_CONFLICT',

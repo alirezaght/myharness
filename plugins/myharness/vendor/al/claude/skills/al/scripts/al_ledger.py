@@ -724,6 +724,12 @@ def repro_gaps(st):
 
 
 def gaps(st, tier="broad"):
+    """raw_gaps less the ones a developer override covers (al_overrides, #298)."""
+    from al_overrides import waive
+    return waive(st, "verification", raw_gaps(st, tier))
+
+
+def raw_gaps(st, tier="broad"):
     """[(area, verdict)] for every planned check of `tier` that is not a VALID
     PASS (with valid prerequisites) on the current tree, plus — for `broad` —
     every rework repro that has not gone green. Empty when nothing was planned

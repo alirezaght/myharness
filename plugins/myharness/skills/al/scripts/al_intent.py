@@ -19,7 +19,8 @@ _SELF_LOCKING = {"preflight", "isolate", "verify", "next", "step"}
 # Commands that may run while the run is not RUNNING; every other one needs a running run.
 _ANY_STATUS = {"rework-recovery", "start", "show", "clear", "resume", "checkpoint", "waiting", "interrupt",
                "transfer", "stopped", "writer", "check-reconcile", "retry", "agent-peer-reconcile",
-               "integration", "recovery", "artifact"}
+               "integration", "recovery", "artifact",
+               "override"}  # its own status rules: `override close` must reach a stopped run (#298)
 WRITING = ("IMPLEMENTATION", "FINALIZATION", "REWORK", "CORRECTION")
 DONE_WITH_VERIFICATION = ("REVIEW", "FINAL_VERIFICATION", "DONE")
 

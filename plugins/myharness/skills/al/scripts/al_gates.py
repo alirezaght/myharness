@@ -286,7 +286,13 @@ def unverified(st):
             if reason:out.append({'gate':g['id'],'category':g['category'],'stage':stage,'evidence':e['id'],'reason':reason,'verified_by':'not verified'})
     return out
 
-def base_gaps(st): return gate_gaps(st,'base')
+def base_gaps(st):
+    """raw_base_gaps less the ones a developer override covers (al_overrides, #298)."""
+    from al_overrides import waive
+    return waive(st,'coverage',raw_base_gaps(st))
+
+
+def raw_base_gaps(st): return gate_gaps(st,'base')
 
 
 @S.decision

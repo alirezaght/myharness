@@ -1087,6 +1087,31 @@ developer only about an unresolved material specification or consequential
 engineering choice. Never approve around an unresolved failure or invent model
 availability.
 
+### Developer overrides and the last-resort exit
+
+A process gate's refusal is never a dead end for the developer. When the owner has checked a
+refused verification, coverage, behaviour or review-order gap, or a check scope that touches no
+execution task, and judges the refusal wrong, record their decision:
+`override grant --gate verification|coverage|behavior|review-order|check-scope --subject <exact
+gap> --reason <their words>`. `override list` shows every gap that can be overridden now, with
+the exact command. The override binds that exact refusal and the facts behind it (the check's
+latest run, the gate manifest and gate runs, the behaviour observations), so a new failing run of
+the same check is a new refusal; `override revoke --id OVR-N` withdraws it while the run is
+running. A check is overridable only for a process outcome (not run, failed, stale, changed plan,
+invalid prerequisite, empty, infrastructure or torn run, a red repro); altered, missing or
+unverifiable evidence and an empty evidence plan never are. Overrides are
+recorded in the run, shown on the status line, in `show --panel` and `override list`, and carried
+by the approval receipt (and to Harness with the result).
+
+Safety refusals cannot be overridden: ownership, evidence integrity, schema, security, repository
+boundaries, authority, epochs and in-flight operations. For a run stuck anywhere else, `override close --reason <their
+words>` ends it as CLOSED_BY_OVERRIDE. That is never APPROVED: AL records the reason, every
+check still unmet and any writer or check in flight, and a Harness execution ends as Failed with
+the reason.
+
+Only the developer decides an override. Run these commands only when the owner explicitly asks,
+with their reason in their words; never to get an agent's own work past a refusal.
+
 ## Progress output
 
 Only the short transition lines and banners printed by `"${STATE[@]}"`, the counts, and

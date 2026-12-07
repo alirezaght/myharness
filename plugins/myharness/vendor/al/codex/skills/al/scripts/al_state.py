@@ -148,7 +148,8 @@ def cmd_approved(a, sid):
     if completion_gaps(st): al_schema.refuse(str(completion_gaps(st)))
     if "integration" in st: authority(st, "approve")
     missing = al_review.approval_gaps(st)
-    if missing: al_schema.refuse("approval refused: " + str(missing))
+    import al_overrides
+    if missing: al_schema.refuse("approval refused: " + str(missing) + al_overrides.GAPS_HINT)
     import al_light
     if al_light.active(st):
         # The light route (#184): one light review in place of the fresh and comparison reports.
@@ -159,6 +160,8 @@ def cmd_approved(a, sid):
         st['approval'] = {'review': st['review']['id'], 'fingerprint': st['review']['candidate']['fingerprint'],
                           'task_hash': al_task.task_hash(st), 'evidence': [e['id'] for e in st['evidence']['entries'] if al_evidence.L.entry_verdict(st,e)[0]=='VALID'],
                           'fresh': st['review']['fresh'], 'comparison': st['review']['comparison']}
+    if al_overrides.current(st):  # the developer's recorded overrides travel with the approval
+        st['approval']['overrides'] = al_overrides.current(st)
     # The count is the review's own (#184); a supplied --with-notes must agree with it.
     notes = st["findings"]["nonblocking"]
     if a.with_notes is not None and a.with_notes != notes: al_schema.refuse("approval notes count differs from Architect findings")
@@ -257,6 +260,8 @@ def _parser():
     al_failures.register(sub)
     import al_artifact_cli
     al_artifact_cli.register(sub)
+    import al_overrides
+    al_overrides.register(sub)
     s = sub.add_parser("agent-failed"); s.add_argument("agent"); s.add_argument("--reason", default="")
     s.add_argument("--peer"); s.add_argument("--peer-status", default="unknown",
                                              choices=["completed", "running", "failed", "none", "unknown"])

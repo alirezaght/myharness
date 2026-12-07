@@ -135,12 +135,24 @@ def scope_tasks(st, scope):
     Scope paths no task owns are read-only inputs (a shared library, a lockfile, root rule
     files): writers are refused outside their task's files, and any change to such an input
     still stales the entry through its scope fingerprint, so they need no owner."""
-    tasks = integration(st)['tasks']
-    found = {tid for tid, task in tasks.items() if any(_overlap(a, b) for a in scope for b in task['files'])}
+    found = tasks_touching(st, scope)
     if not found:
+        import al_overrides as O
+        text = O.check_scope_subject(scope)
+        if O.active(st, 'check-scope', text):
+            # The developer's recorded override: the check runs and credits no task, under the
+            # run's current execution authority like any check.
+            authority(st, 'start')
+            return found
         refuse('unmapped execution check scope: it intersects no execution task; include a path a'
-               ' registered task owns, or register the task that owns the files it verifies')
+               ' registered task owns, or register the task that owns the files it verifies'
+               + O.hint('check-scope', text))
     return found
+
+
+def tasks_touching(st, scope):
+    tasks = integration(st)['tasks']
+    return {tid for tid, task in tasks.items() if any(_overlap(a, b) for a in scope for b in task['files'])}
 
 
 def require_task_admission(st, task_id, *, files=(), check_scope=(), verify_authority=True,

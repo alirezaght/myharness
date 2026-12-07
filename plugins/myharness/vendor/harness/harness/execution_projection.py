@@ -29,6 +29,19 @@ def _dependent_task_ids(tasks, task_id):
         affected = expanded
 
 
+def override_close_error(reason):
+    """The execution error for a run the developer closed with AL's `override close`."""
+    text = str(reason or "").removeprefix("developer override: ").strip()
+    return "closed by developer override" + (": " + text if text else "")
+
+
+def developer_overrides(result):
+    """The developer's recorded AL overrides carried by an approval receipt (#298)."""
+    approval = result.get("approval") if isinstance(result, dict) else None
+    overrides = approval.get("overrides", []) if isinstance(approval, dict) else []
+    return overrides if isinstance(overrides, list) else []
+
+
 def _project(conn, execution, event):
     eid, kind, payload = execution["id"], event["kind"], event["payload"]
     if kind == "delivery.correction.acknowledged":
@@ -38,9 +51,16 @@ def _project(conn, execution, event):
     elif kind == "run.started":
         conn.execute("UPDATE executions SET status='Running' WHERE id=?", (eid,))
     elif kind == "run.ended":
-        if payload["status"] != "RUNNING":
+        if payload["status"] == "CLOSED_BY_OVERRIDE":
+            # The developer's last-resort exit (AL `override close`): final, never verified.
             conn.execute(
-                "UPDATE executions SET status='Interrupted' WHERE id=? AND status!='Completed'",
+                "UPDATE executions SET status='Failed',error=? WHERE id=? AND status!='Completed'",
+                (override_close_error(payload.get("reason")), eid),
+            )
+        elif payload["status"] != "RUNNING":
+            conn.execute(
+                "UPDATE executions SET status='Interrupted' WHERE id=? "
+                "AND status NOT IN ('Completed','Failed')",
                 (eid,),
             )
     elif kind == "issue.updated":
@@ -697,6 +717,7 @@ def execution_view(conn, execution_id):
             "obligation_refs": issue_refs,
         },
         "developer_decisions": decisions_pending,
+        "developer_overrides": developer_overrides(saved.get("result")),
         "available_history_epochs": history_epochs(conn, execution_id),
         "readiness": last_readiness(execution_id, pin_identity),
         "startup": startup_disposition(HarnessController(conn), saved),
@@ -704,6 +725,10 @@ def execution_view(conn, execution_id):
         if saved["status"] == "Interrupted"
         and saved["error"]
         and "no guarded AL implementation result" in saved["error"]
+        else "The developer closed the AL run with a recorded reason; nothing was verified or "
+        "approved."
+        if saved["status"] == "Failed"
+        and (saved["error"] or "").startswith("closed by developer override")
         else None,
         "binding": saved["binding"],
         "reports": reports,
