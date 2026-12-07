@@ -20,7 +20,7 @@ line checks apply to every source language.
 import ast
 import re
 import subprocess
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from . import context
 from .capture import git
@@ -235,12 +235,7 @@ def _call_args(fn, s, caller):
     cannot be read."""
     params = [a.arg for a in fn.args.posonlyargs + fn.args.args]
     method = "." in s.qual and params[:1] in (["self"], ["cls"])
-    calls = [
-        n
-        for n in ast.walk(caller)
-        if isinstance(n, ast.Call)
-        and (getattr(n.func, "id", None) or getattr(n.func, "attr", None)) == s.name
-    ]
+    calls = [n for n in ast.walk(caller) if isinstance(n, ast.Call) and _callee(n.func) == s.name]
     if not calls:
         return None
     bound = []
@@ -256,27 +251,45 @@ def _call_args(fn, s, caller):
     return bound
 
 
-def _occurrences(repo, commit, name):
-    """{(path, line): count} of `name` as a word in the non-test Python files at `commit`."""
-    out = subprocess.run(
-        ["git", "grep", "-n", "-w", "-F", "-e", name, commit, "--", "*.py"],
-        cwd=repo,
-        capture_output=True,
-        timeout=120,
-    ).stdout.decode("utf-8", "replace")
-    word = re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])")
-    found = {}
+def _callee(func):
+    return getattr(func, "id", None) or getattr(func, "attr", None)
+
+
+def _call_sites(new, tree, name):
+    """Counter of (path, line) of the calls to `name` in the non-test Python files at the commit,
+    or None when a file reads the name without calling it (a callback, an alias) or cannot be
+    searched or parsed. Imports, comments and strings are not uses."""
+    try:
+        out = git(new.repo, "grep", "-l", "-w", "-F", "-e", name, new.commit, "--", "*.py")
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return None
+    sites = Counter()
     for row in out.splitlines():
-        parts = row.split(":", 3)
-        if len(parts) == 4 and parts[2].isdigit() and not _is_test(parts[1]):
-            found[(parts[1], int(parts[2]))] = len(word.findall(parts[3]))
-    return found
+        path = row.removeprefix(f"{new.commit}:")
+        if _is_test(path):
+            continue
+        t = tree(path) if path in new.blobs else None  # an unindexed file cannot be checked
+        if t is None:
+            return None
+        calls = [n for n in ast.walk(t) if isinstance(n, ast.Call) and _callee(n.func) == name]
+        funcs = {id(c.func) for c in calls}
+        for n in ast.walk(t):
+            if (
+                isinstance(n, (ast.Name, ast.Attribute))
+                and _callee(n) == name
+                and isinstance(n.ctx, ast.Load)
+                and id(n) not in funcs
+            ):
+                return None
+        sites.update((path, c.lineno) for c in calls)
+    return sites
 
 
 def _guaranteed(new, added):
     """A None check on a parameter is guaranteed only when the function is reached through the
     graph's callers alone (no module-level call, no reference passed as a callback), the parameter
-    still holds the caller's value at the check, and every call passes a never-None value."""
+    still holds the caller's value at the check (no store before it, nor in a loop around it), and
+    every call passes a never-None value."""
     out, trees = [], {}
 
     def tree(path):
@@ -304,13 +317,22 @@ def _guaranteed(new, added):
         if not fn or not callers:
             continue
         param = m[1]
-        if any(
-            isinstance(x, ast.Name) and x.id == param and isinstance(x.ctx, ast.Store)
+        loops = [
+            x
             for x in ast.walk(fn)
-            if getattr(x, "lineno", n) < n
+            if isinstance(x, (ast.For, ast.AsyncFor, ast.While)) and x.lineno <= n <= x.end_lineno
+        ]
+        stores = [
+            x
+            for x in ast.walk(fn)
+            if isinstance(x, ast.Name) and x.id == param and isinstance(x.ctx, ast.Store)
+        ]
+        if any(
+            x.lineno < n or any(loop.lineno <= x.lineno <= loop.end_lineno for loop in loops)
+            for x in stores
         ):
-            continue  # the check tests a value the function assigned, not the caller's
-        expected = {(path, fn.lineno): 1}
+            continue  # the check may test a value the function assigned, not the caller's
+        expected = Counter()
         safe = True
         for c in callers.values():
             node = tree(c.path) and _function_node(tree(c.path), c)
@@ -318,10 +340,9 @@ def _guaranteed(new, added):
             if not bound or not all(param in b and _passed(b[param], node) for _, b in bound):
                 safe = False
                 break
-            for line, _ in bound:
-                expected[(c.path, line)] = expected.get((c.path, line), 0) + 1
-        seen = _occurrences(new.repo, new.commit, s.name) if safe else {}
-        if safe and all(count <= expected.get(at, 0) for at, count in seen.items()):
+            expected.update((c.path, line) for line, _ in bound)
+        sites = _call_sites(new, tree, s.name) if safe else None
+        if sites is not None and all(count <= expected[at] for at, count in sites.items()):
             out.append(_cand("guaranteed_check", path, n, text, s.qual))
     return out
 

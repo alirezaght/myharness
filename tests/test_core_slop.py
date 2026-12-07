@@ -286,10 +286,52 @@ def test_a_none_check_every_caller_already_rules_out(repo):
         check + "\n\nRESULT = checkout(None)\n",
         check + "\n\ndef later(queue, order):\n    queue.submit(checkout, order)\n",
         reassigned,
+        ORDERS.replace(
+            "def checkout(order):\n",
+            "def checkout(order):\n"
+            "    for _ in range(2):\n"
+            "        if order is None:\n"
+            "            return None\n"
+            "        order = store.items.get(order.id)\n",
+        ),
     ):
         git(repo, "reset", "-q", "--hard", base)
         base2, commit2 = change(repo, {"orders.py": orders})
         assert "guaranteed_check" not in {c["kind"] for c in found(repo, base2, commit2)}
+
+
+def test_a_none_check_with_a_caller_in_another_module(repo, monkeypatch):
+    check = ORDERS.replace(
+        "def checkout(order):\n",
+        "def checkout(order):\n    if order is None:\n        return None\n",
+    )
+    # an import, a comment and an unrelated method of the same name are not uses of the function
+    basket = "class Basket:\n    def checkout(self):\n        return self.lines\n"
+    shop = textwrap.dedent("""\
+        from orders import Order, checkout
+
+
+        def buy(basket_id, lines):
+            # checkout settles the order
+            order = Order(basket_id, lines)
+            return checkout(order)
+    """)
+    base, commit = change(repo, {"orders.py": check, "shop.py": shop, "basket.py": basket})
+    checks = [c for c in found(repo, base, commit) if c["kind"] == "guaranteed_check"]
+    assert [(c["path"], c["line"], c["symbol"]) for c in checks] == [
+        ("orders.py", line_of(repo, "orders.py", "if order is None:"), "checkout")
+    ]
+
+    # when the search for other uses cannot finish, nothing is reported and nothing raises
+    real = slop.git
+
+    def slow(repo, *args, **kwargs):
+        if args[0] == "grep":
+            raise subprocess.TimeoutExpired(["git", *args], 120)
+        return real(repo, *args, **kwargs)
+
+    monkeypatch.setattr(slop, "git", slow)
+    assert "guaranteed_check" not in {c["kind"] for c in found(repo, base, commit)}
 
 
 def test_a_test_that_reaches_into_internals_is_a_candidate(repo):
