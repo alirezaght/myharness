@@ -51,7 +51,9 @@ class StateObserver:
         if not al_schema.valid_id(state.get('run_id')):raise ValueError('invalid started run identity')
         self.runs[sessions[0]] = state['run_id']
 
-    def read(self, session=None):
+    def read(self, session=None, *, known_only=False):
+        if known_only and not self.runs:
+            return None
         pointer = None
         if session is None:
             session = self.default_session
@@ -59,6 +61,8 @@ class StateObserver:
                 current = al_store.CURRENT
                 if current.is_symlink() or not current.is_file():raise ValueError('missing observation current pointer')
                 pointer = current.read_bytes();session = pointer.decode().strip()
+        if known_only and al_schema.valid_id(session) and session not in self.runs:
+            return None
         state = self._read(session)
         if session not in self.runs or state.get('run_id') != self.runs[session]:
             raise ValueError('foreign or unbound observation run')

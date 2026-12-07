@@ -11,6 +11,19 @@ def started(cli, state_file):
     return cli, state_file
 
 
+@pytest.fixture
+def captured_runs(monkeypatch):
+    import al_evidence
+    import al_state
+
+    # These argument tests deliberately replace a registered command handler.
+    # Give them a fresh grammar so the replacement stays local to the test.
+    monkeypatch.setattr(al_state, '_parser', al_state._parser.__wrapped__)
+    seen = []
+    monkeypatch.setattr(al_evidence, 'cmd_evidence_run', lambda args, sid: seen.append((args, sid)))
+    return seen
+
+
 @pytest.mark.parametrize('action', ['plan', 'run'])
 def test_missing_separator_explains_command_boundary_without_mutation(started, action):
     cli, state_file = started
@@ -35,17 +48,14 @@ def test_plan_requires_nonempty_command_and_shows_example(started, tail):
     assert state_file().read_bytes() == before
 
 
-def test_explicit_empty_run_never_falls_back_to_planned_command(started, monkeypatch):
-    import al_evidence
+def test_explicit_empty_run_never_falls_back_to_planned_command(started, captured_runs):
     cli, state_file = started
     assert cli('evidence', 'plan', '--area', 'unit', '--scope', 'svc', '--',
                sys.executable, '-m', 'compileall', '-q', 'svc')[0] == 0
     before = state_file().read_bytes()
-    calls = []
-    monkeypatch.setattr(al_evidence, 'cmd_evidence_run', lambda a, sid: calls.append(a.command_argv))
     code, out, err = cli('evidence', 'run', '--area', 'unit', '--')
     assert code == 2 and 'check command after `--` is empty' in err and not out
-    assert calls == [] and state_file().read_bytes() == before
+    assert captured_runs == [] and state_file().read_bytes() == before
 
 
 def test_plan_keeps_command_flags_spaces_empty_arguments_and_literal_shell_text(started):
@@ -81,18 +91,15 @@ def test_command_options_cannot_satisfy_required_al_arguments(started, action):
     assert state_file().read_bytes() == before
 
 
-def test_run_preserves_planned_no_separator_and_exact_adhoc_argv(started, monkeypatch):
-    import al_evidence
+def test_run_preserves_planned_no_separator_and_exact_adhoc_argv(started, captured_runs):
     cli, _ = started
-    seen = []
-    monkeypatch.setattr(al_evidence, 'cmd_evidence_run', lambda a, sid: seen.append(a))
     result = cli('evidence', 'run', '--area', 'stored', '--fresh')
-    assert result[0] == 0 and seen[-1].command_argv == [] and seen[-1].fresh
+    assert result[0] == 0 and captured_runs[-1][0].command_argv == [] and captured_runs[-1][0].fresh
     command = [sys.executable, '-m', 'pytest', '-q', '--area', 'command-area', '--fresh']
     result = cli('evidence', 'run', '--area', 'adhoc', '--scope', 'svc', '--tail', '0', '--', *command)
-    assert result[0] == 0 and seen[-1].command_argv == command
-    assert seen[-1].area == 'adhoc' and seen[-1].scope == 'svc'
-    assert seen[-1].tail == 0 and not seen[-1].fresh
+    assert result[0] == 0 and captured_runs[-1][0].command_argv == command
+    assert captured_runs[-1][0].area == 'adhoc' and captured_runs[-1][0].scope == 'svc'
+    assert captured_runs[-1][0].tail == 0 and not captured_runs[-1][0].fresh
 
 
 def test_missing_scope_has_a_specific_refusal_without_mutation(started):
@@ -114,17 +121,14 @@ def test_missing_al_option_operand_still_refuses(started, action, option):
     assert state_file().read_bytes() == before
 
 
-def test_negative_al_operands_and_explicit_session_do_not_consume_command_flags(started, monkeypatch):
-    import al_evidence
+def test_negative_al_operands_and_explicit_session_do_not_consume_command_flags(started, captured_runs):
     cli, _ = started
-    seen = []
-    monkeypatch.setattr(al_evidence, 'cmd_evidence_run', lambda a, sid: seen.append((a, sid)))
     session = cli.state()['session_id']
     command = [sys.executable, '-V', '-1', '--session', 'command-session', '--tail', '99']
     result = cli('--session', session, 'evidence', 'run', '--area', 'unit', '--scope', 'svc',
                  '--timeout', '-1', '--tail', '-2', '--', *command)
     assert result[0] == 0, result
-    args, sid = seen[-1]
+    args, sid = captured_runs[-1]
     assert args.session == session and sid == session and args.command_argv == command
     assert args.timeout == -1 and args.tail == -2
 

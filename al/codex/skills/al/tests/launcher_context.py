@@ -236,25 +236,32 @@ def _reports():
     return module
 
 
+def _setup_state(cli):
+    # Only an observer bound by a successful local public start can substitute
+    # for show. External sessions and CLI-only adapters use their public command.
+    observer = getattr(cli, "observer", None)
+    if observer is not None:
+        state = observer.read(known_only=True)
+        if state is not None:
+            return state
+    code, out, _ = cli("show")
+    return json.loads(out) if code == 0 else None
+
+
 def admit_planning(cli, directory=None, *, expect_coverage_debt=False):
     """Admit planning through the public packet -> report -> admit protocol.
 
     Only the external Architect model response is fixture data; the packet,
     report validation, obligation materialization and admission are real.
     An already admitted run is left unchanged."""
-    from evidence_helpers import fixture_state
-    if hasattr(cli, "state"):
-        pending = cli.state().get("proof_admission", {}).get("status") == "pending"
-    else:
-        result, out, err = cli("show")
-        pending = result != 0 or json.loads(out).get("proof_admission", {}).get("status") == "pending"
-    if not pending:
+    state = _setup_state(cli)
+    if state is not None and state.get("proof_admission", {}).get("status") != "pending":
         return
     directory = directory or tempfile.mkdtemp(prefix="al-planning-")
     result, out, err = cli("planning", "packet")
     assert result == 0, f"planning packet failed: {result} {out}{err}"
     packet = json.loads(out)
-    retained = fixture_state(cli).get("planning_authorship", {})
+    retained = _setup_state(cli).get("planning_authorship", {})
     if retained.get("report") and retained.get("obligations"):
         obligations = retained["obligations"]["stored_path"]
     else:
@@ -268,7 +275,7 @@ def admit_planning(cli, directory=None, *, expect_coverage_debt=False):
     if expect_coverage_debt:
         # Incomplete coverage never refuses admission: a gap that blocks is recorded as debt, and a
         # check AL cannot establish is an unverified coverage note (#157).
-        obligations = fixture_state(cli).get("implementation_readiness", {}).get("obligations", [])
+        obligations = _setup_state(cli).get("implementation_readiness", {}).get("obligations", [])
         notes = json.loads(cli("gates", "status")[1])["coverage_notes"]
         assert any("coverage" in o for o in obligations) or any(
             n.startswith("coverage unverified") for n in notes), (obligations, notes)
@@ -295,11 +302,10 @@ def observe_behavior(cli, path=None, line=1, directory=None, compact=False, scen
     `compact` omits what `behavior observe` derives (source hashes, per-item evidence)
     and submits every scenario in one file."""
     import hashlib
-    from evidence_helpers import fixture_state
     result, out, err = cli("behavior", "packet")
     assert result == 0, f"behavior packet failed: {result} {out}{err}"
     packet = json.loads(out)
-    state = fixture_state(cli)
+    state = _setup_state(cli)
     root = Path(state["identity"]["root"])
     # Cite the newest passing execution whose scope covers an existing source file.
     evidence = None
@@ -493,12 +499,13 @@ def current_protocol(call):
         command = args[len(prefix):]
         def plain(*rest):
             return call(*prefix, *rest)
+        if not prefix and hasattr(call, "observer"):
+            plain.observer = call.observer
         if command[:1] == ("gates",) and command[1:2] in {("plan",),("discover",)}:
             # Admission needs independently reconstructed complete coverage; diagnostic capture is not admission.
             result = call(*args)
             if result[0] == 0:
-                code, out, _ = plain("show")
-                state = json.loads(out) if code == 0 else {}
+                state = _setup_state(plain) or {}
                 if (state.get("proof_admission", {}).get("status") == "pending"
                         and state.get("spec_status") == "SPEC_READY"):
                     manifest = json.loads(Path(state["gate_manifests"][-1]["stored_path"]).read_bytes())

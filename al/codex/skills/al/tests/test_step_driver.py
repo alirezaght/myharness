@@ -336,9 +336,13 @@ def planning_state(run_state, cli, tmp_path, repo):
     return run_state("step-standard-planning", build)
 
 
+def _writer_template(cli, tmp_path, repo):
+    return "step-light-writer", lambda: begin(cli, tmp_path, repo)[0]
+
+
 def writer_state(run_state, cli, tmp_path, repo):
     """A light run after `step --start`: the engineer is ACTIVE and dispatched (D1)."""
-    return run_state("step-light-writer", lambda: begin(cli, tmp_path, repo)[0])
+    return run_state(*_writer_template(cli, tmp_path, repo))
 
 
 def loaded(cli):
@@ -694,14 +698,15 @@ def test_the_guard_grammar_is_als_own_grammar_for_the_admitted_commands():
 
 
 def first_light_review(run_state, cli, tmp_path, repo, monkeypatch):
-    def build():
-        first = only(begin(cli, tmp_path, repo)[0], "writer")
+    def build(issued):
+        first = only(issued, "writer")
         with monkeypatch.context() as host:
             claude_host(host)
             (repo / "svc/app.py").write_text(BAD)
             return only(deliver(cli, tmp_path, first, writer_result(), "agent-eng")[0], "review-light")
 
-    review = run_state("step-light-review-with-negative-quantity", build)
+    review = run_state("step-light-review-with-negative-quantity", build,
+                       after=_writer_template(cli, tmp_path, repo))
     claude_host(monkeypatch)
     return review
 

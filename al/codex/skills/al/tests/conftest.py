@@ -18,7 +18,8 @@ from pathlib import Path
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
-sys.path.insert(0, str(SCRIPTS))
+# Direct runtime tests also import checkout installer modules before any launcher starts.
+sys.path[:0] = [str(SCRIPTS), str(SCRIPTS.parents[3])]
 
 import run_templates  # noqa: E402
 

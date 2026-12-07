@@ -101,3 +101,22 @@ def test_exhausted_state_awaits_reassessment_at_the_automatic_rework_cap(cli, ru
     state = cli.state()
     assert state["phase"] == "REWORK_REASSESSMENT" and state["rework"]["total"] == 2
     assert state["proof_admission"]["status"] != "pending"
+
+
+def test_fixture_observation_follows_external_starts_and_rejects_replaced_runs(cli, cli_process, state_file):
+    from launcher_context import _setup_state
+
+    spec = "Keep observations bound to the exact run even when another launcher starts a session."
+    assert cli("--session", "local-session", "start", "--spec", spec)[0] == 0
+    local = _setup_state(cli)
+    child = cli_process("--session", "external-session", "start", "--spec", spec)
+    stdout, stderr = child.communicate(timeout=30)
+    assert child.returncode == 0, (stdout, stderr)
+    assert _setup_state(cli)["session_id"] == "external-session"
+
+    from al_store import CURRENT
+    CURRENT.write_text("local-session\n")
+    path = state_file("local-session")
+    path.write_text(json.dumps(dict(local, run_id="different-run")))
+    with pytest.raises(ValueError, match="foreign or unbound observation run"):
+        _setup_state(cli)

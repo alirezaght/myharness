@@ -279,11 +279,13 @@ class RunState:
         self.launcher.enter(self.repo, self.session)
         self.restored = meta["digest"]
 
-    def __call__(self, name, build=None):
+    def __call__(self, name, build=None, *, after=None):
         if build is not None:
             if name in self.BUILD:
                 raise ValueError("a module state may not reuse a built-in name: " + repr(name))
-            return self._custom(name, build)
+            return self._custom(name, build, after)
+        if after is not None:
+            raise ValueError("a derived module state needs its own builder")
         if name not in self.BUILD:
             raise ValueError("unknown run state " + repr(name))
         if self.used is not None:
@@ -303,17 +305,29 @@ class RunState:
             return json.loads(self.cli("show")[1])
         return None
 
-    def _custom(self, name, build):
-        key = "module:" + name
+    def _custom(self, name, build, after):
         if self.used is not None:
             raise AssertionError("run_state() may be called once per test")
         self._pristine()
-        self.used = key
+        self.used = "module:" + name
         reset_process_caches()
+        return self._materialize_custom(name, build, after)
+
+    def _materialize_custom(self, name, build, after=None):
+        key = "module:" + name
+        if after is not None:
+            parent, build_parent = after
+            if parent == name or parent in self.BUILD:
+                raise ValueError("derived state needs a distinct module state as its parent")
+            # A different parent is a different starting run even if a caller reuses the leaf name.
+            key = "derived:" + hashlib.sha256(json.dumps([parent, name]).encode()).hexdigest()
         if key in _TEMPLATES:
             self._restore(key)
             return self._reroot(json.loads((_TEMPLATES[key] / "result.json").read_text()), _TEMPLATES[key])
-        result = build()
+        if after is None:
+            result = build()
+        else:
+            result = build(self._materialize_custom(parent, build_parent))
         self._record(key)
         template = _TEMPLATES[key]
         (template / "result.json").write_text(json.dumps(self._portable(result, template)))
