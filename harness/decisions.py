@@ -79,7 +79,12 @@ def parse_decision_text(text: str, path: Path) -> DecisionRecord:
     try:
         status = DecisionStatus(fields["status"].lower())
     except ValueError as error:
-        raise DecisionParseError(path, f"unknown status {fields['status']!r}") from error
+        allowed = ", ".join(s.value for s in DecisionStatus)
+        raise DecisionParseError(
+            path,
+            f"unknown status {fields['status']!r}; allowed: {allowed}"
+            " (for an accepted decision, change Status to approved)",
+        ) from error
     try:
         version = int(fields["version"])
     except ValueError as error:
@@ -100,8 +105,20 @@ def parse_decision_text(text: str, path: Path) -> DecisionRecord:
     )
 
 
-def load_decisions(directory: Path) -> list[DecisionRecord]:
-    return [parse_decision(path) for path in decision_files(directory)]
+def load_decisions(
+    directory: Path, unreadable: list[DecisionParseError] | None = None
+) -> list[DecisionRecord]:
+    """Current records; with `unreadable`, a record that cannot be parsed is skipped and kept
+    there instead of failing every lookup in the folder (#295)."""
+    records = []
+    for path in decision_files(directory):
+        try:
+            records.append(parse_decision(path))
+        except DecisionParseError as error:
+            if unreadable is None:
+                raise
+            unreadable.append(error)
+    return records
 
 
 def load_history(directory: Path, decision_id: str | None = None) -> list[DecisionRecord]:

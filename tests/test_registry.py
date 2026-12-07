@@ -351,3 +351,27 @@ def test_rework1b_current_rejected_record_cannot_be_reused_from_old_investigatio
     approved, _ = load_approved(tmp_path, registry.directory)
     assert not approved
     assert record.id not in service.manager().structured_body()
+
+
+def test_an_unreadable_record_of_the_same_id_refuses_lookup_and_writes(registry):
+    """#295: skipping unreadable records never hides one that holds the requested id."""
+    copy = registry.directory / "DEC-0001-copy.md"
+    copy.write_text(APPROVED.replace("approved", "accepted"), encoding="utf-8")
+    before = sorted(p.name for p in registry.directory.rglob("*.md"))
+    with pytest.raises(ValueError, match="DEC-0001-copy.md: unknown status 'accepted'"):
+        registry.get("DEC-0001")
+    with pytest.raises(ValueError, match="unknown status 'accepted'"):
+        _change(registry, 1)
+    assert sorted(p.name for p in registry.directory.rglob("*.md")) == before
+    assert registry.get("DEC-0002").id == "DEC-0002"  # an unrelated id is still readable
+
+
+def test_an_unreadable_record_is_owned_by_its_id_field_as_well_as_its_name(registry):
+    mismatched = registry.directory / "DEC-0009-x.md"
+    mismatched.write_text(
+        APPROVED.replace("DEC-0001", "DEC-0005").replace("approved", "accepted"), encoding="utf-8"
+    )
+    for decision_id in ("DEC-0005", "DEC-0009"):
+        with pytest.raises(ValueError, match="DEC-0009-x.md: unknown status 'accepted'"):
+            registry.get(decision_id)
+    assert registry.get("DEC-0001").version == 1

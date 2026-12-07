@@ -319,3 +319,33 @@ def test_suggestions_never_apply(run, task, sample_repo, tmp_path, events):
     assert [s["id"] for s in data["suggestions"]] == ["DEC-0007", "DEC-0001"]
     assert (tree_snapshot(sample_repo), tree_snapshot(other), len(events(task))) == before
     assert run("decision", "suggest", task, "--from", str(tmp_path / "none"))[1].startswith("none")
+
+
+def test_an_unparseable_record_does_not_block_recording_other_decisions(run, sample_repo):
+    """#295: one hand-written record outside the status set never blocks an unrelated decision."""
+    decisions = sample_repo / "docs" / "decisions"
+    malformed = decisions / "DEC-0003-hand-written.md"
+    malformed.write_text(
+        APPROVED.replace("DEC-0001", "DEC-0003").replace("approved", "accepted"), encoding="utf-8"
+    )
+    code, out, _ = run("start", "--complexity", "trivial", "add", "csv", "export")
+    task_id = TASK_ID.search(out).group(1)
+    assert run("investigate", task_id, "--repo", str(sample_repo))[0] == 0
+    assert run("phase", task_id, "next")[0] == 0
+    pid = _propose(run, task_id, _ask(run, task_id, "--decision"))
+
+    code, out, err = run("interview", "decide", task_id, pid, "accept")
+
+    path = decisions / "DEC-0004-export-access.md"
+    assert (code, err) == (0, ""), err
+    assert out.splitlines() == [f"P{pid} accepted", f"recorded DEC-0004 v1 -> {path}"]
+    assert parse_decision(path).status is DecisionStatus.APPROVED
+    assert "accepted" in malformed.read_text(encoding="utf-8")  # left for the developer to fix
+
+    # The record stays reported with the allowed values and the fix, and never hides its own id.
+    code, out, err = run("decision", "list", "--decisions", str(decisions))
+    assert code == 0 and "DEC-0004" in out and "DEC-0001" in out
+    assert "DEC-0003-hand-written.md: unknown status 'accepted'" in err
+    assert "approved, superseded, draft, rejected" in err and "change Status to approved" in err
+    code, _, err = run("decision", "show", "DEC-0003", "--decisions", str(decisions))
+    assert code != 0 and "unknown status 'accepted'" in err

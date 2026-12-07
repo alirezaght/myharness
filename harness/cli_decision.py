@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -65,7 +66,9 @@ def _detail(record: DecisionRecord) -> list[str]:
 def _read_only(args: argparse.Namespace) -> None:
     registry = registry_for(None, None, args.decisions)
     if args.decision_action == "list":
-        records = registry.records()
+        records, unreadable = registry.readable()
+        for error in unreadable:
+            print(f"harness decision: skipped {error}", file=sys.stderr)
         if args.json:
             print(json.dumps([_as_dict(r) for r in records], indent=2, sort_keys=True))
         else:
