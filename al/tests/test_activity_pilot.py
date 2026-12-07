@@ -1,19 +1,28 @@
 """Read-only diagnostics are not acknowledgement or deployment authority."""
 import json
+import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from al import activity_pilot as P
-from al.installer.activity_inventory import inventory_activity
+from al.installer import activity_sessions
 from al.tests.activity_helpers import SESSION, scenario, write_state
 
 
-def prepare(tmp_path, monkeypatch):
+def prepare(tmp_path, monkeypatch, *, process_command="/usr/bin/python3 unrelated.py"):
     case = scenario(tmp_path, monkeypatch)
     value = json.loads(case['current_path'].read_text())
     value.update(status='RUNNING', phase='IMPLEMENTATION')
     write_state(case['runtime'], value)
     monkeypatch.setattr(P, 'SOURCE', Path(case['invoking']['repository']['root']))
+    # Only the OS process table is external to these two fixture repositories.
+    # Exercise the real session parser, inventory, locks and pilot decision.
+    def ps(argv, **kwargs):
+        assert argv == ['/bin/ps', '-axo', 'pid=,lstart=,command=']
+        row = f'42 Mon Dec  7 00:01:02 2026 {process_command}\n'
+        return subprocess.CompletedProcess(argv, 0, row.encode(), b'')
+    monkeypatch.setattr(activity_sessions, 'subprocess', SimpleNamespace(run=ps))
     return case
 
 
@@ -73,3 +82,12 @@ def test_pilot_does_not_ignore_noncurrent_pending_ownership(tmp_path, monkeypatc
     result = P.inspect_history(history['scope'], history, session=SESSION, run='actual-test-run')
     assert result['status'] == 'FAIL' and result['historical_operation_blockers']
     assert not result['eligibility_granted']
+
+
+def test_pilot_refuses_ambiguous_al_process_without_granting_eligibility(tmp_path, monkeypatch):
+    case = prepare(tmp_path, monkeypatch, process_command="python al_state.py --session 'unfinished")
+    history = case['request']['history']
+    before = snapshot(case)
+    result = P.inspect_history(history['scope'], history, session=SESSION, run='actual-test-run')
+    assert result['status'] == 'FAIL' and 'ambiguous AL process command' in result['errors']
+    assert not result['eligibility_granted'] and before == snapshot(case)
