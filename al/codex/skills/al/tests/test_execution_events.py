@@ -134,9 +134,9 @@ def test_pre_task_base_gate_is_real_but_candidate_and_label_spoof_are_refused(cl
     original_contract = read_json(observation)
     assert original_contract['context']['graph_revision'] == 0
     assert cli('phase', 'IMPLEMENTATION')[0] == 0
-    before = al_store.state_path(sid).read_bytes()
-    assert cli('gates', 'run', '--stage', 'base')[0] != 0
-    assert al_store.state_path(sid).read_bytes() == before
+    # #298: base gates never verify a candidate, so they stay runnable after planning.
+    result = cli('gates', 'run', '--stage', 'base')
+    assert result[0] == 0, result
     assert register_task(cli, tmp_path, 'A', ['svc'])[0] == 0
     current = al_store.load(sid)
     assert current['integration']['graph_revision'] == 1
@@ -145,9 +145,8 @@ def test_pre_task_base_gate_is_real_but_candidate_and_label_spoof_are_refused(cl
     assert current['agent_contracts']['implementation-plan:' + current['planning_authorship']['report']['id']] == original_contract
     assert cli('evidence', 'run', '--area', 'unmapped', '--kind', 'check', '--scope', 'docs', '--', 'python3', '-V')[0] != 0
     assert report(cli, tmp_path, 'blocker', {'id': 'design', 'kind': 'developer_engineering_decision', 'tasks': ['A'], 'question': 'Choose architecture', 'context': 'Explicit authority required', 'alternatives': ['one', 'two'], 'recommendation': 'one'})[0] == 0
-    before = al_store.state_path(sid).read_bytes()
-    assert cli('gates', 'run', '--stage', 'base')[0] != 0
-    assert al_store.state_path(sid).read_bytes() == before
+    result = cli('gates', 'run', '--stage', 'base')  # a blocker on A does not hold back base
+    assert result[0] == 0, result
     controller.conn.close()
 
 
@@ -191,10 +190,14 @@ def test_pre_worker_bootstrap_rejects_foreign_binding_and_dispatch_spec(cli, tmp
     for key, value in [('stage', 'candidate'), ('manifest', 'foreign')]:
         with pytest.raises(SystemExit, match='unmapped'):
             tasks.admit_check(state, spec, gate_context=dict(context, **{key: value}))
-    historical = copy.deepcopy(state)
-    historical['integration']['graph_revision'] = 1
+    # #298: after tasks are registered, the exactly bound base gate still needs no task owner
+    # (its entry can never verify a candidate); a relabelled one still refuses.
+    later = copy.deepcopy(state)
+    later['integration']['graph_revision'] = 1
+    later['integration']['tasks']['core'] = {'files': ['src'], 'dependencies': [], 'status': 'Waiting'}
+    assert tasks.admit_check(later, spec, gate_context=context) is None
     with pytest.raises(SystemExit, match='unmapped'):
-        tasks.admit_check(historical, spec, gate_context=context)
+        tasks.admit_check(later, dict(spec, scope=['docs']), gate_context=dict(context, stage='candidate'))
     assert al_store.state_path(sid).read_bytes() == before
     controller.conn.close()
 

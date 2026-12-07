@@ -351,3 +351,53 @@ def test_indexed_artifact_buffer_replacement_is_rejected_and_exact_buffer_is_con
     monkeypatch.setattr(os, "read", replacing)
     with pytest.raises(ValueError, match="bytes changed"):
         store.buffer(record["artifact_id"], record["sha256"])
+
+
+def test_in_session_typed_result_comes_from_als_validated_output_record(
+    operations,  # noqa: F811
+    monkeypatch,
+):
+    """#298: an in-session writer has no worker `submit_output`; AL's `artifact output
+    --contract-file` validates and records it, and the typed-output authority accepts that
+    record with the same contract checks and without a native draft store."""
+    import hashlib
+
+    import harness.execution_in_session as in_session
+    from harness.agent_results import require_typed_result
+
+    operation, _, controller, initialization, _, execution, _ = operations
+    child, _ = generated_handoff_fixture(operations, body="bounded source work\n")
+    assigned = operation.dispatch(child, "await_assignment", {"timeout": 1})["handoff"]
+    state = json.loads(Path(initialization["source"]).read_bytes())
+    execution = get_execution(controller.conn, execution["id"])
+    monkeypatch.setattr(in_session, "execution_mode", lambda execution: in_session.IN_SESSION)
+    with pytest.raises(C.ContractError, match="expected_outputs"):
+        require_typed_result(execution, state, "handoff-task")  # nothing published yet
+
+    content = "Authored in the conversation."
+    value = output_contract(operation, child, execution, state, assigned, content)
+    root = Path(state["task_package"]["stored_path"]).parent
+    digest = hashlib.sha256(content.encode()).hexdigest()
+    path = root / f"agent-output-{digest[:12]}.md"
+    path.write_text(content)
+    record = {
+        "name": "result.md",
+        "path": str(path),
+        "artifact": {"stored_path": str(path), "sha256": digest},
+        "contract": value,
+        "graph_revision": state["integration"]["graph_revision"],
+    }
+    state["agent_outputs"] = {"result.md": record}
+    require_typed_result(execution, state, "handoff-task")
+
+    foreign = copy.deepcopy(state)  # an observed epoch must still be the current one
+    foreign["agent_outputs"]["result.md"]["contract"]["context"]["epoch"] = "earlier-epoch"
+    with pytest.raises(C.ContractError):
+        require_typed_result(execution, foreign, "handoff-task")
+    stale = copy.deepcopy(state)
+    stale["agent_outputs"]["result.md"]["graph_revision"] -= 1
+    with pytest.raises(C.ContractError, match="expected_outputs"):
+        require_typed_result(execution, stale, "handoff-task")
+    path.write_text(content + " (changed)")
+    with pytest.raises((C.ContractError, ValueError)):
+        require_typed_result(execution, state, "handoff-task")

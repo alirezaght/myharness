@@ -46,6 +46,7 @@ def authority(st, operation, task=None, delivery=None):
         argv += ['--task', task, '--scope-revision', revision]
     if delivery:
         argv += ['--delivery', delivery]
+    errors = b''
     try:
         import os
         environment = dict(os.environ)
@@ -53,13 +54,14 @@ def authority(st, operation, task=None, delivery=None):
         if not (trusted_root / 'manifest.json').is_file():
             raise ValueError('sealed Harness authority snapshot unavailable')
         environment['HARNESS_AUTHORITY_ROOT'] = str(trusted_root)
-        with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=environment) as proc:
+        with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment) as proc:
             try:
                 import selectors
                 import os
                 chunks, size, deadline = [], 0, time.monotonic() + 10
                 with selectors.DefaultSelector() as selector:
                     selector.register(proc.stdout, selectors.EVENT_READ)
+                    selector.register(proc.stderr, selectors.EVENT_READ)
                     while selector.get_map():
                         remaining = deadline - time.monotonic()
                         if remaining <= 0:
@@ -68,6 +70,9 @@ def authority(st, operation, task=None, delivery=None):
                             chunk = os.read(key.fd, 4096)
                             if not chunk:
                                 selector.unregister(key.fileobj)
+                            elif key.fileobj is proc.stderr:
+                                # Keep only the tail: it names the refusal (#298).
+                                errors = (errors + chunk)[-4096:]
                             else:
                                 size += len(chunk)
                                 if size > 65536:
@@ -94,8 +99,14 @@ def authority(st, operation, task=None, delivery=None):
         if len(output) > 65536 or proc.returncode != 0 or reply != expected:
             raise ValueError('authority response mismatch')
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        refuse('execution authority unavailable: ' + str(exc))
+        refuse('execution authority unavailable: ' + (_authority_reason(errors) or str(exc)))
     return reply
+
+
+def _authority_reason(errors):
+    """The authority's own last error line (an uncaught Harness refusal), not its parse noise."""
+    lines = [line.strip() for line in errors.decode('utf-8', 'replace').splitlines() if line.strip()]
+    return lines[-1][:500] if lines else ''
 
 
 def affected_tasks(st, task_ids):
@@ -115,14 +126,21 @@ def _overlap(a, b):
 
 
 def scope_tasks(st, scope):
+    """The tasks a check verifies: those whose files its scope intersects (#298).
+
+    Scope paths no task owns are read-only inputs (a shared library, a lockfile, root rule
+    files): writers are refused outside their task's files, and any change to such an input
+    still stales the entry through its scope fingerprint, so they need no owner."""
     tasks = integration(st)['tasks']
     found = {tid for tid, task in tasks.items() if any(_overlap(a, b) for a in scope for b in task['files'])}
-    if not found or any(not any(_overlap(a, b) for task in tasks.values() for b in task['files']) for a in scope):
-        refuse('ambiguous/unmapped execution check scope')
+    if not found:
+        refuse('unmapped execution check scope: it intersects no execution task; include a path a'
+               ' registered task owns, or register the task that owns the files it verifies')
     return found
 
 
-def require_task_admission(st, task_id, *, files=(), check_scope=(), verify_authority=True):
+def require_task_admission(st, task_id, *, files=(), check_scope=(), verify_authority=True,
+                           dependencies=True):
     from al_rework_recovery_contract import guard
     guard(st,implementation=True)
     i = integration(st)
@@ -132,7 +150,7 @@ def require_task_admission(st, task_id, *, files=(), check_scope=(), verify_auth
     if st['status'] != 'RUNNING' or task['status'] in {'Completed', 'Failed'}:
         refuse('task is terminal or run is not running')
     from al_execution_outputs import current
-    if any(not current(st, dep) for dep in task['dependencies']):
+    if dependencies and any(not current(st, dep) for dep in task['dependencies']):
         refuse('task dependencies have no current authored output or verified completion')
     for blocker in i['blockers'].values():
         if blocker['state'] != 'Resolved' and task_id in affected_tasks(st, blocker['tasks']):
@@ -156,10 +174,12 @@ def require_task_admission(st, task_id, *, files=(), check_scope=(), verify_auth
     return task
 
 
-def _pre_task_base_check(st, spec, gate_context):
-    i = integration(st)
-    if (not gate_context or st['status'] != 'RUNNING' or st['phase'] != 'PLANNING'
-            or i['tasks'] or i['graph_revision'] != 0 or i['blockers'] or i['revalidations']):
+def _base_check(st, spec, gate_context):
+    # A base gate runs in a disposable checkout of the pinned base, and its entry can never
+    # verify a candidate (al_ledger.assess), so no execution task owns it, before or after
+    # tasks are registered (#298). The exact dispatcher binding below and Harness's start
+    # authority still apply.
+    if not gate_context or st['status'] != 'RUNNING':
         return False
     # Only the gate dispatcher supplies this context; public evidence labels do not.
     refs = st.get('gate_manifests', [])
@@ -184,7 +204,7 @@ def _pre_task_base_check(st, spec, gate_context):
 def admit_check(st, spec, *, gate_context=None):
     if 'integration' not in st:
         return
-    if _pre_task_base_check(st, spec, gate_context):
+    if _base_check(st, spec, gate_context):
         return
     if spec.get('kind') == 'preflight' and not spec.get('scope'):
         # Tool availability touches no repository path, so no execution task owns it.
@@ -197,7 +217,10 @@ def admit_check(st, spec, *, gate_context=None):
         if saved == 'Completed':
             task['status'] = 'Waiting'
         try:
-            require_task_admission(st, tid, check_scope=spec['scope'])
+            # A check only reads (#298): its result credits a task at `task-finish`, which
+            # requires current dependencies again and binds their receipts, so a check may
+            # run before a dependency is done. Blockers, revalidation and authority still apply.
+            require_task_admission(st, tid, check_scope=spec['scope'], dependencies=False)
         finally:
             task['status'] = saved
 
@@ -477,7 +500,9 @@ def cmd_integration(a, sid):
         from al_new_origin import require_implementation_ready
         require_implementation_ready(st, task_id=a.task, paths=row['files'])
         if a.action == 'task-start' and not any(v['task'] == a.task and v['status'] == 'Running' for v in i['agents'].values()):
-            refuse('task start requires actual running assigned agent')
+            refuse('task start requires actual running assigned agent: start the writer agent,'
+                   ' report it with `integration agent-register` (with this --task) and'
+                   ' `integration agent-update` status Running, then start the task')
         row['admission'] = {'revision': row['revision'], 'graph_revision': i['graph_revision']}
         row['status'] = 'Running' if a.action == 'task-start' else 'Waiting'
         E.queue_admission(st, row)

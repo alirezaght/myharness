@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(ROOT))
 
 
-def bound(cli, tmp_path, repo, monkeypatch, *, bind_source=True):
+def bound(cli, tmp_path, repo, monkeypatch, *, bind_source=True, mode=None):
     from harness.approval import ApprovalGate
     from harness.controller import HarnessController
     from harness.db import connect
@@ -40,7 +40,8 @@ def bound(cli, tmp_path, repo, monkeypatch, *, bind_source=True):
         return publish(path, value)
     with monkeypatch.context() as context:
         context.setattr(execution_module, 'publish', session_layout)
-        launch = start_execution(controller, task.id, host=al_store.RUNTIME_DIR.parent.name[1:], launch=False)
+        extra = {'mode': mode} if mode else {}  # 'in-session': the conversation is the worker
+        launch = start_execution(controller, task.id, host=al_store.RUNTIME_DIR.parent.name[1:], launch=False, **extra)
     eid = launch['execution']['id']; saved = get_execution(conn, eid)
     handoff = Path(saved['handoff_path'])
     package = handoff.parent / 'task-package.json'

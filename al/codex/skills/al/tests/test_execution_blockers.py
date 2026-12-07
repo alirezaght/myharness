@@ -22,8 +22,10 @@ def test_blocked_task_and_dependents_but_independent_admission(cli, tmp_path, re
     assert code == 0, (code, out, err)
     st = al_store.load(sid)
     assert st['status'] == 'RUNNING' and st['integration']['tasks']['B']['status'] == 'Waiting'
-    with pytest.raises(SystemExit, match='ambiguous'):
+    with pytest.raises(SystemExit, match='intersects no execution task'):
         T.scope_tasks(st, ['unknown'])
+    # #298: a path no task owns is a read-only input of a check, not an unmapped scope.
+    assert T.scope_tasks(st, ['packages/lib/src', 'uv.lock', 'docs/readme.md']) == {'B'}
     with pytest.raises(SystemExit, match='blocked'):
         T.admit_check(st, {'scope': ['.']})
     # Independent B can finish through normal writer, check and task guards.
@@ -65,7 +67,7 @@ def test_preflight_runs_in_a_bound_run_but_other_scopeless_checks_stay_unmapped(
     assert code == 0, (code, out, err)
     entry = al_store.load(sid)['evidence']['entries'][-1]
     assert entry['kind'] == 'preflight' and entry['status'] == 'PASS' and entry['scope'] == []
-    with pytest.raises(SystemExit, match='ambiguous'):
+    with pytest.raises(SystemExit, match='intersects no execution task'):
         T.admit_check(al_store.load(sid), {'kind': 'check', 'scope': []})
     controller.conn.close()
 
@@ -81,4 +83,25 @@ def test_missing_integration_fields_have_structured_recovery_without_mutation(cl
     assert code!=0 and 'input_schema' in message and 'missing' in message
     assert 'KeyError' not in message and 'Traceback' not in message
     assert path.read_bytes()==before
+    controller.conn.close()
+
+
+def test_a_check_spanning_a_task_and_its_unfinished_dependent_runs_but_cannot_credit_early(
+        cli, tmp_path, repo, monkeypatch):
+    """#298: a CI-style check reads the core and the docs task that depends on it. It runs
+    before the core is done (a check only reads), with read-only inputs no task owns; the
+    dependent task still cannot finish until its dependency is current."""
+    controller, _, sid = bound(cli, tmp_path, repo, monkeypatch)
+    assert cli('spec-gate', 'SPEC_READY')[0] == 0
+    assert cli('classify', 'STANDARD', '--designer', 'no', '--implementers', 'al-engineer')[0] == 0
+    for tid, files, deps in [('core', ['svc'], []), ('docs', ['docs'], ['core'])]:
+        assert register_task(cli, tmp_path, tid, files, deps)[0] == 0
+    assert cli('integration', 'task-admit', '--task', 'core')[0] == 0
+    assert cli('integration', 'task-admit', '--task', 'docs')[0] != 0  # its dependency is not done
+    st = al_store.load(sid)
+    spec = {'kind': 'check', 'scope': ['svc', 'docs', 'uv.lock', '.gitlab-ci.yml']}
+    assert T.admit_check(st, spec) is None
+    assert T.scope_tasks(st, spec['scope']) == {'core', 'docs'}
+    with pytest.raises(SystemExit, match='dependencies have no current'):
+        T.require_task_admission(st, 'docs')
     controller.conn.close()

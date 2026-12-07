@@ -108,6 +108,8 @@ def cmd_artifact(a, sid):
     record = {'name': a.name, 'path': str(path), 'artifact': ref}
     if contract is not None:
         record['contract'] = contract
+        if 'integration' in st:  # Harness binds an in-session typed result to it (#298)
+            record['graph_revision'] = st['integration']['graph_revision']
     if prior: st.setdefault('agent_output_history', []).append(prior)
     st.setdefault('agent_outputs', {})[a.name] = record
     al_store.save(sid, st)

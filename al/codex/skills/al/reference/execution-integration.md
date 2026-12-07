@@ -14,9 +14,26 @@ as stable tasks with approved criteria, non-overlapping owned paths and existing
 dependencies. Planned role allocation is not a running agent. Progress is
 measured units, a labelled estimate with its source, or unknown.
 
-Before work, call `integration task-admit --task ID`, then
-`integration task-start --task ID`. Harness-bound writer starts must include
-the admitted task and actual agent invocation IDs. Existing AL phase, writer,
+Before work, call `integration task-admit --task ID`. Then start the writer
+agent (idle until it receives its handoff), report it with
+`integration agent-register` naming that task and `integration agent-update`
+status Running, and only then call `integration task-start --task ID`: a task
+starts only with an actual running assigned agent. Start its writer with
+`writer start --task ID --agent <invocation ID>`, generate `writer handoff` and
+deliver it to that agent. Harness-bound writer starts must include the admitted
+task and actual agent invocation IDs.
+
+A writer handoff declares the typed `implementation-result` it expects. A
+native worker submits it through its operations channel. In an in-session run
+the conversation is the worker: publish it with `artifact output --name
+<name> --file <result> --contract-file <contract> --writer <writer id>` before
+`integration task-authored`, which releases dependent tasks.
+
+A check's scope may include read-only inputs that no task owns (a shared
+library, a lockfile, root CI or rule files); it must intersect at least one
+registered task. A check may run before the tasks it reads have finished their
+dependencies; a task is credited only at `integration task-finish`, which
+requires them. Base gates need no task owner at any point of the run. Existing AL phase, writer,
 overlap, gate, evidence and review checks still apply. Finish work through the
 normal writer/check commands and `integration task-finish --task ID`; reporting
 an agent as Completed is not task completion.
