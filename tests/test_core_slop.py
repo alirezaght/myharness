@@ -209,7 +209,7 @@ def test_a_function_that_only_forwards_to_an_existing_one_is_a_new_layer(repo):
     } == {("single_use", "ship"), ("single_use", "describe")}
 
 
-def test_broad_catches_restating_comments_and_format_only_files(repo):
+def test_broad_catches_and_format_only_files(repo):
     seed = git(repo, "rev-parse", "HEAD")
     orders = ORDERS.replace(
         "    store.put(order)\n",
@@ -225,9 +225,6 @@ def test_broad_catches_restating_comments_and_format_only_files(repo):
         "        order.lines[0]\n"
         "    except IndexError:\n"
         "        raise\n"
-        "    count = 0\n"
-        "    # increment the count\n"
-        "    count += 1\n"
         "    # the store may hold a stale copy, so read it back before totalling\n"
         "    order = store.items[order.id]\n",
     )
@@ -238,7 +235,6 @@ def test_broad_catches_restating_comments_and_format_only_files(repo):
     assert at == {
         ("broad_except", "orders.py", line_of(repo, "orders.py", "except Exception:")),
         ("broad_except", "orders.py", line_of(repo, "orders.py", "except:")),
-        ("restating_comment", "orders.py", line_of(repo, "orders.py", "# increment the count")),
         ("format_only", "web/cart.ts", 2),
     }
 
@@ -254,171 +250,35 @@ def test_broad_catches_restating_comments_and_format_only_files(repo):
     ]
 
 
-def test_a_none_check_every_caller_already_rules_out(repo):
-    check = ORDERS.replace(
-        "def checkout(order):\n",
-        "def checkout(order):\n    if order is None:\n        return None\n",
-    )
-    base, commit = change(repo, {"orders.py": check})
-    cands = found(repo, base, commit)
-    assert [(c["kind"], c["line"], c["text"], c["symbol"]) for c in cands] == [
-        (
-            "guaranteed_check",
-            line_of(repo, "orders.py", "if order is None:"),
-            "if order is None:",
-            "checkout",
-        )
-    ]
-
-    # one caller passing None or a value Harness cannot see, a call from module level, the
-    # function passed on as a callback, or a check on a value the function assigned itself
-    # leaves the check alone
-    reassigned = ORDERS.replace(
-        "def checkout(order):\n",
-        "def checkout(order):\n"
-        "    order = store.items.get(order.id)\n"
-        "    if order is None:\n"
-        "        return None\n",
-    )
-    for orders in (
-        check + "\n\ndef retry(order_id):\n    return checkout(None)\n",
-        check + "\n\ndef retry(order_id):\n    return checkout(store.items.get(order_id))\n",
-        check + "\n\nRESULT = checkout(None)\n",
-        check + "\n\ndef later(queue, order):\n    queue.submit(checkout, order)\n",
-        reassigned,
-        ORDERS.replace(
-            "def checkout(order):\n",
-            "def checkout(order):\n"
-            "    for _ in range(2):\n"
-            "        if order is None:\n"
-            "            return None\n"
-            "        order = store.items.get(order.id)\n",
-        ),
-    ):
-        git(repo, "reset", "-q", "--hard", base)
-        base2, commit2 = change(repo, {"orders.py": orders})
-        assert "guaranteed_check" not in {c["kind"] for c in found(repo, base2, commit2)}
-
-
-def test_a_none_check_with_a_caller_in_another_module(repo, monkeypatch):
-    check = ORDERS.replace(
-        "def checkout(order):\n",
-        "def checkout(order):\n    if order is None:\n        return None\n",
-    )
-    # an import, a comment and an unrelated method of the same name are not uses of the function
-    basket = "class Basket:\n    def checkout(self):\n        return self.lines\n"
-    shop = textwrap.dedent("""\
-        from orders import Order, checkout
-
-
-        def buy(basket_id, lines):
-            # checkout settles the order
-            order = Order(basket_id, lines)
-            return checkout(order)
-    """)
-    base, commit = change(repo, {"orders.py": check, "shop.py": shop, "basket.py": basket})
-    checks = [c for c in found(repo, base, commit) if c["kind"] == "guaranteed_check"]
-    assert [(c["path"], c["line"], c["symbol"]) for c in checks] == [
-        ("orders.py", line_of(repo, "orders.py", "if order is None:"), "checkout")
-    ]
-
-    # a caller passing None through an aliased import or a module alias, in a function or at
-    # module level, leaves the check alone
-    for caller in (
-        "from orders import checkout as co\n\n\ndef buy():\n    return co(None)\n",
-        "from orders import checkout as co\n\nRESULT = co(None)\n",
-        "import orders as o\n\n\ndef buy():\n    return o.checkout(None)\n",
-        "import orders as o\n\nRESULT = o.checkout(None)\n",
-    ):
-        git(repo, "reset", "-q", "--hard", base)
-        base2, commit2 = change(repo, {"orders.py": check, "shop.py": caller})
-        assert "guaranteed_check" not in {c["kind"] for c in found(repo, base2, commit2)}
-    git(repo, "reset", "-q", "--hard", commit)
-
-    # when the search for other uses cannot finish, nothing is reported and nothing raises
-    real = slop.git
-
-    def slow(repo, *args, **kwargs):
-        if args[0] == "grep":
-            raise subprocess.TimeoutExpired(["git", *args], 120)
-        return real(repo, *args, **kwargs)
-
-    monkeypatch.setattr(slop, "git", slow)
-    assert "guaranteed_check" not in {c["kind"] for c in found(repo, base, commit)}
-
-
-def test_a_test_that_reaches_into_internals_is_a_candidate(repo):
-    tests = TESTS.replace("from orders import place\n", "from orders import _round, place\n")
-    tests = (
-        "from unittest import mock\n\n"
-        + tests
-        + textwrap.dedent("""\
-
-
-        def _lines():
-            return [(1.0, 2)]
-
-
-        def test_place_uses_the_given_lines():
-            assert place(2, _lines())["total"] == 2.0
-
-
-        def test_total_rounds_once():
-            with mock.patch("orders._round", return_value=1) as rounded:
-                assert place(3, [(1.0, 1)])["total"] == 1
-            assert rounded.call_count == 1
-
-
-        def test_round_keeps_cents():
-            assert _round(1.234) == 1.23
-    """)
-    )
-    base, commit = change(repo, {"tests/test_orders.py": tests})
-    cands = found(repo, base, commit)
-    path = "tests/test_orders.py"
-    assert {(c["kind"], c["line"], c["symbol"]) for c in cands} == {
-        ("internal_test", line_of(repo, path, "import _round, place"), "_round"),
-        ("internal_test", line_of(repo, path, 'mock.patch("orders._round"'), "_round"),
-        ("internal_test", line_of(repo, path, "assert _round(1.234)"), "_round"),
-    }
-
-    # a helper the test file defines itself is not an internal, even when the code under test
-    # has a private name spelled the same
-    git(repo, "reset", "-q", "--hard", base)
-    own = TESTS + textwrap.dedent("""\
-
-
-        def _round(value):
-            return round(value, 2)
-
-
-        def test_place_rounds_to_cents():
-            assert place(4, [(1.005, 3)])["total"] == _round(3.015)
-    """)
-    base, commit = change(repo, {"tests/test_orders.py": own})
-    assert found(repo, base, commit) == []
-
-
-def test_a_docstring_on_a_new_private_helper_is_a_candidate(repo):
+def test_judgment_calls_are_left_to_the_reviewer(repo):
+    # a None check every caller rules out, a comment that restates its line, a docstring on a new
+    # private helper and a test patching a private name are questions on the reviewer's checklist,
+    # not exact patterns: only the new helper's single caller is reported
     orders = ORDERS.replace(
-        "def place(",
+        "def checkout(order):\n",
         "def _tax(amount):\n"
         '    """Return the tax on the amount."""\n'
         "    return amount * 0.2\n\n\n"
-        "def tax_report(order):\n"
-        '    """A report finance files each quarter: one row per order."""\n'
-        "    return [order.id, _tax(total(order))]\n\n\n"
-        "def place(",
+        "def checkout(order):\n"
+        "    if order is None:\n"
+        "        return None\n"
+        "    count = 0\n"
+        "    # increment the count\n"
+        "    count += 1\n",
+    ).replace('"total": total(order)}', '"total": total(order) + _tax(total(order))}')
+    tests = (
+        "from unittest import mock\n\n"
+        + TESTS
+        + textwrap.dedent("""\
+
+
+        def test_total_rounds_once():
+            with mock.patch("orders._round", return_value=1):
+                assert place(3, [(1.0, 1)])["total"] == 1
+    """)
     )
-    base, commit = change(repo, {"orders.py": orders})
-    docs = [c for c in found(repo, base, commit) if c["kind"] == "private_docstring"]
-    assert [(c["symbol"], c["line"], c["text"]) for c in docs] == [
-        (
-            "_tax",
-            line_of(repo, "orders.py", "Return the tax"),
-            '"""Return the tax on the amount."""',
-        )
-    ]
+    base, commit = change(repo, {"orders.py": orders, "tests/test_orders.py": tests})
+    assert [(c["kind"], c["symbol"]) for c in found(repo, base, commit)] == [("single_use", "_tax")]
 
 
 def test_broad_catches_in_each_language(repo):
@@ -518,8 +378,7 @@ def test_deeply_nested_code_never_stops_the_check(repo):
         git(repo, "reset", "-q", "--hard", git(repo, "rev-list", "--max-parents=0", "HEAD"))
         deep = ORDERS.replace(
             "def checkout(order):\n",
-            "WEIGHT = " + "+".join(["1"] * terms) + "\n\n\n"
-            "def checkout(order):\n    if order is None:\n        return None\n",
+            "WEIGHT = " + "+".join(["1"] * terms) + "\n\n\ndef checkout(order):\n",
         )
         base, commit = change(repo, {"orders.py": deep})
         kinds = {c["kind"] for c in found(repo, base, commit)}
@@ -560,6 +419,5 @@ def test_typescript_diffs_are_checked_line_by_line(repo):
     assert {(c["kind"], c["line"]) for c in cands} == {
         ("new_file", 1),
         ("broad_except", 6),
-        ("restating_comment", 12),
     }
     assert all(c["path"] == "web/seen.ts" for c in cands)
