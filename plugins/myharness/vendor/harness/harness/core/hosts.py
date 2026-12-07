@@ -1,8 +1,10 @@
 """Least-privilege host sessions for the writer and the reviewer (#310).
 
 Every agent Harness starts gets only what its role needs:
-- the task and the repository's own project instructions; never the user's global instructions,
-  user plugins, user hooks or MCP servers (`--setting-sources project,local`, strict MCP);
+- the task and the repository's own instructions (its CLAUDE.md, AGENTS.md and .claude/rules,
+  which Claude loads from the project); never the user's global instructions, user plugins, user
+  hooks or MCP servers. `--setting-sources project,local` keeps user settings out, but the user's
+  own ~/.claude/CLAUDE.md and ~/.claude/rules still load unless excluded (`claudeMdExcludes`);
 - the user's sign-in, model, effort and permission mode, so it behaves like the user's session;
 - a role tool allowlist: the writer edits and runs commands in the repository, the reviewer has no
   tools at all (everything it needs is in its packet);
@@ -59,7 +61,8 @@ def agent_env(base=None):
 
 
 def claude_posture(home=None):
-    """The user's model, effort and permission mode, and nothing else from their settings."""
+    """The user's model, effort and permission mode, and nothing else from their settings; their
+    global instruction files are excluded (they address the user's own session, not an agent)."""
     home = Path(home or Path.home())
     try:
         settings = json.loads((home / ".claude/settings.json").read_bytes())
@@ -72,6 +75,10 @@ def claude_posture(home=None):
     }
     mode = (settings.get("permissions") or {}).get("defaultMode")
     posture["permissions"] = {"defaultMode": mode or "acceptEdits"}
+    posture["claudeMdExcludes"] = [
+        str(home / ".claude/CLAUDE.md"),
+        str(home / ".claude/rules/**"),
+    ]
     return posture
 
 

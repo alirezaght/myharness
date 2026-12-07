@@ -50,7 +50,9 @@ SECRETS = {
 
 
 def user_posture(home):
-    """The user's own model, effort and permission mode, applied identically to both arms."""
+    """The user's own model, effort and permission mode, applied identically to both arms. The
+    user's global instruction files are excluded from both: they would steer one arm toward tools
+    the other does not have."""
     try:
         settings = json.loads((home / ".claude/settings.json").read_bytes())
     except (OSError, ValueError):
@@ -63,6 +65,10 @@ def user_posture(home):
     mode = (settings.get("permissions") or {}).get("defaultMode")
     if mode:
         posture["permissions"] = {"defaultMode": mode}
+    posture["claudeMdExcludes"] = [
+        str(home / ".claude/CLAUDE.md"),
+        str(home / ".claude/rules/**"),
+    ]
     return posture
 
 

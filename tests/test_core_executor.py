@@ -134,9 +134,14 @@ def test_spawned_agents_get_least_privilege(repo):
         assert c["env_gh"] is None, "no GitHub token reaches an agent"
         assert c["args"][c["args"].index("--setting-sources") + 1] == "project,local"
         assert "--strict-mcp-config" in c["args"]
-        assert set(c["settings"]) == {"model", "effortLevel", "permissions"}, (
+        assert set(c["settings"]) == {"model", "effortLevel", "permissions", "claudeMdExcludes"}, (
             "posture only, no hooks"
         )
+        # the user's global instructions never reach an agent; the repository's own still do
+        assert c["settings"]["claudeMdExcludes"] == [
+            str(repo["home"] / ".claude/CLAUDE.md"),
+            str(repo["home"] / ".claude/rules/**"),
+        ]
         assert c["settings"]["permissions"] == {"defaultMode": "auto"}
     reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
     assert reviewers and all(c["settings"]["effortLevel"] == "medium" for c in reviewers)
