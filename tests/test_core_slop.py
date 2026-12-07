@@ -270,11 +270,25 @@ def test_a_none_check_every_caller_already_rules_out(repo):
         )
     ]
 
-    # one caller passing None, or a value Harness cannot see, leaves the check alone
-    for caller in ("checkout(None)", "checkout(store.items.get(order_id))"):
+    # one caller passing None or a value Harness cannot see, a call from module level, the
+    # function passed on as a callback, or a check on a value the function assigned itself
+    # leaves the check alone
+    reassigned = ORDERS.replace(
+        "def checkout(order):\n",
+        "def checkout(order):\n"
+        "    order = store.items.get(order.id)\n"
+        "    if order is None:\n"
+        "        return None\n",
+    )
+    for orders in (
+        check + "\n\ndef retry(order_id):\n    return checkout(None)\n",
+        check + "\n\ndef retry(order_id):\n    return checkout(store.items.get(order_id))\n",
+        check + "\n\nRESULT = checkout(None)\n",
+        check + "\n\ndef later(queue, order):\n    queue.submit(checkout, order)\n",
+        reassigned,
+    ):
         git(repo, "reset", "-q", "--hard", base)
-        extra = f"\n\ndef retry(order_id):\n    return {caller}\n"
-        base2, commit2 = change(repo, {"orders.py": check + extra})
+        base2, commit2 = change(repo, {"orders.py": orders})
         assert "guaranteed_check" not in {c["kind"] for c in found(repo, base2, commit2)}
 
 
@@ -313,6 +327,22 @@ def test_a_test_that_reaches_into_internals_is_a_candidate(repo):
         ("internal_test", line_of(repo, path, "assert _round(1.234)"), "_round"),
     }
 
+    # a helper the test file defines itself is not an internal, even when the code under test
+    # has a private name spelled the same
+    git(repo, "reset", "-q", "--hard", base)
+    own = TESTS + textwrap.dedent("""\
+
+
+        def _round(value):
+            return round(value, 2)
+
+
+        def test_place_rounds_to_cents():
+            assert place(4, [(1.005, 3)])["total"] == _round(3.015)
+    """)
+    base, commit = change(repo, {"tests/test_orders.py": own})
+    assert found(repo, base, commit) == []
+
 
 def test_a_docstring_on_a_new_private_helper_is_a_candidate(repo):
     orders = ORDERS.replace(
@@ -334,6 +364,111 @@ def test_a_docstring_on_a_new_private_helper_is_a_candidate(repo):
             '"""Return the tax on the amount."""',
         )
     ]
+
+
+def test_broad_catches_in_each_language(repo):
+    (repo / "src").mkdir()
+    (repo / "lib").mkdir()
+    java = textwrap.dedent("""\
+        class Billing {
+          void charge() {
+            try { gateway.charge(); } catch (Exception e) { retry(); }
+            try { gateway.refund(); } catch (IOException e) { retry(); }
+          }
+        }
+    """)
+    kotlin = textwrap.dedent("""\
+        fun sync() {
+            try { pull() } catch (e: Throwable) { log(e) }
+            try { push() } catch (e: IOException) { log(e) }
+        }
+    """)
+    script = textwrap.dedent("""\
+        export async function load(api: Api): Promise<void> {
+          await api.fetch().catch(() => {});
+          await api.save().catch((e) => report(e));
+          try {
+            api.flush();
+          } catch (e) {
+          }
+          try {
+            api.close();
+          } catch (e: unknown) {
+            report(e);
+          }
+        }
+    """)
+    ruby = textwrap.dedent("""\
+        def import_rows(rows)
+          rows.each(&:save!)
+        rescue => e
+          nil
+        end
+
+        def import_one(row)
+          row.save!
+        rescue ActiveRecord::RecordInvalid => e
+          report(e)
+        end
+    """)
+    orders = ORDERS.replace(
+        "class Store:",
+        "from contextlib import suppress\n\n\nclass Store:",
+    ).replace(
+        "    store.put(order)\n",
+        "    with suppress(Exception):\n"
+        "        store.put(order)\n"
+        "    with suppress(KeyError):\n"
+        "        del store.items[order.id]\n",
+    )
+    files = {
+        "src/Billing.java": java,
+        "src/Sync.kt": kotlin,
+        "web/load.ts": script,
+        "lib/import.rb": ruby,
+        "orders.py": orders,
+    }
+    base, commit = change(repo, files)
+    broad = {
+        (c["path"], c["line"]) for c in found(repo, base, commit) if c["kind"] == "broad_except"
+    }
+    assert broad == {
+        ("src/Billing.java", 3),
+        ("src/Sync.kt", 2),
+        ("web/load.ts", 2),
+        ("web/load.ts", 6),
+        ("lib/import.rb", 3),
+        ("orders.py", line_of(repo, "orders.py", "suppress(Exception)")),
+    }
+
+
+def test_a_moved_file_is_not_new_code(repo):
+    seed = git(repo, "rev-parse", "HEAD")
+    (repo / "pkg").mkdir()
+    git(repo, "mv", "orders.py", "pkg/orders.py")
+    git(repo, "commit", "-qm", "move")
+    assert found(repo, seed, git(repo, "rev-parse", "HEAD")) == []
+    # what a move adds is still reported, and the moved file is not a new one
+    git(repo, "reset", "-q", "--hard", seed)
+    (repo / "pkg").mkdir(exist_ok=True)
+    git(repo, "mv", "orders.py", "pkg/orders.py")
+    base, commit = change(repo, {"pkg/orders.py": ORDERS + "\n\ndef unused():\n    return 1\n"})
+    assert [(c["kind"], c["path"], c["symbol"]) for c in found(repo, base, commit)] == [
+        ("dead_symbol", "pkg/orders.py", "unused")
+    ]
+
+
+def test_deeply_nested_code_never_stops_the_check(repo):
+    for terms in (1_000, 20_000):
+        git(repo, "reset", "-q", "--hard", git(repo, "rev-list", "--max-parents=0", "HEAD"))
+        deep = ORDERS.replace(
+            "def checkout(order):\n",
+            "WEIGHT = " + "+".join(["1"] * terms) + "\n\n\n"
+            "def checkout(order):\n    if order is None:\n        return None\n",
+        )
+        base, commit = change(repo, {"orders.py": deep})
+        kinds = {c["kind"] for c in found(repo, base, commit)}
+        assert "format_only" not in kinds
 
 
 def test_a_lean_fix_has_no_candidates(repo):

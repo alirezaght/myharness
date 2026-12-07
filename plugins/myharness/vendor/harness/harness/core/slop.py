@@ -19,6 +19,8 @@ line checks apply to every source language.
 
 import ast
 import re
+import subprocess
+from collections import defaultdict
 
 from . import context
 from .capture import git
@@ -57,7 +59,7 @@ BROAD = re.compile(
     r"^\s*except\s*(\(\s*)?(Base)?Exception\b[^:]*:|^\s*except\s*:"  # Python
     r"|\bsuppress\(\s*(Base)?Exception\b"  # contextlib.suppress
     r"|\bcatch\s*\(\s*(final\s+)?([\w.]+\.)?(Exception|Throwable)\b"  # Java, C#
-    r"|\bcatch\s*\(\s*\w+\s*:\s*(Exception|Throwable|any|unknown)\b"  # Kotlin, TypeScript
+    r"|\bcatch\s*\(\s*\w+\s*:\s*(Exception|Throwable)\b"  # Kotlin
     r"|\bcatch\s*(\([^)]*\))?\s*\{\s*\}"  # an empty catch block
     r"|\.catch\(\s*(\(\s*\w*\s*\)|\w+)\s*=>\s*(\{\s*\}|null|undefined)\s*\)"  # .catch(() => {})
     r"|^\s*rescue\s*(=>\s*\w+\s*)?$"  # bare Ruby rescue
@@ -115,14 +117,28 @@ def _references(name, lines):
     return [(p, n) for p, n, t in lines if pattern.search(t)]
 
 
+def _body(g, s, texts):
+    if (g.commit, s.path) not in texts:
+        texts[(g.commit, s.path)] = g.text(s.path).splitlines()
+    return [row.strip() for row in texts[(g.commit, s.path)][s.line - 1 : s.end]]
+
+
 def _symbols(new, old, added):
-    """dead_symbol, single_use, new_layer and private_docstring for new Python symbols."""
+    """dead_symbol, single_use, new_layer and private_docstring for new Python symbols. A symbol
+    whose qualified name and body existed at base, in any file, was moved, not added."""
     rows = {}
     for p, n, t in added:
         rows.setdefault(p, {})[n] = t
+    before = defaultdict(list)
+    for o in old.symbols:
+        if not o.test:
+            before[o.qual].append(o)
+    texts = {}
     out = []
     for s in new.symbols:
         if s.test or not s.path.endswith(".py") or s.id in old.by_id:
+            continue
+        if any(_body(old, o, texts) == _body(new, s, texts) for o in before[s.qual]):
             continue
         mine = rows.get(s.path, {})
         at = _def_line(s, mine)
@@ -215,8 +231,8 @@ def _passed(arg, caller):
 
 
 def _call_args(fn, s, caller):
-    """The argument bound to each parameter at every call of `s` in `caller`, or None when any
-    call cannot be read."""
+    """(line, {parameter: argument}) for every call of `s` in `caller`, or None when any call
+    cannot be read."""
     params = [a.arg for a in fn.args.posonlyargs + fn.args.args]
     method = "." in s.qual and params[:1] in (["self"], ["cls"])
     calls = [
@@ -236,18 +252,38 @@ def _call_args(fn, s, caller):
         shift = 1 if method and isinstance(call.func, ast.Attribute) else 0
         args = dict(zip(params[shift:], call.args, strict=False))
         args.update((k.arg, k.value) for k in call.keywords)
-        bound.append(args)
+        bound.append((call.lineno, args))
     return bound
 
 
+def _occurrences(repo, commit, name):
+    """{(path, line): count} of `name` as a word in the non-test Python files at `commit`."""
+    out = subprocess.run(
+        ["git", "grep", "-n", "-w", "-F", "-e", name, commit, "--", "*.py"],
+        cwd=repo,
+        capture_output=True,
+        timeout=120,
+    ).stdout.decode("utf-8", "replace")
+    word = re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])")
+    found = {}
+    for row in out.splitlines():
+        parts = row.split(":", 3)
+        if len(parts) == 4 and parts[2].isdigit() and not _is_test(parts[1]):
+            found[(parts[1], int(parts[2]))] = len(word.findall(parts[3]))
+    return found
+
+
 def _guaranteed(new, added):
+    """A None check on a parameter is guaranteed only when the function is reached through the
+    graph's callers alone (no module-level call, no reference passed as a callback), the parameter
+    still holds the caller's value at the check, and every call passes a never-None value."""
     out, trees = [], {}
 
     def tree(path):
         if path not in trees:
             try:
                 trees[path] = ast.parse(new.text(path))
-            except (SyntaxError, ValueError):
+            except (SyntaxError, ValueError, RecursionError):
                 trees[path] = None
         return trees[path]
 
@@ -267,14 +303,25 @@ def _guaranteed(new, added):
         callers = {c.id: c for c in new.callers.get(s.id, [])}
         if not fn or not callers:
             continue
+        param = m[1]
+        if any(
+            isinstance(x, ast.Name) and x.id == param and isinstance(x.ctx, ast.Store)
+            for x in ast.walk(fn)
+            if getattr(x, "lineno", n) < n
+        ):
+            continue  # the check tests a value the function assigned, not the caller's
+        expected = {(path, fn.lineno): 1}
         safe = True
         for c in callers.values():
             node = tree(c.path) and _function_node(tree(c.path), c)
             bound = node and _call_args(fn, s, node)
-            if not bound or not all(m[1] in b and _passed(b[m[1]], node) for b in bound):
+            if not bound or not all(param in b and _passed(b[param], node) for _, b in bound):
                 safe = False
                 break
-        if safe:
+            for line, _ in bound:
+                expected[(c.path, line)] = expected.get((c.path, line), 0) + 1
+        seen = _occurrences(new.repo, new.commit, s.name) if safe else {}
+        if safe and all(count <= expected.get(at, 0) for at, count in seen.items()):
             out.append(_cand("guaranteed_check", path, n, text, s.qual))
     return out
 
@@ -317,12 +364,29 @@ def _internal_tests(new, added):
     for path, names in new.module_assigns.items():
         if not _is_test(path):
             internal.update(names)
+    own = {}
+
+    def defined_in(path):
+        """Names the test file defines itself: its helpers, fixtures and assignments."""
+        if path not in own:
+            facts = context.facts_for(path, new.text(path))
+            names = set(facts["assigns"])
+            for sym in facts["symbols"]:
+                names.add(sym["name"])
+                names.update(sym["assigns"])
+            own[path] = names
+        return own[path]
+
     out = []
     for path, n, text in added:
         if not _is_test(path):
             continue
         for m in PRIVATE.finditer(text):
-            if m[0] in internal and not OWN.search(text[: m.start()]):
+            if (
+                m[0] in internal
+                and m[0] not in defined_in(path)
+                and not OWN.search(text[: m.start()])
+            ):
                 out.append(_cand("internal_test", path, n, text, m[0]))
                 break
     return out
@@ -334,7 +398,7 @@ def _code_only(path, text):
     if path.endswith(".py"):
         try:
             return ast.dump(ast.parse(text))
-        except (SyntaxError, ValueError):
+        except (SyntaxError, ValueError, RecursionError):
             return None
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
     kept = [row for row in text.splitlines() if _comment(path, row) is None]
@@ -342,8 +406,10 @@ def _code_only(path, text):
 
 
 def _files(repo, base, commit, new, old, added):
-    status = git(repo, "diff", "--name-status", "--no-renames", base, commit)
-    changed = [row.split("\t", 1) for row in status.splitlines() if "\t" in row]
+    status = git(repo, "diff", "--name-status", "-M", base, commit)
+    # a renamed file (R<score> old new) is a move, not a new file
+    rows = [row.split("\t") for row in status.splitlines() if "\t" in row]
+    changed = [(parts[0], parts[-1]) for parts in rows]
     first = {}
     for p, n, t in added:
         if p not in first:
