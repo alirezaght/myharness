@@ -47,7 +47,13 @@ FAKE = textwrap.dedent(f'''\
                 tests += ["def test_edges():", "    assert fee(10) == 0", "    assert fee(11) == 5"]
         Path("test_calc.py").write_text("\\n".join(tests) + "\\n")
     else:
-        reply = json.dumps(dict(verdict="APPROVE", findings=[]))
+        review = os.environ.get("FAKE_REVIEW", "approve")
+        if review == "fail":
+            print(json.dumps(dict(type="result", subtype="error_during_execution", is_error=True,
+                                  result="overloaded")))
+            sys.exit(1)
+        reply = "Looks fine to me." if review == "garbage" else json.dumps(
+            dict(verdict="APPROVE", findings=[]))
     print(json.dumps(dict(type="result", subtype="success", is_error=False, session_id=session, result=reply,
                           usage=dict(input_tokens=100, output_tokens=10, cache_read_input_tokens=1000,
                                      cache_creation_input_tokens=0))))
@@ -314,3 +320,70 @@ def test_no_context_runs_without_the_graph(repo, monkeypatch):
     result = run.execute()
     assert result["context"] == dict(writer=None, reviewers=[], remembered=0)
     assert all("Repository context" not in c["prompt"] for c in calls(repo))
+
+
+@pytest.mark.parametrize(
+    "review, code", [("fail", "reviewer_failed"), ("garbage", "reviewer_unparsed")]
+)
+def test_an_unreviewed_change_is_reported_never_approved(repo, monkeypatch, review, code):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_REVIEW", review)
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert result["status"] == "needs_attention" and result["tests"]["passed"]
+    assert result["rounds"] == 1, "a missing review is not sent to the writer as a finding"
+    assert code in {n["code"] for n in result["notes"]}
+    assert "APPROVED" not in compact(result)
+
+
+def test_a_repository_without_commits_stops_and_records_why(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=empty, check=True)
+    store = Store(empty)
+    task = store.create("Add fee(x).")
+    with pytest.raises(Stop) as stop:
+        Run(store, task, empty, executable="/nonexistent").execute()
+    assert stop.value.code == "no_commits"
+    stored = json.loads(store.get(task)["result"])
+    assert stored["status"] == "stopped" and stored["stop"]["code"] == "no_commits"
+
+
+def test_an_unexpected_error_is_recorded_with_its_traceback(repo, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("generator bug")
+
+    monkeypatch.setattr(mutants, "generate", broken)
+    store, task, run = execute(repo)
+    with pytest.raises(Stop) as stop:
+        run.execute()
+    assert stop.value.code == "internal_error" and "generator bug" in stop.value.detail
+    assert "RuntimeError: generator bug" in (store.folder(task) / "error.txt").read_text()
+    assert json.loads(store.get(task)["result"])["status"] == "stopped"
+
+
+def test_a_failed_mutant_run_is_advisory(repo, monkeypatch):
+    def broken(*args, **kwargs):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(mutants, "run", broken)
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert result["status"] == "approved" and result["mutants"] is None
+    assert "mutants_failed" in {n["code"] for n in result["notes"]}
+
+
+def test_every_stop_the_core_raises_is_catalogued_and_every_entry_is_used():
+    import re
+    from pathlib import Path
+
+    from harness.core import stops
+
+    folder = Path(stops.__file__).parent
+    source = "".join(p.read_text() for p in folder.glob("*.py") if p.name != "stops.py")
+    raised = set(re.findall(r"Stop\(\s*\"(\w+)\"", source))
+    assert raised <= set(stops.CATALOGUE), raised - set(stops.CATALOGUE)
+    unused = {code for code in stops.CATALOGUE if f'"{code}"' not in source}
+    assert not unused, f"catalogued but never raised: {unused}"

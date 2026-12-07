@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from .executor import Run, compact
-from .stops import SAFETY, Stop
+from .stops import Stop
 from .store import Store, repository_of
 
 # `/harness`, `/myharness:harness` (Claude) and `$harness`, `$myharness:harness` (Codex).
@@ -123,22 +123,7 @@ def main(argv=None):
             log=(lambda m: print(m, file=sys.stderr)) if args.verbose else (lambda m: None),
             use_context=not args.no_context,
         )
-        try:
-            result = run.execute()
-        except Stop as stop:
-            if stop.kind != SAFETY:
-                raise
-            store.finish(
-                task,
-                dict(
-                    task=task,
-                    status="stopped",
-                    stop=stop.record(),
-                    stages=run.stages,
-                    notes=run.notes,
-                ),
-            )
-            raise
+        result = run.execute()  # records a stopped result itself before raising
         print(json.dumps(result, indent=2) if args.json else compact(result))
         print(f"details: {store.folder(task) / 'result.json'}")
         return 0 if result["status"] == "approved" else 2

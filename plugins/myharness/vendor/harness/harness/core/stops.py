@@ -22,10 +22,32 @@ CATALOGUE = {
     ),
     "host_signed_out": (SAFETY, "Sign in to the host CLI (claude or codex) and rerun."),
     "unknown_task": (SAFETY, "Start the task with /harness <request>, or pass --spec-file."),
+    "no_commits": (SAFETY, "Commit at least once, so the change has a base, and rerun."),
+    "git_failed": (
+        SAFETY,
+        "A Git command failed while capturing or diffing the change; the detail names it. "
+        "Fix the repository state and rerun.",
+    ),
+    "internal_error": (
+        SAFETY,
+        "Harness hit an unexpected error; the traceback is in the task folder (error.txt). "
+        "Please report it.",
+    ),
     "no_changes": (ADVISORY, "The writer changed nothing; the result reports it."),
     "no_test_command": (ADVISORY, "No test command was found; checks were skipped."),
     "tests_failed": (ADVISORY, "Delivered tests fail; findings go back to the writer."),
-    "reviewer_unparsed": (ADVISORY, "The reviewer reply had no verdict; it counts as no findings."),
+    "reviewer_unparsed": (
+        ADVISORY,
+        "The reviewer reply had no verdict; the change is reported unreviewed (needs attention).",
+    ),
+    "reviewer_failed": (
+        ADVISORY,
+        "The reviewer did not finish; the change is reported as unreviewed (needs attention).",
+    ),
+    "mutants_failed": (
+        ADVISORY,
+        "The mutant run failed; the result reports the tests without mutation evidence.",
+    ),
     "mutants_unsupported": (ADVISORY, "No mutable changed code was found; mutation was skipped."),
     "reviewer_fallback": (
         ADVISORY,

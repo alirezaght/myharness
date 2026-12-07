@@ -9,7 +9,9 @@ ends NEEDS_ATTENTION with them: Harness reports instead of blocking. Only a safe
 """
 
 import re
+import subprocess
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 from . import capture, checks, context, mutants, review
@@ -124,7 +126,10 @@ class Run:
         if tests["passed"]:
             generated = mutants.generate(self.repo, base, commit)
             if generated:
-                result["mutants"] = mutants.run(self.repo, commit, command, generated)
+                try:
+                    result["mutants"] = mutants.run(self.repo, commit, command, generated)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    self.note(Stop("mutants_failed", f"{type(exc).__name__}: {exc}"[:300]))
             else:
                 self.note(Stop("mutants_unsupported"))
         self.stage(
@@ -151,28 +156,68 @@ class Run:
             self.spec, capture.diff(self.repo, base, commit), previous=previous, context=packet
         )
         try:
-            reply = session.send(text)
+            try:
+                reply = session.send(text)
+            except Stop as stop:
+                if (
+                    stop.code != "writer_failed"
+                    or not session.model
+                    or "model" not in stop.detail.lower()
+                ):
+                    raise
+                self.note(
+                    Stop("reviewer_fallback", f"{session.model} unavailable: {stop.detail[:200]}")
+                )
+                session.model, session.thread = None, None
+                reply = session.send(text)
         except Stop as stop:
-            if (
-                stop.code != "writer_failed"
-                or not session.model
-                or "model" not in stop.detail.lower()
-            ):
-                raise
-            self.note(
-                Stop("reviewer_fallback", f"{session.model} unavailable: {stop.detail[:200]}")
-            )
-            session.model, session.thread = None, None
-            reply = session.send(text)
+            if stop.code != "writer_failed":
+                raise  # a signed-out host stops the run
+            # An unreviewed change is reported, never approved, and never sent back as a finding.
+            self.note(Stop("reviewer_failed", stop.detail[:300]))
+            self.stage("review", started, verdict=None, findings=0)
+            return None, []
         verdict, findings = review.parse(reply)
         if verdict is None:
             self.note(Stop("reviewer_unparsed", reply[:300]))
-            verdict, findings = "APPROVE", []
+            findings = []
         self.stage("review", started, verdict=verdict, findings=len(findings))
         return verdict, findings
 
     def execute(self):
-        start_head = capture.head(self.repo)
+        """Run the task. A safety stop, a failed Git command or an unexpected error is recorded as
+        a stopped result (with the traceback in error.txt) and raised as a Stop."""
+        try:
+            try:
+                return self._execute()
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+                cmd = exc.cmd if isinstance(exc.cmd, list) else [exc.cmd]
+                err = exc.stderr.decode() if isinstance(exc.stderr, bytes) else exc.stderr or ""
+                detail = f"{' '.join(map(str, cmd))[:200]}: {err.strip()[:300]}"
+                raise Stop("git_failed", detail) from None
+            except Stop:
+                raise
+            except Exception as exc:
+                (self.folder / "error.txt").write_text(traceback.format_exc())
+                raise Stop("internal_error", f"{type(exc).__name__}: {exc}"[:300]) from exc
+        except Stop as stop:
+            self.store.finish(
+                self.task,
+                dict(
+                    task=self.task,
+                    status="stopped",
+                    stop=stop.record(),
+                    stages=self.stages,
+                    notes=self.notes,
+                ),
+            )
+            raise
+
+    def _execute(self):
+        try:
+            start_head = capture.head(self.repo)
+        except subprocess.CalledProcessError:
+            raise Stop("no_commits", str(self.repo)) from None
         branch = capture.branch(self.repo)
         # What was already uncommitted is the starting point, not part of the change.
         base = capture.snapshot(
@@ -257,7 +302,11 @@ class Run:
             )
         status = (
             "approved"
-            if commit != base and not findings and checked and checked["tests"]["passed"]
+            if commit != base
+            and not findings
+            and checked
+            and checked["tests"]["passed"]
+            and verdict == "APPROVE"
             else "needs_attention"
         )
         self.claims = [dict(path=p, line=n, reason=why) for (p, n), why in claims.items()]
