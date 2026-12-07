@@ -230,6 +230,16 @@ def cli(monkeypatch, capsys, launcher, repo):
 
 
 @pytest.fixture
+def isolated_cli_grammar(monkeypatch):
+    """A fresh `al_state` command grammar for a test that replaces a registered handler.
+
+    The grammar is built once per interpreter; a test that monkeypatches a handler gets its
+    own copy so the replacement never leaks into later in-process `cli` calls."""
+    import al_state
+    monkeypatch.setattr(al_state, "_parser", al_state._parser.__wrapped__)
+
+
+@pytest.fixture
 def run_state(cli, repo, tmp_path, launcher, seed_digest, tmp_path_factory):
     """Start the test from a prebuilt admitted run: `run_state("implemented")` (see run_templates)."""
     from run_templates import RunState, template_store

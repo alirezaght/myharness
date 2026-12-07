@@ -141,6 +141,10 @@ def test_scripted_correction_loop_uses_a_small_delta_that_still_shows_the_regres
     # stayed about 25 KB, so the delta's advantage is measured against the smaller full review.
     assert full_input >= 1.8 * delta_input, (full_input, delta_input)
     assert delta_input <= 28000, delta_input
+    # #292: the comparison delta names its verification authority once, at the top level; the
+    # persisted comparison inputs keep the complete record that `al_comparison.required` checks.
+    assert compare["verification_authority"] == review["comparison_inputs"]["verification_authority"]
+    assert "verification_authority" not in compare["approved_inputs"]["references"]
 
     for packet in (fresh, compare):
         assert packet["review_mode"] == "delta"

@@ -12,13 +12,11 @@ def started(cli, state_file):
 
 
 @pytest.fixture
-def captured_runs(monkeypatch):
+def captured_runs(monkeypatch, isolated_cli_grammar):
     import al_evidence
-    import al_state
 
-    # These argument tests deliberately replace a registered command handler.
-    # Give them a fresh grammar so the replacement stays local to the test.
-    monkeypatch.setattr(al_state, '_parser', al_state._parser.__wrapped__)
+    # These argument tests deliberately replace a registered command handler;
+    # `isolated_cli_grammar` keeps the replacement local to the test.
     seen = []
     monkeypatch.setattr(al_evidence, 'cmd_evidence_run', lambda args, sid: seen.append((args, sid)))
     return seen

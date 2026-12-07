@@ -395,6 +395,11 @@ def slim(st, data, review):
             for name in ('plan', 'pseudocode'):
                 if name in references:
                     references[name] = _ref(references[name])
+            # The packet's own top-level binding is this same authority record (#292); the
+            # persisted comparison inputs keep their copy for `al_comparison.required`.
+            if (references.get('verification_authority') is not None
+                    and references['verification_authority'] == data.get('verification_authority')):
+                del references['verification_authority']
             data['approved_inputs'] = {'references': references, 'contents': {},
                                        'unchanged_since': detail['base_review']}
     return data
