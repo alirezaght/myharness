@@ -56,7 +56,7 @@ The new code lives in `harness/core/`. Modules:
 - [x] S5 #307 and #309 New `/harness` skill (under 3k characters): the gap check and a direct proceed. Remove the old planning ceremony from the plugin surface, and remove the AL skills, agents and hooks from the plugin.
 - [x] S6 #306 and #311 `stops.py`: an inventory of the remaining refusal sites, each classified as safety or advisory. Integrity is the final re-execution; the provenance guards leave with the AL runtime.
 - [x] S7 #308 and #312 Delete the AL runtime copies, the vendored payloads, parity manifests, alctl, the installer, and the `execution_*` seam. Merge state into `store.py`. The plugin payload is built at release.
-- [ ] S8 Open bugs:
+- [x] S8 Open bugs (comments drafted in docs/refactor/issue-notes.md, posted at release):
   - #300: no HTTP surface is needed (the new checks are generic).
   - #301: a correction after completion reopens the same task.
   - #302: no fabricated red repro is required.
@@ -78,3 +78,4 @@ browser, planning) and build a governed context graph instead.
 - 2026-12-07 Isolation fixed after a live probe (f5b01c8, 9d2bf5a): `--setting-sources` did not keep ~/.claude/CLAUDE.md out, `claudeMdExcludes` now does (agents and both gate arms). The repository's own CLAUDE.md, AGENTS.md and .claude/rules load, and the writer can use the repository's skills and agents (owner: that is intended).
 - 2026-12-07 S7b done: context graph. Writer packet on the inventory seed: 1.7k chars in 0.04 s cold (route handlers, validators, 9 tests); the reviewer packet for a transfer change shows the shared `lock`/`items` and every other handler using them, plus the validators' bodies. 26 tests.
 - 2026-12-07 S6 done: stop inventory. Every Stop the core raises is catalogued and every entry is used (test). New: no_commits, git_failed, internal_error (safety; the run records a stopped result and error.txt) and reviewer_failed, mutants_failed (advisory). Fixed: a reviewer reply without a verdict counted as APPROVE; an unreviewed change is now needs_attention, never approved, and not sent back to the writer. 32 tests.
+- 2026-12-07 S8 done: evidence for #300, #301, #302, #286 and #297 drafted in docs/refactor/issue-notes.md (each cites the test that shows the new behavior). Posting waits for release so the cited commits resolve and #299 can cite the measured gate.
