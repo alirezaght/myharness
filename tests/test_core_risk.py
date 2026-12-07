@@ -60,6 +60,12 @@ PY_NEGATIVE = [
     "ast.literal_eval(text)",
     'eval("2 + 2")',
     "# never eval(expression) here",
+    "def eval(self, batch):",
+    "def exec(self, cmd):",
+    'raise ValueError("eval(expr) is not allowed")',
+    '"""Never call eval(x) here."""',
+    # the command is a plain literal on the line above, so the split call is as safe as one line
+    'subprocess.run(\n        "make build",\n        shell=True,\n    )',
     "requests.get(url, verify=True)",
     "requests.get(url, verify=CA_BUNDLE)",
     'API_KEY = os.environ["API_KEY"]',
@@ -90,6 +96,10 @@ TS_POSITIVE = {
 TS_NEGATIVE = [
     "  await db.query(`SELECT * FROM orders WHERE id = $1`, [id]);",
     "  const match = pattern.exec(text);",
+    "  async function exec(cmd: string) {",
+    # a tagged template is the parameterised idiom of SQL builders, not string formatting
+    "  await db.execute(sql`SELECT * FROM users WHERE id = ${id}`);",
+    "  await pool.query(sql`SELECT name FROM users WHERE id = ${id}`);",
     # `report` is formatted SQL built in another file: a name only binds within its own file
     "  await db.query(report);",
     "  const strict = new https.Agent({ rejectUnauthorized: true });",
@@ -146,8 +156,13 @@ def test_injection_tls_and_secrets(repo):
     # `lookup` is executed on an added line, so its formatted SQL reaches execute
     py += ["cur.execute(lookup)"] + PY_NEGATIVE
     ts = [row for rows in TS_POSITIVE.values() for row in rows] + TS_NEGATIVE
+    definitions = {
+        "pkg/run.go": "package run\n\nfunc exec(cmd string) error {\n\treturn nil\n}\n",
+        "src/calc.rs": "fn eval(expr: &str) -> i64 {\n    0\n}\n",
+    }
     base, commit = change(
-        repo, {"app/service.py": python_body(py), "web/db.ts": typescript_body(ts)}
+        repo,
+        {"app/service.py": python_body(py), "web/db.ts": typescript_body(ts), **definitions},
     )
     sigs = risk.signals(repo, base, commit)
     expected = set()
@@ -173,6 +188,24 @@ def test_injection_tls_and_secrets(repo):
     if len(sigs) > risk.SECTION_LIMIT:
         assert f"{len(sigs) - risk.SECTION_LIMIT} more" in section
     assert risk.reviewer_section([]) == ""
+
+
+def test_shell_true_added_to_a_call_it_cannot_see_is_not_reported(repo):
+    split = python_body(["subprocess.run(\n        command,\n    )"])
+    change(repo, {"app/service.py": split})
+    base, commit = change(
+        repo, {"app/service.py": split.replace("command,\n", "command,\n        shell=True,\n")}
+    )
+    assert risk.signals(repo, base, commit) == []
+    # the call is renamed around an unchanged literal line: the added lines skip the command, so
+    # they are not read as one call
+    piped = python_body(['os.popen(\n        "make build",\n    )'])
+    change(repo, {"app/service.py": piped})
+    shelled = piped.replace("os.popen(", "subprocess.run(").replace(
+        '"make build",\n', '"make build",\n        shell=True,\n'
+    )
+    base, commit = change(repo, {"app/service.py": shelled})
+    assert risk.signals(repo, base, commit) == []
 
 
 def test_a_lean_change_has_no_signals(repo):
