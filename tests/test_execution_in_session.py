@@ -26,6 +26,7 @@ from harness.execution_in_session import (
     start_in_session,
 )
 from harness.execution_models import ExecutionConflict
+from harness.execution_projection import execution_view
 from harness.execution_store import get_execution
 from harness.spec_store import SpecStore
 from tests.complete_task import settle
@@ -358,9 +359,8 @@ def test_plugin_continuation_names_the_plugin_wrapper_and_quotes_the_prefix(
 # --- status follows the AL run -----------------------------------------------------------------
 
 
-def test_status_follows_the_al_run_and_only_a_guarded_result_completes(
-    controller, sample_repo, monkeypatch, tmp_path
-):
+def _in_session_fixture(controller, sample_repo, monkeypatch, tmp_path):
+    """A claimed in-session execution whose AL state file and outbox the test writes."""
     from harness.execution_projection import ingest_event
 
     tid = _approved(controller, sample_repo, monkeypatch)
@@ -385,6 +385,13 @@ def test_status_follows_the_al_run_and_only_a_guarded_result_completes(
         return True
 
     monkeypatch.setattr("harness.execution_worker.replay_source", replay)
+    return conn, eid, source, outbox
+
+
+def test_status_follows_the_al_run_and_only_a_guarded_result_completes(
+    controller, sample_repo, monkeypatch, tmp_path
+):
+    conn, eid, source, outbox = _in_session_fixture(controller, sample_repo, monkeypatch, tmp_path)
 
     def al_run(status, reason=None, events=()):
         source.write_text(json.dumps({"status": status, "stop_reason": reason}))
@@ -412,9 +419,38 @@ def test_status_follows_the_al_run_and_only_a_guarded_result_completes(
         }
         | {"fingerprint": "fixture"},
     }
+    override = {"id": "OVR-1", "gate": "verification", "subject": "suite: NOT_RUN", "reason": "x"}
+    receipt["approval"]["overrides"] = [override]  # the developer's overrides travel with it
     completed = al_run("APPROVED", events=[event(conn, eid, 3, "implementation.result", receipt)])
     assert completed["status"] == "Completed"
+    assert execution_view(conn, eid)["developer_overrides"] == [override]
     assert refresh_in_session(controller, eid) is None
+
+
+@pytest.mark.parametrize("replayed", [True, False])
+def test_a_run_closed_by_developer_override_ends_the_execution_unverified(
+    controller, sample_repo, monkeypatch, tmp_path, replayed
+):
+    """#298: AL's `override close` is final and never a verified result, whether Harness learns
+    it from the replayed `run.ended` event or from the run state itself."""
+    from harness.execution_models import TERMINAL
+
+    conn, eid, source, outbox = _in_session_fixture(controller, sample_repo, monkeypatch, tmp_path)
+    reason = "developer override: The owner finishes this change by hand."
+    source.write_text(json.dumps({"status": "CLOSED_BY_OVERRIDE", "stop_reason": reason}))
+    if replayed:
+        ended = {"status": "CLOSED_BY_OVERRIDE", "reason": reason}
+        outbox.append(event(conn, eid, 1, "run.started", {"status": "RUNNING"}))
+        outbox.append(event(conn, eid, 2, "run.ended", ended))
+    assert refresh_in_session(controller, eid) is None
+    closed = get_execution(conn, eid)
+    assert closed["status"] == "Failed" and closed["status"] in TERMINAL
+    expected = "closed by developer override: The owner finishes this change by hand."
+    assert closed["error"] == expected
+    assert closed["result"] is None
+    view = execution_view(conn, eid)
+    assert "nothing was verified or approved" in view["status_explanation"]
+    assert view["verification"]["status"] == "incomplete" and view["developer_overrides"] == []
 
 
 def test_resume_lists_the_in_session_continuation(controller, sample_repo, monkeypatch):

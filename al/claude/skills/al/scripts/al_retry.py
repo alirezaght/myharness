@@ -41,9 +41,12 @@ def cmd_peer(a,sid):
 POLICY_RETRY_PROTOCOL = 1
 
 
+RETRYABLE = frozenset({'AGENT_FAILED','WAITING_FOR_USER','INTERRUPTED','TRANSFERRED'})
+
+
 def retry_preconditions(st, a):
     failure = st.get('failure')
-    if st['status'] not in {'AGENT_FAILED','WAITING_FOR_USER','INTERRUPTED','TRANSFERRED'} or not failure or failure.get('agent')!=a.agent:
+    if st['status'] not in RETRYABLE or not failure or failure.get('agent')!=a.agent:
         refuse('retry requires the matching pending agent failure')
     if not a.reason.strip() or failure.get('retry_safe')!='yes':refuse('retry requires nonempty reason and retry_safe=yes')
     if operation_gaps(st):refuse('reconcile outstanding writers/checks before retry')
@@ -78,6 +81,10 @@ def cmd_retry(a,sid):
         if kind != 'implementation':
             refuse(al_failures.next_step(kind) if kind in {'permission','model-refusal'}
                    else 'availability errors use model-retry/Model policy, not implementation retry')
+    if st['status'] not in RETRYABLE:
+        # Before the budget rule: an exhausted budget must never reopen an APPROVED or
+        # CLOSED_BY_OVERRIDE run as STOPPED_WITH_BLOCKERS (#298).
+        refuse('retry requires the matching pending agent failure')
     used=st.get('retries',{}).get(a.agent,0)
     if used>=1:
         st['status']='STOPPED_WITH_BLOCKERS'

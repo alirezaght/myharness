@@ -156,7 +156,8 @@ names together. Then `step --result <result> --dispatch <id> --agent-id <host id
 command its prompt names. A Codex read-only role cannot run it: save the content it returns
 verbatim to the dispatch's result file and pass `--result`. **INPUT**: ask the owner, then
 `step --answer TEXT`. **DONE**: approved, or stopped with the exact refusal and its recovery
-command. The writer plan (`{"writers": [{"id", "role", "files", "task", "group"?,
+command. When the owner judges a process-gate refusal wrong, they can override
+it, or end a stuck run, with a recorded reason ([developer overrides](reference/workflow.md#developer-overrides-and-the-last-resort-exit)). The writer plan (`{"writers": [{"id", "role", "files", "task", "group"?,
 "finalization"?}]}`) is yours: writers sharing a positive integer `group` run together. STANDARD sequences Engineer then Builder with groups 1 and 2. Only COMPLEX uses finalization and needs a
 finalization `al-builder`. AL runs the checks a writer reports, records its behaviour observation
 drafts with their passing runs, sends invalid results and failing checks back to the same agent,

@@ -385,6 +385,11 @@ def _follow(controller, execution_id, token):
     if status == "RUNNING":
         if execution["status"] != "Running" or execution["error"]:
             update_owned(conn, execution_id, token, status="Running", error=None)
+    elif status == "CLOSED_BY_OVERRIDE":  # the developer's last-resort exit: final, not verified
+        from harness.execution_projection import override_close_error
+
+        error = override_close_error(state.get("stop_reason"))
+        update_owned(conn, execution_id, token, status="Failed", error=error)
     elif isinstance(status, str) and status != "APPROVED":
         reason = state.get("stop_reason")
         error = f"AL run stopped with {status}" + (f": {reason}" if reason else "")

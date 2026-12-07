@@ -86,6 +86,8 @@ def _render_line(st):
         return f"AL │ APPROVED │ {counter}"
     if status in {"WAITING_FOR_USER", "INTERRUPTED", "TRANSFERRED"}:
         return f"AL │ {status} │ {st.get('stop_reason') or 'reason missing'} │ {counter}"
+    if status == "CLOSED_BY_OVERRIDE":
+        return f"AL │ CLOSED_BY_OVERRIDE │ {st.get('stop_reason') or 'reason missing'} │ {counter}"
     if status == "STOPPED_WITH_BLOCKERS":
         return f"AL │ STOPPED_WITH_BLOCKERS │ {st.get('stop_reason') or 'reason missing'} │ {counter}"
     if status == "SPEC_BLOCKED":
@@ -163,6 +165,10 @@ def render_line(st):
         suffix = status_suffix(st)
         if suffix:
             result += ' │ ' + suffix
+    import al_overrides
+    overrides = al_overrides.current(st) if st.get('overrides') else []
+    if overrides:  # recorded developer overrides stay visible on every status line (al_overrides)
+        result += f" │ {len(overrides)} developer override(s)"
     return result
 
 
@@ -231,6 +237,10 @@ def render_panel(st):
         lines.append(f"Oscillation stops: {len(st['oscillations'])}")
     if st.get("approved_with_notes"):
         lines.append(f"Approved with {st['approved_with_notes']} NON_BLOCKING note(s)")
+    if st.get("overrides") or st.get("override_close"):  # never hidden (al_overrides)
+        import al_overrides
+        lines.append("Developer overrides (`override list`):")
+        lines += ["  " + line for line in al_overrides.render(st)]
     if parallel_ran:
         lines.append("∥ = ran in parallel")
     if skipped or any(p in optional and p not in st["phase_timings"] for p in MAIN_PHASES):

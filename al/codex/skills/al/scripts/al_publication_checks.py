@@ -53,7 +53,9 @@ def checks(st, areas):
             gaps.append("publication check has no current plan: " + area)
             continue
         entry, verdict, _ = L.planned_verdict(st, area, spec)
-        if verdict != "VALID":
+        from al_overrides import covers
+        if verdict != "VALID" and not covers(st, "verification", (area, verdict)):
+            # A verification the developer overrode for approval is not a new publication refusal.
             gaps.append("publication check " + area + ": " + verdict)
         elif entry is not None:
             selected[entry["id"]] = binding(entry)

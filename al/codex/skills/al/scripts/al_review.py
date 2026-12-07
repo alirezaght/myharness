@@ -49,6 +49,12 @@ def review_only(st):
 
 
 def started_without_observations(st):
+    """raw_started_without_observations less a developer override of it (al_overrides, #298)."""
+    from al_overrides import waive
+    return waive(st,'review-order',raw_started_without_observations(st))
+
+
+def raw_started_without_observations(st):
     """The current review began while behavior observations were missing: it cannot approve."""
     review=st.get('review') or {}
     if not review.get('behavior_gaps_at_start'):return []
@@ -99,7 +105,8 @@ def _review_inputs(st):
         # The one full inventory between planning and approval: the candidate's obligations must
         # still match the planned manifest.
         import al_gate_inventory as V
-        missing+=V.gaps(st,A.read_json(st['gate_manifests'][-1]))
+        from al_overrides import waive  # the same coverage overrides approval honours (#298)
+        missing+=waive(st,'coverage',V.gaps(st,A.read_json(st['gate_manifests'][-1])))
     if missing:return missing,None,unobserved
     candidate=S.capture_candidate(st)
     candidate['changed_paths']=S.changed_paths(candidate['base'])
@@ -199,7 +206,9 @@ def cmd_review_start(a,sid):
         # A light change beyond the limits or creating a new unit escalates before any review (#184).
         if al_light.escalate_if_exceeded(current,sid,'review-start'):return
     st,missing,candidate,unobserved=_admitted_inputs(al_store.load(sid))
-    if missing: refuse('review evidence incomplete: '+str(missing)+observation_todo(st,missing))
+    if missing:
+        from al_overrides import GAPS_HINT
+        refuse('review evidence incomplete: '+str(missing)+observation_todo(st,missing)+GAPS_HINT)
     if al_light.active(st):
         import al_light_review
         return al_light_review.start(st,sid,candidate)

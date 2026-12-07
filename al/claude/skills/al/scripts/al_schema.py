@@ -5,7 +5,8 @@ from al_sources import validate_sources, SourceError
 
 VERSION = 2
 STATUSES = {'RUNNING', 'APPROVED', 'STOPPED_WITH_BLOCKERS', 'SPEC_BLOCKED',
-            'AGENT_FAILED', 'WAITING_FOR_USER', 'INTERRUPTED', 'TRANSFERRED'}
+            'AGENT_FAILED', 'WAITING_FOR_USER', 'INTERRUPTED', 'TRANSFERRED',
+            'CLOSED_BY_OVERRIDE'}  # the developer's last-resort exit (al_overrides), never approval
 
 def refuse(message):
     sys.exit('al_state: ' + message)
