@@ -1,0 +1,255 @@
+"""Benchmark gate: plain direct use against /harness, through the real entry point.
+
+    python3 benchmarks/gate/gate.py run --task inventory --out DIR [--direct-from DIR]
+    python3 benchmarks/gate/gate.py report DIR
+
+Both arms run the host CLI with the same environment: the user's sign-in, model, effort and
+permission mode, the plugin under test, and no user instructions, user plugins or MCP servers. The
+direct arm is one session given the spec, with nothing else (the owner's denominator). The
+harness arm starts with `/myharness:harness <spec>` and gets one fixed developer reply per question.
+
+The direct arm runs first. The harness arm is metered live from the host's transcripts and stopped
+as soon as it passes 2x direct tokens or 2x direct wall time; whatever it produced is kept, graded
+and broken down, so a miss can be diagnosed without running it again.
+"""
+
+import argparse
+import importlib.util
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import meter  # noqa: E402
+import oracle  # noqa: E402
+
+REPO = HERE.parents[1]
+PLUGIN = REPO / "plugins/myharness"
+LIMIT = 2.0
+MAX_TURNS = 4
+REPLY = ("Developer: the request is the complete specification and I have nothing to add. Take your "
+         "recommendation for every question, and proceed through implementation to the result.")
+SECRETS = {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY",
+           "CODEX_API_KEY", "OPENAI_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN"}
+
+
+def user_posture(home):
+    """The user's own model, effort and permission mode, applied identically to both arms."""
+    try:
+        settings = json.loads((home / ".claude/settings.json").read_bytes())
+    except (OSError, ValueError):
+        settings = {}
+    posture = {k: settings[k] for k in ("model", "effortLevel", "skipAutoPermissionPrompt") if k in settings}
+    mode = (settings.get("permissions") or {}).get("defaultMode")
+    if mode:
+        posture["permissions"] = {"defaultMode": mode}
+    return posture
+
+
+def host_argv(claude, plugin, posture):
+    return [claude, "-p", "--output-format", "json", "--setting-sources", "project,local",
+            "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--plugin-dir", str(plugin),
+            "--settings", json.dumps(posture)]
+
+
+def load_task(name):
+    folder = Path(name) if Path(name).is_dir() else HERE / "tasks" / name
+    task = json.loads((folder / "task.json").read_bytes())
+    spec = (folder / task["spec"]).read_text().replace("{python}", task.get("python", ""))
+    spec_g = importlib.util.spec_from_file_location("grade_" + name, folder / task["grader"])
+    grader = importlib.util.module_from_spec(spec_g)
+    spec_g.loader.exec_module(grader)
+    return folder, task, spec, grader
+
+
+def seed(folder, task, product):
+    subprocess.run(["git", "clone", "-q", str(folder / task["seed"]), str(product)], check=True)
+    subprocess.run(["git", "checkout", "-q", "-B", "main", task["base"]], cwd=product, check=True)
+    for key, value in (("user.name", "Benchmark"), ("user.email", "bench@localhost")):
+        subprocess.run(["git", "config", key, value], cwd=product, check=True)
+    subprocess.run(["git", "remote", "remove", "origin"], cwd=product, check=True)
+
+
+def harness_results(product):
+    git = product / ".git" / "myharness" / "tasks"
+    return sorted(git.glob("*/result.json")) if git.is_dir() else []
+
+
+class Watch(threading.Thread):
+    """Poll the arm's transcripts; stop the running turn once the arm passes its budget."""
+
+    def __init__(self, root, start, budget, home):
+        super().__init__(daemon=True)
+        self.root, self.start_at, self.budget, self.home = root, start, budget, home
+        self.proc = None
+        self.over = None
+        self.done = threading.Event()
+        self.peak = 0
+
+    def run(self):
+        while not self.done.wait(2.0):
+            elapsed = time.time() - self.start_at
+            tokens = meter.measure(self.root, self.start_at - 5, home=self.home, quick=True)["tokens"]
+            self.peak = max(self.peak, tokens)
+            if self.budget and not self.over:
+                if tokens > self.budget["tokens"]:
+                    self.over = dict(reason="tokens", tokens=tokens, seconds=round(elapsed, 1))
+                elif elapsed > self.budget["seconds"]:
+                    self.over = dict(reason="time", tokens=tokens, seconds=round(elapsed, 1))
+                if self.over and self.proc and self.proc.poll() is None:
+                    os.killpg(self.proc.pid, signal.SIGTERM)
+
+
+def run_arm(name, out, folder, task, first, argv, env, home, budget=None, harness=False):
+    arm = out / name
+    product = arm / "product"
+    arm.mkdir(parents=True)
+    seed(folder, task, product)
+    start = time.time()
+    watch = Watch(arm, start, budget, home)
+    watch.start()
+    session = None
+    turns = []
+    prompt = first
+    for turn in range(MAX_TURNS if harness else 1):
+        args = argv + (["--resume", session] if session else [])
+        began = time.time()
+        with (arm / f"turn{turn}.json").open("w") as stdout, (arm / f"turn{turn}.err").open("w") as stderr:
+            proc = subprocess.Popen(args, cwd=product, env=env, stdin=subprocess.PIPE, stdout=stdout,
+                                    stderr=stderr, text=True, start_new_session=True)
+            watch.proc = proc
+            try:
+                proc.communicate(prompt, timeout=3600)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+        try:
+            result = json.loads((arm / f"turn{turn}.json").read_text())
+        except ValueError:
+            result = {}
+        session = result.get("session_id") or session
+        turns.append(dict(turn=turn, seconds=round(time.time() - began, 1), rc=proc.returncode,
+                          subtype=result.get("subtype"), is_error=result.get("is_error"),
+                          result=(result.get("result") or "")[:4000]))
+        if watch.over or proc.returncode or not harness or harness_results(product):
+            break
+        prompt = REPLY
+    end = time.time()
+    watch.done.set()
+    watch.join()
+    subprocess.run(["git", "add", "-A"], cwd=product, check=True)
+    if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=product).returncode:
+        subprocess.run(["git", "commit", "-qm", "Delivery"], cwd=product, check=True)
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=product, text=True).strip()
+    files = meter.claude_files(home / ".claude/projects", arm, start - 5)
+    raw = arm / "raw"
+    raw.mkdir()
+    for path in files:
+        target = raw / path.relative_to(home / ".claude/projects")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, target)
+    rows = meter.claude_usage(files)
+    usage = meter.summary(rows)
+    record = dict(arm=name, seconds=round(end - start, 1), tokens=usage["tokens"], usage=usage,
+                  turns=turns, stopped=watch.over, commit=commit, delivered=commit != task["base"],
+                  contexts=contexts(rows))
+    for path in harness_results(product):
+        record.setdefault("harness_results", []).append(json.loads(path.read_bytes()))
+    (arm / "arm.json").write_text(json.dumps(record, indent=2))
+    return record
+
+
+def contexts(rows):
+    """Per session: calls, tokens, and the context size of each call in order."""
+    by = {}
+    for r in sorted(rows, key=lambda r: r.get("at") or ""):
+        s = by.setdefault(r["session"], dict(model=r["model"], calls=0, tokens=0, context=[]))
+        s["calls"] += 1
+        s["tokens"] += sum(r[k] for k in meter.CLAUDE_PARTS)
+        s["context"].append(r["input_tokens"] + r["cache_creation_input_tokens"] + r["cache_read_input_tokens"])
+    return by
+
+
+def grade_arm(out, name, folder, task, grader):
+    arm = out / name
+    record = json.loads((arm / "arm.json").read_bytes())
+    if not record["delivered"]:
+        record["quality"] = dict(score=None, reason="nothing delivered")
+    else:
+        with oracle.frozen(arm / "product", record["commit"]) as tree:
+            record["quality"] = grader.grade(tree, task, oracle)
+    (arm / "arm.json").write_text(json.dumps(record, indent=2))
+    return record
+
+
+def better(h, d):
+    """The harness delivery is clearly better: no grading category worse, at least one better."""
+    if not h or not d:
+        return False
+    keys = set(h) | set(d)
+    worse = any(h.get(k, 0) < d.get(k, 0) for k in keys)
+    return not worse and any(h.get(k, 0) > d.get(k, 0) for k in keys)
+
+
+def verdict(out):
+    d = json.loads((out / "direct/arm.json").read_bytes())
+    h = json.loads((out / "harness/arm.json").read_bytes()) if (out / "harness/arm.json").exists() else None
+    if h is None:
+        return dict(direct=d, harness=None, gate="INCOMPLETE")
+    ratio = dict(tokens=round(h["tokens"] / max(d["tokens"], 1), 2), seconds=round(h["seconds"] / max(d["seconds"], 1), 2))
+    ds, hs = (d.get("quality") or {}).get("score"), (h.get("quality") or {}).get("score")
+    passed = (not h["stopped"] and ratio["tokens"] < LIMIT and ratio["seconds"] < LIMIT and better(hs, ds))
+    return dict(ratio=ratio, direct_score=ds, harness_score=hs, stopped=h["stopped"],
+                clearly_better=better(hs, ds), gate="PASS" if passed else "FAIL")
+
+
+def report(out):
+    v = verdict(out)
+    (out / "gate.json").write_text(json.dumps(v, indent=2))
+    print(json.dumps(v, indent=2))
+    return v
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("--task", required=True)
+    r.add_argument("--out", type=Path, required=True)
+    r.add_argument("--direct-from", type=Path, help="reuse a finished direct arm instead of running it")
+    r.add_argument("--plugin", type=Path, default=PLUGIN)
+    r.add_argument("--claude", default="claude")
+    r.add_argument("--home", type=Path, default=Path.home())
+    p = sub.add_parser("report")
+    p.add_argument("out", type=Path)
+    args = parser.parse_args(argv)
+    if args.cmd == "report":
+        return 0 if report(args.out)["gate"] == "PASS" else 1
+    folder, task, spec, grader = load_task(args.task)
+    out = args.out.resolve()
+    out.mkdir(parents=True)
+    env = {k: v for k, v in os.environ.items() if k not in SECRETS and not k.startswith("CLAUDE_CODE_USE_")}
+    argv_ = host_argv(args.claude, args.plugin.resolve(), user_posture(args.home))
+    (out / "setup.json").write_text(json.dumps(dict(task=task, spec=spec, argv=argv_, limit=LIMIT), indent=2))
+    if args.direct_from:
+        shutil.copytree(args.direct_from.resolve() / "direct", out / "direct", symlinks=True)
+        direct = json.loads((out / "direct/arm.json").read_bytes())
+    else:
+        run_arm("direct", out, folder, task, spec, argv_, env, args.home)
+        direct = grade_arm(out, "direct", folder, task, grader)
+    budget = dict(tokens=LIMIT * direct["tokens"], seconds=LIMIT * direct["seconds"])
+    run_arm("harness", out, folder, task, "/myharness:harness " + spec, argv_, env, args.home,
+            budget=budget, harness=True)
+    grade_arm(out, "harness", folder, task, grader)
+    return 0 if report(out)["gate"] == "PASS" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

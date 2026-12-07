@@ -1,0 +1,11 @@
+{
+  "name": "inventory",
+  "kind": "build",
+  "seed": "seed.bundle",
+  "base": "71dce4d6698f36f7326dc41dd942bd2e1d79697f",
+  "spec": "spec.md",
+  "python": "/Users/alirezaghiastabari/personal/myharness-release-recovery/final-pair/environment/bin/python",
+  "image": "sha256:a84ed845424b1774473167fc1b053cb65c84f7a4239725fac330f50f88d6d705",
+  "delivered_tests": "tests",
+  "grader": "grade.py"
+}

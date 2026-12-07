@@ -1,0 +1,72 @@
+# Refactoring plan: a lean Harness under 2× direct
+
+Tracking issue: #313. Branch: `claude/refactor-2x` (worktree `~/personal/myharness-refactor`).
+This file is the loop's memory. Each iteration reads it, does the next unchecked step, commits, and
+updates the status lines. myharness and AL are not used to build this (owner's instruction).
+
+## Goal and gate
+
+- **Denominator (owner, 2026-12-07):** plain direct LLM use. One `claude -p` session in the same
+  environment and with the same default tools, given the spec, with nothing extra: no review and no
+  correction.
+- **Gate:** `/harness` end to end uses less than 2× that on total tokens (input + cache writes +
+  cache reads + output, across every process) and less than 2× on wall time. It must also deliver a
+  clearly better outcome on external grading: lock-scope and wire probes, plus the delivered tests'
+  mutation kill rate.
+- **Benchmarks are expensive.** Run them once, at the end. The driver stops an arm as soon as it
+  passes 2× the finished direct arm, and keeps the breakdown so the cause can be fixed without
+  re-running.
+
+## Architecture: one code-driven path
+
+```
+/harness <request>                      (main session: skill < 3k chars)
+  ├─ gap check in the same model turn: ask only outcome-changing questions; none → proceed
+  └─ harness run --spec-file F         (code; one Bash call; prints one compact JSON line)
+       1 writer        one signed-in CLI session (claude -p / codex exec), least privilege
+       2 capture       commit the candidate on a private ref; the checkout is never rewritten
+       3 checks        delivered tests + diff-targeted mutants, in a container when available
+       4 review        one tool-less reviewer call over spec + diff + check receipt
+       5 correct       findings → the same writer session (bounded rounds)
+       6 final         independent re-run of the frozen commit; the receipt is the result
+```
+
+The new code lives in `harness/core/`. Modules:
+- `spec.py`: the task file.
+- `hosts.py`: Claude and Codex writer and reviewer adapters, isolated environment.
+- `capture.py`: snapshot the candidate.
+- `checks.py`: test command detection and the sandbox.
+- `mutants.py`: generic diff mutation.
+- `review.py`: the reviewer packet and verdict parsing.
+- `executor.py`: the loop.
+- `store.py`: one SQLite store.
+- `stops.py`: the classified refusals.
+- `receipt.py`: tokens, time and the result.
+
+## Steps (issue → status)
+
+- [x] S1 #303 Benchmark gate in `benchmarks/gate/`.
+  - Arms: direct (plain session) and harness (`/myharness:harness`), each in an isolated config dir.
+  - A live meter over every transcript under that config dir, with an early stop past 2× direct.
+  - The breakdown, the generic grader hook, and an inventory reference task with its oracle.
+  - Dry-run tests with a fake CLI.
+- [ ] S2 #304 `harness/core` executor plus the `harness run` CLI. Fake-CLI tests for every stage.
+- [ ] S3 #305 `mutants.py`: diff-targeted mutants (Python AST, plus line-level for other languages). Survivors become writer findings.
+- [ ] S4 #310 Least privilege: an isolated config and home for spawned agents, a tool allowlist, no `gh` or credentials, no network for the writer where the host supports it. Tests.
+- [ ] S5 #307 and #309 New `/harness` skill (under 3k characters): the gap check and a direct proceed. Remove the old planning ceremony from the plugin surface, and remove the AL skills, agents and hooks from the plugin.
+- [ ] S6 #306 and #311 `stops.py`: an inventory of the remaining refusal sites, each classified as safety or advisory. Integrity is the final re-execution; the provenance guards leave with the AL runtime.
+- [ ] S7 #308 and #312 Delete the AL runtime copies, the vendored payloads, parity manifests, alctl, the installer, and the `execution_*` seam. Merge state into `store.py`. The plugin payload is built at release.
+- [ ] S8 Open bugs:
+  - #300: no HTTP surface is needed (the new checks are generic).
+  - #301: a correction after completion reopens the same task.
+  - #302: no fabricated red repro is required.
+  - #286 and #297: obsolete with the fast tier deleted, or fixed.
+- [ ] S9 Independent code review of the branch (a plain subagent, not myharness or AL).
+- [ ] S10 Run the benchmark once and compare. On a miss, the breakdown names the stage → fix → re-run only the failing arm.
+
+Kept, off the hot path: `harness/knowledge`, `harness/dashboard` and `harness/browser*`. Another session
+has uncommitted work in the knowledge modules; do not touch them beyond import fixes.
+
+## Status log
+(newest last; one line per iteration)
+- 2026-12-07 S1 done: benchmarks/gate (meter, oracle, inventory task + grader, driver with live 2× stop), fake-CLI tests. Baseline from the old run: direct writer's own delivery scores acceptance ✓, wire 5/8, lock 0/3. Isolation: `--setting-sources project,local --strict-mcp-config --plugin-dir` (a separate CLAUDE_CONFIG_DIR or HOME loses the OAuth sign-in); base context ≈34k tokens/call with default tools.
