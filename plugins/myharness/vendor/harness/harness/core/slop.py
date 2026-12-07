@@ -56,6 +56,12 @@ BROAD = re.compile(
     r"|^\s*rescue\s*(=>\s*\w+\s*)?$"  # bare Ruby rescue
 )
 OPEN_CATCH = re.compile(r"\bcatch\s*(\([^)]*\))?\s*\{\s*$")
+# Comment lines a tool reads, so a change to one changes behaviour: they count as code.
+DIRECTIVE = re.compile(
+    r"^(#!|#\s*(noqa|type:|pragma|fmt:|pylint:|region|endregion)|//\s*(eslint|@ts-|prettier|"
+    r"istanbul|nolint|go:)|//\s*#)",
+    re.IGNORECASE,
+)
 
 
 def _cand(kind, path, line, text, symbol=None):
@@ -129,8 +135,11 @@ def _symbols(new, old, added):
 
 # -- lines ---------------------------------------------------------------------------------------
 def _is_comment(path, text):
+    """A comment line that no tool reads; a directive (a shebang, `# noqa`, `// @ts-ignore`) is
+    not one."""
+    stripped = text.strip()
     marker = "#" if path.endswith(HASH_COMMENT) else "//"
-    return text.strip().startswith(marker)
+    return stripped.startswith(marker) and not DIRECTIVE.match(stripped)
 
 
 def _broad(source, at):
@@ -148,8 +157,9 @@ def _broad(source, at):
 def _code_only(path, text):
     """The file's code with formatting and comments removed, or None when it cannot be read."""
     if path.endswith(".py"):
+        directives = [row.strip() for row in text.splitlines() if DIRECTIVE.match(row.strip())]
         try:
-            return ast.dump(ast.parse(text))
+            return ast.dump(ast.parse(text)) + "\n".join(directives)
         except (SyntaxError, ValueError, RecursionError):
             return None
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)

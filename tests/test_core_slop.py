@@ -249,6 +249,22 @@ def test_broad_catches_and_format_only_files(repo):
         ("format_only", "orders.py")
     ]
 
+    # a directive a tool reads is behaviour, not a comment: adding one is not formatting
+    (repo / "cmd").mkdir()
+    tool = "package main\n\nfunc main() {}\n"
+    script = "puts 'ready'\n"
+    _, setup = change(repo, {"cmd/tool.go": tool, "cmd/run.rb": script})
+    for path, text in (
+        ("web/cart.ts", CART.replace("  const", "  // @ts-ignore\n  const")),
+        ("web/cart.ts", CART.replace("  const", "  // eslint-disable-next-line\n  const")),
+        ("cmd/tool.go", "//go:build linux\n\n" + tool),
+        ("cmd/run.rb", "#!/usr/bin/env ruby\n" + script),
+        ("orders.py", "#!/usr/bin/env python3\n" + (repo / "orders.py").read_text()),
+    ):
+        git(repo, "reset", "-q", "--hard", setup)
+        base, commit = change(repo, {path: text})
+        assert found(repo, base, commit) == [], path
+
 
 def test_judgment_calls_are_left_to_the_reviewer(repo):
     # a None check every caller rules out, a comment that restates its line, a docstring on a new
