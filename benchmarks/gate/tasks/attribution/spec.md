@@ -1,0 +1,2 @@
+CI fails on tests/test_attribution.py::test_registration_update_answering_last_still_attributes. It was intermittent in CI; the test pins the order that fails. Fix the defect: a registration made by a subject who has granted ads consent must be uploaded to the ads platform exactly once, and one made without consent must wait until consent is granted. Keep the interfaces of the backend (create_app), the profile service (Profile) and the browser logic (Browser), and keep the test suite green.
+Use the prepared Flask and pytest interpreter for your test command: {python}

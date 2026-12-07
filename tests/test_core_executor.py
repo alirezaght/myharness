@@ -39,7 +39,30 @@ FAKE = textwrap.dedent(f'''\
         if scenario == "switch-branch":
             os.system("git checkout -q -b elsewhere")
         reply = "Done.\\nTEST_COMMAND: {PY} -m pytest -q -p no:cacheprovider"
-        if scenario == "claim-then-new":
+        if scenario.startswith("flag"):
+            # Round 1 settles the server's state through a new flag the client sends; round 2
+            # makes the server settle on its own.
+            if len(writes) == 1:
+                Path("client.py").write_text("def send():\\n    return {{'settle_now': True}}\\n")
+                Path("server.py").write_text(
+                    "def handle(body, state):\\n    if body.get('settle_now'):\\n"
+                    "        state['done'] = True\\n    return state\\n")
+                tests = ["from client import send", "from server import handle", "def test_settle():",
+                         "    assert handle(send(), {{}}) == {{'done': True}}",
+                         "    assert handle({{}}, {{}}) == {{}}"]
+                reply += ("\\nROOT CAUSE:\\n- OWNER: the server holds the state\\n"
+                          "- CHOICE: the client flag, the smallest change")
+                if scenario == "flag-out-of-scope":
+                    reply += "\\nOUT_OF_SCOPE: the server should settle when its state changes"
+            else:
+                Path("client.py").write_text("def send():\\n    return {{}}\\n")
+                Path("server.py").write_text(
+                    "def handle(body, state):\\n    state['done'] = True\\n    return state\\n")
+                tests = ["from client import send", "from server import handle", "def test_settle():",
+                         "    assert handle(send(), {{}}) == {{'done': True}}"]
+                reply += ("\\nROOT CAUSE:\\n- OWNER: the server holds the state\\n"
+                          "- CHOICE: the server settles on its own")
+        elif scenario == "claim-then-new":
             cond = "x <= 10" if len(writes) == 1 else "10 >= x"
             Path("calc.py").write_text(f"def clamp(x):\\n    if {{cond}}:\\n        return x\\n    return 10\\n")
             tests = ["from calc import clamp", "def test_edges():", "    assert clamp(3) == 3",
@@ -65,7 +88,7 @@ FAKE = textwrap.dedent(f'''\
                                   result="overloaded")))
             sys.exit(1)
         reply = "Looks fine to me." if review == "garbage" else json.dumps(
-            dict(verdict="APPROVE", findings=[]))
+            dict(verdict="APPROVE", findings=[], **(dict(ownership=review) if review in ("owner", "coordination") else {{}})))
     print(json.dumps(dict(type="result", subtype="success", is_error=False, session_id=session, result=reply,
                           usage=dict(input_tokens=100, output_tokens=10, cache_read_input_tokens=1000,
                                      cache_creation_input_tokens=0))))
@@ -445,8 +468,15 @@ def test_an_agent_environment_cannot_push_or_use_stored_git_credentials(tmp_path
     assert "refs/heads/main" in subprocess.check_output(
         ["git", "ls-remote", str(remote)], text=True
     )
-    # Every network remote form is rewritten to an address that cannot be reached.
-    for url in ("https://github.com/o/r.git", "ssh://git@host/r", "git@github.com:o/r.git"):
+    # Every other remote form is rewritten to an address that cannot be reached.
+    for url in (
+        "https://github.com/o/r.git",
+        "HTTPS://github.com/o/r.git",
+        "ssh://git@host/r",
+        "git@github.com:o/r.git",
+        "alice@host:repo",
+        "gh-alias:repo",
+    ):
         subprocess.run(["git", "remote", "set-url", "origin", url], cwd=work, check=True)
         pushed_to = subprocess.check_output(
             ["git", "remote", "get-url", "--push", "origin"], cwd=work, env=env, text=True
@@ -460,6 +490,8 @@ def test_an_agent_environment_cannot_push_or_use_stored_git_credentials(tmp_path
     ).split("\n")
     assert helpers[-2:] == ["", ""], "an empty helper last resets every stored credential helper"
     assert env["AWS_SHARED_CREDENTIALS_FILE"] == os.devnull and env["GH_CONFIG_DIR"] == os.devnull
+    # Docker can mount any of the user's files: agents reach it only when the developer opts in
+    assert "DOCKER_HOST" not in agent_env({"PATH": os.environ["PATH"]})
 
 
 def test_a_claim_covers_only_the_mutant_it_answered(repo, monkeypatch):
@@ -535,6 +567,9 @@ def test_mutants_dropped_because_the_command_rejects_reformatting_are_never_appr
     result = run.execute()
     assert result["status"] == "needs_attention" and result["tests"]["passed"]
     assert "mutants_unreliable" in {n["code"] for n in result["notes"]}
+    # the writer is told why and how to fix it: a test command without the format check
+    writers = [c for c in calls(repo) if c["role"] == "writer"]
+    assert "Mutation testing could not check calc.py" in writers[1]["prompt"]
 
 
 def test_running_a_finished_task_again_returns_its_record_until_it_is_amended(repo, monkeypatch):
@@ -562,3 +597,129 @@ def test_a_stale_pid_file_naming_another_process_is_not_a_worker(repo, capsys):
     assert cli._worker(store, task) is None
     assert cli.wait_for(store, task, 5) == 3
     assert "not running and no result" in capsys.readouterr().err
+
+
+DEFECT = "Fix the defect: CI fails because the state is not settled when the follow-up is lost."
+
+
+def test_a_coordination_patch_goes_back_to_the_writer_until_the_owner_settles(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "flag")
+    monkeypatch.setenv("FAKE_REVIEW", "coordination")
+    store = Store(repo["repo"])
+    task = store.create(DEFECT)
+    result = Run(
+        store, task, repo["repo"], executable=str(repo["fake"]), home=repo["home"]
+    ).execute()
+    writers = [c for c in calls(repo) if c["role"] == "writer"]
+    reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
+    assert "ROOT CAUSE:" in writers[0]["prompt"] and "OWNER:" in writers[0]["prompt"]
+    # the first reviewer gets the evidence, the question and the writer's own analysis
+    assert "## Coordination check" in reviewers[0]["prompt"]
+    assert "new_key: server.py:2 `if body.get('settle_now'):`" in reviewers[0]["prompt"]
+    assert "CHOICE: the client flag" in reviewers[0]["prompt"]
+    assert '"ownership": "owner" | "coordination"' in reviewers[0]["prompt"]
+    # the reviewer answered "coordination": the check goes back to the same writer, which is
+    # asked for its updated analysis
+    assert "Harness coordination check" in writers[1]["prompt"]
+    assert "ROOT CAUSE block again" in writers[1]["prompt"]
+    # the second change has no coordination left, so the reviewer is not asked again
+    assert '"ownership"' not in reviewers[1]["prompt"]
+    assert result["status"] == "approved" and result["rounds"] == 2
+    assert result["coordination"]["suspected"] is False
+    assert "the server settles on its own" in result["root_cause"]
+    assert "coordination_patch" in {n["code"] for n in result["notes"]}
+    later = store.create("Change how the server settles state.")
+    from harness.core import context
+
+    text, _ = context.writer_packet(store, repo["repo"], result["commit"], "server settles", later)
+    assert "Root cause analysis: OWNER: the server holds the state" in text
+    assert "CHOICE: the server settles on its own" in text  # the analysis of the final change
+    assert "Harness coordination check" in text  # the resolved finding is remembered too
+
+
+@pytest.mark.parametrize("answer", ["owner", "approve"])
+def test_the_detector_only_asks_the_reviewers_answer_decides(repo, monkeypatch, answer):
+    # A suspected patch that the reviewer judges fine (or does not judge) is not sent back.
+    monkeypatch.setenv("FAKE_SCENARIO", "flag")
+    monkeypatch.setenv("FAKE_REVIEW", answer)
+    store = Store(repo["repo"])
+    task = store.create(DEFECT)
+    result = Run(
+        store, task, repo["repo"], executable=str(repo["fake"]), home=repo["home"]
+    ).execute()
+    assert result["status"] == "approved" and result["rounds"] == 1
+    ownership = "owner" if answer == "owner" else None
+    assert result["coordination"] == dict(suspected=True, keys=["settle_now"], ownership=ownership)
+    assert "coordination_patch" in {n["code"] for n in result["notes"]}
+
+
+def test_an_owner_fix_outside_the_request_is_the_developers_decision(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "flag-out-of-scope")
+    store = Store(repo["repo"])
+    task = store.create(DEFECT)
+    result = Run(
+        store, task, repo["repo"], executable=str(repo["fake"]), home=repo["home"]
+    ).execute()
+    assert result["status"] == "needs_attention" and result["rounds"] == 1
+    notes = {n["code"]: n for n in result["notes"]}
+    assert (
+        "owner_fix_outside_scope" in notes
+        and "server should settle" in notes["owner_fix_outside_scope"]["detail"]
+    )
+    assert not any("Harness coordination check" in f for f in result["open_findings"])
+
+
+def test_a_feature_request_never_gets_the_root_cause_step(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store = Store(repo["repo"])
+    # error cases, regression tests and concurrency make a feature spec, not a defect report
+    task = store.create(
+        "Add fee(x). Return 400 when validation fails; the order of arguments is fixed; add "
+        "regression tests for concurrent calls."
+    )
+    result = Run(
+        store, task, repo["repo"], executable=str(repo["fake"]), home=repo["home"]
+    ).execute()
+    assert "ROOT CAUSE:" not in calls(repo)[0]["prompt"]
+    assert result["root_cause"] is None and not result["coordination"]["suspected"]
+
+
+@pytest.mark.parametrize(
+    "reply, analysis, outside",
+    [
+        (
+            "ROOT CAUSE:\n- **OWNER:** the profile\n  service\n1. CHOICE: owner-side\n"
+            "- **OUTCOME**: uploaded once\nOUT_OF_SCOPE: none\nTEST_COMMAND: pytest",
+            "OWNER: the profile service\nCHOICE: owner-side\nOUTCOME: uploaded once",
+            None,
+        ),
+        (
+            "OWNER: web\nCHOICE: flag\n- OUT_OF_SCOPE: the profile settles",
+            None,
+            "the profile settles",
+        ),
+        ("**OUT_OF_SCOPE:** move it to Profile", "", "move it to Profile"),
+        ("OUT_OF_SCOPE: N/A (the fix is in scope)", "", None),
+        ("Done, no analysis.", "", None),
+    ],
+)
+def test_the_writers_analysis_and_out_of_scope_proposal_are_read_in_any_markdown(
+    reply, analysis, outside
+):
+    from harness.core.executor import out_of_scope, root_cause
+
+    if analysis is not None:
+        assert root_cause(reply) == analysis
+    assert out_of_scope(reply) == outside
+
+
+def test_a_stopped_task_runs_again_without_an_amendment(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_WRITER_FAIL_ON", "1")
+    store = Store(repo["repo"])
+    task = store.create("Add clamp(x): values above 10 become 10.")
+    argv = ["run", task, "--executable", str(repo["fake"]), "--repository", str(repo["repo"])]
+    assert cli.main(argv) == 3 and store.get(task)["status"] == "stopped"
+    monkeypatch.setenv("FAKE_WRITER_FAIL_ON", "0")
+    assert cli.main(argv) == 0
+    assert "Clarified with the developer" not in store.get(task)["spec"]

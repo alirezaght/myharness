@@ -1,6 +1,8 @@
 """The benchmark gate meters every session an arm starts and stops an arm that passes 2x direct."""
 
 import json
+import os
+import signal
 import subprocess
 import sys
 import textwrap
@@ -180,3 +182,35 @@ def test_a_harness_delivery_beats_a_direct_arm_that_delivered_nothing():
     assert gate.better({"acceptance": 1, "wire": 3}, None)
     assert not gate.better({"acceptance": 0}, None)
     assert not gate.better(None, {"acceptance": 1})
+
+
+def test_stopping_an_arm_reaches_agents_a_worker_started_in_their_own_session(tmp_path):
+    import time
+
+    marker = tmp_path / "grandchild.pid"
+    script = (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],"
+        " start_new_session=True)\n"
+        f"open({str(marker)!r}, 'w').write(str(child.pid))\n"
+        "time.sleep(60)\n"
+    )
+    worker = subprocess.Popen([sys.executable, "-c", script], start_new_session=True)
+    while not marker.exists() or not marker.read_text():
+        time.sleep(0.05)
+    grandchild = int(marker.read_text())
+    pids = gate.tree(worker.pid)
+    assert grandchild in pids
+    gate.stop_all(None, tmp_path, signal.SIGTERM, pids)
+    worker.wait(timeout=10)
+    # the worker is gone, yet the kept list still reaches the agent it started
+    gate.stop_all(None, tmp_path, signal.SIGKILL, pids)
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        try:
+            os.kill(grandchild, 0)
+        except OSError:
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError("the grandchild survived")

@@ -565,6 +565,9 @@ def remember(store, repo, task, spec, result, raised):
     for block in re.split(r"\n\s*Clarified with the developer:\s*\n", "\n" + clarified):
         if block.strip():
             add("decision", "developer", block, files, "agreed")
+    if result.get("root_cause"):
+        # Owner and choice come first, so the cut at 600 characters keeps them.
+        add("decision", "writer", "Root cause analysis: " + result["root_cause"], files, "proposed")
     seen = set()
     for source, text in raised:
         if text in seen:

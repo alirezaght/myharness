@@ -71,6 +71,14 @@ CATALOGUE = {
         "A correction round did not finish; the last checked change and its findings are reported.",
     ),
     "rounds_exhausted": (ADVISORY, "Findings remain after the last correction; they are reported."),
+    "coordination_patch": (
+        ADVISORY,
+        "The fix adds coordination between components; the reviewer was asked who owns the facts.",
+    ),
+    "owner_fix_outside_scope": (
+        ADVISORY,
+        "The right fix belongs to a component outside the request; decide and amend the task.",
+    ),
 }
 
 

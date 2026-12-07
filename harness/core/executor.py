@@ -14,7 +14,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
-from . import capture, checks, context, mutants, review
+from . import capture, checks, context, coordination, mutants, review
 from .hosts import Session
 from .stops import ADVISORY, Stop
 
@@ -35,6 +35,23 @@ and, where the request asks for atomic or concurrent behavior, real contention. 
 Finish your reply with one line: TEST_COMMAND: <the shell command, run from the repository root,
 that runs the whole test suite>."""
 
+# Added to WRITE for a defect or CI-failure request (#257): find the owner before patching.
+ROOT_CAUSE = """
+This is a defect. Before the first edit, find its root cause, and repeat it at the end of your
+reply in this form:
+ROOT CAUSE:
+- OUTCOME: the durable outcome that must hold
+- OWNER: the component that holds the facts that outcome depends on
+- TRIGGER: what makes the outcome happen today, and why it fails
+- ORDERS: what happens when the messages involved arrive in either order, twice, or never
+- OPTIONS: the owner-side fix (the owner settles the outcome when its own facts change) and the
+  local patch (a new flag, cookie, header, retry or follow-up message), and what each leaves broken
+- CHOICE: the one you implement, and why
+Prefer the owner-side fix: coordination added between components only moves the race. Add a test
+where the follow-up message never arrives. If the owner-side fix lies outside what the request
+lets you change, do not coordinate around it: end with `OUT_OF_SCOPE: <the owner-side fix>`.
+"""
+
 CORRECT = """Independent checks of your last change found the problems below. Fix them within the
 original request, keep every test passing, and run the tests again. A surviving mutant that cannot
 change any observable behavior needs no test: instead write one line
@@ -44,6 +61,47 @@ TEST_COMMAND line again.
 {findings}"""
 
 CLAIM = re.compile(r"^\s*UNOBSERVABLE:\s*(\S+?):(\d+)\s+(.+?)\s*$", re.MULTILINE)
+FIELDS = ("OWNER", "CHOICE", "OUTCOME", "TRIGGER", "ORDERS", "OPTIONS")
+# `- OWNER: …`, `1. OWNER: …`, `**OWNER:** …` and `- **OWNER**: …` all count.
+_LABEL = r"^[ \t]*(?:[-*+]|\d+[.)])?[ \t]*(?:\*\*|__)?(%s)(?:\*\*|__)?[ \t]*:(?:\*\*|__)?[ \t]*"
+ANALYSIS = re.compile(
+    _LABEL % "|".join(FIELDS)
+    + r"(.+(?:\n(?!"
+    + _LABEL.replace("(%s)", "(?:%s)")
+    % ("|".join(FIELDS) + "|OUT_OF_SCOPE|TEST_COMMAND|ROOT CAUSE")
+    + r"|[ \t]*$).+)*)",
+    re.MULTILINE | re.IGNORECASE,
+)
+OUT_OF_SCOPE = re.compile(_LABEL % "OUT_OF_SCOPE" + r"(.+?)[ \t]*$", re.MULTILINE | re.IGNORECASE)
+# "OUT_OF_SCOPE: none" or "n/a (the fix is in scope)" is not a proposal.
+NOT_A_PROPOSAL = re.compile(r"^(none|n/?a|nothing|no|-|in scope)\b", re.IGNORECASE)
+COORDINATION_FINDING = (
+    "Harness coordination check: the reviewer found that this defect fix coordinates components "
+    "({keys}) instead of repairing the component that owns the facts:\n{evidence}\nMake the owner "
+    "settle the outcome itself when its facts change, with no follow-up message, and add a test "
+    "where the follow-up never arrives. If that fix is outside what the request lets you change, "
+    "end with OUT_OF_SCOPE: <the owner-side fix>."
+)
+UNRELIABLE_FINDING = (
+    "Mutation testing could not check {files}: the test command `{command}` fails on that code "
+    "once it is reformatted (a format or lint check), so it cannot tell a mutant from formatting. "
+    "Report a TEST_COMMAND that runs only the tests."
+)
+
+
+def root_cause(reply):
+    """The writer's ROOT CAUSE fields, owner and choice first, as one text block; '' when none."""
+    fields = {}
+    for key, value in ANALYSIS.findall(reply or ""):
+        fields[key.upper()] = " ".join(value.replace("**", "").split())
+    return "\n".join(f"{k}: {fields[k]}" for k in FIELDS if fields.get(k))
+
+
+def out_of_scope(reply):
+    """The owner-side fix the writer says lies outside the request, or None."""
+    match = OUT_OF_SCOPE.search(reply or "")
+    value = match and match[2].replace("**", "").strip()
+    return value if value and not NOT_A_PROPOSAL.match(value) else None
 
 
 class Run:
@@ -94,6 +152,9 @@ class Run:
         self.reviewers = []
         self.use_context = use_context
         self.raised = []  # (source, finding) across rounds, written back to the context graph
+        self.analysis = ""  # the writer's root-cause analysis, for a defect request
+        self.coordination = None  # the last round's coordination report
+        self.ownership = None  # the reviewer's answer to the ownership question
         self.context_stats = dict(writer=None, reviewers=[], remembered=0)
 
     def stage(self, name, started, **extra):
@@ -167,7 +228,21 @@ class Run:
         self.review_partial = not complete
         if not complete:
             self.note(Stop("review_partial", "the diff exceeded the review limit"))
-        text = review.packet(self.spec, diff, previous=previous, context=packet, command=command)
+        self.ownership = None
+        extra = [packet] if packet else []
+        if self.analysis:
+            extra.append("## The writer's root-cause analysis\n" + self.analysis)
+        if self.coordination and self.coordination["suspected"]:
+            extra.append(coordination.reviewer_section(self.coordination))
+        asked = bool(self.coordination and self.coordination["suspected"])
+        text = review.packet(
+            self.spec,
+            diff,
+            previous=previous,
+            context="\n\n".join(extra) or None,
+            command=command,
+            ownership=asked,
+        )
         try:
             try:
                 reply = session.send(text)
@@ -191,6 +266,7 @@ class Run:
             self.stage("review", started, verdict=None, findings=0)
             return None, []
         verdict, findings = review.parse(reply)
+        self.ownership = review.ownership(reply)
         if verdict is None:
             self.note(Stop("reviewer_unparsed", reply[:300]))
             findings = []
@@ -236,6 +312,9 @@ class Run:
         except subprocess.CalledProcessError:
             raise Stop("no_commits", str(self.repo)) from None
         branch = capture.branch(self.repo)
+        # Files the developer hid from Git (skip-worktree, assume-unchanged) as they are now:
+        # only the writer's changes to them are captured.
+        hidden = capture.hidden_state(self.repo)
         # What was already uncommitted is the starting point, not part of the change.
         base = capture.snapshot(
             self.repo,
@@ -252,6 +331,9 @@ class Run:
         if packet:
             packet, self.context_stats["writer"] = packet
         prompt = WRITE.format(request=self.spec.strip(), context=f"\n{packet}\n" if packet else "")
+        if coordination.DEFECT.search(self.spec):
+            prompt += "\n" + ROOT_CAUSE
+        outside = None  # an owner-side fix the writer says lies outside the request
         findings, command, commit, checked, verdict = [], None, base, None, None
         # (path, line, mutant description) -> the writer's reason that surviving mutant is
         # unobservable. A claim covers only the survivors it answered; a new mutant on the same
@@ -279,11 +361,27 @@ class Run:
                 base,
                 f"refs/myharness/{self.task}/round-{round_}",
                 f"Harness {self.task} round {round_}",
+                hidden_before=hidden,
             )
             if not capture.changed_files(self.repo, base, commit):
                 self.note(Stop("no_changes"))
                 break
             command = checks.reported_command(reply) or command or checks.detect_command(self.repo)
+            self.analysis = root_cause(reply) or self.analysis
+            if proposal := out_of_scope(reply):
+                outside = proposal
+                self.note(Stop("owner_fix_outside_scope", outside[:300]))
+            try:
+                self.coordination = coordination.detect(self.repo, base, commit, self.spec)
+            except (OSError, subprocess.SubprocessError) as exc:
+                self.coordination = None
+                self.note(Stop("context_unavailable", f"coordination check: {exc}"[:300]))
+            if self.coordination and self.coordination["suspected"]:
+                self.note(
+                    Stop(
+                        "coordination_patch", ", ".join(self.coordination["keys"]) or "side channel"
+                    )
+                )
             new_claims = {}
             for p, n, why in CLAIM.findall(reply):
                 for m in last_survivors:
@@ -325,15 +423,41 @@ class Run:
                 sources += ["mutants"] * (len(findings) - len(sources))
             findings += review_findings
             sources += ["reviewer"] * len(review_findings)
+            if checked and (checked["mutants"] or {}).get("unreliable") and round_ < self.rounds:
+                findings.append(
+                    UNRELIABLE_FINDING.format(
+                        files=", ".join(checked["mutants"]["unreliable"]), command=command
+                    )
+                )
+                sources.append("mutants")
+            # The detector only asks; the reviewer's answer decides.
+            if (
+                self.coordination
+                and self.coordination["suspected"]
+                and self.ownership == "coordination"
+                and not outside
+            ):
+                findings.append(
+                    COORDINATION_FINDING.format(
+                        keys=", ".join(self.coordination["keys"]) or "a side channel",
+                        evidence=coordination.evidence(self.coordination),
+                    )
+                )
+                sources.append("coordination")
             self.raised += list(zip(sources, findings, strict=True))
-            if not findings:
-                break
+            if not findings or outside:
+                break  # an owner-side fix outside the request is the developer's decision
             if round_ == self.rounds:
                 self.note(Stop("rounds_exhausted", f"{len(findings)} finding(s) remain"))
                 break
             prompt = CORRECT.format(
                 findings="\n".join(f"{i}. {f}" for i, f in enumerate(findings, 1))
             )
+            if self.analysis:
+                prompt += (
+                    "\n\nEnd with the ROOT CAUSE block again, updated to the change you now "
+                    "deliver."
+                )
         status = (
             "approved"
             if commit != base
@@ -343,6 +467,7 @@ class Run:
             and verdict == "APPROVE"
             and not checked["unverified"]
             and not getattr(self, "review_partial", False)
+            and not outside
             else "needs_attention"
         )
         self.claims = [
@@ -370,6 +495,13 @@ class Run:
             review=verdict,
             unobservable_claims=getattr(self, "claims", []),
             open_findings=findings,
+            root_cause=self.analysis or None,
+            coordination=self.coordination
+            and dict(
+                suspected=self.coordination["suspected"],
+                keys=self.coordination["keys"],
+                ownership=self.ownership,
+            ),
             notes=[n for n in self.notes if n["kind"] == ADVISORY],
             usage=dict(
                 tokens=sum(s.tokens for s in sessions),

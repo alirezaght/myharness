@@ -126,7 +126,7 @@ class Store:
             # A finished task runs again with the answers; a running one keeps its status.
             db.execute(
                 "update tasks set status='amended' where id=? and status in "
-                "('approved', 'needs_attention', 'stopped')",
+                "('approved', 'needs_attention')",
                 (task,),
             )
         (self.folder(task) / "spec.md").write_text(spec)

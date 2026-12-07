@@ -56,6 +56,7 @@ def intake(stdin, plain=False):
 
 
 FINAL = ("approved", "needs_attention", "stopped")
+DECIDED = ("approved", "needs_attention")
 WAIT = 540  # under the 10-minute limit of an agent's shell command
 EXIT = {"approved": 0, "needs_attention": 2, "stopped": 3}
 
@@ -238,8 +239,9 @@ def main(argv=None):
         if not task:
             raise Stop("unknown_task", "no recorded request")
         row = store.get(task)
-        if not args.foreground and row["status"] in FINAL and row["result"]:
+        if not args.foreground and row["status"] in DECIDED and row["result"]:
             # Running a finished task again would overwrite its record; give the record instead.
+            # A stopped task (a signed-out host, a failed writer) simply runs again.
             print(
                 f"task {task} already finished; `harness amend {task}` with new answers runs "
                 "it again",

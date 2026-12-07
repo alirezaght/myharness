@@ -85,13 +85,24 @@ WRITER_DENY = [
     "Bash(scp:*)",
 ]
 WRITER_TOOLS = "Read,Glob,Grep,Edit,Write,Bash,Skill,Agent"
-# URL prefixes of network remotes; `git@` covers the scp-like form `git@host:path`.
-_NETWORK_REMOTES = ("https://", "http://", "ssh://", "git://", "git@")
+# Push URL rewrites, longest prefix wins: every remote is sent to an address that cannot be
+# reached, except local paths and file:// URLs, which map to themselves (tests of git tooling
+# push to local bare repositories). An explicit `pushurl` is not rewritten by git; the writer's
+# deny rules and the missing credentials cover it.
+_PUSH_REWRITES = (
+    ("url.harness-push-blocked:/.pushInsteadOf", ""),
+    ("url./.pushInsteadOf", "/"),
+    ("url../.pushInsteadOf", "./"),
+    ("url.../.pushInsteadOf", "../"),
+    ("url.file://.pushInsteadOf", "file://"),
+)
+DOCKER_OPT_IN = "MYHARNESS_AGENT_DOCKER"
 
 
 @functools.cache
 def _docker_endpoint():
-    """The active Docker context's endpoint (colima, Docker Desktop), or None."""
+    """The active Docker context's local socket (colima, Docker Desktop), or None. Never a remote
+    endpoint: an ssh:// context would use the user's own SSH keys."""
     try:
         out = subprocess.run(
             ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
@@ -102,7 +113,7 @@ def _docker_endpoint():
     except (OSError, subprocess.SubprocessError):
         return None
     host = out.stdout.strip()
-    return host if out.returncode == 0 and "://" in host else None
+    return host if out.returncode == 0 and host.startswith("unix://") else None
 
 
 def agent_env(base=None):
@@ -113,14 +124,15 @@ def agent_env(base=None):
     # Stored logins stay out of reach of the agent's shell: GitHub CLI, cloud CLIs, registries.
     for key, value in _CONFIG_REDIRECTS.items():
         env[key] = value
-    # Without its config folder Docker would lose the active context, so the endpoint is kept.
-    if "DOCKER_HOST" not in env and (endpoint := _docker_endpoint()):
-        env["DOCKER_HOST"] = endpoint
+    # Docker access lets an agent mount any of the user's files, so the agents get the active
+    # context's socket only when the developer opts in (tests that need containers).
+    if env.get(DOCKER_OPT_IN) == "1" and "DOCKER_HOST" not in env:
+        if endpoint := _docker_endpoint():
+            env["DOCKER_HOST"] = endpoint
     # Git: no prompts, no stored credentials (an empty helper resets the list), no SSH keys, and
-    # every network push URL rewritten to one that cannot be reached. Pushes to a local path or
-    # file:// remote (tests of git tooling do that) still work.
+    # every push sent nowhere except to a local repository.
     extra = [("credential.helper", "")]
-    extra += [("url.harness-push-blocked:/.pushInsteadOf", p) for p in _NETWORK_REMOTES]
+    extra += list(_PUSH_REWRITES)
     extra += [
         (
             "core.sshCommand",

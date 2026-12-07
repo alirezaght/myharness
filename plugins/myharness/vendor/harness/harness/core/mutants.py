@@ -345,7 +345,12 @@ def run(repo, commit, command, mutants, workers=None, confirm=2, baseline_second
         checked = dict(
             zip(controls, pool.map(lambda p: passes(p, controls[p], 1), controls), strict=True)
         )
-        unreliable = sorted(p for p, ok in checked.items() if not ok)
+        # A control can fail by chance (a flaky suite): it must fail twice to drop the file.
+        again = [p for p, ok in checked.items() if ok is False]
+        checked.update(
+            zip(again, pool.map(lambda p: passes(p, controls[p], 1), again), strict=True)
+        )
+        unreliable = sorted(p for p, ok in checked.items() if ok is False)
         usable = [m for m in mutants if m.path not in unreliable]
         outcomes = list(pool.map(lambda m: (m, passes(m.path, m.source, 1 + confirm)), usable))
     skipped = [m for m, survived in outcomes if survived is None]

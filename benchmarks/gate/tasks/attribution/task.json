@@ -1,0 +1,11 @@
+{
+  "name": "attribution",
+  "kind": "defect",
+  "seed": "seed.bundle",
+  "base": "64256215f901bde6eb80b6affebbb3f71e09ce0b",
+  "spec": "spec.md",
+  "python": "/Users/alirezaghiastabari/personal/myharness-release-recovery/final-pair/environment/bin/python",
+  "image": "sha256:a84ed845424b1774473167fc1b053cb65c84f7a4239725fac330f50f88d6d705",
+  "delivered_tests": "tests",
+  "grader": "grade.py"
+}

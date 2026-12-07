@@ -40,3 +40,29 @@ remains to measure against these budgets.
 
 To be filled with the S10 gate result: direct and /harness tokens, seconds and graded outcome from
 `benchmarks/gate`, with the stage breakdown.
+
+## #257: defect fixes that coordinate around the owner
+
+The lead's case: a CI fix added a browser-sent `account_update` flag, so only that request settled
+the server's marker. The owner-side fix (the server attributes when the subject is bound to the
+account) needs no follow-up request. What Harness now does on a defect request:
+
+1. The writer writes a ROOT CAUSE block before the first edit: outcome, owner, trigger, both
+   arrival orders plus duplicate and lost, owner-side vs local options, and the choice. It is told
+   to prefer the owner-side fix and to add a test where the follow-up never arrives.
+2. `harness/core/coordination.py` checks the captured diff without a model. Evidence of a
+   coordination patch: a name new to the repository (string, object key, property, header, route
+   or query parameter, matched across spellings such as `X-Account-Update` / `accountUpdate` /
+   `account_update`) used in two source files and tested by a new condition or sent by changed
+   existing tests; a new endpoint the change both calls and serves; or a new cookie, browser
+   storage, header, retry or timer in a defect fix.
+3. The reviewer gets that evidence and the writer's analysis, and answers `ownership`. The
+   detector only asks: when the reviewer answers `coordination`, a finding naming the owner-side
+   fix goes back to the same writer, which restates its analysis for the change it now delivers.
+   Every reviewer also has a checklist item for coordination the detector cannot see.
+4. An owner-side fix outside the request's scope ends NEEDS_ATTENTION with the writer's proposal
+   (`owner_fix_outside_scope`), for the developer to decide.
+5. The root-cause analysis is written to the context graph for later tasks.
+
+Benchmark: `benchmarks/gate/tasks/attribution` reproduces the incident shape. Measured numbers are
+added at release (S10).

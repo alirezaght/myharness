@@ -140,14 +140,40 @@ def workers(product):
     return pids
 
 
-def stop_all(proc, product):
-    if proc and proc.poll() is None:
-        os.killpg(proc.pid, signal.SIGTERM)
-    for pid in workers(product):
-        try:
-            os.killpg(pid, signal.SIGTERM)
-        except OSError:
-            pass
+def tree(pid):
+    """`pid` and every process below it: agents a worker starts may run in their own groups."""
+    try:
+        table = subprocess.run(
+            ["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=10
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return [pid]
+    children = {}
+    for row in table.split("\n"):
+        if len(row.split()) == 2:
+            child, parent = map(int, row.split())
+            children.setdefault(parent, []).append(child)
+    found, todo = [], [pid]
+    while todo:
+        current = todo.pop()
+        found.append(current)
+        todo += children.get(current, [])
+    return found
+
+
+def stop_all(proc, product, sig=signal.SIGTERM, pids=None):
+    """Signal the session's turn and every worker, with everything they started. Returns the
+    processes signalled, so a later SIGKILL reaches them even after their parents are gone."""
+    if pids is None:
+        roots = ([proc.pid] if proc and proc.poll() is None else []) + workers(product)
+        pids = [p for root in roots for p in tree(root)]
+    for pid in pids:
+        for kill in (os.killpg, os.kill):
+            try:
+                kill(pid, sig)
+            except OSError:
+                pass
+    return pids
 
 
 class Watch(threading.Thread):
@@ -233,15 +259,11 @@ def run_arm(name, out, folder, task, first, argv, env, home, budget=None, harnes
     while workers(product) and not watch.over and time.time() - start < 3600:
         time.sleep(2)
     if workers(product):  # over budget or past the hour: nothing may edit the product now
-        stop_all(None, product)
+        pids = stop_all(None, product)
         deadline = time.time() + 30
         while workers(product) and time.time() < deadline:
             time.sleep(1)
-        for pid in workers(product):
-            try:
-                os.killpg(pid, signal.SIGKILL)
-            except OSError:
-                pass
+        stop_all(None, product, signal.SIGKILL, pids)
     end = time.time()
     watch.done.set()
     watch.join()

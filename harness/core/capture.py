@@ -40,30 +40,58 @@ def branch(repo):
         return None  # detached
 
 
-def _clear_hidden_bits(repo, env):
-    """`add -A` skips files marked skip-worktree or assume-unchanged, so a writer's edit to one
-    would never be captured. Clear the marks on the copied index for files that are present (a
-    sparse checkout's absent files keep theirs, so they are not taken as deleted)."""
+def _hidden(repo, env=None):
+    """Present files the index marks skip-worktree or assume-unchanged. `add -A` skips them, and
+    developers use the marks to keep local edits (often secrets) out of Git."""
     listed = git(repo, "ls-files", "-v", "-z", env=env, timeout=900).split("\0")
-    hidden = [
+    return [
         entry[2:]
         for entry in listed
         if len(entry) > 2
         and (entry[0] == "S" or entry[0].islower())
         and (Path(repo, entry[2:]).is_file() or Path(repo, entry[2:]).is_symlink())
     ]
+
+
+def hidden_state(repo):
+    """{path: content hash} of the hidden files, taken before the writer starts (nothing is
+    written to the object store)."""
+    paths = _hidden(repo)
+    if not paths:
+        return {}
+    hashes = (
+        subprocess.run(
+            ["git", "hash-object", "--no-filters", "--stdin-paths"],
+            cwd=repo,
+            input="\n".join(paths).encode(),
+            capture_output=True,
+            check=True,
+            timeout=900,
+        )
+        .stdout.decode()
+        .split()
+    )
+    return dict(zip(paths, hashes, strict=True))
+
+
+def _reveal(repo, env, before):
+    """Clear the marks on the copied index for hidden files whose content changed since `before`,
+    so a writer's edit to one is captured; untouched hidden files stay out of every snapshot."""
+    now = hidden_state(repo)
+    changed = [p for p, h in now.items() if before.get(p) != h]
     # One flag per call: given both, update-index applies only the last.
     for flag in ("--no-skip-worktree", "--no-assume-unchanged"):
-        for i in range(0, len(hidden), 500):
-            git(repo, "update-index", flag, "--", *hidden[i : i + 500], env=env)
+        for i in range(0, len(changed), 500):
+            git(repo, "update-index", flag, "--", *changed[i : i + 500], env=env)
 
 
-def snapshot(repo, start_head, parent, ref, message):
+def snapshot(repo, start_head, parent, ref, message, hidden_before=None):
     """Commit the working tree (tracked changes and untracked, non-ignored files) onto `parent`.
 
     `start_head` is the HEAD the run started on; a moved HEAD is a safety stop. The run's first
     snapshot (parent = HEAD) records what was already uncommitted, so later diffs show only the
-    writer's work, never the developer's unrelated edits.
+    writer's work, never the developer's unrelated edits. With `hidden_before` (from
+    `hidden_state` at the start), hidden files the writer changed are captured too.
     """
     if head(repo) != start_head:
         raise Stop(
@@ -79,7 +107,8 @@ def snapshot(repo, start_head, parent, ref, message):
             shutil.copyfile(real, index)
         else:
             git(repo, "read-tree", parent, env=env)
-        _clear_hidden_bits(repo, env)
+        if hidden_before is not None:
+            _reveal(repo, env, hidden_before)
         git(repo, "add", "-A", "--", ":/", env=env, timeout=900)
         tree = git(repo, "write-tree", env=env, timeout=900).strip()
     commit = git(

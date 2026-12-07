@@ -18,7 +18,10 @@ CHECKLIST = """Check, against the request:
 5. The delivered tests would fail if each requirement above were broken: they exercise the
    boundaries and, for writes, check the right records changed and bystanders did not.
 6. The test command Harness runs covers the repository's existing tests as well as the new ones;
-   a command that runs only the new tests, or no tests, is a finding."""
+   a command that runs only the new tests, or no tests, is a finding.
+7. For a defect fix: the change repairs the component that owns the facts the outcome depends
+   on. A new flag, cookie, header, retry or follow-up message between components, which the
+   outcome now depends on arriving, is a finding that names the owner-side fix."""
 
 FORMAT = """Reply with only a JSON object:
 {"verdict": "APPROVE" | "REQUEST_CHANGES",
@@ -28,7 +31,17 @@ Use REQUEST_CHANGES only for a defect or a missing test you can point to in the 
 6 findings, most important first. No style remarks."""
 
 
-def packet(request, diff, tests=None, previous=None, context=None, command=None):
+OWNERSHIP_FORMAT = """Reply with only a JSON object:
+{"verdict": "APPROVE" | "REQUEST_CHANGES",
+ "ownership": "owner" | "coordination",
+ "findings": [{"where": "file:line or area", "problem": "what is wrong, concretely",
+               "fix": "the smallest correct change"}]}
+"ownership" answers the coordination check above. Use REQUEST_CHANGES only for a defect or a
+missing test you can point to in the diff; list at most 6 findings, most important first. No style
+remarks."""
+
+
+def packet(request, diff, tests=None, previous=None, context=None, command=None, ownership=False):
     parts = [
         "You are reviewing a change made for this request.",
         "## Request",
@@ -50,7 +63,7 @@ def packet(request, diff, tests=None, previous=None, context=None, command=None)
             "## Findings from the previous round (check each is resolved)",
             "\n".join(f"- {f}" for f in previous),
         ]
-    parts += [CHECKLIST, FORMAT]
+    parts += [CHECKLIST, OWNERSHIP_FORMAT if ownership else FORMAT]
     return "\n\n".join(parts)
 
 
@@ -76,3 +89,13 @@ def parse(reply):
         elif isinstance(f, str):
             findings.append(f)
     return verdict, findings[:6]
+
+
+def ownership(reply):
+    """The reviewer's answer to the coordination check: "owner", "coordination" or None."""
+    match = re.search(r"\{.*\}", reply or "", re.DOTALL)
+    try:
+        value = json.loads(match[0]).get("ownership") if match else None
+    except (ValueError, AttributeError):
+        return None
+    return value if value in ("owner", "coordination") else None
