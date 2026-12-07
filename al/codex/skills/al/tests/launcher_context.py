@@ -242,14 +242,19 @@ def admit_planning(cli, directory=None, *, expect_coverage_debt=False):
     Only the external Architect model response is fixture data; the packet,
     report validation, obligation materialization and admission are real.
     An already admitted run is left unchanged."""
-    result, out, err = cli("show")
-    if result == 0 and json.loads(out).get("proof_admission", {}).get("status") != "pending":
+    from evidence_helpers import fixture_state
+    if hasattr(cli, "state"):
+        pending = cli.state().get("proof_admission", {}).get("status") == "pending"
+    else:
+        result, out, err = cli("show")
+        pending = result != 0 or json.loads(out).get("proof_admission", {}).get("status") == "pending"
+    if not pending:
         return
     directory = directory or tempfile.mkdtemp(prefix="al-planning-")
     result, out, err = cli("planning", "packet")
     assert result == 0, f"planning packet failed: {result} {out}{err}"
     packet = json.loads(out)
-    retained = json.loads(cli("show")[1]).get("planning_authorship", {})
+    retained = fixture_state(cli).get("planning_authorship", {})
     if retained.get("report") and retained.get("obligations"):
         obligations = retained["obligations"]["stored_path"]
     else:
@@ -263,7 +268,7 @@ def admit_planning(cli, directory=None, *, expect_coverage_debt=False):
     if expect_coverage_debt:
         # Incomplete coverage never refuses admission: a gap that blocks is recorded as debt, and a
         # check AL cannot establish is an unverified coverage note (#157).
-        obligations = json.loads(cli("show")[1]).get("implementation_readiness", {}).get("obligations", [])
+        obligations = fixture_state(cli).get("implementation_readiness", {}).get("obligations", [])
         notes = json.loads(cli("gates", "status")[1])["coverage_notes"]
         assert any("coverage" in o for o in obligations) or any(
             n.startswith("coverage unverified") for n in notes), (obligations, notes)
@@ -290,10 +295,11 @@ def observe_behavior(cli, path=None, line=1, directory=None, compact=False, scen
     `compact` omits what `behavior observe` derives (source hashes, per-item evidence)
     and submits every scenario in one file."""
     import hashlib
+    from evidence_helpers import fixture_state
     result, out, err = cli("behavior", "packet")
     assert result == 0, f"behavior packet failed: {result} {out}{err}"
     packet = json.loads(out)
-    state = json.loads(cli("show")[1])
+    state = fixture_state(cli)
     root = Path(state["identity"]["root"])
     # Cite the newest passing execution whose scope covers an existing source file.
     evidence = None
@@ -305,7 +311,7 @@ def observe_behavior(cli, path=None, line=1, directory=None, compact=False, scen
             evidence, path = executed["id"], found
             break
     assert evidence, "no passing evidence covers an existing source file"
-    source = hashlib.sha256((root / path).read_bytes()).hexdigest()
+    source = None if compact else hashlib.sha256((root / path).read_bytes()).hexdigest()
     artifact = packet["obligations"]
     directory = Path(directory or tempfile.mkdtemp(prefix="al-behavior-"))
     batch = []

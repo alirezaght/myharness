@@ -226,7 +226,14 @@ def _scope_fingerprint(scope, env_names=(), sources=(), cwd='.'):
         h.update(b'\0sources:'+json.dumps(normalized,sort_keys=True).encode())
         h.update(b'\0pointers:'+json.dumps(Sources.pointer_dependencies(scope,normalized,rows),sort_keys=True).encode())
     links=Sources.boundaries(rows)
-    listed = _git_bytes('ls-files','-z','--cached','--others','--exclude-standard','--',*scope)
+    # Different evidence declarations can cover the same literal Git paths.
+    # Share only the membership query inside the current checked read.
+    from al_analysis_cache import CURRENT
+    context = CURRENT.get()
+    def members():
+        return _git_bytes('ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', *scope)
+    listed = (context.get_or_compute('evidence-scope-members', [str(root), scope], members)
+              if context is not None else members())
     for rel in sorted(set(x for x in listed.split(b'\0') if x)):
         name=os.fsdecode(rel).rstrip('/')
         if any(Sources.contains(path,name) for path in links):continue

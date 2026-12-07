@@ -5,11 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
-import al_store as S
 from evidence_helpers import complete_review, plan_na_gates
-from execution_helpers import bound, register_task, report
-from launcher_context import admit_planning
-from test_implementation_continuity import worker
 
 
 def ok(cli, *args):
@@ -19,6 +15,8 @@ def ok(cli, *args):
 
 
 def prepare_bound(cli, tmp_path, repo, monkeypatch):
+    from execution_helpers import bound, register_task
+    from launcher_context import admit_planning
     controller, eid, sid = bound(cli, tmp_path, repo, monkeypatch)
     ok(cli, 'spec-gate', 'SPEC_READY')
     ok(cli, 'classify', 'STANDARD', '--designer', 'no', '--implementers', 'al-engineer')
@@ -31,12 +29,14 @@ def prepare_bound(cli, tmp_path, repo, monkeypatch):
 
 
 def ingest_all(controller, eid, sid):
+    import al_store as S
     from harness.execution_projection import ingest_event
     for event in S.load(sid)['integration']['outbox']:
         ingest_event(controller.conn, eid, event)
 
 
 def test_real_failed_pytest_receipt_atomic_incident_and_validity_replay(cli, tmp_path, repo, monkeypatch):
+    import al_store as S
     controller, eid, sid = prepare_bound(cli, tmp_path, repo, monkeypatch)
     try:
         monkeypatch.setenv('PYTHONDONTWRITEBYTECODE', '1')
@@ -59,7 +59,6 @@ def test_real_failed_pytest_receipt_atomic_incident_and_validity_replay(cli, tmp
         assert len(rows) == 1 and rows[0]['category'] == 'verification_failed'
         assert controller.conn.execute('SELECT count(*) FROM reliability_observations').fetchone()[0] == 0
         (repo / 'svc/app.py').write_text('changed_after_result = True\n')
-        ok(cli, 'show')
         # A legitimate subsequent save refreshes semantic validity while the accepted receipt stays exact.
         ok(cli, 'evidence', 'plan', '--area', 'later', '--kind', 'check', '--scope', 'svc', '--', sys.executable, '-V')
         assert S.load(sid)['integration']['incident_results'][entry['id']] == reference
@@ -70,6 +69,9 @@ def test_real_failed_pytest_receipt_atomic_incident_and_validity_replay(cli, tmp
 
 
 def test_actual_accepted_review_snapshot_then_missing_or_altered_bytes_refuse_atomically(cli, tmp_path, repo, monkeypatch):
+    import al_store as S
+    from execution_helpers import report
+    from test_implementation_continuity import worker
     controller, eid, sid = prepare_bound(cli, tmp_path, repo, monkeypatch)
     try:
         worker(cli, tmp_path)
@@ -81,7 +83,7 @@ def test_actual_accepted_review_snapshot_then_missing_or_altered_bytes_refuse_at
         ok(cli, 'evidence', 'run', '--area', 'compile')
         ok(cli, 'integration', 'task-finish', '--task', 'A')
         ok(cli, 'phase', 'VERIFICATION')
-        complete_review(cli, tmp_path, blocking=True)
+        complete_review(cli, tmp_path, blocking=True, candidate_gates_run=True)
         state = S.load(sid)
         events = state['integration']['outbox']
         accepted = next(e for e in events if e['kind'] == 'review.accepted' and e['payload']['stage'] == 'compare')

@@ -11,9 +11,8 @@ import pytest
 from al.installer import runtime_pin, runtime_pin_cache
 from al.installer.runtime_pin import prepare_pin, verify_pin
 from al.installer.runtime_pin_cache import record_path, verify_pin_cached
-from al.installer.validator_origin import canonical, digest
 from al.installer.bootstrap import bootstrap_cli
-from al.installer.validator_origin import capture_canonical, verify_snapshot
+from al.installer.validator_origin import canonical, digest, verify_snapshot
 from al.tests.runtime_run_helpers import _environment, invoke
 
 MEMBER = "codex/skills/al/scripts/al_state.py"
@@ -456,54 +455,3 @@ runtime_run.run(sys.argv[3],'codex','dispatch-fixture',['start'])
         assert refused.returncode != 0
         assert 'runtime pin member changed' in refused.stdout + refused.stderr
         assert 'fixture-application-dispatched' not in refused.stdout
-
-
-@pytest.fixture
-def readonly_launched(tmp_path):
-    source = Path(__file__).resolve().parents[1]
-    before = capture_canonical(source)["origin"]["closure"]
-    home, repo = tmp_path / "readonly-home", tmp_path / "readonly-repo"
-    home.mkdir(); repo.mkdir()
-    env = _environment(home)
-    for args in [("init", "-q"), ("-c", "user.name=fixture", "-c", "user.email=f@invalid", "commit", "--allow-empty", "-qm", "initial")]:
-        result = invoke(["git", *args], repo, env)
-        assert result.returncode == 0, result.stderr
-    launcher = home / "bin/alctl"
-    boot = bootstrap_cli(source, launcher, home / "installer")
-    snapshot = Path(boot["snapshot"])
-    verify_snapshot(snapshot, boot["validator_binding"])
-    yield snapshot, home, repo, launcher, env
-    assert capture_canonical(source)["origin"]["closure"] == before
-    verify_snapshot(snapshot, boot["validator_binding"])
-
-
-def test_public_commands_reuse_the_record_and_refuse_a_changed_pin(readonly_launched):
-    launched = readonly_launched
-    from al.tests.runtime_run_helpers import public_run, run_record, start
-
-    start(launched)
-    _, record = run_record(launched)
-    _, home, _, _, _ = launched
-    storage = home / "installer/al-run-pins/pins"
-    path = record_path(storage, record["pin"]["pin_identity"])
-    pin = storage / record["pin"]["pin_identity"]
-    stamps = (entry.stat() for entry in (pin, *pin.rglob("*")))
-    newest = max(max(stamp.st_mtime_ns, stamp.st_ctime_ns) for stamp in stamps)
-    remaining = (newest + runtime_pin_cache.RACY_NS - time.time_ns()) / 1e9
-    if remaining > 0:
-        time.sleep(min(remaining, runtime_pin_cache.RACY_NS / 1e9))
-    first = public_run(launched, "codex", "show", "--line")
-    assert first.returncode == 0, first.stderr[-2000:]
-    assert oct(path.stat().st_mode & 0o777) == oct(0o600)
-    written = path.stat()
-    second = public_run(launched, "codex", "show", "--line")
-    assert second.returncode == 0 and second.stdout.startswith("AL │"), second.stderr[-2000:]
-    assert (path.stat().st_ino, path.stat().st_mtime_ns) == (written.st_ino, written.st_mtime_ns)
-    member = _member(storage, record["pin"])
-    mode = member.stat().st_mode & 0o777
-    member.chmod(0o600)
-    member.write_bytes(member.read_bytes() + b"\n")
-    member.chmod(mode)
-    refused = public_run(launched, "codex", "show", "--line")
-    assert refused.returncode != 0
-    assert "runtime pin payload changed" in refused.stdout + refused.stderr

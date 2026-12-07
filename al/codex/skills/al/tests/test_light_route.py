@@ -28,7 +28,7 @@ REQUIREMENTS = [
 
 
 def state(cli):
-    return json.loads(cli("show")[1])
+    return cli.state()
 
 
 def light_run(cli, tmp_path, repo, spec=SPEC, owner=False, paths=("svc/app.py",)):

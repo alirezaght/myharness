@@ -27,7 +27,8 @@ def pytest_configure(config):
     files = {config.invocation_params.dir.joinpath(arg.split("::", 1)[0]).resolve()
              for arg in config.args}
     config.al_pinned_journey = len(files) == 1 and files <= {
-        suite / "test_step_driver.py", suite / "test_light_route.py"}
+        suite / "test_step_driver.py", suite / "test_light_route.py", suite / "test_delta_review.py",
+        suite / "test_incident_sources.py", suite / "test_planning_revision.py"}
     if not config.al_pinned_journey:
         run_templates.register_memo_tables()
 

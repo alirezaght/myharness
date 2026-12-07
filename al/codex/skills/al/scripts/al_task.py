@@ -36,7 +36,7 @@ def package(sid,a):
     return data,A.snapshot_bytes(sid,raw,'task-package',source)
 
 def revision_hashes(st):
-    A.read(st['task_package'])
+    # require_analysis reads and authenticates the task package even for a legacy run.
     from al_agent_exchange import require_analysis
     require_analysis(st)
     amendments=[];hashes=[]

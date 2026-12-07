@@ -2,8 +2,7 @@
 import json
 from pathlib import Path
 
-import al_review_delta as Delta
-from evidence_helpers import complete_review, plan_and_run_broad, start_implementation
+from evidence_helpers import complete_review, plan_and_run_broad
 
 
 def _packet_bytes(state, stage):
@@ -60,14 +59,15 @@ def _check_packet_transport(cli, state, state_file, directory, issued):
         destination = directory / (review["id"] + "-" + stage + "-packet.json")
         code, cached, err = cli("review-packet", "--stage", stage, "--output", str(destination))
         assert code == 0, (cached, err)
-        assert json.loads(cached) == delivered
-        assert destination.read_bytes() == raw == _packet_bytes(state, stage)
-        assert json.loads(state_file().read_bytes())["review"]["packets"][stage] == reference
-        cached_value = json.loads(cached)
         if review["mode"] == "delta":
             assert cached == output
         else:
+            cached_value = json.loads(cached)
+            assert cached_value == delivered
             assert cached == json.dumps(cached_value, indent=2) + "\n"
+        assert destination.read_bytes() == raw == _packet_bytes(state, stage)
+        assert json.loads(state_file().read_bytes())["review"]["packets"][stage] == reference
+
 
 
 def _capture_packets(cli, issued):
@@ -82,19 +82,17 @@ def _capture_packets(cli, issued):
 
 
 def _blocked_first_review(cli, tmp_path, repo, run_state):
-    def build():
-        start_implementation(cli, tmp_path)
-        (repo / "svc/app.py").write_text("x = 1\n" + "".join(f"keep_{i} = {i}\n" for i in range(40)))
-        assert plan_and_run_broad(cli) == 0
-        assert cli("phase", "VERIFICATION")[0] == 0
-        issued = {}
-        complete_review(_capture_packets(cli, issued), tmp_path, blocking=True)
-        return issued
-
-    return run_state("blocked-full-review-with-packets", build)
+    run_state("implemented")
+    (repo / "svc/app.py").write_text("x = 1\n" + "".join(f"keep_{i} = {i}\n" for i in range(40)))
+    assert plan_and_run_broad(cli) == 0
+    assert cli("phase", "VERIFICATION")[0] == 0
+    issued = {}
+    complete_review(_capture_packets(cli, issued), tmp_path, blocking=True)
+    return issued
 
 
 def test_full_review_requested_or_first_review_records_reasons(cli, run_state):
+    import al_review_delta as Delta
     import al_artifacts as artifacts
     import al_task
 
@@ -200,6 +198,7 @@ REPORT = {"status": "CHANGES_REQUIRED",
 
 
 def test_delta_touching_an_approved_invariant_requires_a_full_review():
+    import al_review_delta as Delta
     history = [{"id": "F-1", "source": "AC-01", "severity": "BLOCKING", "status": "fixed"}]
     blocked, _, _ = Delta.classify(CRITERIA, INVARIANTS, REPORT, history, {"svc/app.py", "svc/order.py"}, "R1")
     assert blocked == ["INV-1", "INV-2"]
@@ -209,6 +208,7 @@ def test_delta_touching_an_approved_invariant_requires_a_full_review():
 
 
 def test_delta_lists_the_affected_invariant_under_correction_and_keeps_unaffected_verdicts():
+    import al_review_delta as Delta
     history = [{"id": "F-2", "source": "INV-2", "severity": "BLOCKING", "status": "open"}]
     blocked, affected, kept = Delta.classify(CRITERIA, INVARIANTS, REPORT, history, {"svc/app.py"}, "R1")
     assert blocked == []
@@ -218,6 +218,7 @@ def test_delta_lists_the_affected_invariant_under_correction_and_keeps_unaffecte
 
 
 def test_delta_diff_is_keyed_by_content():
+    import al_review_delta as Delta
     import base64
     snapshot = {"files": {"svc/app.py": {"sha256": "x", "content_b64": base64.b64encode(b"a = 1\n").decode()}}}
     candidate = {"base": "HEAD", "changed_paths": ["svc/app.py"]}

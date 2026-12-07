@@ -36,7 +36,7 @@ BLOCKER = {"id": "LF-1", "source": "R-3", "severity": "BLOCKING",
 # ---------------------------------------------------------------- helpers
 
 def state(cli):
-    return json.loads(cli("show")[1])
+    return cli.state()
 
 
 def stop_of(out):
@@ -210,11 +210,10 @@ def test_light_route_runs_from_start_to_approved_with_one_writer_and_one_review(
 
 # ---------------------------------------------------------------- full route journey
 
-def drafts_for(cli, area="suite", path="svc/app.py"):
+def drafts_for(st, area="suite", path="svc/app.py"):
     """One observation draft per admitted scenario: what a writer reports (AL binds the evidence)."""
-    code, out, err = cli("behavior", "packet")
-    assert code == 0, out + err
-    obligations = json.loads(out)["obligations"]["content"]
+    import al_artifacts as artifacts
+    obligations = artifacts.read_json(st["proof_admission"]["obligations"])
     drafts = []
     for group in obligations["obligations"]:
         for scenario in group["scenarios"]:
@@ -284,7 +283,7 @@ def test_full_route_runs_from_start_to_approved_with_parallel_writers_and_two_re
     assert "observations" in Path(engineer["prompt"]).read_text()
     (repo / "svc/app.py").write_text(GOOD)
     (repo / "svc/tests/fixtures/rows.json").write_text("[1]\n")
-    result = writer_result(observations=drafts_for(cli))
+    result = writer_result(observations=drafts_for(st))
     fixture_check = {"area": "fixture", "tier": "focused", "kind": "check", "scope": ["svc/tests"],
                             "argv": [PY, "-m", "json.tool", "svc/tests/fixtures/rows.json"]}
     for draft in result["observations"]:
@@ -316,12 +315,13 @@ def test_full_route_runs_from_start_to_approved_with_parallel_writers_and_two_re
     optional = set(schema["properties"]) - required - set(comparison["not"]["required"])
     assert set(prompt.split("Optional fields: ")[1].split(".")[0].split(", ")) == optional
     # The comparison is a separate invocation: the fresh agent is refused and asked for a new one.
-    stop, out = deliver(cli, tmp_path, compare, _review_report(cli, "compare", review_id + "-compare", False),
+    comparison_report = _review_report(cli, "compare", review_id + "-compare", False)
+    stop, out = deliver(cli, tmp_path, compare, comparison_report,
                         "arch-fresh", name="same-agent.json")
     again = only(stop, "review-compare")
     assert again["id"] != compare["id"] and "separate invocation" in Path(again["prompt"]).read_text()
     assert again["fresh"] and "resume" not in again
-    stop, out = deliver(cli, tmp_path, again, _review_report(cli, "compare", review_id + "-compare", False), "arch-compare")
+    stop, out = deliver(cli, tmp_path, again, comparison_report, "arch-compare")
     assert stop["stop"] == "DONE" and stop["outcome"] == "approved", stop
     st = state(cli)
     assert st["status"] == "APPROVED" and "comparison" in st["approval"]
@@ -999,7 +999,7 @@ def test_an_escalated_light_run_continues_under_step_to_full_approval(cli, tmp_p
     assert carried["writer"] == "corr2-engineer" and carried["resume"] == "agent-eng"
     assert "LF-1: " + BLOCKER["description"] in Path(carried["prompt"]).read_text()
     (repo / "svc/app.py").write_text(GOOD)
-    stop, out = deliver(cli, tmp_path, carried, writer_result(writer=carried["writer"], observations=drafts_for(cli)),
+    stop, out = deliver(cli, tmp_path, carried, writer_result(writer=carried["writer"], observations=drafts_for(state(cli))),
                         "agent-eng")
     fresh = only(stop, "review-fresh")
     review_id = state(cli)["review"]["id"]
@@ -1327,9 +1327,10 @@ def test_component_failure_omitted_from_writer_report_returns_to_its_owner(cli, 
     assert writer["component_areas"] == ["sibling"]
     code, out, err = cli("evidence", "run", "--area", "sibling")
     assert code
-    failed = state(cli)["evidence"]["entries"][-1]
+    st = state(cli)
+    failed = st["evidence"]["entries"][-1]
     assert failed["area"] == "sibling" and failed["status"] == "FAIL", (code, out, err)
-    outcome, _ = deliver(cli, tmp_path, writer, writer_result(observations=drafts_for(cli)), "native-owner")
+    outcome, _ = deliver(cli, tmp_path, writer, writer_result(observations=drafts_for(st)), "native-owner")
     retry = only(outcome, "writer")
     assert retry["resume"] == "native-owner"
     prompt = Path(retry["prompt"]).read_text()
@@ -1337,7 +1338,7 @@ def test_component_failure_omitted_from_writer_report_returns_to_its_owner(cli, 
     assert "--area sibling" in prompt and failed["fp_after"] in prompt
     code, _, _ = cli("evidence", "run", "--area", "sibling")
     assert code
-    stopped, _ = deliver(cli, tmp_path, retry, writer_result(observations=drafts_for(cli)), "native-owner")
+    stopped, _ = deliver(cli, tmp_path, retry, writer_result(observations=drafts_for(st)), "native-owner")
     assert stopped["stop"] == "DONE" and "Repeated component failure" in stopped["summary"]
     assert only(step(cli)[0], "writer")["requires_supervision"]
 

@@ -16,7 +16,8 @@ import time
 import pytest
 
 from al.installer.runtime_pin_boot import CHILD
-from al.installer.runtime_service_boot import program
+from al.installer.runtime_pin_cache import RACY_NS, record_path
+from al.installer.runtime_service_boot import control as service_control, program
 from al.installer.bootstrap import bootstrap_cli
 from al.installer.source_materialization import write_captured
 from al.installer.validator_origin import capture_canonical, verify_snapshot
@@ -145,7 +146,9 @@ class Setup:
         stage = 'service-' + action if action in {'status', 'stop'} else 'service-control'
         result = self.measured(stage, lambda: invoke([self.launcher, "service", action], self.repo, self.env))
         assert result.returncode == 0, result.stdout + result.stderr
-        rows = json.loads(result.stdout)["services"]
+        return self.observe_services(json.loads(result.stdout)["services"])
+
+    def observe_services(self, rows):
         from al.installer.activity_process import identity
         from al.installer.owned_process import group_members
         for row in rows:
@@ -190,7 +193,9 @@ class Setup:
         return self.wait(ready)
 
     def served(self, pin=None):
-        rows = [row for row in self.control("status") if pin is None or row["pin_identity"] == pin]
+        storage = self.home / "installer/al-run-pins"
+        rows = self.observe_services(service_control(storage, "status")["services"])
+        rows = [row for row in rows if pin is None or row["pin_identity"] == pin]
         return sum(row["commands_served"] for row in rows)
 
     def pin_of(self, session):
@@ -430,7 +435,25 @@ def test_tampered_pin_is_detected(setup, restored_pin):
     service = Path(rows[0]["directory"])
     log = service / "log"
     prior_log = log.read_bytes() if log.exists() else b""
-    member = setup.home / "installer/al-run-pins/pins" / pin["pin_identity"] / "payload/codex/skills/al/scripts/al_state.py"
+    storage = setup.home / "installer/al-run-pins/pins"
+    pin_root = storage / pin["pin_identity"]
+    cache = record_path(storage, pin["pin_identity"])
+    # The cache refuses recent filesystem timestamps. This also runs independently
+    # when only this case is selected and the shared launcher was just created.
+    stamps = (entry.stat() for entry in (pin_root, *pin_root.rglob("*")))
+    newest = max(max(stamp.st_mtime_ns, stamp.st_ctime_ns) for stamp in stamps)
+    remaining = (newest + RACY_NS - time.time_ns()) / 1e9
+    if remaining > 0:
+        time.sleep(min(remaining, RACY_NS / 1e9))
+    first = setup.run("s1", "show", "--line", service=False)
+    assert first[0] == 0, first
+    written = cache.stat()
+    assert written.st_mode & 0o777 == 0o600
+    second = setup.run("s1", "show", "--line", service=False)
+    assert second[0] == 0 and second[1].decode().startswith("AL │"), second
+    reused = cache.stat()
+    assert (reused.st_ino, reused.st_mtime_ns) == (written.st_ino, written.st_mtime_ns)
+    member = pin_root / "payload/codex/skills/al/scripts/al_state.py"
     mode = member.stat().st_mode
     member.chmod(0o600)
     with member.open("a") as handle:
@@ -457,10 +480,15 @@ def test_tampered_pin_is_detected(setup, restored_pin):
     assert started.returncode != 0
     assert b"runtime pin member changed" in started.stderr
     assert not (directory / "s").exists() and not (directory / "token").exists()
-    # The command refuses through the in-process path; no service is left serving it.
-    code, _, _ = setup.run("s1", "show", "--json")
-    assert code != 0
-    time.sleep(1)
+    # A launcher starting a new service truncates its log before spawning. Observe
+    # the settled service's actual log and socket state across the refused command.
+    wait_service_exit(setup.owned_services[rows[0]["pid"]])
+    stopped_log = log.read_bytes()
+    stopped_stat = log.stat()
+    code, out, err = setup.run("s1", "show", "--json")
+    assert code != 0 and b"runtime pin payload changed" in out + err
+    assert (log.stat().st_ino, log.stat().st_mtime_ns) == (stopped_stat.st_ino, stopped_stat.st_mtime_ns)
+    assert log.read_bytes() == stopped_log
     assert not setup.control("status")
     shutil.rmtree(directory)
 

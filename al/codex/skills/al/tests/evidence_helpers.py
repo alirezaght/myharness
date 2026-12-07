@@ -3,7 +3,6 @@ import json
 import sys
 from pathlib import Path
 from hook_regression_helpers import manifest_for
-from launcher_context import admit_planning, observe_behavior
 
 PY = sys.executable
 SAME_SESSION = "al-test"
@@ -58,6 +57,7 @@ def git(repo, *args):
 
 def start_implementation(cli, tmp_path, anticipated_paths=("svc/app.py", "svc/fixed")):
     """Enter a supported STANDARD implementation route with sourced N/A gates."""
+    from launcher_context import admit_planning
     for args in (
         ("start", "--spec", "Verify a scoped implementation and preserve its repository evidence."),
         ("spec-gate", "SPEC_READY"),
@@ -160,15 +160,17 @@ def _review_report_v2(state, stage, invocation, findings, prior_resolutions, ins
     return report
 
 
-def complete_review(cli, tmp_path, blocking=True, inspect_report=None):
+def complete_review(cli, tmp_path, blocking=True, inspect_report=None, *, candidate_gates_run=False):
+    from launcher_context import observe_behavior
     state = fixture_state(cli)
     if any(item.get("blocking", 0) for item in state["review_history"]):
         source = Path.cwd() / "svc/app.py"
         source.write_text(f"x = {len(state['review_history']) + 1}\n")
         result, out, err = cli("evidence", "run", "--area", "suite", "--fresh")
         assert result == 0, f"corrected candidate verification failed: {result} {out}{err}"
-    result, out, err = cli("gates", "run", "--stage", "candidate")
-    assert result == 0, f"required candidate gates failed: {result} {out}{err}"
+    if not candidate_gates_run:
+        result, out, err = cli("gates", "run", "--stage", "candidate")
+        assert result == 0, f"required candidate gates failed: {result} {out}{err}"
     observe_behavior(cli, directory=tmp_path, compact=True)
     result, out, err = cli("review-start")
     assert result == 0, f"review-start failed with {result}: {out}{err}"

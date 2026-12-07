@@ -6,10 +6,6 @@ from pathlib import Path
 
 import pytest
 
-import al_proof_json as J
-import al_store
-from launcher_context import observe_behavior
-from test_planning_template import _filled
 
 
 def ok(cli, *args):
@@ -46,6 +42,7 @@ def report(cli, tmp_path, value, invocation="architect-revision"):
 
 
 def readmit(cli, tmp_path, invocation="architect-revision"):
+    from test_planning_template import _filled
     issued = packet(cli)
     saved = report(cli, tmp_path, _filled(issued), invocation)
     ok(cli, "planning", "admit", "--file", saved["materialized_obligations"]["stored_path"])
@@ -58,6 +55,9 @@ def walk(cli, *phases):
 
 
 def test_admitted_run_revises_through_the_ordinary_planning_route(cli, state_file, tmp_path, run_state):
+    import al_proof_json as J
+    import al_store
+    from test_planning_template import _filled
     run_state("finalizing")
     before = load(state_file)
     admitted = copy.deepcopy(before["proof_admission"])
@@ -118,6 +118,9 @@ def test_admitted_run_revises_through_the_ordinary_planning_route(cli, state_fil
 
 
 def test_report_lineage_is_validated_against_the_recorded_revision(cli, state_file, tmp_path, run_state):
+    import al_proof_json as J
+    import al_store
+    from test_planning_template import _filled
     import al_planning as planning
     run_state("implemented")
     admitted = load(state_file)["proof_admission"]
@@ -136,6 +139,8 @@ def test_report_lineage_is_validated_against_the_recorded_revision(cli, state_fi
 
 
 def test_observations_under_the_old_authority_no_longer_count(cli, state_file, tmp_path, run_state):
+    import al_store
+    from launcher_context import observe_behavior
     from al_behavior_observations import behavior_gaps
     run_state("verified")
     observe_behavior(cli, compact=True)
@@ -172,6 +177,7 @@ def test_recovery_after_revision_leads_to_a_current_planning_packet(cli, state_f
 
 
 def test_revising_twice_continues_the_lineage(cli, state_file, tmp_path, run_state):
+    import al_proof_json as J
     run_state("implemented")
     first = load(state_file)["proof_admission"]
     revise(cli, "First Architect revision.")
@@ -219,6 +225,7 @@ def test_refusals_leave_the_state_unchanged(cli, state_file, tmp_path, run_state
 
 
 def test_revision_is_refused_after_review_started(cli, state_file, run_state):
+    from launcher_context import observe_behavior
     run_state("verified")
     observe_behavior(cli, compact=True)
     ok(cli, "review-start")

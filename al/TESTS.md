@@ -323,8 +323,9 @@ launcher; the complete status list must name exactly s1's bound pin. Read-only i
 fixtures bootstrap the canonical source into private verified snapshots. A separate source
 variant is materialized from the verified closure for the two-runtime case; neither the working
 checkout nor the sealed snapshot is edited. Canonical closure and original snapshot are checked
-afterward. The pin-cache public integration has its own read-only fixture; generic `launched`
-remains available unchanged for source-mutating consumers, and all 24 pin-cache cases remain.
+afterward. The public pin-cache reuse and refusal checks share the service's real tamper journey. Two in-process
+launcher reads must reuse the private cache inode before the edit. The service and the public CLI
+then independently refuse the damaged pin. The cache decision tests retain their private fixtures.
 
 `WorkspaceJourney(..., workspace_profile_dir=...)` optionally profiles the actual workspace
 installer argv with `python -I -S -B -m cProfile -o ...` before its script path. Outputs have

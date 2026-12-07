@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import stat
+import sys
 
 import al_snapshot
 import al_store
@@ -49,6 +50,41 @@ def _direct(root, path):
     return ('other', stat.S_IFMT(value.st_mode))
 
 
+def _observe_membership(root):
+    from al_scope import git_bytes
+    head = al_snapshot._run(root, ['rev-parse', '--verify', 'HEAD^{commit}'], timeout=30).strip()
+    raw = git_bytes('ls-files', '--others', '--exclude-standard', '-z', root=root)
+    return head, {os.fsdecode(name.rstrip(b'/')) for name in raw.split(b'\0') if name}
+
+
+def _observe_files(root, tree):
+    rows = al_snapshot.entries(root, tree)
+    regular = sorted(path for path, row in rows.items() if row[0] in _FILE_MODES)
+    return rows, al_snapshot.convertible(root, regular)
+
+
+def _observe_tree(root):
+    # The snapshot uses a private index. Neither the real HEAD nor untracked
+    # membership needs to wait for tree creation, enumeration and conversion checks.
+    import al_retry_control
+    if (sys.platform == 'darwin' and al_retry_control.current() is None
+            and al_snapshot.operator_source(root) is None
+            and not any(os.environ.get(key) for key in ('AL_SERVICE_FD', 'AL_SERVICE_SNAPSHOT',
+                                                         'AL_SNAPSHOT_OBJECTS'))):
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            try:
+                listing = pool.submit(contextvars.copy_context().run, _observe_membership, root)
+            except RuntimeError:
+                pass  # The host cannot create a thread. Use the same serial reads.
+            else:
+                tree = al_snapshot.snapshot(root)
+                return (tree, *_observe_files(root, tree), *listing.result())
+    tree = al_snapshot.snapshot(root)
+    membership = _observe_membership(root)
+    return (tree, *_observe_files(root, tree), *membership)
+
+
 class Observation:
     """One observation of the working copy: tree, residual state and exact tree entries."""
 
@@ -60,17 +96,10 @@ class Observation:
         baseline = G.tree_entries(root, base)
         if G.paths(baseline, head, index):
             raise al_snapshot.Unavailable('gitlinks are observed by the records themselves')
-        self.tree = al_snapshot.snapshot(root)
-        self.head = al_snapshot._run(root, ['rev-parse', '--verify', 'HEAD^{commit}'], timeout=30).strip()
-        from al_scope import git_bytes
-        # The same untracked listing the records use (repository, info and global excludes).
-        untracked = {os.fsdecode(raw.rstrip(b'/')) for raw in git_bytes(
-            'ls-files', '--others', '--exclude-standard', '-z', root=root).split(b'\0') if raw}
+        self.tree, tree, convertible, self.head, untracked = _observe_tree(root)
         self.index = {os.fsdecode(raw): entry for raw, entry in index.items()}
         candidates = set(self.index) | untracked | {os.fsdecode(raw) for raw in (*head, *baseline)}
         self.untracked = untracked
-        tree = al_snapshot.entries(root, self.tree)
-        convertible = al_snapshot.convertible(root, sorted(p for p, row in tree.items() if row[0] in _FILE_MODES))
         self.exact = {p: row for p, row in tree.items()
                       if (row[0] in _FILE_MODES and p not in convertible) or row[0] == '120000'}
         self.modes, self.direct = {}, {}
