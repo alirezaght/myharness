@@ -19,6 +19,7 @@ still loads the user's ~/.codex/AGENTS.md; files the shell can read are not sand
 Outward actions (issues, pushes, releases) are left to the developer's own session.
 """
 
+import functools
 import json
 import os
 import subprocess
@@ -84,6 +85,24 @@ WRITER_DENY = [
     "Bash(scp:*)",
 ]
 WRITER_TOOLS = "Read,Glob,Grep,Edit,Write,Bash,Skill,Agent"
+# URL prefixes of network remotes; `git@` covers the scp-like form `git@host:path`.
+_NETWORK_REMOTES = ("https://", "http://", "ssh://", "git://", "git@")
+
+
+@functools.cache
+def _docker_endpoint():
+    """The active Docker context's endpoint (colima, Docker Desktop), or None."""
+    try:
+        out = subprocess.run(
+            ["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    host = out.stdout.strip()
+    return host if out.returncode == 0 and "://" in host else None
 
 
 def agent_env(base=None):
@@ -94,11 +113,15 @@ def agent_env(base=None):
     # Stored logins stay out of reach of the agent's shell: GitHub CLI, cloud CLIs, registries.
     for key, value in _CONFIG_REDIRECTS.items():
         env[key] = value
+    # Without its config folder Docker would lose the active context, so the endpoint is kept.
+    if "DOCKER_HOST" not in env and (endpoint := _docker_endpoint()):
+        env["DOCKER_HOST"] = endpoint
     # Git: no prompts, no stored credentials (an empty helper resets the list), no SSH keys, and
-    # every push URL rewritten to one that cannot be reached.
-    extra = [
-        ("credential.helper", ""),
-        ("url.harness-push-blocked:/.pushInsteadOf", ""),
+    # every network push URL rewritten to one that cannot be reached. Pushes to a local path or
+    # file:// remote (tests of git tooling do that) still work.
+    extra = [("credential.helper", "")]
+    extra += [("url.harness-push-blocked:/.pushInsteadOf", p) for p in _NETWORK_REMOTES]
+    extra += [
         (
             "core.sshCommand",
             "ssh -F /dev/null -o IdentitiesOnly=yes -o IdentityFile=/dev/null -o BatchMode=yes",

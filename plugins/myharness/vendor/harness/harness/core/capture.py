@@ -40,6 +40,24 @@ def branch(repo):
         return None  # detached
 
 
+def _clear_hidden_bits(repo, env):
+    """`add -A` skips files marked skip-worktree or assume-unchanged, so a writer's edit to one
+    would never be captured. Clear the marks on the copied index for files that are present (a
+    sparse checkout's absent files keep theirs, so they are not taken as deleted)."""
+    listed = git(repo, "ls-files", "-v", "-z", env=env, timeout=900).split("\0")
+    hidden = [
+        entry[2:]
+        for entry in listed
+        if len(entry) > 2
+        and (entry[0] == "S" or entry[0].islower())
+        and (Path(repo, entry[2:]).is_file() or Path(repo, entry[2:]).is_symlink())
+    ]
+    # One flag per call: given both, update-index applies only the last.
+    for flag in ("--no-skip-worktree", "--no-assume-unchanged"):
+        for i in range(0, len(hidden), 500):
+            git(repo, "update-index", flag, "--", *hidden[i : i + 500], env=env)
+
+
 def snapshot(repo, start_head, parent, ref, message):
     """Commit the working tree (tracked changes and untracked, non-ignored files) onto `parent`.
 
@@ -61,6 +79,7 @@ def snapshot(repo, start_head, parent, ref, message):
             shutil.copyfile(real, index)
         else:
             git(repo, "read-tree", parent, env=env)
+        _clear_hidden_bits(repo, env)
         git(repo, "add", "-A", "--", ":/", env=env, timeout=900)
         tree = git(repo, "write-tree", env=env, timeout=900).strip()
     commit = git(

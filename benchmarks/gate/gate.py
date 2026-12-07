@@ -115,16 +115,28 @@ def harness_results(product):
     return sorted(git.glob("*/result.json")) if git.is_dir() else []
 
 
+def is_worker(pid, task):
+    """A live Harness worker for `task`: a stale pid file may name a process that reused it."""
+    try:
+        os.kill(pid, 0)
+        command = subprocess.run(
+            ["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=10
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "harness.core run" in command and f" {task} " in f"{command} "
+
+
 def workers(product):
     """Process groups of Harness workers running for this arm (each runs in its own group)."""
     pids = []
     for path in (product / ".git/myharness/tasks").glob("*/worker.pid"):
         try:
             pid = int(path.read_text())
-            os.kill(pid, 0)
         except (OSError, ValueError):
             continue
-        pids.append(pid)
+        if is_worker(pid, path.parent.name):  # never a process that reused a stale pid
+            pids.append(pid)
     return pids
 
 
@@ -220,8 +232,16 @@ def run_arm(name, out, folder, task, first, argv, env, home, budget=None, harnes
     # A detached Harness worker may outlive the session's last turn: the arm ends with it.
     while workers(product) and not watch.over and time.time() - start < 3600:
         time.sleep(2)
-    if watch.over:
+    if workers(product):  # over budget or past the hour: nothing may edit the product now
         stop_all(None, product)
+        deadline = time.time() + 30
+        while workers(product) and time.time() < deadline:
+            time.sleep(1)
+        for pid in workers(product):
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except OSError:
+                pass
     end = time.time()
     watch.done.set()
     watch.join()

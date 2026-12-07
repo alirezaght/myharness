@@ -135,9 +135,12 @@ class Run:
                     self.note(Stop("mutants_failed", f"{type(exc).__name__}: {exc}"[:300]))
                     result["unverified"].append("mutants_failed")
                 if result["mutants"] and result["mutants"]["unreliable"]:
+                    # The test command fails on the reformatted file itself, so its mutants were
+                    # dropped: the tests' strength on that file is unknown.
                     self.note(
                         Stop("mutants_unreliable", ", ".join(result["mutants"]["unreliable"]))
                     )
+                    result["unverified"].append("mutants_unreliable")
             else:
                 self.note(Stop("mutants_unsupported"))
         self.stage(

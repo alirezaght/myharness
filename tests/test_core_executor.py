@@ -437,12 +437,24 @@ def test_an_agent_environment_cannot_push_or_use_stored_git_credentials(tmp_path
     )
     subprocess.run(["git", "remote", "add", "origin", str(remote)], cwd=work, check=True)
     env = agent_env()
+    # A local remote still takes a push: tests of git tooling push to bare repositories.
     push = subprocess.run(
-        ["git", "push", "origin", "HEAD:main"], cwd=work, env=env, capture_output=True
+        ["git", "push", "-q", "origin", "HEAD:main"], cwd=work, env=env, capture_output=True
     )
-    assert push.returncode != 0
-    heads = subprocess.check_output(["git", "ls-remote", str(remote)], text=True)
-    assert heads == "", "nothing reached the remote"
+    assert push.returncode == 0, push.stderr
+    assert "refs/heads/main" in subprocess.check_output(
+        ["git", "ls-remote", str(remote)], text=True
+    )
+    # Every network remote form is rewritten to an address that cannot be reached.
+    for url in ("https://github.com/o/r.git", "ssh://git@host/r", "git@github.com:o/r.git"):
+        subprocess.run(["git", "remote", "set-url", "origin", url], cwd=work, check=True)
+        pushed_to = subprocess.check_output(
+            ["git", "remote", "get-url", "--push", "origin"], cwd=work, env=env, text=True
+        )
+        assert pushed_to.startswith("harness-push-blocked:/"), pushed_to
+        assert subprocess.run(
+            ["git", "push", "origin", "HEAD:main"], cwd=work, env=env, capture_output=True
+        ).returncode
     helpers = subprocess.check_output(
         ["git", "config", "--get-all", "credential.helper"], cwd=work, env=env, text=True
     ).split("\n")
@@ -509,3 +521,44 @@ def test_worktrees_share_the_store_but_not_their_latest_task(repo, tmp_path):
     assert main_store.root == wt_store.root
     task = main_store.create("in the main checkout")
     assert main_store.latest() == task and wt_store.latest() is None
+
+
+def test_mutants_dropped_because_the_command_rejects_reformatting_are_never_approved(
+    repo, monkeypatch
+):
+    def dropped(*args, **kwargs):
+        return dict(total=0, killed=0, survivors=[], findings=[], unreliable=["calc.py"], skipped=0)
+
+    monkeypatch.setattr(mutants, "run", dropped)
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert result["status"] == "needs_attention" and result["tests"]["passed"]
+    assert "mutants_unreliable" in {n["code"] for n in result["notes"]}
+
+
+def test_running_a_finished_task_again_returns_its_record_until_it_is_amended(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store = Store(repo["repo"])
+    task = store.create("Add clamp(x): values above 10 become 10.")
+    argv = ["run", task, "--executable", str(repo["fake"]), "--repository", str(repo["repo"])]
+    assert cli.main(argv) == 0
+    first = json.loads((store.folder(task) / "result.json").read_text())
+    writers = len(calls(repo))
+    assert cli.main(argv) == 0
+    assert len(calls(repo)) == writers, "a finished task never starts a second writer"
+    assert json.loads((store.folder(task) / "result.json").read_text()) == first
+    assert not (store.folder(task) / "worker.pid").exists(), "the worker removes its pid file"
+    store.amend(task, "Values below 0 become 0 as well.")
+    assert store.get(task)["status"] == "amended"
+    cli.main(argv)
+    assert len(calls(repo)) > writers, "an amended task runs again"
+
+
+def test_a_stale_pid_file_naming_another_process_is_not_a_worker(repo, capsys):
+    store = Store(repo["repo"])
+    task = store.create("Add clamp(x).")
+    (store.folder(task) / "worker.pid").write_text(str(os.getpid()))  # alive, but not a worker
+    assert cli._worker(store, task) is None
+    assert cli.wait_for(store, task, 5) == 3
+    assert "not running and no result" in capsys.readouterr().err

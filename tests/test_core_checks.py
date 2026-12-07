@@ -112,3 +112,21 @@ def test_lockfiles_are_summarized_so_the_reviewer_sees_the_code(repo):
     git(r, "commit", "-qm", "big")
     text, complete = capture.review_diff(r, head, git(r, "rev-parse", "HEAD"), limit=5000)
     assert not complete and text.endswith("[diff truncated: the rest was not shown]\n")
+
+
+def test_a_writer_edit_to_a_file_the_developer_marked_skip_worktree_is_captured(repo):
+    r, base, commit = repo
+    (r / "settings.py").write_text("DEBUG = False\n")
+    git(r, "add", "settings.py")
+    git(r, "commit", "-qm", "settings")
+    head = git(r, "rev-parse", "HEAD")
+    git(r, "update-index", "--skip-worktree", "settings.py")
+    git(r, "update-index", "--assume-unchanged", "tools/calc.py")
+    (r / "settings.py").write_text("DEBUG = True\n")
+    (r / "tools/calc.py").write_text(CALC + "\nLIMIT = 3\n")
+    snap = capture.snapshot(r, head, head, "refs/myharness/t/round-1", "round 1")
+    changed = git(r, "diff", "--name-only", head, snap).split()
+    assert changed == ["settings.py", "tools/calc.py"]
+    # the developer's own marks are untouched
+    assert git(r, "ls-files", "-v", "settings.py").startswith("S ")
+    assert git(r, "ls-files", "-v", "tools/calc.py").startswith("h ")

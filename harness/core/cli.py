@@ -68,12 +68,26 @@ def _alive(pid):
     return True
 
 
+def is_worker(pid, task=None):
+    """Whether `pid` is a live Harness worker (for `task`, if given). A pid alone is not enough:
+    a stale pid file may name a process that reused the number."""
+    if not _alive(pid):
+        return False
+    try:
+        command = subprocess.run(
+            ["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=10
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return True  # cannot tell; assume it is ours rather than start a second run
+    return "harness.core run" in command and (task is None or f" {task} " in f"{command} ")
+
+
 def _worker(store, task):
     try:
         pid = int((store.folder(task) / "worker.pid").read_text())
     except (OSError, ValueError):
         return None
-    return pid if _alive(pid) else None
+    return pid if is_worker(pid, task) else None
 
 
 def _report(result, as_json, store):
@@ -94,6 +108,9 @@ def wait_for(store, task, seconds, as_json=False):
         if row["status"] in FINAL and row["result"]:
             return _report(json.loads(row["result"]), as_json, store)
         if not _worker(store, task):
+            row = store.get(task)  # it may have finished since the status was read
+            if row["status"] in FINAL and row["result"]:
+                return _report(json.loads(row["result"]), as_json, store)
             log = store.folder(task) / "worker.log"
             print(f"task {task}: not running and no result; see {log}", file=sys.stderr)
             return 3
@@ -220,6 +237,15 @@ def main(argv=None):
         task = store.create(spec_text, None) if args.spec_file else (args.task or store.latest())
         if not task:
             raise Stop("unknown_task", "no recorded request")
+        row = store.get(task)
+        if not args.foreground and row["status"] in FINAL and row["result"]:
+            # Running a finished task again would overwrite its record; give the record instead.
+            print(
+                f"task {task} already finished; `harness amend {task}` with new answers runs "
+                "it again",
+                file=sys.stderr,
+            )
+            return _report(json.loads(row["result"]), args.json, store)
         if not args.foreground:
             start_worker(store, task, repo, args)
             return wait_for(store, task, args.wait, args.json)
@@ -236,7 +262,10 @@ def main(argv=None):
             log=(lambda m: print(m, file=sys.stderr)) if args.verbose else (lambda m: None),
             use_context=not args.no_context,
         )
-        result = run.execute()  # records a stopped result itself before raising
+        try:
+            result = run.execute()  # records a stopped result itself before raising
+        finally:
+            (store.folder(task) / "worker.pid").unlink(missing_ok=True)
         return _report(result, args.json, store)
     except Stop as stop:
         print(f"harness stopped ({stop.kind}): {stop}\n{stop.remedy}", file=sys.stderr)
