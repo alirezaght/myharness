@@ -272,19 +272,14 @@ class Run:
         if not complete:
             self.note(Stop("review_partial", "the diff exceeded the review limit"))
         self.ownership = None
-        extra = [packet] if packet else []
-        if self.analysis:
-            extra.append("## The writer's CHANGE block\n" + self.analysis)
-        if self.coordination and self.coordination["suspected"]:
-            extra.append(coordination.reviewer_section(self.coordination))
-        asked = bool(self.coordination and self.coordination["suspected"])
         text = review.packet(
             self.spec,
             diff,
+            analysis=self.analysis,
+            context=packet or None,
+            coordination=self.coordination,
             previous=previous,
-            context="\n\n".join(extra) or None,
             command=command,
-            ownership=asked,
         )
         try:
             try:
@@ -466,7 +461,7 @@ class Run:
                     if (m["path"], m["line"], m["description"]) not in claims
                 ]
                 sources += ["mutants"] * (len(findings) - len(sources))
-            findings += review_findings
+            findings += [f["text"] for f in review_findings]
             sources += ["reviewer"] * len(review_findings)
             if checked and (checked["mutants"] or {}).get("unreliable") and round_ < self.rounds:
                 findings.append(

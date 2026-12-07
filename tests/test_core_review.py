@@ -1,0 +1,186 @@
+"""The review packet and the reviewer's reply: four questions in, findings with their kind out."""
+
+import json
+import re
+
+import pytest
+
+from harness.core import review
+
+REQUEST = "Change fee so values above 10 cost 5."
+DIFF = "--- a/calc.py\n+++ b/calc.py\n@@ -1 +1,3 @@\n+def fee(x):\n+    return 5 if x > 10 else 0\n"
+
+
+def questions(text):
+    """The checklist's numbered questions, joined across their wrapped lines."""
+    items = re.split(r"(?m)^(\d)\. ", text)[1:]
+    return {int(n): " ".join(body.split()) for n, body in zip(items[::2], items[1::2], strict=True)}
+
+
+def reply(*findings, verdict="REQUEST_CHANGES", **extra):
+    return "Here is my review:\n" + json.dumps(
+        dict(verdict=verdict, findings=list(findings), **extra)
+    )
+
+
+def test_the_checklist_asks_cause_removal_requirement_and_risk():
+    text = review.packet(REQUEST, DIFF)
+    asked = questions(text)
+    assert sorted(asked) == [1, 2, 3, 4]
+    assert asked[1].startswith("Cause") and "component that owns it" in asked[1]
+    assert asked[2].startswith("Removal") and "existing code" in asked[2]
+    assert asked[3].startswith("Requirement") and "untested" in asked[3]
+    assert asked[4].startswith("Risk") and "security hole" in asked[4]
+    # the judgment calls moved from the code checks (spec §3, 2026-12-08)
+    for call in (
+        "every caller already guarantees",
+        "restate the next line",
+        "docstrings on new private helpers",
+        "assert on internals",
+        "existing patterns",
+    ):
+        assert call in asked[2], call
+    for call in (
+        "per item in a loop",
+        "unbounded read on a request path",
+        "guard its sibling routes share",
+    ):
+        assert call in asked[4], call
+    # mutation testing and boundary-value hunting left the default review
+    assert "mutant" not in text.lower() and "boundary values" not in text.lower()
+    # every finding names its kind
+    assert '"kind": "cause" | "remove" | "reuse" | "requirement" | "risk"' in text
+    assert '"ownership"' not in text
+
+
+def test_findings_carry_their_kind():
+    findings = [
+        dict(kind=kind, where=f"calc.py:{n}", problem=f"problem {n}", fix=f"fix {n}")
+        for n, kind in enumerate(review.KINDS, 1)
+    ]
+    verdict, parsed = review.parse(reply(*findings))
+    assert verdict == "REQUEST_CHANGES"
+    assert [f["kind"] for f in parsed] == list(review.KINDS)
+    for n, f in enumerate(parsed, 1):
+        assert f["text"] == f"calc.py:{n}: problem {n} Fix: fix {n}"
+
+
+@pytest.mark.parametrize("given", [None, "style", "", 3, ["risk"], {"kind": "risk"}])
+def test_a_finding_without_or_with_an_unknown_kind_is_a_requirement(given):
+    finding = dict(where="calc.py:2", problem="fee(11) returns 0")
+    if given is not None:
+        finding["kind"] = given
+    _, parsed = review.parse(reply(finding, "a finding given as plain text"))
+    assert parsed == [
+        dict(kind="requirement", text="calc.py:2: fee(11) returns 0"),
+        dict(kind="requirement", text="a finding given as plain text"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "given, kind",
+    [(" Remove ", "remove"), ("REUSE", "reuse"), ("Removal", "remove"), ("Risk", "risk")],
+)
+def test_a_kind_is_read_in_any_case_or_by_its_question(given, kind):
+    _, parsed = review.parse(reply(dict(kind=given, where="calc.py:2", problem="p")))
+    assert parsed[0]["kind"] == kind
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Looks fine to me.",
+        '{"verdict": "LGTM", "findings": []}',
+        '{"verdict": "APPROVE", "findings": [}',
+    ],
+)
+def test_a_reply_without_a_valid_verdict_is_unparsed(text):
+    assert review.parse(text) == (None, [])
+
+
+def test_findings_are_capped_and_a_malformed_list_is_empty():
+    many = [dict(kind="remove", where=f"a.py:{n}", problem="p") for n in range(9)]
+    assert len(review.parse(reply(*many))[1]) == 6
+    assert review.parse(json.dumps(dict(verdict="APPROVE", findings="none"))) == ("APPROVE", [])
+
+
+CANDIDATES = [
+    dict(kind="single_use", path="calc.py", line=4, text="def _bump(x):", symbol="_bump"),
+]
+RISKS = [dict(kind="tls_off", path="client.py", line=7, text="requests.get(url, verify=False)")]
+COORDINATION = dict(
+    defect=True,
+    suspected=True,
+    keys=["settle_now"],
+    signals=[
+        dict(kind="new_key", path="client.py", line=2, text="return {'settle_now': True}"),
+        dict(kind="gated", path="server.py", line=2, text="if body.get('settle_now'):"),
+    ],
+)
+ANALYSIS = "CAUSE: the server waits for a follow-up\nOWNER: the server holds the state"
+
+
+def test_the_packet_carries_analysis_candidates_risks_and_the_coordination_question():
+    text = review.packet(
+        REQUEST,
+        DIFF,
+        analysis=ANALYSIS,
+        context="## Repository context\ncalc.py:1 `def fee(x):`",
+        candidates=CANDIDATES,
+        risks=RISKS,
+        coordination=COORDINATION,
+        previous=["calc.py:2: fee(11) returns 0"],
+        command="pytest -q",
+    )
+    assert "## The writer's CHANGE block\n" + ANALYSIS in text
+    assert "## Repository context\ncalc.py:1 `def fee(x):`" in text
+    assert "## Removal candidates" in text and "calc.py:4 single_use `_bump`" in text
+    assert "## Risk signals" in text and "client.py:7 tls_off" in text
+    assert "## Coordination check" in text and "`settle_now`" in text
+    assert '"ownership": "owner" | "coordination"' in text
+    assert "- calc.py:2: fee(11) returns 0" in text
+    assert "`pytest -q`" in text and "existing tests" in text
+    assert "no CHANGE block" not in text
+    # sections come before the questions they inform
+    assert text.index("## Risk signals") < text.index("\n1. Cause")
+
+
+def test_without_a_change_block_or_signals_the_packet_says_so_and_skips_their_sections():
+    nothing = dict(COORDINATION, suspected=False, signals=[])
+    text = review.packet(REQUEST, DIFF, candidates=[], risks=[], coordination=nothing)
+    assert "The writer gave no CHANGE block" in text
+    for section in (
+        "CHANGE block\n",
+        "## Removal candidates",
+        "## Risk signals",
+        "## Coordination",
+    ):
+        assert section not in text, section
+    assert '"ownership"' not in text
+    # one prose line that happens to start with a field is not a CHANGE block
+    prose = review.packet(REQUEST, DIFF, analysis="CHANGE: I updated calc.py")
+    assert "The writer gave no CHANGE block" in prose and "I updated calc.py" in prose
+    assert "## The writer's CHANGE block" not in prose
+
+
+def test_test_evidence_is_carried_only_when_given():
+    tests = dict(command="pytest -q", exit=1, tail="FAILED test_calc.py::test_edges")
+    assert "FAILED test_calc.py::test_edges" in review.packet(REQUEST, DIFF, tests=tests)
+    assert "## Delivered tests" not in review.packet(REQUEST, DIFF)
+
+
+@pytest.mark.parametrize(
+    "text, answer",
+    [
+        ('{"verdict": "APPROVE", "ownership": "owner", "findings": []}', "owner"),
+        ('x {"verdict": "REQUEST_CHANGES", "ownership": "coordination"} y', "coordination"),
+        ('{"verdict": "APPROVE", "ownership": "both"}', None),
+        ('{"verdict": "APPROVE", "findings": []}', None),
+        ("[1, 2]", None),
+        ("{not json}", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_the_ownership_answer_is_owner_coordination_or_none(text, answer):
+    assert review.ownership(text) == answer

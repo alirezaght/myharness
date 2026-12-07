@@ -1,58 +1,96 @@
 """One fresh, tool-less review over a bounded packet: the request, the diff and the checks.
 
 The reviewer cannot read or run anything; everything it judges is in the packet, so its cost is one
-call. It returns a verdict and concrete findings, which go back to the writer unchanged.
+call. It answers four questions (cause, removal, requirement, risk) and returns a verdict and
+findings, each with the kind of question it answers; they go back to the writer unchanged.
 """
 
 import json
 import re
 
-CHECKLIST = """Check, against the request:
-1. Every stated requirement is implemented, including each error case and its exact status/shape.
-2. Input validation at the public boundary: wrong and look-alike types, missing or extra fields,
-   values at and beyond every limit (including input the parser or a conversion cannot handle),
-   oversized or malformed payloads, and validation happening before any lookup or write.
-3. Atomicity and concurrency where the request asks for it: every read and write that must be
-   atomic happens under the same lock or transaction, and concurrent paths share it.
-4. Existing behavior is retained.
-5. The delivered tests would fail if each requirement above were broken: they exercise the
-   boundaries and, for writes, check the right records changed and bystanders did not.
-6. The test command Harness runs covers the repository's existing tests as well as the new ones;
-   a command that runs only the new tests, or no tests, is a finding.
-7. For a defect fix: the change repairs the component that owns the facts the outcome depends
-   on. A new flag, cookie, header, retry or follow-up message between components, which the
-   outcome now depends on arriving, is a finding that names the owner-side fix."""
+from . import coordination as coordination_check
+from . import risk, slop
+
+KINDS = ("cause", "remove", "reuse", "requirement", "risk")
+# A reviewer may name the question instead of the kind.
+TITLES = {"removal": "remove"}
+
+CHECKLIST = """Answer four questions, against the request:
+1. Cause (`cause`). Does the change fix the cause in the component that owns it? A new flag,
+   cookie, header, retry or follow-up message the outcome now depends on only moves the problem:
+   name the owner-side fix.
+2. Removal (`remove`, `reuse`). What can be deleted, or replaced with existing code, without
+   losing a stated behavior? Look for defensive checks on values every caller already guarantees,
+   comments that restate the next line, docstrings on new private helpers, tests that assert on
+   internals, and code that breaks the existing patterns or names. Name the lines to delete or the
+   existing code to use.
+3. Requirement (`requirement`). Is a requirement the request states, error cases included, broken
+   or untested, or is existing behavior broken? Nothing the request does not state.
+4. Risk (`risk`). Does the change add a security hole, a per-item or unbounded cost, or a
+   scalability limit on a real path: a query, network or paid call per item in a loop, an
+   unbounded read on a request path, a new route without the guard its sibling routes share? Only
+   with evidence from the diff or the risk signals."""
 
 FORMAT = """Reply with only a JSON object:
 {"verdict": "APPROVE" | "REQUEST_CHANGES",
- "findings": [{"where": "file:line or area", "problem": "what is wrong, concretely",
+ "findings": [{"kind": "cause" | "remove" | "reuse" | "requirement" | "risk",
+               "where": "file:line or area", "problem": "what is wrong, concretely",
                "fix": "the smallest correct change"}]}
-Use REQUEST_CHANGES only for a defect or a missing test you can point to in the diff; list at most
-6 findings, most important first. No style remarks."""
+Use REQUEST_CHANGES only for a finding you can point to in the diff; list at most 6 findings, most
+important first. No other style remarks."""
+
+OWNERSHIP_FORMAT = (
+    FORMAT.replace(
+        '"REQUEST_CHANGES",\n', '"REQUEST_CHANGES",\n "ownership": "owner" | "coordination",\n', 1
+    )
+    + '\n"ownership" answers the coordination check above.'
+)
 
 
-OWNERSHIP_FORMAT = """Reply with only a JSON object:
-{"verdict": "APPROVE" | "REQUEST_CHANGES",
- "ownership": "owner" | "coordination",
- "findings": [{"where": "file:line or area", "problem": "what is wrong, concretely",
-               "fix": "the smallest correct change"}]}
-"ownership" answers the coordination check above. Use REQUEST_CHANGES only for a defect or a
-missing test you can point to in the diff; list at most 6 findings, most important first. No style
-remarks."""
+def _change_block(analysis):
+    """The writer's CHANGE block, or the note that it gave none: one matched field is a prose
+    line that happens to start with a field name, not a block."""
+    if analysis and "\n" in analysis.strip():
+        return "## The writer's CHANGE block\n" + analysis.strip()
+    note = "The writer gave no CHANGE block."
+    return f"{note} The one field it gave: {analysis.strip()}" if analysis else note
 
 
-def packet(request, diff, tests=None, previous=None, context=None, command=None, ownership=False):
+def packet(
+    request,
+    diff,
+    analysis=None,
+    context=None,
+    candidates=None,
+    risks=None,
+    coordination=None,
+    previous=None,
+    command=None,
+    tests=None,
+):
+    """The reviewer's prompt. `analysis` is the writer's CHANGE block (executor.analysis),
+    `context` the context-graph packet, `candidates` and `risks` the slop and risk checks' finds,
+    `coordination` the coordination report; `tests` is the delivered tests' evidence, given only
+    when mutation testing is on."""
+    asked = coordination_check.reviewer_section(coordination) if coordination else ""
     parts = [
         "You are reviewing a change made for this request.",
         "## Request",
         request.strip(),
+        _change_block(analysis),
         "## Diff",
         diff,
+        context,
+        slop.reviewer_section(candidates),
+        risk.reviewer_section(risks),
+        asked,
     ]
-    if context:
-        parts.append(context)
     if command:
-        parts += ["## Test command Harness runs on the captured commit", f"`{command}`"]
+        parts += [
+            "## Test command Harness runs on the captured commit",
+            f"`{command}`\nIt must run the repository's existing tests as well as the new ones; "
+            "if it does not, that is a `requirement` finding.",
+        ]
     if tests:
         parts += [
             "## Delivered tests on the captured commit",
@@ -63,12 +101,21 @@ def packet(request, diff, tests=None, previous=None, context=None, command=None,
             "## Findings from the previous round (check each is resolved)",
             "\n".join(f"- {f}" for f in previous),
         ]
-    parts += [CHECKLIST, OWNERSHIP_FORMAT if ownership else FORMAT]
-    return "\n\n".join(parts)
+    parts += [CHECKLIST, OWNERSHIP_FORMAT if asked else FORMAT]
+    return "\n\n".join(p for p in parts if p)
+
+
+def _kind(value):
+    """A known kind, read in any case or by its question's title; otherwise "requirement"."""
+    if not isinstance(value, str):
+        return "requirement"
+    value = value.strip().strip("`'\"").lower()
+    value = TITLES.get(value, value)
+    return value if value in KINDS else "requirement"
 
 
 def parse(reply):
-    """(verdict, findings) from the reviewer's reply; None verdict when it gave none."""
+    """(verdict, [{kind, text}]) from the reviewer's reply; None verdict when it gave none."""
     match = re.search(r"\{.*\}", reply or "", re.DOTALL)
     if not match:
         return None, []
@@ -79,15 +126,16 @@ def parse(reply):
     verdict = data.get("verdict")
     if verdict not in ("APPROVE", "REQUEST_CHANGES"):
         return None, []
+    found = data.get("findings")
     findings = []
-    for f in data.get("findings") or []:
+    for f in found if isinstance(found, list) else []:
         if isinstance(f, dict):
-            text = f"{f.get('where', '?')}: {f.get('problem', '').strip()}"
+            text = f"{f.get('where', '?')}: {str(f.get('problem') or '').strip()}"
             if f.get("fix"):
-                text += f" Fix: {f['fix'].strip()}"
-            findings.append(text)
+                text += f" Fix: {str(f['fix']).strip()}"
+            findings.append(dict(kind=_kind(f.get("kind")), text=text))
         elif isinstance(f, str):
-            findings.append(f)
+            findings.append(dict(kind="requirement", text=f))
     return verdict, findings[:6]
 
 
