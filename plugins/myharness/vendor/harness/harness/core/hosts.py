@@ -6,8 +6,9 @@ Every agent Harness starts gets only what its role needs:
   hooks or MCP servers. `--setting-sources project,local` keeps user settings out, but the user's
   own ~/.claude/CLAUDE.md and ~/.claude/rules still load unless excluded (`claudeMdExcludes`);
 - the user's sign-in, model, effort and permission mode, so it behaves like the user's session;
-- a role tool allowlist: the writer edits and runs commands in the repository, the reviewer has no
-  tools at all (everything it needs is in its packet);
+- a role tool allowlist: the writer edits, runs commands and uses the repository's own skills and
+  agents, like the developer's session there; the reviewer has no tools at all (everything it
+  needs is in its packet, and the repository's instructions are in its context);
 - an environment without API keys, GitHub or cloud tokens, so it cannot act outward as the user.
 
 Outward actions (issues, pushes, releases) are left to the developer's own session.
@@ -47,7 +48,9 @@ _DROP_EXACT = {
     "SSH_AUTH_SOCK",
 }
 _DROP_PREFIX = ("CLAUDE_CODE_USE_", "MYHARNESS_", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")
-WRITER_TOOLS = "Read,Glob,Grep,Edit,Write,Bash"
+# The writer works like the developer's own session in this repository: its skills and agents
+# included. The reviewer stays tool-less (everything it judges is in its packet).
+WRITER_TOOLS = "Read,Glob,Grep,Edit,Write,Bash,Skill,Agent"
 
 
 def agent_env(base=None):
