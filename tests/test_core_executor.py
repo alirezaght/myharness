@@ -50,7 +50,8 @@ FAKE = textwrap.dedent(f'''\
                 tests = ["from client import send", "from server import handle", "def test_settle():",
                          "    assert handle(send(), {{}}) == {{'done': True}}",
                          "    assert handle({{}}, {{}}) == {{}}"]
-                reply += ("\\nROOT CAUSE:\\n- OWNER: the server holds the state\\n"
+                reply += ("\\nCHANGE:\\n- CAUSE: the server waits for a follow-up\\n"
+                          "- OWNER: the server holds the state\\n"
                           "- CHOICE: the client flag, the smallest change")
                 if scenario == "flag-out-of-scope":
                     reply += "\\nOUT_OF_SCOPE: the server should settle when its state changes"
@@ -60,7 +61,8 @@ FAKE = textwrap.dedent(f'''\
                     "def handle(body, state):\\n    state['done'] = True\\n    return state\\n")
                 tests = ["from client import send", "from server import handle", "def test_settle():",
                          "    assert handle(send(), {{}}) == {{'done': True}}"]
-                reply += ("\\nROOT CAUSE:\\n- OWNER: the server holds the state\\n"
+                reply += ("\\nCHANGE:\\n- CAUSE: the server waits for a follow-up\\n"
+                          "- OWNER: the server holds the state\\n"
                           "- CHOICE: the server settles on its own")
         elif scenario == "claim-then-new":
             cond = "x <= 10" if len(writes) == 1 else "10 >= x"
@@ -328,7 +330,10 @@ def test_context_graph_feeds_both_roles_and_carries_findings_to_the_next_task(re
     writer = [c for c in calls(repo) if c["role"] == "writer"][2]
     assert "--resume" not in writer["args"]
     prompt = writer["prompt"]
-    assert prompt.startswith("Change fee so values above 20 cost 7.\n\n## Repository context")
+    assert prompt.startswith(
+        "Change fee so values above 20 cost 7.\n\nExisting code related to this request. Use "
+        "these before adding anything:\n## Repository context"
+    )
     assert "calc.py:1 `def fee(x):`" in prompt
     assert f"[finding, mutants, resolved, task {first}] calc.py:2: the delivered tests" in prompt
 
@@ -613,7 +618,7 @@ def test_a_coordination_patch_goes_back_to_the_writer_until_the_owner_settles(re
     ).execute()
     writers = [c for c in calls(repo) if c["role"] == "writer"]
     reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
-    assert "ROOT CAUSE:" in writers[0]["prompt"] and "OWNER:" in writers[0]["prompt"]
+    assert "- ORDERS:" in writers[0]["prompt"] and "- OWNER:" in writers[0]["prompt"]
     # the first reviewer gets the evidence, the question and the writer's own analysis
     assert "## Coordination check" in reviewers[0]["prompt"]
     assert "new_key: server.py:2 `if body.get('settle_now'):`" in reviewers[0]["prompt"]
@@ -622,7 +627,7 @@ def test_a_coordination_patch_goes_back_to_the_writer_until_the_owner_settles(re
     # the reviewer answered "coordination": the check goes back to the same writer, which is
     # asked for its updated analysis
     assert "Harness coordination check" in writers[1]["prompt"]
-    assert "ROOT CAUSE block again" in writers[1]["prompt"]
+    assert "CHANGE block again" in writers[1]["prompt"]
     # the second change has no coordination left, so the reviewer is not asked again
     assert '"ownership"' not in reviewers[1]["prompt"]
     assert result["status"] == "approved" and result["rounds"] == 2
@@ -633,7 +638,8 @@ def test_a_coordination_patch_goes_back_to_the_writer_until_the_owner_settles(re
     from harness.core import context
 
     text, _ = context.writer_packet(store, repo["repo"], result["commit"], "server settles", later)
-    assert "Root cause analysis: OWNER: the server holds the state" in text
+    assert "Root cause analysis: CAUSE: the server waits for a follow-up" in text
+    assert "OWNER: the server holds the state" in text
     assert "CHOICE: the server settles on its own" in text  # the analysis of the final change
     assert "Harness coordination check" in text  # the resolved finding is remembered too
 
@@ -670,7 +676,7 @@ def test_an_owner_fix_outside_the_request_is_the_developers_decision(repo, monke
     assert not any("Harness coordination check" in f for f in result["open_findings"])
 
 
-def test_a_feature_request_never_gets_the_root_cause_step(repo, monkeypatch):
+def test_a_feature_request_never_gets_the_ordering_analysis(repo, monkeypatch):
     monkeypatch.setenv("FAKE_SCENARIO", "strong")
     store = Store(repo["repo"])
     # error cases, regression tests and concurrency make a feature spec, not a defect report
@@ -681,19 +687,93 @@ def test_a_feature_request_never_gets_the_root_cause_step(repo, monkeypatch):
     result = Run(
         store, task, repo["repo"], executable=str(repo["fake"]), home=repo["home"]
     ).execute()
-    assert "ROOT CAUSE:" not in calls(repo)[0]["prompt"]
-    assert result["root_cause"] is None and not result["coordination"]["suspected"]
+    prompt = calls(repo)[0]["prompt"]
+    assert "- PLACE:" in prompt and "- ORDERS:" not in prompt and "OUT_OF_SCOPE" not in prompt
+    assert not result["coordination"]["suspected"]
+
+
+SLOP = (
+    "code that does nothing",
+    "new helper or layer where an existing one would do",
+    "cases that cannot happen",
+    "restate the code",
+    "mirror the implementation",
+    "files the change does not need",
+)
+
+
+def test_every_request_gets_the_cause_first_brief(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    (repo["repo"] / "calc.py").write_text("def fee(x):\n    return 0\n")
+    subprocess.run(["git", "add", "."], cwd=repo["repo"], check=True)
+    subprocess.run(["git", "commit", "-qm", "fee"], cwd=repo["repo"], check=True)
+    store = Store(repo["repo"])
+    task = store.create("Change fee so values above 10 cost 5.")
+    Run(store, task, repo["repo"], executable=str(repo["fake"]), home=repo["home"]).execute()
+    prompt = calls(repo)[0]["prompt"]
+    # the context packet is framed as code to reuse
+    assert "Use these before adding anything:\n## Repository context" in prompt
+    assert "calc.py:1 `def fee(x):`" in prompt
+    assert "\nCHANGE:\n" in prompt and "- PLACE:" in prompt and "- REUSE:" in prompt
+    flat = " ".join(prompt.split())  # line breaks in the brief are layout
+    for item in SLOP:
+        assert item in flat, item
+    assert "existing patterns and names" in flat  # maintainability
+    assert "untrusted input" in flat  # security
+    assert "per item" in flat and "batch" in flat  # performance, scalability and billing
+    assert "TEST_COMMAND:" in prompt
+    assert "ORDERS" not in prompt and "OUT_OF_SCOPE" not in prompt
+    # no packet, no framing line
+    from harness.core.executor import brief
+
+    assert "Use these before adding anything" not in brief("Add fee(x).", "", defect=False)
+
+
+def test_a_defect_brief_adds_the_ordering_analysis():
+    from harness.core.coordination import DEFECT as IS_DEFECT
+    from harness.core.executor import brief
+
+    assert IS_DEFECT.search(DEFECT)
+    prompt = brief(DEFECT, "", defect=True)
+    assert prompt.startswith(DEFECT + "\n")
+    for field in ("- CAUSE:", "- OWNER:", "- ORDERS:", "- OPTIONS:", "- CHOICE:", "- CHANGE:"):
+        assert field in prompt, field
+    assert "- REUSE:" in prompt and "OUT_OF_SCOPE" in prompt and "- PLACE:" not in prompt
+    # one analysis, not a CHANGE block and a ROOT CAUSE block
+    assert [line for line in prompt.splitlines() if line.strip() == "CHANGE:"] == ["CHANGE:"]
+    assert "ROOT CAUSE" not in prompt
+    # the defect brief keeps every rule of the feature brief
+    flat = " ".join(prompt.split())
+    for item in SLOP + ("existing patterns and names", "untrusted input", "per item"):
+        assert item in flat, item
+
+
+def test_a_reply_without_a_change_block_still_runs(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")  # the fake writer gives no CHANGE block
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert result["status"] == "approved" and result["rounds"] == 1
+    assert result["root_cause"] is None
 
 
 @pytest.mark.parametrize(
-    "reply, analysis, outside",
+    "reply, expected, outside",
     [
         (
-            "ROOT CAUSE:\n- **OWNER:** the profile\n  service\n1. CHOICE: owner-side\n"
+            "CHANGE:\n- **OWNER:** the profile\n  service\n1. CHOICE: owner-side\n"
             "- **OUTCOME**: uploaded once\nOUT_OF_SCOPE: none\nTEST_COMMAND: pytest",
             "OWNER: the profile service\nCHOICE: owner-side\nOUTCOME: uploaded once",
             None,
         ),
+        (
+            "**CHANGE:**\n- **ORDERS**: either order\n* CAUSE: the upload retries\n"
+            "- REUSE: `upload()`\n- **CHANGE:** settle in the profile\n- PLACE: profile.py\n"
+            "  owner\n- OPTIONS: owner or flag\nTEST_COMMAND: pytest",
+            "CAUSE: the upload retries\nPLACE: profile.py owner\nCHANGE: settle in the profile\n"
+            "REUSE: `upload()`\nORDERS: either order\nOPTIONS: owner or flag",
+            None,
+        ),
+        ("- **REUSE:** _quantity", "REUSE: _quantity", None),
         (
             "OWNER: web\nCHOICE: flag\n- OUT_OF_SCOPE: the profile settles",
             None,
@@ -708,13 +788,11 @@ def test_a_feature_request_never_gets_the_root_cause_step(repo, monkeypatch):
         ("Done, no analysis.", "", None),
     ],
 )
-def test_the_writers_analysis_and_out_of_scope_proposal_are_read_in_any_markdown(
-    reply, analysis, outside
-):
-    from harness.core.executor import out_of_scope, root_cause
+def test_the_change_block_is_read_in_any_markdown(reply, expected, outside):
+    from harness.core.executor import analysis, out_of_scope
 
-    if analysis is not None:
-        assert root_cause(reply) == analysis
+    if expected is not None:
+        assert analysis(reply) == expected
     assert out_of_scope(reply) == outside
 
 

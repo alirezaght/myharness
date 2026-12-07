@@ -27,30 +27,52 @@ ROUNDS = 3  # the first write and up to two corrections
 WRITER_MODEL = {"claude": (None, None), "codex": ("gpt-6.2-sol", "medium")}
 REVIEWER_MODEL = {"claude": "fable", "codex": "gpt-6.2-astra"}
 
-WRITE = """{request}
+# The writer's brief (#313): cause first, then the smallest change that reuses existing code and
+# adds nothing on the slop list, keeping the four engineering qualities. Its final CHANGE block is
+# one analysis; a defect (#257) adds the ordering analysis and the owner-side preference to it.
+BRIEF = """{request}
 {context}
-Implement this in the repository. Keep changes to what the request needs. Write or extend tests so
-that breaking any stated requirement would make a test fail: cover each error case, boundary values
-and, where the request asks for atomic or concurrent behavior, real contention. Run the tests.
-Finish your reply with one line: TEST_COMMAND: <the shell command, run from the repository root,
-that runs the whole test suite>."""
-
-# Added to WRITE for a defect or CI-failure request (#257): find the owner before patching.
-ROOT_CAUSE = """
-This is a defect. Before the first edit, find its root cause, and repeat it at the end of your
-reply in this form:
-ROOT CAUSE:
-- OUTCOME: the durable outcome that must hold
-- OWNER: the component that holds the facts that outcome depends on
-- TRIGGER: what makes the outcome happen today, and why it fails
+Before your first edit, find {target} and the component that owns it.
+Make the smallest change there, reusing existing code. Add none of this: code that does nothing;
+a new helper or layer where an existing one would do; checks for cases that cannot happen;
+comments or docs that restate the code; tests that mirror the implementation; edits to files the
+change does not need.
+Follow the code's existing patterns and names. Validate untrusted input at the boundary and keep
+the existing auth, secret and injection guards. Make no query, network or paid call per item where
+a batch or an existing cache would do, and no unbounded read on a request path.
+Test {tested} once, through public behavior, and run the tests.{defect}
+End your reply with this block, then the test command:
+CHANGE:
+- {first}
+- OWNER: {owner}{fields}
+- CHANGE: the smallest change, in one or two lines
+- REUSE: the existing code it uses instead of adding
+TEST_COMMAND: <the shell command, run from the repository root, that runs the whole test suite>"""
+FEATURE_BRIEF = dict(
+    target="the place this behavior belongs",
+    tested="each stated behavior",
+    defect="",
+    first="PLACE: where the behavior belongs",
+    owner="the component that owns it",
+    fields="",
+)
+DEFECT_BRIEF = dict(
+    target="the cause of the defect",
+    tested="each stated behavior and the regression",
+    defect="""
+Prefer the owner-side fix, and test a follow-up message that never arrives: coordination added
+between components only moves the race. If that fix lies outside what the request lets you
+change, do not coordinate around it: add the line `OUT_OF_SCOPE: <the owner-side fix>` after the
+block.""",
+    first="CAUSE: the outcome that must hold, and why it fails today",
+    owner="the component that holds the facts that outcome depends on",
+    fields="""
 - ORDERS: what happens when the messages involved arrive in either order, twice, or never
 - OPTIONS: the owner-side fix (the owner settles the outcome when its own facts change) and the
   local patch (a new flag, cookie, header, retry or follow-up message), and what each leaves broken
-- CHOICE: the one you implement, and why
-Prefer the owner-side fix: coordination added between components only moves the race. Add a test
-where the follow-up message never arrives. If the owner-side fix lies outside what the request
-lets you change, do not coordinate around it: end with `OUT_OF_SCOPE: <the owner-side fix>`.
-"""
+- CHOICE: the one you implement, and why""",
+)
+PACKET = "Existing code related to this request. Use these before adding anything:"
 
 CORRECT = """Independent checks of your last change found the problems below. Fix them within the
 original request, keep every test passing, and run the tests again. A surviving mutant that cannot
@@ -61,14 +83,24 @@ TEST_COMMAND line again.
 {findings}"""
 
 CLAIM = re.compile(r"^\s*UNOBSERVABLE:\s*(\S+?):(\d+)\s+(.+?)\s*$", re.MULTILINE)
-FIELDS = ("OWNER", "CHOICE", "OUTCOME", "TRIGGER", "ORDERS", "OPTIONS")
+FIELDS = (
+    "CAUSE",
+    "PLACE",
+    "OWNER",
+    "CHANGE",
+    "REUSE",
+    "CHOICE",
+    "OUTCOME",
+    "TRIGGER",
+    "ORDERS",
+    "OPTIONS",
+)
 # `- OWNER: …`, `1. OWNER: …`, `**OWNER:** …` and `- **OWNER**: …` all count.
 _LABEL = r"^[ \t]*(?:[-*+]|\d+[.)])?[ \t]*(?:\*\*|__)?(%s)(?:\*\*|__)?[ \t]*:(?:\*\*|__)?[ \t]*"
 ANALYSIS = re.compile(
     _LABEL % "|".join(FIELDS)
     + r"(.+(?:\n(?!"
-    + _LABEL.replace("(%s)", "(?:%s)")
-    % ("|".join(FIELDS) + "|OUT_OF_SCOPE|TEST_COMMAND|ROOT CAUSE")
+    + _LABEL.replace("(%s)", "(?:%s)") % ("|".join(FIELDS) + "|OUT_OF_SCOPE|TEST_COMMAND")
     + r"|[ \t]*$).+)*)",
     re.MULTILINE,
 )
@@ -91,12 +123,21 @@ UNRELIABLE_FINDING = (
 )
 
 
-def root_cause(reply):
-    """The writer's ROOT CAUSE fields, owner and choice first, as one text block; '' when none."""
+def brief(spec, packet, defect):
+    """The writer's first prompt for `spec`, with the context packet framed as code to reuse."""
+    context = f"\n{PACKET}\n{packet}\n" if packet else ""
+    return BRIEF.format(
+        request=spec.strip(), context=context, **(DEFECT_BRIEF if defect else FEATURE_BRIEF)
+    )
+
+
+def analysis(reply):
+    """The writer's CHANGE block, in FIELDS order, one `KEY: value` per line; '' when none."""
     fields = {}
     for key, value in ANALYSIS.findall(reply or ""):
-        fields[key.upper()] = " ".join(value.replace("**", "").split())
-    return "\n".join(f"{k}: {fields[k]}" for k in FIELDS if fields.get(k))
+        if value := " ".join(value.replace("**", "").split()):
+            fields[key] = value  # a bare `CHANGE:` header is not a value
+    return "\n".join(f"{k}: {fields[k]}" for k in FIELDS if k in fields)
 
 
 def out_of_scope(reply):
@@ -154,7 +195,7 @@ class Run:
         self.reviewers = []
         self.use_context = use_context
         self.raised = []  # (source, finding) across rounds, written back to the context graph
-        self.analysis = ""  # the writer's root-cause analysis, for a defect request
+        self.analysis = ""  # the writer's CHANGE block
         self.coordination = None  # the last round's coordination report
         self.ownership = None  # the reviewer's answer to the ownership question
         self.context_stats = dict(writer=None, reviewers=[], remembered=0)
@@ -233,7 +274,7 @@ class Run:
         self.ownership = None
         extra = [packet] if packet else []
         if self.analysis:
-            extra.append("## The writer's root-cause analysis\n" + self.analysis)
+            extra.append("## The writer's CHANGE block\n" + self.analysis)
         if self.coordination and self.coordination["suspected"]:
             extra.append(coordination.reviewer_section(self.coordination))
         asked = bool(self.coordination and self.coordination["suspected"])
@@ -333,9 +374,7 @@ class Run:
         )
         if packet:
             packet, self.context_stats["writer"] = packet
-        prompt = WRITE.format(request=self.spec.strip(), context=f"\n{packet}\n" if packet else "")
-        if coordination.DEFECT.search(self.spec):
-            prompt += "\n" + ROOT_CAUSE
+        prompt = brief(self.spec, packet, bool(coordination.DEFECT.search(self.spec)))
         outside = None  # an owner-side fix the writer says lies outside the request
         findings, command, commit, checked, verdict = [], None, base, None, None
         # (path, line, mutant description) -> the writer's reason that surviving mutant is
@@ -373,7 +412,7 @@ class Run:
                 self.note(Stop("no_changes"))
                 break
             command = checks.reported_command(reply) or command or checks.detect_command(self.repo)
-            self.analysis = root_cause(reply) or self.analysis
+            self.analysis = analysis(reply) or self.analysis
             if proposal := out_of_scope(reply):
                 outside = proposal
                 self.note(Stop("owner_fix_outside_scope", outside[:300]))
@@ -461,8 +500,7 @@ class Run:
             )
             if self.analysis:
                 prompt += (
-                    "\n\nEnd with the ROOT CAUSE block again, updated to the change you now "
-                    "deliver."
+                    "\n\nEnd with the CHANGE block again, updated to the change you now deliver."
                 )
         status = (
             "approved"
