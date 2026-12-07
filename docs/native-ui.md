@@ -1,5 +1,11 @@
 # Native Harness review
 
+## Default: the conversation itself
+
+`/harness` runs the whole front half in the conversation, with no dashboard server or browser (#294). Questions, `(decision)` recommendations, design entries, test scenarios and the review package are asked through the host's native question UI (Claude Code: AskUserQuestion; Codex: request_user_input), recommendation first. The interview asks only what is unclear; `harness interview walk <task>` opens the full catalogue only on the developer's request. Diagrams come from `harness diagram show <task>` as Mermaid, comments are recorded with `harness diagram comment`, and `harness approve` runs only on the developer's explicit choice, with the same diagram-version and comment guards the dashboard applies. Agents' questions during implementation are answered with `harness execution answer`.
+
+The review component and the dashboard below are opt-in, for a developer who asks for them.
+
 The plugin packages the official MCP Apps SDK component for reviewing an existing Harness task in a desktop host that supports the MCP Apps UI extension. It displays the interview, specification, design plan, diagrams, scoped comments and (when explicitly enabled) approval controls. The component talks to existing Harness services. The task is selected through the review tool; project and database selection come from trusted local startup configuration.
 
 ## Codex Desktop
@@ -44,9 +50,9 @@ Claude Desktop Chat uses a separate local MCP configuration; it is not configure
 
 The `HARNESS_PROJECT` value is trusted local server configuration, not a tool argument. Restart the desktop MCP server after editing. Do not add `--app-authority` unless that exact host surface has been qualified to enforce app-only tool visibility and private result metadata.
 
-## CLI and dashboard fallback
+## CLI and dashboard
 
-On a host without MCP Apps rendering, continue with the existing Harness CLI and dashboard workflow in `harness/skills/harness/desktop.md`. The local server can also be started explicitly for protocol or development checks:
+On a host without MCP Apps rendering, continue in the conversation with the Harness CLI; the dashboard in `harness/skills/harness/desktop.md` is for a developer who asks for it. The local server can also be started explicitly for protocol or development checks:
 
 ```sh
 /path/to/myharness/scripts/harness-native-ui --provider codex --in-session

@@ -253,3 +253,32 @@ def test_dashboard_answer_reaches_the_waiting_agent_through_the_supervisor(
     assert argv[argv.index("--") + 1 :] == ["ask", "--answer", "Q1", "--text", "8080"]
     assert delivered[0]["state"] == "Delivered" and "eng-1" in delivered[0]["result"]
     assert Worker.deliver_answers(controller, eid, {"launcher": str(launcher)}) == []
+
+
+def test_cli_answer_queues_like_the_dashboard_without_a_browser(
+    controller, sample_repo, monkeypatch, db_path, capsys
+):
+    """#294: the developer answers an agent's question in chat; the CLI queues the same request
+    the dashboard does, under the same supervised-run and open-question rules."""
+    from harness import execution_al_live as Live
+    from harness.cli import main
+
+    tid, eid = approved_execution(controller, sample_repo, monkeypatch)
+    execution = get_execution(controller.conn, eid)
+    question = {"id": "Q1", "kind": "blocking", "state": "open", "question": "Port?"}
+    Live.publish(execution, {"run_id": "r", "agent_questions": [question]}, "service")
+
+    def answer(*argv):
+        code = main(["--db", str(db_path), "execution", "answer", tid, eid, *argv])
+        return code, *capsys.readouterr()
+
+    code, _, err = answer("Q1", "8080")
+    assert code == 1 and "supervised" in err and Live.pending_answers(execution) == []
+    controller.conn.execute("UPDATE executions SET status='Running' WHERE id=?", (eid,))
+    controller.conn.commit()
+    code, _, err = answer("Q9", "x")
+    assert code == 1 and "not open" in err
+    code, out, _ = answer("Q1", "use", "8080")
+    assert code == 0 and json.loads(out)["state"] == "Queued"
+    [(_, queued)] = Live.pending_answers(execution)
+    assert (queued["question"], queued["text"], queued["source"]) == ("Q1", "use 8080", "cli")

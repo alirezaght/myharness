@@ -210,6 +210,12 @@ def cmd_execution(args):
                 result = publish(
                     controller, execution, loads(Path(args.file).read_bytes(), max_bytes=65536)
                 )
+            elif args.action == "answer":
+                # The developer's answer, given in chat, to an agent's open question (#294).
+                from harness.execution_al_live import answer_supervised
+
+                text = " ".join(args.text)
+                result = answer_supervised(execution, args.question_id, text, source="cli")
             elif args.action == "upgrade-bridge":
                 from harness.execution_bridge import upgrade_bridge
 
@@ -296,6 +302,7 @@ def add_execution_parser(subparsers):
         "resume",
         "reconcile",
         "decision",
+        "answer",
         "upgrade-bridge",
         "illustrate",
         "adopt-planning",
@@ -400,6 +407,9 @@ def add_execution_parser(subparsers):
             p.add_argument("--limit", type=int, default=100)
         elif action == "logs":
             p.add_argument("log_id")
+        elif action == "answer":
+            p.add_argument("question_id", help="an open agent question, as status shows it")
+            p.add_argument("text", nargs="+", help="the developer's answer")
         elif action == "reconcile":
             p.add_argument("--outcome", choices=["not-started", "exited"], required=True)
             p.add_argument("--evidence", required=True)

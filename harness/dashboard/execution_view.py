@@ -151,12 +151,13 @@ def execution_action(db_path, body, action):
             if action == "question-answer":
                 # Queued for the supervisor, which records it with AL's `ask --answer`;
                 # AL's `next` then routes it to the same warm agent that asked (#31).
-                from harness.execution_al_live import queue_answer
+                from harness.execution_al_live import answer_supervised
 
                 execution = get_execution(controller.conn, data["execution"])
-                if execution["status"] not in {"Running", "Launching", "WorkerOwned"}:
-                    raise ValueError("questions are answered while the run is supervised")
-                return 200, presentation(queue_answer(execution, data["question"], data["text"]))
+                queued = answer_supervised(
+                    execution, data["question"], data["text"], source="dashboard"
+                )
+                return 200, presentation(queued)
             if action == "retry-start":
                 from harness.execution_worker import launch_worker
 

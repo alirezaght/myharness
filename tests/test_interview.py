@@ -66,12 +66,16 @@ def _snapshot(conn):
     return {t: conn.execute(f"SELECT * FROM {t} ORDER BY rowid").fetchall() for t in TABLES}
 
 
-def _start(controller, complexity=Complexity.TRIVIAL, questions=(), advance=True):
+def _start(controller, complexity=Complexity.TRIVIAL, questions=(), advance=True, walk=True):
+    """A task in INTERVIEW; `walk` opts in to the full catalogue these tests exercise (#294)."""
     task = controller.create_task("Add CSV export", complexity)
     controller.record_investigation(task.id, _report(questions))
+    engine = InterviewEngine(controller, task.id)
     if advance:
         controller.advance(task.id)
-    return task, InterviewEngine(controller, task.id)
+        if walk:
+            engine.walk()
+    return task, engine
 
 
 def test_catalogue_covers_every_topic_with_unique_keys():
@@ -316,3 +320,25 @@ def test_deferred_questions_are_passed_over_but_stay_unresolved(controller):
     assert {i.state for i in items} == {ChecklistState.UNANSWERED}
     engine.answer(asked[0], "a CSV file per export")
     assert engine.ws.latest_checkpoint("interview").payload["next_question_id"] is None
+
+
+def test_by_default_only_genuinely_unclear_items_are_asked_and_block(controller):
+    """#294: no catalogue walk unless the developer asks; an open investigation question is."""
+    _, engine = _start(
+        controller, Complexity.COMPLEX, questions=[("tests", "Which framework?")], walk=False
+    )
+    [asked] = engine.next()
+    assert (asked.source, asked.text) == (QuestionSource.INVESTIGATION, "Which framework?")
+    assert [q.text for q in engine.ws.questions()] == ["Which framework?"]  # nothing seeded
+    assert [item.text for item in engine.checklist().items] == ["Which framework?"]
+    engine.answer(asked.id, "pytest")
+    assert engine.next() == [] and engine.checklist().items == ()
+    assert not engine.sync_due()
+
+
+def test_the_full_walk_is_opt_in_and_opened_once(controller):
+    _, engine = _start(controller, walk=False)
+    trivial = catalogue_for(interview_depth(Complexity.TRIVIAL).topics)
+    assert engine.walk() == len(trivial)
+    assert {q.catalogue_key for q in engine.ws.questions()} == {e.key for e in trivial}
+    assert engine.walk() == 0 and len(engine.ws.questions()) == len(trivial)

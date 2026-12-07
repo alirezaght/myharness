@@ -65,7 +65,7 @@ Return the JSON receipt to this same conversation. On FAIL, use the expected and
 
 ## Adaptive interview and resume
 
-Use the packaged `$PLUGIN_ROOT/scripts/harness` from the task repository. Reuse its Harness task ID or create one with `harness start "<owner request>"`. Inspect the relevant code and compare the requested outcome with the owner's current scope and permission. For a discovery-heavy request or an explicit full interview, use the existing Harness interview/dashboard. Attached planning sessions retain their owner-only workflow.
+Use the packaged `$PLUGIN_ROOT/scripts/harness` from the task repository. Reuse its Harness task ID or create one with `harness start "<owner request>"`. Inspect the relevant code and compare the requested outcome with the owner's current scope and permission. For a discovery-heavy request, use the Harness interview in this conversation (questions only for what is unclear; `harness interview walk` only when the owner asks for a full interview; the dashboard only on the owner's request). Attached planning sessions retain their owner-only workflow.
 
 Use `harness native open TASK --scope S --authorization A --example E --next-action N`. Supply the owner's actual scope and authorization, an observable example, and the next action. Cite relevant dirty inputs with repeatable `--input FILE`. For a fully specified request, start work on READY. Treat a reversible implementation choice as an assumption and label it in `--progress`.
 

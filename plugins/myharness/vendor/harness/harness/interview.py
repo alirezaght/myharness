@@ -33,7 +33,9 @@ from harness.state_models import (
     SkipSource,
 )
 
-__all__ = ["DEPTH_SKIP_REASON", "NON_ANSWERS", "InterviewEngine", "InterviewError"]
+WALK_EVENT = "interview.walk"
+
+__all__ = ["DEPTH_SKIP_REASON", "WALK_EVENT", "NON_ANSWERS", "InterviewEngine", "InterviewError"]
 
 NON_ANSWERS = frozenset(
     {"i don't know", "i dont know", "idk", "dunno", "no idea", "not sure", "unknown", "?"}
@@ -116,7 +118,7 @@ class InterviewEngine:
     def checklist(self) -> InterviewChecklist:
         task = self.controller.get_task(self.task_id)
         pending = plan_sync(
-            self.effective_questions(), catalogue_for(self._topics(task)), self.coverage()
+            self.effective_questions(), self._seeded(task), self.coverage()
         )
         return build_checklist(
             self.effective_questions(), self.effective_proposals(), pending, self.coverage()
@@ -169,7 +171,7 @@ class InterviewEngine:
         """True when `next()` would first seed, skip or reopen catalogue questions."""
         task = self.controller.get_task(self.task_id)
         plan = plan_sync(
-            self.effective_questions(), catalogue_for(self._topics(task)), self.coverage()
+            self.effective_questions(), self._seeded(task), self.coverage()
         )
         return bool(plan.seed or plan.skip or plan.reopen)
 
@@ -314,6 +316,27 @@ class InterviewEngine:
     def _topics(task: Task) -> tuple[str, ...]:
         return interview_depth(task.complexity).topics
 
+    def _walking(self) -> bool:
+        return any(event.kind == WALK_EVENT for event in self.ws.events())
+
+    def _seeded(self, task: Task) -> tuple:
+        """Catalogue entries seeded as open questions (#294).
+
+        By default none: the interview asks only what is genuinely unclear (investigation
+        questions, the developer's unknowns and decisions someone actually raised), and the
+        catalogue for the task's depth (`_topics`) is guidance for what to check. An earlier
+        seeded entry nobody asked is skipped as outside the interview. Only when the developer
+        asks for the full walk (`walk`) does the whole depth catalogue become open questions."""
+        return catalogue_for(self._topics(task)) if self._walking() else ()
+
+    def walk(self) -> int:
+        """The developer's request to go through every catalogue question for this depth."""
+        with self._mutation():
+            if not self._walking():
+                self.ws.record_event(WALK_EVENT, {})
+            seeded, _ = self._sync(self.controller.get_task(self.task_id))
+        return seeded
+
     @contextmanager
     def _mutation(self) -> Iterator[tuple[int, int]]:
         with transaction(self.conn), self.mutation_in_transaction() as result:
@@ -364,7 +387,7 @@ class InterviewEngine:
 
     def _sync(self, task: Task) -> tuple[int, int]:
         plan = plan_sync(
-            self.effective_questions(), catalogue_for(self._topics(task)), self.coverage()
+            self.effective_questions(), self._seeded(task), self.coverage()
         )
         for entry in plan.seed:
             self.ws.ask(entry.topic, entry.text, kind=entry.kind, catalogue_key=entry.key)

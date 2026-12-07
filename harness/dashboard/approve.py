@@ -4,8 +4,8 @@ approve_task goes through the CLI's ApprovalGate, so the sealed v<N>.md, the spe
 approvals rows, the spec.approved and approval.granted events and both checkpoints are the CLI's.
 A guard runs inside that one BEGIN IMMEDIATE transaction, before anything is written: it refuses
 a page that rendered an older diagram version, review state or specification (reload), answers
-an approval that is still current without writing (a safe retry), and refuses while any diagram
-comment is not resolved. The DB is never created.
+an approval that is still current without writing (a safe retry), and the gate refuses while any
+diagram comment is not resolved, as for `harness approve`. The DB is never created.
 """
 
 import re
@@ -13,7 +13,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from harness.approval import ApprovalGate
+from harness.approval import ApprovalGate, UnresolvedComments
 from harness.authoring_store import approval_token
 from harness.cli_approve import approval_lines
 from harness.cli_commands import task_repo_root
@@ -26,7 +26,6 @@ from harness.review_report import ReviewReport
 from harness.spec_manager import Guard
 from harness.spec_record import content_hash
 from harness.state_approvals import ApprovalRecord
-from harness.state_comments import CommentStatus
 
 KEYS = frozenset({"task", "version", "spec_hash", "review_hash"})
 HASH = re.compile(r"sha256:[0-9a-f]{64}")
@@ -34,10 +33,6 @@ HASH = re.compile(r"sha256:[0-9a-f]{64}")
 
 class StaleApproval(ValueError):
     """The page approved something other than the current state; it must reload."""
-
-
-class UnresolvedComments(ValueError):
-    pass
 
 
 class AlreadyApproved(Exception):  # deliberately not a ValueError: it is a 200, not a refusal
@@ -94,14 +89,7 @@ def _guard(controller: HarnessController, gate: ApprovalGate, seen: dict[str, An
             record = None
         if record is not None:
             raise AlreadyApproved(record)
-        comments = gate.ws.comments()
-        opened = sum(c.status == CommentStatus.OPEN for c in comments)
-        addressed = sum(c.status == CommentStatus.ADDRESSED for c in comments)
-        if opened + addressed:
-            raise UnresolvedComments(
-                f"{opened + addressed} diagram comment(s) are not resolved (open {opened}"
-                f" · addressed {addressed}); resolve every comment before approving"
-            )
+        # The gate then refuses unresolved comments, as it does for `harness approve` (#294).
 
     return check
 

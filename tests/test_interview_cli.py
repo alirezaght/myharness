@@ -59,6 +59,12 @@ def _propose(run, task, qid, recommendation):
 
 def test_scripted_interview_run(run, task_id):
     assert run("phase", task_id, "next")[0] == 0
+    # The developer asked for the full walk (#294); by default only unclear items are asked.
+    code, out, _ = run("interview", "walk", task_id)
+    assert (
+        code == 0 and out.startswith("full interview: ") and "catalogue question(s) opened" in out
+    )
+    assert run("interview", "walk", task_id)[1].startswith("full interview: 0 ")
     out, [(first, _, _)] = _next(run, task_id)
     assert out.startswith(f"Q{first} [")
     assert _next(run, task_id)[1][0][0] == first
@@ -116,6 +122,7 @@ def test_scripted_interview_run(run, task_id):
 
 def test_skip_by_approved_decision_and_codebase(run, task_id):
     run("phase", task_id, "next")
+    run("interview", "walk", task_id)
     _, [(qid, _, _)] = _next(run, task_id)
     code, out, _ = run(
         "interview", "skip", task_id, str(qid), "--source", "decision", "--ref", "DEC-0001"

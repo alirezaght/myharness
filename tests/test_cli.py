@@ -131,8 +131,8 @@ def test_show_prints_request_topics_and_history(run, task_id):
     code, out, _ = run("show", task_id)
     assert code == 0
     assert "request: fix the login crash" in out
-    topics_line = next(line for line in out.splitlines() if line.startswith("interview topics:"))
-    topics = topics_line.removeprefix("interview topics: ").split(", ")
+    topics_line = next(line for line in out.splitlines() if line.startswith("interview topics to check"))
+    topics = topics_line.split(": ", 1)[1].split(", ")
     assert topics and set(topics) < set(INTERVIEW_TOPICS)
     history = out.split("history:\n", 1)[1].splitlines()
     assert len(history) == 3

@@ -164,6 +164,13 @@ def queue_answer(execution, question_id, text, *, source="dashboard"):
     return request
 
 
+def answer_supervised(execution, question_id, text, *, source):
+    """The dashboard's and `harness execution answer`'s one path (#294): a supervised run only."""
+    if execution["status"] not in {"Running", "Launching", "WorkerOwned"}:
+        raise ValueError("questions are answered while the run is supervised")
+    return queue_answer(execution, question_id, text, source=source)
+
+
 def pending_answers(execution):
     directory = Path(execution["handoff_path"]).parent / ANSWERS
     rows = []

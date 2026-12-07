@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from harness.controller import HarnessController
+from harness.diagrams import DiagramService
 from harness.phases import Phase
 from harness.review import FinalReviewer
 from harness.review_report import ReviewReport
@@ -16,8 +17,16 @@ from harness.spec_manager import Guard, SpecificationManager
 from harness.spec_record import SpecRecord, SpecStatus, content_hash, parse_spec
 from harness.spec_store import SpecStore
 from harness.state_approvals import ApprovalRecord
+from harness.state_comments import CommentStatus
 
-__all__ = ["GRANTED_EVENT", "ApprovalGate", "NotApproved", "require_approval"]
+__all__ = [
+    "GRANTED_EVENT",
+    "ApprovalGate",
+    "DiagramsNotReviewed",
+    "NotApproved",
+    "UnresolvedComments",
+    "require_approval",
+]
 
 GRANTED_EVENT = "approval.granted"
 CHECKPOINT_LABEL = "approval"
@@ -29,6 +38,14 @@ class NotApproved(ValueError):
         self.task_id = task_id
         self.reason = reason
         super().__init__(f"task {task_id} is not approved for implementation: {reason}")
+
+
+class DiagramsNotReviewed(ValueError):
+    """The design changed since the latest recorded diagram version, so nobody saw it yet."""
+
+
+class UnresolvedComments(ValueError):
+    pass
 
 
 class ApprovalGate:
@@ -48,10 +65,38 @@ class ApprovalGate:
 
         `guard(report)` runs inside that transaction before anything is written (dashboard)."""
         self._granted = None
-        record, previous = self.manager.approve(on_sealed=self._record, guard=guard)
+
+        def checks(report: ReviewReport) -> None:
+            if guard is not None:
+                guard(report)
+            self._design_reviewed()
+
+        record, previous = self.manager.approve(on_sealed=self._record, guard=checks)
         if self._granted is None:
             raise RuntimeError("the specification was sealed without an approval record")
         return self._granted, record, previous
+
+    def _design_reviewed(self) -> None:
+        """Every approval path (CLI, dashboard) needs the current diagrams recorded, so the
+        developer reviewed what is approved, and every comment on them resolved (#294).
+
+        Read-only: it runs inside the approval transaction, so it never syncs a version."""
+        service = DiagramService(self.controller, self.task_id)
+        latest = service.latest()
+        if DiagramService.needs(service.model(), latest):
+            seen = f"diagram version {latest.version}" if latest else "the last diagram version"
+            raise DiagramsNotReviewed(
+                f"the design changed since {seen}; show the current diagrams"
+                f" (harness diagram show {self.task_id}) and review them before approving"
+            )
+        comments = self.ws.comments()
+        opened = sum(c.status == CommentStatus.OPEN for c in comments)
+        addressed = sum(c.status == CommentStatus.ADDRESSED for c in comments)
+        if opened + addressed:
+            raise UnresolvedComments(
+                f"{opened + addressed} diagram comment(s) are not resolved (open {opened}"
+                f" · addressed {addressed}); resolve every comment before approving"
+            )
 
     def _record(self, payload: dict[str, Any], report: ReviewReport) -> None:
         approval = self.ws.record_approval(

@@ -13,6 +13,7 @@ from harness.cli_decision import add_decision_parser
 from harness.cli_delivery import add_delivery_parser
 from harness.cli_design import add_design_parser
 from harness.cli_diagnostics import add_diagnostics_parser
+from harness.cli_diagram import add_diagram_parser
 from harness.cli_execution import add_execution_parser
 from harness.cli_interview import add_interview_parser
 from harness.cli_knowledge import add_knowledge_parser
@@ -102,6 +103,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_native_parser(subparsers)
     add_interview_parser(subparsers)
     add_design_parser(subparsers)
+    add_diagram_parser(subparsers)
     add_decision_parser(subparsers)
     add_testplan_parser(subparsers)
     add_spec_parser(subparsers)

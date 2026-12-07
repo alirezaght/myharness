@@ -46,9 +46,10 @@ def test_original_start_sentence_and_fifteen_steps_are_intact():
     )
 
 
-def test_resume_step_opens_the_dashboard_for_the_chosen_task():
+def test_resume_step_continues_in_the_conversation_and_opens_the_dashboard_only_on_request():
     step = _text().split("\n15. ", 1)[1].split("\n\nDo nothing", 1)[0]
-    assert "Once the developer picks the task to continue, open the dashboard for it" in step
+    assert "Once the developer picks the task to continue, continue it in this conversation" in step
+    assert "open the dashboard for it only when the developer asks" in step
     assert (
         "A current approval with no run can be started with the explicit execution command" in step
     )
@@ -70,8 +71,10 @@ def test_one_redesign_loop_paragraph_sits_between_steps_eight_and_nine():
 
 def test_redesign_loop_paragraph_names_both_commands_and_keeps_the_developer_in_charge():
     paragraph = _redesign_paragraphs()[0]
-    assert "`uv run python -m harness.redesign <id>`" in paragraph
-    assert "`uv run python -m harness.redesign address <id> <comment id>...`" in paragraph
+    assert "`uv run harness diagram comments <id>`" in paragraph
+    assert "`uv run harness diagram address <id> <comment id>...`" in paragraph
+    assert "`uv run harness diagram resolve <id> <comment id>`" in paragraph
+    assert "record exactly their verdict" in paragraph
     assert "never address" in paragraph.lower()
     assert "resolve or re-open" in paragraph
     assert "developer's say-so" in paragraph
@@ -79,7 +82,7 @@ def test_redesign_loop_paragraph_names_both_commands_and_keeps_the_developer_in_
     assert "uv run harness design withdraw" in paragraph
     assert "the developer decides, never you" in paragraph
     assert paragraph.index("design propose") < paragraph.index("design withdraw")
-    assert paragraph.index("design withdraw") < paragraph.index("harness.redesign address")
+    assert paragraph.index("design withdraw") < paragraph.index("harness diagram address")
 
 
 def test_launch_paragraph_names_the_approval_snapshot_written_from_the_approval_center():
@@ -114,3 +117,25 @@ def test_step_fourteen_keeps_its_cli_rules_and_the_steps_stay_fifteen():
     assert "leaves launch as the separate" in step
     assert "Never run it on your own initiative" in step
     assert [int(n) for n in STEP.findall(_text())] == list(range(1, 16))
+
+
+def test_default_flow_stays_in_the_conversation_and_the_dashboard_is_opt_in():
+    """#294: no server or browser by default; native questions; diagrams as Mermaid in chat."""
+    text = _text()
+    default = next(p for p in text.split("\n\n") if p.startswith("Work in this conversation"))
+    assert "By default start no dashboard, server or browser" in default
+    assert "AskUserQuestion" in default and "request_user_input" in default
+    assert "your recommendation as the first option" in default
+    assert "`uv run harness diagram show <id>`" in default and "Mermaid" in default
+    assert "ask only what is unclear" in default
+    assert _launch_paragraph().startswith("Only when the developer asks for the browser dashboard")
+    assert text.index(default) < text.index(LAUNCH)
+    assert "`uv run harness interview walk <id>`, and only when the developer asks" in text
+
+
+def test_approval_and_agent_answers_are_the_developers_explicit_choice_in_chat():
+    step = _step_fourteen()
+    assert "native confirmation whose options are the developer's explicit choice" in step
+    assert "a diagram comment is not resolved" in step
+    assert "`uv run harness execution answer <id> <execution id> <question id> <text>`" in _text()
+    assert "do not answer agents' questions for the developer" in _text()

@@ -151,7 +151,8 @@ def test_harness_skill_runs_the_plugin_wrapper():
     assert "uv run" not in text and "python -m harness" not in text
     assert '`${CLAUDE_PLUGIN_ROOT}/scripts/harness start "$ARGUMENTS"`' in text
     assert "`${CLAUDE_PLUGIN_ROOT}/scripts/harness dashboard <task id>`" in text
-    assert "`${CLAUDE_PLUGIN_ROOT}/scripts/harness -m harness.redesign <id>`" in text
+    assert "`${CLAUDE_PLUGIN_ROOT}/scripts/harness diagram comments <id>`" in text
+    assert "`${CLAUDE_PLUGIN_ROOT}/scripts/harness diagram show <id>`" in text
     assert "`${CLAUDE_PLUGIN_ROOT}/scripts/harness execution status`" in text
 
 

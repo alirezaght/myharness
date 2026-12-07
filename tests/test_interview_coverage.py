@@ -224,6 +224,7 @@ def test_accepted_technical_evidence_can_cover_raw_unknown_without_fabricating_a
         ws.checkpoint("investigation", {"repo_root": str(repo), "decisions": []})
         question = ws.ask(entry.topic, entry.text, catalogue_key=entry.key)
     controller.advance(task.id)
+    InterviewEngine(controller, task.id).walk()  # a catalogue-walk task, as before #294
     InterviewEngine(controller, task.id).unknown(question.id)
     service = AuthoringService(controller, repo, task.id)
     service.investigate(

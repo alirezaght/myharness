@@ -406,6 +406,9 @@ def test_rework1_existing_wording_application_has_truthful_target_status(control
     service.planning(
         expected=service.store.base(), request_id="word-status-advance", operation={"op": "advance"}
     )
+    from harness.interview import InterviewEngine
+
+    InterviewEngine(controller, service.task_id).walk()  # catalogue records under test (#294)
     question = ws.questions()[0]
     target = next(
         row
@@ -675,6 +678,7 @@ def test_rework1b_catalogue_and_review_package_do_not_resurrect_retired_records(
     from harness.review_package import accept, package
 
     service, engine, _, _, _ = rework1b_service(controller, tmp_path)
+    engine.walk()  # catalogue records under test (#294)
     question = next(q for q in engine.effective_questions() if q.catalogue_key)
     engine.answer(question.id, "OLD catalogue answer")
     rework1b_apply(

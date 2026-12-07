@@ -161,7 +161,8 @@ def cmd_show(args: argparse.Namespace) -> int:
     print(f"request: {task.request}")
     print(f"created: {task.created_at} · updated: {task.updated_at}")
     print(f"approval: {approval}")
-    print(f"interview topics: {', '.join(interview_depth(task.complexity).topics)}")
+    topics = ", ".join(interview_depth(task.complexity).topics)
+    print(f"interview topics to check (asked only when unclear): {topics}")
     print("history:")
     for step in history:
         origin = step.from_phase or "-"

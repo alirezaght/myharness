@@ -50,6 +50,12 @@ def cmd_interview(args: argparse.Namespace) -> int:
                 )
             elif not asked:
                 print("no open questions")
+        elif action == "walk":
+            seeded = engine.walk()
+            print(
+                f"full interview: {seeded} catalogue question(s) opened; "
+                f"ask them with: harness interview next {args.task_id}"
+            )
         elif action == "answer":
             question = engine.answer(args.question_id, " ".join(args.text), args.supersedes)
             print(f"Q{question.id} answered")
@@ -103,6 +109,10 @@ def add_interview_parser(subparsers: argparse._SubParsersAction) -> None:
 
     action("next", "ask the next open question").add_argument(
         "--group", action="store_true", help="every open question of the same topic"
+    )
+    action(
+        "walk",
+        "only on the developer's request: open every catalogue question for the task's depth",
     )
     answer = action("answer", "record the developer's answer")
     answer.add_argument("question_id", type=int)

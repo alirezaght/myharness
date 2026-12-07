@@ -150,3 +150,40 @@ def test_unknown_task_in_an_existing_db(run, db_path):
     code, out, err = run("approve", "t-00000000")
     assert (code, out) == (1, "") and "t-00000000" in err
     assert _state(db_path)[0] == 0
+
+
+@needs_git
+def test_approve_needs_the_current_diagrams_shown_and_every_comment_resolved(
+    run, sample_repo, db_path
+):
+    """#294: `harness approve` keeps the dashboard's diagram guard, with no browser involved."""
+    from harness.db import transaction
+    from harness.design_models import DesignSection
+
+    task = _task(run, sample_repo)
+    conn = connect(db_path)
+    try:
+        with transaction(conn):
+            HarnessController(conn).workspace(task).state_design(
+                DesignSection.COMPONENTS,
+                "component Export\ncomponent Store\nconnect Export -> Store",
+            )
+    finally:
+        conn.close()
+    _to_approval(run, db_path, task)  # the stated components entry is kept
+    before = _state(db_path)
+    code, _, err = run("approve", task)
+    assert code == 1 and f"harness diagram show {task}" in err and _state(db_path) == before
+
+    _ok(run, "diagram", "show", task)
+    _ok(run, "diagram", "comment", task, "component:export", "--kind", "clarification", "why?")
+    before = _state(db_path)
+    code, _, err = run("approve", task)
+    assert code == 1 and "1 diagram comment(s) are not resolved (open 1" in err
+    assert _state(db_path) == before
+
+    _ok(run, "diagram", "address", task, "1")
+    code, _, err = run("approve", task)
+    assert code == 1 and "(open 0 · addressed 1)" in err
+    _ok(run, "diagram", "resolve", task, "1")
+    assert "approval #1 recorded" in _ok(run, "approve", task)

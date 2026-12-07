@@ -33,6 +33,7 @@ BASE_COMMANDS = [
     "dependencies",
     "design",
     "diagnostics",
+    "diagram",  # diagrams as Mermaid and their comments in the conversation (#294)
     "execution",
     "interview",
     "investigate",
@@ -328,7 +329,7 @@ def test_the_module_runs_with_exit_codes_0_1_2(controller, db_path):
         assert run(*argv, "--db", str(db_path)).returncode == 2, argv
 
 
-def test_the_harness_cli_has_no_redesign_or_comments_command():
+def test_the_harness_cli_keeps_redesign_and_comments_under_diagram():
     parser = build_parser()
     [sub] = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
     assert sorted(sub.choices) == BASE_COMMANDS

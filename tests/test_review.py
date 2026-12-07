@@ -52,10 +52,11 @@ def test_bare_task_reports_all_ten_items_in_spec_order(controller):
     assert [item.check for item in report.items] == list(Check)
     assert [item.title for item in report.items] == list(CHECK_TITLES.values())
     assert report.blocking
+    # #294: with nothing unclear no catalogue item blocks; missing acceptance criteria still do.
     clear = _item(report, Check.REQUIREMENTS_CLEAR)
-    assert clear.state is ReviewState.BLOCKED and clear.route is Phase.INTERVIEW
-    assert any(f.startswith("catalogue:") for f in clear.findings)
-    assert _item(report, Check.ACCEPTANCE_CRITERIA_TESTABLE).state is ReviewState.BLOCKED
+    assert not any(f.startswith("catalogue:") for f in clear.findings)
+    criteria = _item(report, Check.ACCEPTANCE_CRITERIA_TESTABLE)
+    assert criteria.state is ReviewState.BLOCKED and criteria.route is Phase.INTERVIEW
     plan = _item(report, Check.TEST_PLAN_SUFFICIENT)
     assert plan.findings == ("plan not_approved",) and plan.route is Phase.TEST_PLAN
     diagrams = _item(report, Check.NO_DIAGRAM_COMMENTS)
