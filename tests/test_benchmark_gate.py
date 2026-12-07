@@ -214,3 +214,14 @@ def test_stopping_an_arm_reaches_agents_a_worker_started_in_their_own_session(tm
         time.sleep(0.05)
     else:
         raise AssertionError("the grandchild survived")
+
+
+def test_a_diagnostic_run_lets_the_harness_finish_and_is_never_a_pass(setup, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "spend")
+    out = setup["out"]
+    argv = ["run", "--task", str(setup["task"]), "--claude", str(setup["fake"])]
+    argv += ["--home", str(setup["home"]), "--no-stop", "--out", str(out)]
+    assert gate.main(argv) == 1
+    harness = json.loads((out / "harness/arm.json").read_text())
+    assert harness["stopped"] is None and harness["tokens"] >= 60000, "it ran to the end"
+    assert json.loads((out / "gate.json").read_text())["gate"].startswith("DIAGNOSTIC (would ")

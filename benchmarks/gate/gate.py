@@ -350,13 +350,17 @@ def verdict(out):
     passed = (
         not h["stopped"] and ratio["tokens"] < LIMIT and ratio["seconds"] < LIMIT and better(hs, ds)
     )
+    setup = out / "setup.json"
+    diagnostic = setup.exists() and json.loads(setup.read_bytes()).get("diagnostic")
+    gate = "PASS" if passed else "FAIL"
     return dict(
         ratio=ratio,
         direct_score=ds,
         harness_score=hs,
         stopped=h["stopped"],
         clearly_better=better(hs, ds),
-        gate="PASS" if passed else "FAIL",
+        # A run without the live stop measures the full cost; it is never a gate pass.
+        gate=f"DIAGNOSTIC (would {gate})" if diagnostic else gate,
     )
 
 
@@ -377,6 +381,11 @@ def main(argv=None):
     r.add_argument("--out", type=Path, required=True)
     r.add_argument(
         "--direct-from", type=Path, help="reuse a finished direct arm instead of running it"
+    )
+    r.add_argument(
+        "--no-stop",
+        action="store_true",
+        help="diagnostic: let the harness arm finish past the budget (never a gate pass)",
     )
     r.add_argument("--plugin", type=Path, default=PLUGIN)
     r.add_argument("--claude", default="claude")
@@ -399,7 +408,14 @@ def main(argv=None):
     harness_argv = host_argv(args.claude, args.plugin.resolve(), posture)
     (out / "setup.json").write_text(
         json.dumps(
-            dict(task=task, spec=spec, direct=direct_argv, harness=harness_argv, limit=LIMIT),
+            dict(
+                task=task,
+                spec=spec,
+                direct=direct_argv,
+                harness=harness_argv,
+                limit=LIMIT,
+                diagnostic=args.no_stop,
+            ),
             indent=2,
         )
     )
@@ -419,7 +435,7 @@ def main(argv=None):
         harness_argv,
         env,
         args.home,
-        budget=budget,
+        budget=None if args.no_stop else budget,
         harness=True,
     )
     grade_arm(out, "harness", folder, task, grader)
