@@ -1,0 +1,875 @@
+"""Governed context graph: the cited code, tests, decisions and earlier findings a writer and a
+reviewer need, chosen in code and given to each at the moment it needs them.
+
+Built without model calls from the repository at one commit:
+- nodes: files, symbols (functions, classes, methods), tests, and memory written back after every
+  run (the developer's clarifications, findings raised by tests, mutants and reviewers, and the
+  changes earlier tasks made);
+- edges: defines, calls, imports, covers (a test calls a symbol or requests its route), co-changed
+  (from history) and about (memory to the files it concerns).
+
+Governance:
+- provenance: every line is cited as path:line at a named commit, or as task and source;
+- freshness: facts are cached by blob hash, so a changed file is read again; memory recorded
+  against a file that has changed since is labelled as such;
+- access: only tracked files are read; secret-like paths and vendored folders never are;
+- budget: each packet has a size budget, and what was given is saved with the task.
+
+The writer's packet comes before its first edit: the code, tests, decisions and earlier findings
+most related to the request. The reviewer's packet comes with each review: what the diff relies on
+and does not show (definitions it calls, shared state, callers, covering tests) and what earlier
+tasks recorded about the files it touches.
+"""
+
+import ast
+import json
+import re
+import subprocess
+import time
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+
+from .capture import git
+from .mutants import TEST_PATH
+
+FACTS_VERSION = 1
+MAX_BYTES = 256_000
+MAX_FILES = 20_000
+WRITER_BUDGET = 6_000  # characters, about 1.5k tokens
+REVIEWER_BUDGET = 12_000  # about 3k tokens
+EXCERPT_LINES = 14
+AMBIGUOUS = 4  # a call name with more definitions than this is not linked
+
+SCHEMA = """
+create table if not exists context_facts (key text primary key, facts text not null);
+create table if not exists context_memory (
+  id integer primary key, task text not null, kind text not null, source text not null,
+  text text not null, paths text not null, blobs text not null, commit_sha text,
+  status text not null, created real not null);
+"""
+
+SECRET = re.compile(
+    r"(^|/)(\.env(\.[^/]*)?|[^/]*\.(pem|key|p12|pfx|jks|keystore)|id_(rsa|dsa|ecdsa|ed25519)[^/]*"
+    r"|[^/]*(secret|credential|password)[^/]*)$",
+    re.IGNORECASE,
+)
+SKIP = re.compile(
+    r"(^|/)(vendor|node_modules|third_party|dist|build|\.venv|venv|site-packages|__pycache__)/"
+)
+CODE = {
+    ".py",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".ts",
+    ".tsx",
+    ".go",
+    ".java",
+    ".kt",
+    ".rb",
+    ".rs",
+    ".cs",
+    ".php",
+    ".swift",
+    ".scala",
+    ".c",
+    ".cc",
+    ".cpp",
+    ".h",
+    ".hpp",
+}
+STOP = set(
+    """the and for with that this from into must should will would can are was were been being
+    have has had not but all any each every only also than then them they their there here when
+    where which while what who how why use used using make made new add added keep kept same
+    other such its our out over under about above below more most less least one two three very
+    just like via per may might does did doing done get set run runs""".split()
+)
+KEYWORDS = {
+    "if",
+    "for",
+    "while",
+    "switch",
+    "catch",
+    "return",
+    "function",
+    "new",
+    "typeof",
+    "sizeof",
+    "await",
+    "yield",
+    "super",
+    "elif",
+    "not",
+    "and",
+    "or",
+    "def",
+    "class",
+    "lambda",
+    "with",
+    "assert",
+    "in",
+    "is",
+    "fn",
+    "func",
+    "match",
+}
+_DEFS = [
+    re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s+(\w+)\s*\("),
+    re.compile(
+        r"^\s*(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s+)?"
+        r"(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|\w+\s*=>)"
+    ),
+    re.compile(
+        r"^\s*(?:export\s+)?(?:default\s+)?(?:(?:public|private|protected|internal|abstract|"
+        r"static|final|sealed|data|open)\s+)*(?:class|interface|struct|enum|trait)\s+(\w+)"
+    ),
+    re.compile(r"^func\s+(?:\([^)]*\)\s*)?(\w+)\s*[\[(]"),
+    re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)"),
+    re.compile(r"^\s*def\s+(?:self\.)?(\w+[?!]?)"),
+    re.compile(
+        r"^\s*(?:(?:public|private|protected|internal|override|open|suspend|inline)\s+)*"
+        r"fun\s+(?:<[^>]+>\s*)?(?:\w+\.)?(\w+)\s*\("
+    ),
+    re.compile(
+        r"^\s*(?:(?:public|private|protected|internal|static|final|abstract|virtual|override|"
+        r"async|synchronized)\s+)+[\w<>\[\],.?\s]*?\b(\w+)\s*\([^;]*$"
+    ),
+    re.compile(r"^\s{2,}(?:async\s+)?(?:static\s+)?(\w+)\s*\([^)]*\)\s*\{\s*$"),
+]
+_TEST_BLOCK = re.compile(r"""^\s*(?:it|test)(?:\.\w+)?\(\s*(['"`])(.+?)\1""")
+_ROUTE_CALL = re.compile(
+    r"""\.(get|post|put|patch|delete|route|all)\(\s*(['"`])(/[^'"`]*)\2""", re.IGNORECASE
+)
+_STRING = re.compile(r"""(['"`])((?:(?!\1)[^\\\n]){1,200})\1""")
+_CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
+
+
+# -- words --------------------------------------------------------------------------------------
+def _stem(word):
+    if len(word) > 4 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
+def words(text):
+    """Lower-case content words of `text`, splitting snake and camel case."""
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text or "")
+    out = []
+    for w in re.findall(r"[A-Za-z][A-Za-z0-9]*", text):
+        w = w.lower()
+        if len(w) >= 3 and w not in STOP:
+            out.append(_stem(w))
+    return out
+
+
+# -- facts for one file (cached by blob) --------------------------------------------------------
+def _own(node):
+    """Nodes of a definition's own body and arguments, not those of nested definitions."""
+    stack = list(node.body) + ([node.args] if hasattr(node, "args") else [])
+    while stack:
+        n = stack.pop()
+        yield n
+        if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            stack.extend(ast.iter_child_nodes(n))
+
+
+def _fstring(node):
+    return "".join(
+        v.value if isinstance(v, ast.Constant) and isinstance(v.value, str) else "1"
+        for v in node.values
+    )
+
+
+def python_facts(text):
+    tree = ast.parse(text)
+    lines = text.splitlines()
+    symbols, imports, assigns = [], [], {}
+
+    def visit(node, stack, package_scope):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.Import, ast.ImportFrom)):
+                if isinstance(child, ast.Import):
+                    imports.extend(a.name for a in child.names)
+                else:
+                    module = "." * child.level + (child.module or "")
+                    imports.append(module)
+                    imports.extend(f"{module.rstrip('.')}.{a.name}" for a in child.names)
+            if isinstance(child, (ast.Assign, ast.AnnAssign)) and package_scope:
+                targets = child.targets if isinstance(child, ast.Assign) else [child.target]
+                for t in targets:
+                    if isinstance(t, ast.Name):
+                        assigns.setdefault(t.id, child.lineno)
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                calls, loads, strings, local = set(), set(), set(), {}
+                for sub in _own(child):
+                    if isinstance(sub, ast.Call):
+                        f = sub.func
+                        name = f.id if isinstance(f, ast.Name) else getattr(f, "attr", None)
+                        if name:
+                            calls.add(name)
+                    elif isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Load):
+                        loads.add(sub.id)
+                    elif isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                        if 0 < len(sub.value) <= 200:
+                            strings.add(sub.value)
+                    elif isinstance(sub, ast.JoinedStr):
+                        strings.add(_fstring(sub))
+                    elif isinstance(sub, (ast.Assign, ast.AnnAssign)):
+                        targets = sub.targets if isinstance(sub, ast.Assign) else [sub.target]
+                        for t in targets:
+                            if isinstance(t, ast.Name):
+                                local.setdefault(t.id, sub.lineno)
+                keys = []
+                for d in child.decorator_list:
+                    if isinstance(d, ast.Call):
+                        f = d.func
+                        verb = getattr(f, "attr", None) or getattr(f, "id", None) or ""
+                        keys += [
+                            f"{verb} {a.value}"
+                            for a in d.args
+                            if isinstance(a, ast.Constant) and isinstance(a.value, str)
+                        ]
+                start = min([child.lineno] + [d.lineno for d in child.decorator_list])
+                doc = ast.get_docstring(child) or ""
+                symbols.append(
+                    dict(
+                        name=child.name,
+                        qual=".".join([*stack, child.name]),
+                        kind="class" if isinstance(child, ast.ClassDef) else "function",
+                        line=start,
+                        end=child.end_lineno or child.lineno,
+                        sig=lines[child.lineno - 1].strip()[:160],
+                        doc=doc.strip().split("\n")[0][:160],
+                        calls=sorted(calls),
+                        loads=sorted(loads - calls)[:80],
+                        strings=sorted(strings)[:60],
+                        keys=keys,
+                        assigns=local,
+                    )
+                )
+                visit(child, [*stack, child.name], False)
+            elif not isinstance(child, (ast.Import, ast.ImportFrom)):
+                visit(child, stack, package_scope)
+
+    visit(tree, [], True)
+    return dict(symbols=symbols, imports=imports, assigns=assigns)
+
+
+def generic_facts(text):
+    lines = text.splitlines()
+    starts = []
+    for n, row in enumerate(lines, 1):
+        m = _TEST_BLOCK.match(row)
+        if m:
+            starts.append((n, m[2], "test", row))
+            continue
+        for pattern in _DEFS:
+            m = pattern.match(row)
+            if m and m[1] not in KEYWORDS:
+                kind = (
+                    "class"
+                    if re.search(r"\b(class|interface|struct|enum|trait)\b", row)
+                    else ("function")
+                )
+                starts.append((n, m[1], kind, row))
+                break
+    symbols = []
+    for i, (n, name, kind, row) in enumerate(starts):
+        end = (starts[i + 1][0] - 1) if i + 1 < len(starts) else len(lines)
+        body = "\n".join(lines[n - 1 : end])
+        symbols.append(
+            dict(
+                name=name,
+                qual=name,
+                kind=kind,
+                line=n,
+                end=end,
+                sig=row.strip()[:160],
+                doc="",
+                calls=sorted({c for c in _CALL.findall(body) if c not in KEYWORDS} - {name}),
+                loads=[],
+                strings=sorted({m[1] for m in _STRING.finditer(body)})[:60],
+                keys=[f"{m[1].lower()} {m[3]}" for m in _ROUTE_CALL.finditer(body)],
+                assigns={},
+            )
+        )
+    imports = re.findall(r"""(?:from\s+|require\(\s*|import\s+)['"](\.{1,2}/[^'"]+)['"]""", text)
+    return dict(symbols=symbols, imports=imports, assigns={})
+
+
+def facts_for(path, text):
+    try:
+        return python_facts(text) if path.endswith(".py") else generic_facts(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return dict(symbols=[], imports=[], assigns={})
+
+
+# -- git ----------------------------------------------------------------------------------------
+def _tree(repo, commit):
+    """{path: blob} of indexable files at `commit`."""
+    out = subprocess.run(
+        ["git", "ls-tree", "-r", "-l", "-z", "--full-tree", commit],
+        cwd=repo,
+        capture_output=True,
+        check=True,
+    ).stdout.decode("utf-8", "replace")
+    files = {}
+    for entry in out.split("\0"):
+        if not entry or "\t" not in entry:
+            continue
+        meta, path = entry.split("\t", 1)
+        mode, kind, sha, size = meta.split()
+        if kind != "blob" or mode == "120000" or size == "-" or int(size) > MAX_BYTES:
+            continue
+        if SECRET.search(path) or SKIP.search(path):
+            continue
+        if "." + path.rsplit(".", 1)[-1] in CODE:
+            files[path] = sha
+        if len(files) >= MAX_FILES:
+            break
+    return files
+
+
+def read_blobs(repo, shas):
+    """{sha: text} for text blobs; binary content is skipped."""
+    found = {}
+    shas = list(dict.fromkeys(shas))
+    for i in range(0, len(shas), 500):
+        chunk = shas[i : i + 500]
+        out = subprocess.run(
+            ["git", "cat-file", "--batch"],
+            cwd=repo,
+            input="".join(s + "\n" for s in chunk).encode(),
+            capture_output=True,
+            check=True,
+        ).stdout
+        at = 0
+        for _ in chunk:
+            nl = out.index(b"\n", at)
+            header = out[at:nl].split()
+            if len(header) < 3 or header[1] != b"blob":
+                at = nl + 1
+                continue
+            size = int(header[2])
+            data = out[nl + 1 : nl + 1 + size]
+            at = nl + 1 + size + 1
+            if b"\0" not in data[:8000]:
+                found[header[0].decode()] = data.decode("utf-8", "replace")
+    return found
+
+
+def _cochange(repo, commit, paths, limit=300):
+    try:
+        out = git(
+            repo, "log", "-n", str(limit), "--no-merges", "--name-only", "--format=%x00", commit
+        )
+    except subprocess.CalledProcessError:
+        return {}
+    pairs = defaultdict(Counter)
+    for block in out.split("\0"):
+        files = [f for f in block.split("\n") if f in paths]
+        if 2 <= len(files) <= 30:
+            for a in files:
+                for b in files:
+                    if a != b:
+                        pairs[a][b] += 1
+    return pairs
+
+
+# -- the graph ----------------------------------------------------------------------------------
+@dataclass
+class Symbol:
+    path: str
+    name: str
+    qual: str
+    kind: str
+    line: int
+    end: int
+    sig: str
+    doc: str
+    calls: list
+    loads: list
+    strings: list
+    keys: list
+    assigns: dict
+    test: bool
+
+    @property
+    def id(self):
+        return f"{self.path}::{self.qual}"
+
+    def cite(self):
+        return f"{self.path}:{self.line}"
+
+
+def _route_pattern(key):
+    path = key.split(" ", 1)[-1]
+    if not path.startswith("/"):
+        return None
+    parts = re.split(r"(<[^>]+>|\{[^}]+\}|:\w+)", path)
+    body = "".join(
+        "[^/]+" if re.fullmatch(r"<[^>]+>|\{[^}]+\}|:\w+", p) else re.escape(p) for p in parts
+    )
+    return re.compile(body + r"/?(\?.*)?")
+
+
+class Graph:
+    def __init__(self, store, repo, commit):
+        self.repo, self.commit = repo, commit
+        started = time.time()
+        self.blobs = _tree(repo, commit)
+        facts = self._facts(store)
+        self.symbols, self.module_assigns, self.imports = [], {}, {}
+        for path, data in facts.items():
+            test = bool(TEST_PATH.search(path))
+            self.module_assigns[path] = data.get("assigns", {})
+            self.imports[path] = data.get("imports", [])
+            for s in data["symbols"]:
+                is_test = s["kind"] == "test" or (test and s["name"].lower().startswith("test"))
+                if test and not is_test:
+                    continue  # fixtures and helpers in test files are not code under test
+                self.symbols.append(Symbol(path=path, test=is_test, **s))
+        self.by_name = defaultdict(list)
+        for s in self.symbols:
+            if not s.test:
+                self.by_name[s.name].append(s)
+        self.by_path = defaultdict(list)
+        for s in self.symbols:
+            self.by_path[s.path].append(s)
+        self.callees, self.callers = defaultdict(list), defaultdict(list)
+        self.covers, self.covered_by = defaultdict(set), defaultdict(set)
+        routes = [
+            (s, p) for s in self.symbols if not s.test for k in s.keys if (p := _route_pattern(k))
+        ]
+        for s in self.symbols:
+            for name in s.calls:
+                for target in self._resolve(name, s.path):
+                    if target is s:
+                        continue
+                    if s.test:
+                        self.covers[s.id].add(target.id)
+                        self.covered_by[target.id].add(s.id)
+                    else:
+                        self.callees[s.id].append(target)
+                        self.callers[target.id].append(s)
+            if s.test:
+                for target, pattern in routes:
+                    if any(pattern.fullmatch(text) for text in s.strings):
+                        self.covers[s.id].add(target.id)
+                        self.covered_by[target.id].add(s.id)
+        self.by_id = {s.id: s for s in self.symbols}
+        self.cochange = _cochange(repo, commit, set(self.blobs))
+        self.seconds = round(time.time() - started, 2)
+
+    def _facts(self, store):
+        keys = {
+            path: f"{FACTS_VERSION}:{sha}:{'py' if path.endswith('.py') else 'x'}"
+            for path, sha in self.blobs.items()
+        }
+        found = {}
+        with store._db() as db:
+            db.executescript(SCHEMA)
+            want = list(set(keys.values()))
+            for i in range(0, len(want), 500):
+                chunk = want[i : i + 500]
+                marks = ",".join("?" * len(chunk))
+                query = f"select key, facts from context_facts where key in ({marks})"
+                rows = db.execute(query, chunk).fetchall()
+                found.update((k, json.loads(f)) for k, f in rows)
+        missing = {p: self.blobs[p] for p, k in keys.items() if k not in found}
+        if missing:
+            texts = read_blobs(self.repo, missing.values())
+            new = {}
+            for path, sha in missing.items():
+                text = texts.get(sha)
+                new[keys[path]] = (
+                    facts_for(path, text)
+                    if text is not None
+                    else dict(symbols=[], imports=[], assigns={})
+                )
+            with store._db() as db:
+                db.executemany(
+                    "insert or replace into context_facts values (?,?)",
+                    [(k, json.dumps(v)) for k, v in new.items()],
+                )
+            found.update(new)
+        self.parsed = len(missing)
+        return {path: found[k] for path, k in keys.items()}
+
+    def _resolve(self, name, path):
+        candidates = self.by_name.get(name, [])
+        same = [c for c in candidates if c.path == path]
+        if same:
+            return same
+        return candidates if len(candidates) <= AMBIGUOUS else []
+
+    def text(self, path):
+        return (
+            read_blobs(self.repo, [self.blobs[path]]).get(self.blobs[path], "")
+            if path in self.blobs
+            else ""
+        )
+
+    def tests_for(self, symbol_ids):
+        counts = Counter()
+        for sid in symbol_ids:
+            for t in self.covered_by.get(sid, ()):
+                counts[t] += 1
+        return [self.by_id[t] for t, _ in counts.most_common()]
+
+
+# -- memory (written back after a run) ----------------------------------------------------------
+def _ensure(store):
+    with store._db() as db:
+        db.executescript(SCHEMA)
+
+
+def remember(store, repo, task, spec, result, raised):
+    """Record what this run teaches later tasks: the change, the developer's clarifications, and
+    every finding raised (resolved or still open). Returns the number of items written."""
+    _ensure(store)
+    commit = result.get("commit")
+    files = result.get("files") or []
+    if not commit or not files:
+        return 0
+    blobs = _tree(repo, commit)
+    known = set(git(repo, "ls-tree", "-r", "--name-only", "--full-tree", commit).split("\n"))
+    open_ = set(result.get("open_findings") or [])
+    rows = []
+
+    def add(kind, source, text, paths, status):
+        paths = sorted(set(paths) & known) or files
+        rows.append(
+            (
+                task,
+                kind,
+                source,
+                text.strip()[:600],
+                json.dumps(paths),
+                json.dumps({p: blobs.get(p) for p in paths}),
+                commit,
+                status,
+                time.time(),
+            )
+        )
+
+    request, _, clarified = spec.partition("Clarified with the developer:")
+    add("change", "harness", request.strip().split("\n")[0][:300], files, result.get("status", "?"))
+    for block in re.split(r"\n\s*Clarified with the developer:\s*\n", "\n" + clarified):
+        if block.strip():
+            add("decision", "developer", block, files, "agreed")
+    seen = set()
+    for source, text in raised:
+        if text in seen:
+            continue
+        seen.add(text)
+        mentioned = re.findall(r"([\w./-]+\.\w+)(?::\d+)?", text)
+        add("finding", source, text, mentioned, "open" if text in open_ else "resolved")
+        if len(seen) >= 12:
+            break
+    with store._db() as db:
+        db.executemany(
+            "insert into context_memory (task, kind, source, text, paths, blobs, commit_sha, "
+            "status, created) values (?,?,?,?,?,?,?,?,?)",
+            rows,
+        )
+    return len(rows)
+
+
+def recall(store, paths, blobs, exclude_task=None, limit=8):
+    _ensure(store)
+    paths = set(paths)
+    with store._db() as db:
+        rows = db.execute(
+            "select task, kind, source, text, paths, blobs, status from context_memory "
+            "order by created desc limit 2000"
+        ).fetchall()
+    found = []
+    for task, kind, source, text, p, b, status in rows:
+        if task == exclude_task:
+            continue
+        p, b = json.loads(p), json.loads(b)
+        if not paths & set(p):
+            continue
+        stale = any(blobs.get(x) != b.get(x) for x in set(p) & paths)
+        found.append(
+            dict(task=task, kind=kind, source=source, text=text, status=status, stale=stale)
+        )
+    order = {"decision": 0, "finding": 1, "change": 2}
+    found.sort(key=lambda m: (m["stale"], order.get(m["kind"], 3)))
+    return found[:limit]
+
+
+def _memory_line(m):
+    label = f"{m['kind']}, {m['source']}, {m['status']}, task {m['task']}"
+    if m["stale"]:
+        label += ", file changed since"
+    return f"- [{label}] {' '.join(m['text'].split())[:400]}"
+
+
+# -- packets ------------------------------------------------------------------------------------
+class _Budget:
+    def __init__(self, chars):
+        self.left = chars
+        self.lines = []
+
+    def add(self, line):
+        if len(line) + 1 > self.left:
+            return False
+        self.lines.append(line)
+        self.left -= len(line) + 1
+        return True
+
+    def section(self, title, lines, share=None):
+        if not lines:
+            return
+        cap = self.left if share is None else min(self.left, share)
+        used, block = 0, []
+        for line in lines:
+            if used + len(line) + 1 > cap:
+                break
+            block.append(line)
+            used += len(line) + 1
+        if block and self.add(f"\n{title}"):
+            for line in block:
+                self.add(line)
+
+
+HEADER = (
+    "## Repository context from Harness (commit {commit})\n"
+    "Chosen in code from the repository and earlier tasks; every line is cited. Read the files "
+    "before relying on a line: the code wins where they disagree."
+)
+
+
+def _symbol_line(g, s):
+    line = f"- {s.cite()} `{s.sig}`"
+    if s.doc:
+        line += f" — {s.doc}"
+    if s.keys:
+        line += f" [route {', '.join(s.keys[:2])}]"
+    callees = [c.name for c in g.callees.get(s.id, [])][:5]
+    if callees:
+        line += f"; calls {', '.join(dict.fromkeys(callees))}"
+    return line
+
+
+def writer_packet(store, repo, commit, request, task=None, budget=WRITER_BUDGET, graph=None):
+    """The code, tests, decisions and findings most related to `request`, before the first edit.
+    Returns (text, stats)."""
+    g = graph or Graph(store, repo, commit)
+    terms = Counter(words(request))
+    idents = set(re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", request))
+    mentioned = {p for p in g.blobs if p in request}
+    scores = {}
+    for s in g.symbols:
+        if s.test:
+            continue
+        name_words = set(words(s.name))
+        score = 2.0 * sum(1 for w in name_words if w in terms)
+        score += 3.0 if s.name in idents else 0
+        score += 1.0 * len({w for k in s.keys for w in words(k)} & set(terms))
+        score += 0.3 * min(3, len(set(words(s.doc)) & set(terms)))
+        score += 0.5 * len(set(words(s.path)) & set(terms)) + (2.0 if s.path in mentioned else 0)
+        if score > 0:
+            scores[s.id] = score
+    seeds = sorted(scores, key=lambda i: -scores[i])[:8]
+    ranked = dict((i, scores[i]) for i in seeds)
+    for sid in seeds:
+        for c in g.callees.get(sid, []):
+            if not c.test:
+                ranked[c.id] = max(ranked.get(c.id, 0), scores[sid] * 0.5)
+        for c in g.callers.get(sid, []):
+            ranked[c.id] = max(ranked.get(c.id, 0), scores[sid] * 0.35)
+    code = sorted(ranked, key=lambda i: -ranked[i])[:14]
+    files = {g.by_id[i].path for i in code} | mentioned
+    tests = g.tests_for(code[:8])[:10]
+    related = Counter()
+    for f in files:
+        for other, n in g.cochange.get(f, {}).items():
+            if other not in files:
+                related[(f, other)] = max(related[(f, other)], n)
+    memory = recall(store, files, g.blobs, exclude_task=task)
+    if not code and not memory:
+        return "", dict(
+            chars=0, symbols=0, tests=0, memory=0, index_seconds=g.seconds, parsed=g.parsed
+        )
+    b = _Budget(budget)
+    b.add(HEADER.format(commit=commit[:10]))
+    b.section("Most related code:", [_symbol_line(g, g.by_id[i]) for i in code], budget * 0.5)
+    b.section("Tests that exercise it:", [f"- {t.cite()} {t.qual}" for t in tests], budget * 0.2)
+    b.section(
+        "Decisions and findings from earlier tasks:",
+        [_memory_line(m) for m in memory],
+        budget * 0.2,
+    )
+    b.section(
+        "Files often changed together:",
+        [f"- {o} (with {f}, {n} commits)" for (f, o), n in related.most_common(4)],
+    )
+    text = "\n".join(b.lines)
+    return text, dict(
+        chars=len(text),
+        symbols=len(code),
+        tests=len(tests),
+        memory=len(memory),
+        index_seconds=g.seconds,
+        parsed=g.parsed,
+    )
+
+
+def changed_lines(repo, base, commit):
+    """{path: set(line numbers in `commit`)} for added or modified lines, tests included."""
+    out = git(repo, "diff", "-U0", "--no-color", "--no-renames", base, commit)
+    lines, path = {}, None
+    for row in out.splitlines():
+        if row.startswith("+++ "):
+            path = row[6:] if row.startswith("+++ b/") else None
+        elif row.startswith("@@") and path:
+            m = re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", row)
+            start, count = int(m[1]), int(m[2] if m[2] is not None else 1)
+            # a pure deletion still touches the symbol around it
+            lines.setdefault(path, set()).update(range(start, start + max(count, 1)))
+    return lines
+
+
+def _excerpt(text, s, limit=EXCERPT_LINES):
+    rows = text.splitlines()[s.line - 1 : s.end]
+    body = "\n".join(rows[:limit])
+    more = f"\n    … {len(rows) - limit} more line(s)" if len(rows) > limit else ""
+    return f"- {s.cite()}\n```\n{body}{more}\n```"
+
+
+def reviewer_packet(store, repo, base, commit, task=None, budget=REVIEWER_BUDGET, graph=None):
+    """What the diff relies on but does not show, and what earlier tasks recorded about the files
+    it touches. Returns (text, stats)."""
+    g = graph or Graph(store, repo, commit)
+    changed = changed_lines(repo, base, commit)
+    texts = {}
+
+    def text_of(path):
+        if path not in texts:
+            texts[path] = g.text(path)
+        return texts[path]
+
+    # A changed line touches the innermost symbol around it, not every enclosing one; a blank
+    # line touches nothing.
+    touched = []
+    for path, numbers in changed.items():
+        rows = text_of(path).splitlines() if path in g.by_path else []
+        for n in numbers:
+            if n > len(rows) or not rows[n - 1].strip():
+                continue
+            around = [s for s in g.by_path.get(path, []) if s.line <= n <= s.end]
+            if around:
+                inner = min(around, key=lambda s: s.end - s.line)
+                if inner not in touched:
+                    touched.append(inner)
+    touched_ids = {s.id for s in touched}
+    code = [s for s in touched if not s.test]
+    relied = []
+    for s in code:
+        for c in g.callees.get(s.id, []):
+            if c.id not in touched_ids and c not in relied and c.kind != "class":
+                relied.append(c)
+    shared = []
+    for s in code:
+        enclosing = sorted(
+            (o for o in g.by_path[s.path] if o is not s and o.line <= s.line and s.end <= o.end),
+            key=lambda o: o.end - o.line,
+        )
+        scopes = [(o, o.assigns) for o in enclosing] + [(None, g.module_assigns.get(s.path, {}))]
+        for name in s.loads:
+            for scope, assigns in scopes:
+                line = assigns.get(name)
+                if not line or line in changed.get(s.path, set()):
+                    continue
+                users = [
+                    o
+                    for o in g.by_path[s.path]
+                    if o is not s
+                    and name in o.loads
+                    and (scope is None or (scope.line <= o.line and o.end <= scope.end))
+                    and not o.assigns.get(name)
+                ]
+                row = text_of(s.path).splitlines()[line - 1].strip()
+                item = (
+                    f"- {s.path}:{line} `{row[:140]}` "
+                    f"(in {scope.qual if scope else 'module'}; used by {s.qual}"
+                )
+                if users:
+                    item += "; also used by " + ", ".join(
+                        f"{o.qual} ({o.cite()})" for o in users[:6]
+                    )
+                item += ")"
+                if item not in shared:
+                    shared.append(item)
+                break
+    callers = []
+    for s in code:
+        for c in g.callers.get(s.id, []):
+            if c.id in touched_ids:
+                continue
+            rows = text_of(c.path).splitlines()
+            hit = next(
+                (
+                    n
+                    for n in range(c.line, min(c.end, len(rows)) + 1)
+                    if re.search(rf"\b{re.escape(s.name)}\s*\(", rows[n - 1])
+                ),
+                c.line,
+            )
+            callers.append(
+                f"- {c.path}:{hit} in {c.qual}: `{rows[hit - 1].strip()[:140]}` (calls {s.name})"
+            )
+    tests = g.tests_for([s.id for s in code])
+    new_tests = {t.id for t in touched if t.test}
+    files = set(changed)
+    memory = recall(store, files, g.blobs, exclude_task=task)
+    if not (relied or shared or callers or tests or memory):
+        return "", dict(
+            chars=0,
+            relied=0,
+            callers=0,
+            tests=0,
+            memory=0,
+            index_seconds=g.seconds,
+            parsed=g.parsed,
+        )
+    b = _Budget(budget)
+    b.add(HEADER.format(commit=commit[:10]))
+    b.section(
+        "Shared state the changed code uses (defined outside the diff):", shared[:10], budget * 0.15
+    )
+    b.section(
+        "Definitions the changed code calls (not in the diff):",
+        [_excerpt(text_of(c.path), c) for c in relied[:8]],
+        budget * 0.4,
+    )
+    b.section("Callers of changed code (outside the diff):", callers[:10], budget * 0.15)
+    b.section(
+        "Tests that exercise the changed code:",
+        [
+            f"- {t.cite()} {t.qual}{' (new or changed)' if t.id in new_tests else ''}"
+            for t in tests[:15]
+        ],
+        budget * 0.15,
+    )
+    b.section(
+        "Decisions and findings from earlier tasks on these files:",
+        [_memory_line(m) for m in memory],
+    )
+    text = "\n".join(b.lines)
+    return text, dict(
+        chars=len(text),
+        relied=len(relied),
+        callers=len(callers),
+        tests=len(tests),
+        memory=len(memory),
+        index_seconds=g.seconds,
+        parsed=g.parsed,
+    )

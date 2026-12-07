@@ -1,4 +1,4 @@
-"""Harness command line: `intake` (prompt hook), `run`, `status`."""
+"""Harness command line: `intake` (prompt hook), `run`, `amend`, `status`, `context`."""
 
 import argparse
 import json
@@ -59,12 +59,18 @@ def main(argv=None):
     r.add_argument("--rounds", type=int, default=3)
     r.add_argument("--json", action="store_true", help="print the full result")
     r.add_argument("--verbose", action="store_true", help="progress on stderr")
+    r.add_argument(
+        "--no-context", action="store_true", help="run without the context graph (ablation)"
+    )
     a = sub.add_parser("amend", help="append clarified answers (stdin) to a task's request")
     a.add_argument("task", nargs="?")
     a.add_argument("--repository", type=Path)
     s = sub.add_parser("status", help="print a task's result")
     s.add_argument("task", nargs="?")
     s.add_argument("--repository", type=Path)
+    c = sub.add_parser("context", help="print the context packet a writer would get")
+    c.add_argument("task", nargs="?", help="task id (default: the request on stdin)")
+    c.add_argument("--repository", type=Path)
     args = parser.parse_args(argv)
     if args.cmd == "intake":
         return intake(sys.stdin.read(), args.plain)
@@ -87,6 +93,15 @@ def main(argv=None):
             row = store.get(task)
             print(row["result"] or json.dumps(dict(task=task, status=row["status"])))
             return 0
+        if args.cmd == "context":
+            from . import context
+            from .capture import head
+
+            request = store.get(args.task)["spec"] if args.task else sys.stdin.read()
+            text, stats = context.writer_packet(store, repo, head(repo), request, args.task)
+            print(text or "(no related context found)")
+            print(json.dumps(stats), file=sys.stderr)
+            return 0
         spec_text = None
         if args.spec_file:
             spec_text = (
@@ -106,6 +121,7 @@ def main(argv=None):
             args.reviewer_effort,
             args.rounds,
             log=(lambda m: print(m, file=sys.stderr)) if args.verbose else (lambda m: None),
+            use_context=not args.no_context,
         )
         try:
             result = run.execute()

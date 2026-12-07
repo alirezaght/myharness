@@ -12,7 +12,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import capture, checks, mutants, review
+from . import capture, checks, context, mutants, review
 from .hosts import Session
 from .stops import ADVISORY, Stop
 
@@ -26,7 +26,7 @@ WRITER_MODEL = {"claude": (None, None), "codex": ("gpt-6.2-sol", "medium")}
 REVIEWER_MODEL = {"claude": "fable", "codex": "gpt-6.2-astra"}
 
 WRITE = """{request}
-
+{context}
 Implement this in the repository. Keep changes to what the request needs. Write or extend tests so
 that breaking any stated requirement would make a test fail: cover each error case, boundary values
 and, where the request asks for atomic or concurrent behavior, real contention. Run the tests.
@@ -58,6 +58,7 @@ class Run:
         rounds=ROUNDS,
         home=None,
         log=print,
+        use_context=True,
     ):
         self.store, self.task, self.repo = store, task, repo
         self.spec = store.get(task)["spec"]
@@ -89,6 +90,9 @@ class Run:
         self.stages = []
         self.notes = []
         self.reviewers = []
+        self.use_context = use_context
+        self.raised = []  # (source, finding) across rounds, written back to the context graph
+        self.context_stats = dict(writer=None, reviewers=[], remembered=0)
 
     def stage(self, name, started, **extra):
         self.stages.append(dict(stage=name, seconds=round(time.time() - started, 1), **extra))
@@ -96,6 +100,21 @@ class Run:
 
     def note(self, stop):
         self.notes.append(stop.record())
+
+    def _context(self, role, build):
+        """A context packet, saved with the task; never fails the run."""
+        if not self.use_context:
+            return ""
+        started = time.time()
+        try:
+            text, stats = build()
+        except Exception as exc:  # noqa: BLE001 - context helps; it must never stop a run
+            self.note(Stop("context_unavailable", f"{type(exc).__name__}: {exc}"[:300]))
+            return ""
+        (self.folder / f"context-{role}.md").write_text(text)
+        stats = dict(stats, seconds=round(time.time() - started, 2))
+        self.stage("context", started, role=role, chars=stats["chars"])
+        return text, stats
 
     def check(self, base, commit, command):
         started = time.time()
@@ -121,7 +140,16 @@ class Run:
         started = time.time()
         session = self.make_reviewer(len(self.reviewers) + 1)
         self.reviewers.append(session)
-        text = review.packet(self.spec, capture.diff(self.repo, base, commit), previous=previous)
+        packet = self._context(
+            session.role,
+            lambda: context.reviewer_packet(self.store, self.repo, base, commit, self.task),
+        )
+        if packet:
+            packet, stats = packet
+            self.context_stats["reviewers"].append(stats)
+        text = review.packet(
+            self.spec, capture.diff(self.repo, base, commit), previous=previous, context=packet
+        )
         try:
             reply = session.send(text)
         except Stop as stop:
@@ -155,7 +183,13 @@ class Run:
             f"Harness {self.task} start",
         )
         self.store.set_status(self.task, "running")
-        prompt = WRITE.format(request=self.spec.strip())
+        packet = self._context(
+            "writer",
+            lambda: context.writer_packet(self.store, self.repo, base, self.spec, self.task),
+        )
+        if packet:
+            packet, self.context_stats["writer"] = packet
+        prompt = WRITE.format(request=self.spec.strip(), context=f"\n{packet}\n" if packet else "")
         findings, command, commit, checked, verdict = [], None, base, None, None
         claims = {}  # (path, line) -> the writer's reason a surviving mutant is unobservable
         for round_ in range(1, self.rounds + 1):
@@ -192,6 +226,7 @@ class Run:
             if not command:
                 self.note(Stop("no_test_command"))
             findings = []
+            sources = []
             if checked and not checked["tests"]["passed"]:
                 self.note(Stop("tests_failed", checked["tests"]["tail"][-300:]))
                 findings.append(
@@ -199,6 +234,7 @@ class Run:
                         checked["tests"]["command"], checked["tests"]["tail"][-2000:]
                     )
                 )
+                sources.append("tests")
             if checked and checked["mutants"]:
                 findings += [
                     f
@@ -207,7 +243,10 @@ class Run:
                     )
                     if (m["path"], m["line"]) not in claims
                 ]
+                sources += ["mutants"] * (len(findings) - len(sources))
             findings += review_findings
+            sources += ["reviewer"] * len(review_findings)
+            self.raised += list(zip(sources, findings, strict=True))
             if not findings:
                 break
             if round_ == self.rounds:
@@ -227,13 +266,14 @@ class Run:
 
     def result(self, status, base, commit, checked, verdict, findings):
         sessions = [self.writer, *self.reviewers]
+        files = capture.changed_files(self.repo, base, commit) if commit != base else []
         result = dict(
             task=self.task,
             status=status,
             head=getattr(self, "start_head", None),
             base=base,
             commit=commit,
-            files=capture.changed_files(self.repo, base, commit) if commit != base else [],
+            files=files,
             rounds=len(self.writer.turns),
             tests=checked
             and {k: checked["tests"][k] for k in ("command", "exit", "passed", "seconds")},
@@ -255,7 +295,16 @@ class Run:
             ),
             stages=self.stages,
             seconds=round(sum(s["seconds"] for s in self.stages), 1),
+            context=self.context_stats,
         )
+        if self.use_context:
+            try:
+                self.context_stats["remembered"] = context.remember(
+                    self.store, self.repo, self.task, self.spec, result, self.raised
+                )
+            except Exception as exc:  # noqa: BLE001 - memory must never fail a finished run
+                self.note(Stop("context_unavailable", f"write-back: {exc}"[:300]))
+                result["notes"] = [n for n in self.notes if n["kind"] == ADVISORY]
         self.store.finish(self.task, result)
         return result
 

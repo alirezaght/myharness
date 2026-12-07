@@ -258,3 +258,59 @@ def test_run_by_task_id_acts_on_the_tasks_repository_from_anywhere(
     code = cli.main(["run", task, "--executable", str(repo["fake"])])
     assert code == 0, capsys.readouterr()
     assert (repo["repo"] / "calc.py").exists() and not (elsewhere / "calc.py").exists()
+
+
+def test_context_graph_feeds_both_roles_and_carries_findings_to_the_next_task(repo):
+    store, first, run = execute(repo)
+    result = run.execute()
+    assert result["status"] == "approved" and result["rounds"] == 2
+    reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
+    # the reviewer sees the tests that exercise the changed code, from the graph
+    assert "Tests that exercise the changed code:" in reviewers[0]["prompt"]
+    assert "test_calc.py:2 test_small (new or changed)" in reviewers[0]["prompt"]
+    assert result["context"]["reviewers"] and result["context"]["remembered"] >= 2
+    assert (store.folder(first) / "context-reviewer1.md").exists()
+
+    # the next task about the same code is told what the first run found and resolved
+    later = store.create("Change fee so values above 20 cost 7.")
+    Run(store, later, repo["repo"], executable=str(repo["fake"]), home=repo["home"]).execute()
+    writer = [c for c in calls(repo) if c["role"] == "writer"][2]
+    assert "--resume" not in writer["args"]
+    prompt = writer["prompt"]
+    assert prompt.startswith("Change fee so values above 20 cost 7.\n\n## Repository context")
+    assert "calc.py:1 `def fee(x):`" in prompt
+    assert f"[finding, mutants, resolved, task {first}] calc.py:2: the delivered tests" in prompt
+
+
+def test_a_context_graph_failure_never_stops_a_run(repo, monkeypatch):
+    from harness.core import context
+
+    def broken(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(context, "writer_packet", broken)
+    monkeypatch.setattr(context, "reviewer_packet", broken)
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert result["status"] == "approved"
+    assert "context_unavailable" in {n["code"] for n in result["notes"]}
+    writer = [c for c in calls(repo) if c["role"] == "writer"][0]
+    assert "Repository context" not in writer["prompt"]
+
+
+def test_no_context_runs_without_the_graph(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store = Store(repo["repo"])
+    task = store.create("Add fee(x).")
+    run = Run(
+        store,
+        task,
+        repo["repo"],
+        executable=str(repo["fake"]),
+        home=repo["home"],
+        use_context=False,
+    )
+    result = run.execute()
+    assert result["context"] == dict(writer=None, reviewers=[], remembered=0)
+    assert all("Repository context" not in c["prompt"] for c in calls(repo))

@@ -26,7 +26,7 @@ Use REQUEST_CHANGES only for a defect or a missing test you can point to in the 
 6 findings, most important first. No style remarks."""
 
 
-def packet(request, diff, tests=None, previous=None):
+def packet(request, diff, tests=None, previous=None, context=None):
     parts = [
         "You are reviewing a change made for this request.",
         "## Request",
@@ -34,6 +34,8 @@ def packet(request, diff, tests=None, previous=None):
         "## Diff",
         diff,
     ]
+    if context:
+        parts.append(context)
     if tests:
         parts += [
             "## Delivered tests on the captured commit",

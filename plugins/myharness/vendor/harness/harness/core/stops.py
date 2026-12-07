@@ -31,6 +31,10 @@ CATALOGUE = {
         ADVISORY,
         "The reviewer model was unavailable; the user's model reviewed.",
     ),
+    "context_unavailable": (
+        ADVISORY,
+        "The context graph could not be built; the run went on without it.",
+    ),
     "rounds_exhausted": (ADVISORY, "Findings remain after the last correction; they are reported."),
 }
 
