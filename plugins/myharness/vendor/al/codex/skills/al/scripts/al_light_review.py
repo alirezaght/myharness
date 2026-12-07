@@ -650,12 +650,12 @@ def save(a, sid, st):
             same = Path(a.file).read_bytes() == A.read(submitted)
         except OSError:
             same = False
-        if same and r["candidate"]["fingerprint"] == S.capture_candidate(st)["fingerprint"]:
+        if same and r["candidate"]["fingerprint"] == S.candidate_fingerprint(st):
             print("AL · light report already saved (identical resubmission)" + hint(r))
             return
     if st["phase"] != "REVIEW" or r["stage"] != STAGE:
         refuse("report is not allowed at this review stage" + hint(r))
-    if r["candidate"]["fingerprint"] != S.capture_candidate(st)["fingerprint"]:
+    if r["candidate"]["fingerprint"] != S.candidate_fingerprint(st):
         refuse("candidate changed during review")
     raw = Path(a.file).read_bytes()
     data = J.loads(raw)
@@ -698,7 +698,7 @@ def gaps(st):
     r = st.get("review")
     if not r or r.get("route") != "light" or r.get("stage") != "light-saved":
         return ["latest Architect light review incomplete"]
-    if r["candidate"]["fingerprint"] != S.capture_candidate(st)["fingerprint"]:
+    if r["candidate"]["fingerprint"] != S.candidate_fingerprint(st):
         return ["review candidate changed"]
     try:
         report = J.read(r["light"])

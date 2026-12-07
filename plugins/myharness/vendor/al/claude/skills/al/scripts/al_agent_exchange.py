@@ -154,7 +154,13 @@ def require_analysis(st):
         return value
     expected = context(st)
     expected['graph_revision'] = value['context']['graph_revision']
-    C.validate(value, context=expected, specification=specification(st))
+    # consume already validated the contract and resolved its required artifacts.
+    # This historical analysis keeps its issued graph revision and must still name
+    # the current specification and the rest of the current context exactly.
+    if value["context"] != expected:
+        raise C.ContractError("/context", kind=value["kind"])
+    if value["source_specification"] != specification(st):
+        raise C.ContractError("/source_specification", kind=value["kind"])
     return value
 
 

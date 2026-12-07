@@ -9,7 +9,7 @@ from .source import git
 from .validator_origin import capture_origin, closure_paths, interpreter_identity, snapshot_identity, verify_snapshot, verify_origin_data, capture
 from .validator_boot import launcher as validator_launcher
 from .validator_anchor import existing_anchor
-from .source_materialization import write_captured
+from .source_materialization import publish_runtime_file
 
 
 def _verify(path, expected):
@@ -80,7 +80,7 @@ def bootstrap_cli(source_root, destination, state_root, *, held=None, retain_anc
             stage = Path(tempfile.mkdtemp(prefix='.cli-', dir=snapshot.parent))
             try:
                 for name, raw in content.items():
-                    write_captured(root / name, stage / name, raw, files[name]['mode'])
+                    publish_runtime_file(root / name, stage / name, raw, files[name]['mode'])
                 write_json(stage / 'origin.json', origin)
                 write_json(stage / 'receipt.json', receipt)
                 _verify(stage, expected)

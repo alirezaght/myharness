@@ -51,13 +51,19 @@ def stale_sources(m, root=None, only=None):
 
 
 @S.decision
+def _validate_retained_manifest(st, manifest):
+    D.validate_manifest(st, manifest, check_sources=False)
+
+
 def manifest(st):
     refs=st.get('gate_manifests',[])
     if not refs: return None
     # Full inventory validation runs at gates plan and review start, not on every read; the
     # structural validation of one exact manifest is done once per process.
     m=A.read_json(refs[-1]);key=(refs[-1]['sha256'],st['identity']['merge_base'])
-    if key not in _VALIDATED:D.validate_manifest(st,m,check_sources=False);_VALIDATED.add(key)
+    if key not in _VALIDATED:
+        _validate_retained_manifest(st, m)
+        _VALIDATED.add(key)
     return m
 
 def touched_units(st,m):
@@ -227,7 +233,7 @@ def gate_gaps(st,stage):
     if not m:return ['repository gate manifest missing']
     from al_service_coverage import admission_gaps
     out=admission_gaps(st)
-    fp=S.capture_candidate(st)['fingerprint'] if stage=='candidate' else m['base_oid']
+    fp=S.candidate_fingerprint(st) if stage=='candidate' else m['base_oid']
     for g in m['gates']:
         result = gate_result(st,m,g,stage,fp)
         if result == 'setup-qualification-required':
@@ -254,12 +260,13 @@ def unverified(st):
          and not str((g.get('source') or {}).get('job','')).startswith('<unresolved-')]
     # Pipeline-verified CI jobs and services: recorded remote results, verbatim-recipe mappings (#17).
     import al_ci_evidence as CIEvidence
-    notes=CIEvidence.rows(st,m,S.capture_candidate(st)['fingerprint'])
+    candidate=S.candidate_fingerprint(st)
+    notes=CIEvidence.rows(st,m,candidate)
     noted={row['gate'] for row in notes if row['gate']}
     out=[row for row in out if row['gate'] not in noted]+notes
     sha=st['gate_manifests'][-1]['sha256']
     for stage in ('base','candidate'):
-        fp=S.capture_candidate(st)['fingerprint'] if stage=='candidate' else m['base_oid']
+        fp=candidate if stage=='candidate' else m['base_oid']
         for g in m['gates']:
             if g['applicability']!='APPLICABLE':continue
             runs=[x for x in st.get('gate_runs',[]) if x['gate']==g['id'] and x['stage']==stage and x['manifest']==sha]
@@ -633,7 +640,7 @@ def cmd_run(a,sid):
             retry=retry_failed or (resume and bool(a.id))
             hit=None if retry else Cache.lookup(cache)
             if hit:
-                if a.stage=='candidate' and pinned is None:pinned=S.capture_candidate(st)['fingerprint']
+                if a.stage=='candidate' and pinned is None:pinned=S.candidate_fingerprint(st)
                 fp=pinned if a.stage=='candidate' else m['base_oid']
                 _replay(sid,st,entry,g,a.stage,ref,fp,env_fingerprint,log,invocation,cache,hit)
                 conclude(g,entry,pinned)
@@ -669,7 +676,7 @@ def cmd_run(a,sid):
                     current=al_store.load(sid)
                     if current['run_id']!=st['run_id'] or current['gate_manifests'][-1]['sha256']!=ref:
                         raise al_checkouts.MaterializationError('run or manifest changed before execution')
-                    if pinned is not None and S.capture_candidate(st)['fingerprint']!=pinned:
+                    if pinned is not None and S.candidate_fingerprint(st)!=pinned:
                         raise CandidateChanged('source candidate changed between gates')
                     if checkout is None:
                         checkout=stack.enter_context(al_checkouts.materialize(st,a.stage,base=m['base_oid']))
@@ -814,7 +821,7 @@ def cmd_run(a,sid):
                     if dirty=='FAIL' and status=='PASS':
                         report='package checkout drift; raw path details suppressed' if g.get('package_script') else '\n'.join(R.drift_report(before_state,after_state))
                         status='FAIL';log.write_bytes(log.read_bytes()+('\nGenerated/checkout metadata drift detected\n'+report+'\n').encode())
-                    if a.stage=='candidate' and S.capture_candidate(st)['fingerprint']!=checkout['capture']['fingerprint']:
+                    if a.stage=='candidate' and S.candidate_fingerprint(st)!=checkout['capture']['fingerprint']:
                         status='TORN';note='source candidate changed during gate execution'
                 except InspectionError as exc:
                     entry['package_failure']=exc.metadata
@@ -845,7 +852,7 @@ def cmd_run(a,sid):
                         # setup file or package-manager environment asks for a new attempt.
                         status='INFRA';code=126;note=al_check_setup.UNQUALIFIED_NOTE+str(exc)
                         entry['setup_policy_inputs']=inputs
-                        fp=m['base_oid'] if a.stage=='base' else pinned if pinned is not None else S.capture_candidate(st)['fingerprint']
+                        fp=m['base_oid'] if a.stage=='base' else pinned if pinned is not None else S.candidate_fingerprint(st)
                     elif introduced:
                         status='INFRA';code=126;fp=None
                         note='setup the change edits is not qualified by AL ('+', '.join(introduced)+'): '+str(exc)
@@ -927,7 +934,7 @@ def cmd_run(a,sid):
                     runs.append({'gate':g['id'],'stage':a.stage,'manifest':ref,'fingerprint':fp,'evidence':entry['id'],'execution_kind':g['execution_kind'],'env_fingerprint':env_fingerprint,'sources':g.get('sources',[])})
                     if entry.get('reuse') and entry['status']=='PASS' and R.reuse_gaps(current,entry):
                         entry.update(status='INFRA',exit=126,note='reuse provenance invalid at finalization')
-                    if a.stage=='candidate' and entry['status']=='PASS' and S.capture_candidate(st)['fingerprint']!=pinned:
+                    if a.stage=='candidate' and entry['status']=='PASS' and S.candidate_fingerprint(st)!=pinned:
                         entry.update(status='TORN',note='source candidate changed before finalization')
                     if entry['status']=='PASS' and env_fingerprint!=L.scope_fingerprint([],g['env_names']):
                         entry.update(status='TORN',note='environment changed before finalization')

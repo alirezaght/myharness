@@ -81,7 +81,7 @@ def validate(st, observation, obligations=None):
         "session_id": st["session_id"],
         "run_id": st["run_id"],
         "verification_authority_hash": authority["hash"],
-        "candidate_fingerprint": S.capture_candidate(st)["fingerprint"],
+        "candidate_fingerprint": S.candidate_fingerprint(st),
     }
     if any(binding[key] != value for key, value in expected.items()):
         refuse("behavior observation candidate/run/authority differs")
@@ -175,7 +175,6 @@ def validate_observation(st, observation, obligations=None):
     return []
 
 
-@S.decision
 def behavior_gaps(st):
     if "proof_admission" not in st:
         return []
@@ -184,6 +183,11 @@ def behavior_gaps(st):
         return []  # the light route has no behaviour obligations (#184)
     if st["proof_admission"]["status"] != "admitted":
         return ["task-owned behavior obligations are not admitted"]
+    return _admitted_behavior_gaps(st)
+
+
+@S.decision
+def _admitted_behavior_gaps(st):
     _, _, obligations = current(st)
     required = {
         (group["id"], scenario["id"])
@@ -210,6 +214,7 @@ def behavior_gaps(st):
     ]
 
 
+@S.decision
 def behavior_packet(st):
     from al_verification_authority import document_binding
 
@@ -223,7 +228,7 @@ def behavior_packet(st):
         "verification_authority": {"hash": authority["hash"], "artifact": authority["artifact"]},
         "obligations": {"artifact": reference, "content": obligations},
         "document_hash": document_binding(st)["hash"],
-        "candidate_fingerprint": S.capture_candidate(st)["fingerprint"],
+        "candidate_fingerprint": S.candidate_fingerprint(st),
         "observations": observations,
         "evidence_scope_guidance": Items.SCOPE_GUIDANCE,
         "gaps": behavior_gaps(st),

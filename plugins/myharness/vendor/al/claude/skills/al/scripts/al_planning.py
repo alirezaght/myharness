@@ -40,18 +40,18 @@ ADMITTED = (
 
 
 def binding(st, source_sha256, planning_occurrence=None, document=None):
-    from al_task_editorial import document_binding, require_document
-    document = document_binding(st)["hash"] if document is None else require_document(st, document)
+    from al_task_editorial import document_binding, issued_document_binding
+    checked = document_binding(st) if document is None else issued_document_binding(st, document)
     return {
         "repository_identity": st["identity"],
         "session_id": st["session_id"],
         "run_id": st["run_id"],
-        "requirement_lineage_hash": Q.lineage(st),
+        "requirement_lineage_hash": checked["requirement_lineage_hash"],
         "planning_occurrence": N.occurrence(st)
         if planning_occurrence is None
         else planning_occurrence,
         "source_observation_sha256": source_sha256,
-        "document_hash": document,
+        "document_hash": checked["hash"],
         "routing": routing(st),
         "runtime_pin": st["proof_admission"]["runtime_pin"],
         "verifier_policy": N.policy(),

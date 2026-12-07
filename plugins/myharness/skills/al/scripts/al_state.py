@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Guarded AL workflow and evidence CLI; repository and cwd are pinned per run."""
 import argparse
+import functools
 import json
 import sys
 import time
@@ -202,7 +203,9 @@ def cmd_show(a, sid):
         print(json.dumps(st, indent=2))
 
 
-def _main():
+@functools.lru_cache(maxsize=1)
+def _parser():
+    """Build the static command grammar once per interpreter."""
     ap = argparse.ArgumentParser(prog="al_state.py")
     ap.add_argument("--session")
     ap.add_argument("--recovery-file")
@@ -282,7 +285,6 @@ def _main():
     al_publication.register(sub)
     import al_recovery_guidance
     al_recovery_guidance.register(sub)
-    al_recovery_guidance.reset()
     al_recovery.register(sub)
     al_escapes.register(sub)
     al_rework.register(sub)
@@ -300,6 +302,14 @@ def _main():
     al_step.register(sub)
     import al_code_facts
     al_code_facts.register(sub)
+    return ap
+
+
+def _main():
+    import al_intent
+    import al_recovery_guidance
+    al_recovery_guidance.reset()
+    ap = _parser()
     al_intent.bind(ap)
     argv = sys.argv[1:]
     command_argv = []

@@ -33,6 +33,14 @@ import al_writers
 import secrets
 
 
+class UnmetPrerequisites(SystemExit):
+    """The runner refused its plan before creating any check receipt."""
+
+    def __init__(self, reasons):
+        super().__init__(15)
+        self.reasons = tuple(reasons)
+
+
 def process_inspection_guidance(cleanup):
     errors=' '.join(str(error) for error in cleanup.get('errors',[])).lower()
     if not (('/bin/ps' in errors or 'process inspection' in errors)
@@ -717,7 +725,7 @@ def cmd_evidence_run(a, sid):
         print(f"AL · evidence run refused · {spec['area']}", file=sys.stderr)
         for m in missing:
             print(f"  {m}", file=sys.stderr)
-        sys.exit(15)
+        raise UnmetPrerequisites(missing)
     prev = L.latest(st, spec["area"], spec)
     if prev and not a.fresh and reusable(st, prev):
         from al_execution_tasks import admit_check as execution_check

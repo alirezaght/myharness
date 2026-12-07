@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .interpreter_execution import capture_profile, validate_profile
 from .registry import write_json
-from .source_materialization import write_captured
+from .source_materialization import publish_runtime_file
 from .runtime_pin_capture import relative, stable_distribution
 from .validator_origin import canonical, capture, decode, digest, interpreter_identity, safe
 
@@ -81,7 +81,7 @@ def prepare_pin(trusted_distribution, platform, storage):
         for name, raw in contents.items():
             path = payload / relative(name)
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            write_captured(Path(trusted_distribution) / relative(name), path, raw, files[name]["mode"])
+            publish_runtime_file(Path(trusted_distribution) / relative(name), path, raw, files[name]["mode"])
         write_json(stage / "manifest.json", manifest)
         if (
             stable_distribution(trusted_distribution, platform)

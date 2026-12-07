@@ -302,8 +302,13 @@ def _parse(parent, argv):
     return a
 
 
+class _CheckNotStarted(str):
+    """A refusal from the runner before it reserved a check."""
+
+
 def run(parent, sid, argv, *, correction_origin=None):
     """(ok, output, refusal) of one fine-grained command, dispatched exactly as if typed."""
+    from al_evidence import UnmetPrerequisites
     buffer, errors = io.StringIO(), io.StringIO()
     ok, refusal = True, ""
     try:
@@ -312,6 +317,9 @@ def run(parent, sid, argv, *, correction_origin=None):
             if correction_origin is not None:
                 args.step_correction_origin = correction_origin
             al_intent.dispatch(args, sid)
+    except UnmetPrerequisites as exc:
+        ok = False
+        refusal = _CheckNotStarted("exit 15 (check did not start): " + " ".join(exc.reasons)[:2000])
     except SystemExit as exc:
         if exc.code not in (None, 0):
             ok, refusal = False, exc.code if isinstance(exc.code, str) else "exit " + str(exc.code)
@@ -1036,7 +1044,7 @@ def _consume_writer(parent, sid, d, raw, source, a):
             failures_by_area[area] = [entry["status"], entry.get("fp_after"), entry["argv"]]
             command = shlex.join(_launcher(st, sid) + ["evidence", "run", "--area", area])
             component_failures.append(f"{entry['id']} {area} {entry['status']} at "
-                                      f"{entry.get('fp_after')}: {shlex.join(entry['argv'])}. Replay: {command}" + _tail(sid, area))
+                                      f"{entry.get('fp_after')}: {shlex.join(entry['argv'])}. Replay: {command}" + _entry_tail(entry))
     if component_failures:
         previous = _find(st, d.get("parent"))
         with _edit(sid) as current:
@@ -1068,10 +1076,15 @@ def _consume_writer(parent, sid, d, raw, source, a):
         prior_seq = _load(sid)["evidence"].get("seq", 0)
         ok, out, why = run(parent, sid, ["evidence", "run", "--writer", writer["id"], "--area", test["area"]])
         if not ok:
+            if isinstance(why, _CheckNotStarted):
+                failed.append(test["area"] + ": " + why)
+                continue
             ledger = _load(sid)["evidence"]
-            check_failed |= any(entry["area"] == test["area"] and entry["status"] == "FAIL"
-                                and int(entry["id"][1:]) > prior_seq for entry in ledger["entries"])
-            failed.append(test["area"] + ": " + (why.replace("al_state: ", "") or "failed") + _tail(sid, test["area"]))
+            current = [entry for entry in ledger["entries"] if entry["area"] == test["area"]
+                       and int(entry["id"][1:]) > prior_seq]
+            check_failed |= any(entry["status"] == "FAIL" for entry in current)
+            detail = _entry_tail(current[-1]) if current else ""
+            failed.append(test["area"] + ": " + (why.replace("al_state: ", "") or "failed") + detail)
     if failed:
         return _redispatch(parent, sid, d, failed, failed_check=check_failed, note="Your checks did not pass")
     # Accepted: its observation drafts count from here on.
@@ -1090,8 +1103,10 @@ def _consume_writer(parent, sid, d, raw, source, a):
 
 
 def _tail(sid, area):
-    st = _load(sid)
-    entry = L.latest(st, area)
+    return _entry_tail(L.latest(_load(sid), area))
+
+
+def _entry_tail(entry):
     if not entry or not entry.get("log"):
         return ""
     try:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes as C
 import errno
+from functools import cache
 import os
 import platform
 import struct
@@ -87,6 +88,7 @@ def _bind(library, name, arguments, result=C.c_int):
     return function
 
 
+@cache
 def _abi():
     if (
         sys.platform != "darwin"

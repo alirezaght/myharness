@@ -295,6 +295,10 @@ def records(base,root=None):
 # hashed once. Recently modified files are never reused (racy-clean, as in Git's index).
 _DIGESTS = {}
 _DIGEST_RACY_NS = 2_000_000_000
+# For a handful of small files, opening an additional Git snapshot costs more than
+# reading the candidate bytes. A checked bracket already owns its snapshot.
+_DIRECT_PATH_LIMIT = 8
+_DIRECT_FILE_LIMIT = 64 * 1024
 
 
 def _file_digest(p):
@@ -330,6 +334,9 @@ def _records(base,root=None,reuse=None):
     """Candidate records of every member. `reuse` (records by path, changed paths) takes over the
     record of each path whose observed state did not change (al_attribution_tree.records)."""
     import al_writer_progress as progress
+    import al_attribution_tree
+    import al_retry_control
+    import al_snapshot
     progress.report('scope-index', count=0)
     root = root or al_store.REPO_ROOT
     try:
@@ -359,7 +366,14 @@ def _records(base,root=None,reuse=None):
     progress.report('scope-index', count=len(index), force=True)
     opaque = {raw for raw, obs in observations.items() if G.opaque(obs)}
     raw_paths = set(indexed) | set(base_entries) | set(head)
-    raw_paths.update(x for x in git_bytes('ls-files','--others','--exclude-standard','-z',root=root).split(b'\0') if x)
+    window = al_attribution_tree.active(root, base)
+    opening = (window['opening'] if window is not None and not observations
+               and al_retry_control.current() is None and al_snapshot.operator_source(root) is None else None)
+    if opening is None:
+        raw_paths.update(x for x in git_bytes('ls-files','--others','--exclude-standard','-z',root=root).split(b'\0') if x)
+    else:
+        # Both endpoints independently enumerate membership and conversion eligibility.
+        raw_paths.update(os.fsencode(path) for path in opening.untracked)
     raw_paths = {raw.rstrip(b'/') for raw in raw_paths}
     out = []
     symlinked = {}
@@ -371,8 +385,7 @@ def _records(base,root=None,reuse=None):
     # Working-copy content the private snapshot tree vouches for is not re-read (#25).
     import time
     settled = time.time_ns() - _DIGEST_RACY_NS
-    from al_snapshot import vouched as snapshot_vouched
-    vouched = snapshot_vouched(root, (lambda path: path not in reused or path in changed) if reused else (lambda path: True))
+    vouched = None
     progress.report('scope-worktree', count=0, total=len(raw_paths))
     for raw in sorted(raw_paths):
         if any(raw.rstrip(b'/') != parent and raw.startswith(parent + b'/') for parent in opaque):
@@ -392,7 +405,20 @@ def _records(base,root=None,reuse=None):
             row['worktree'] = obs['effective']
         elif p.is_symlink(): row['worktree'] = {'type':'symlink','text':os.readlink(p)}
         elif p.is_file():
-            mode, sha = _worktree_digest(p, vouched.get(rel.as_posix()), settled)
+            # A recent file must be hashed directly. Only pay for the Git snapshot
+            # when at least one remaining file could actually use its blob hash.
+            if vouched is None:
+                info = p.lstat()
+                use_snapshot = (opening is not None or len(raw_paths) > _DIRECT_PATH_LIMIT
+                                or info.st_size > _DIRECT_FILE_LIMIT)
+                if use_snapshot and max(info.st_mtime_ns, info.st_ctime_ns) < settled:
+                    wanted = lambda path: path not in reused or path in changed
+                    if opening is None:
+                        vouched = al_snapshot.vouched(root, wanted, indexed_hashes=hashes)
+                    else:
+                        vouched = al_snapshot.vouched(root, wanted, observed=opening, indexed_hashes=hashes)
+            entry = vouched.get(rel.as_posix()) if vouched is not None else None
+            mode, sha = _worktree_digest(p, entry, settled)
             row['worktree'] = {'type':'file','executable':bool(mode & 0o111),'sha256':sha}
         elif not p.exists() or (obs and p.is_dir()): row['worktree'] = {'type':'deleted'}
         else: refuse('unsupported candidate file type: ' + str(rel))

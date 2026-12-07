@@ -41,7 +41,7 @@ def _state(st, manifest, stage, gate, gaps, fingerprint):
 def _states(st, manifest, stage):
     from al_gates import gate_gaps
     gaps = gate_gaps(st, stage)
-    fingerprint = S.capture_candidate(st)['fingerprint'] if stage == 'candidate' else manifest['base_oid']
+    fingerprint = S.candidate_fingerprint(st) if stage == 'candidate' else manifest['base_oid']
     return {g['id']: _state(st, manifest, stage, g, gaps, fingerprint) for g in manifest['gates']}, gaps
 
 

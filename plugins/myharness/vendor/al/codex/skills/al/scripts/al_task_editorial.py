@@ -160,7 +160,7 @@ def document_binding(st):
     return {"hash": _hash(lineage, references), "requirement_lineage_hash": lineage}
 
 
-def require_document(st, value):
+def issued_document_binding(st, value):
     references, edges = history(st)
     lineage = Q.lineage(st)
     allowed = {_hash(lineage, [])}
@@ -171,7 +171,11 @@ def require_document(st, value):
     allowed.add(_hash(lineage, references))
     if value not in allowed:
         refuse("document does not belong to current normative history")
-    return value
+    return {"hash": value, "requirement_lineage_hash": lineage}
+
+
+def require_document(st, value):
+    return issued_document_binding(st, value)["hash"]
 
 
 def validate_editorial(st, request):
