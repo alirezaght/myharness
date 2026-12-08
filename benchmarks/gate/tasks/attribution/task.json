@@ -9,5 +9,6 @@
   "delivered_tests": "tests",
   "grader": "grade.py",
   "role": "compare",
+  "decides": ["no_follow_up"],
   "reference": "reference.patch"
 }

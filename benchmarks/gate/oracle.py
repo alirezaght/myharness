@@ -37,6 +37,21 @@ with os.fdopen(out, 'w') as stream:
 """
 
 
+_failed = None  # while recording(): the container runs that produced no result
+
+
+@contextmanager
+def recording():
+    """Collect, as a list of error texts, every container run that produced no result (the
+    container could not start, or died before reporting): a grade built on one is no grade."""
+    global _failed
+    previous, _failed = _failed, []
+    try:
+        yield _failed
+    finally:
+        _failed = previous
+
+
 @contextmanager
 def frozen(repo, commit):
     """A read-only copy of exactly the committed tree."""
@@ -112,7 +127,10 @@ def pytest_in_container(work, tests, image, timeout=300):
     try:
         return json.loads(proc.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
-        return dict(exit=-1, passed=[], assertion_failures=[], error=proc.stderr[-2000:])
+        error = f"no result (docker exit {proc.returncode}): {proc.stderr[-2000:]}"
+        if _failed is not None:
+            _failed.append(error)
+        return dict(exit=-1, passed=[], assertion_failures=[], error=error)
 
 
 def lock_scope_mutants(source, post, mapping, lock):

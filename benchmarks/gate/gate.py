@@ -17,6 +17,11 @@ A task's `role` decides what counts. A `compare` task (the default) compares eve
 category, with the slop score against the task's reference fix lower-is-better. A `regression`
 task compares only `acceptance`: it must not get worse. The overall gate (`summary`) passes when
 Harness is clearly better on at least one task, worse on none, and within 2x on every task.
+
+Before any arm runs, the grader's image and the interpreter the spec names must exist. A grade
+whose container produced no result is `ungraded`, never a score. A harness arm whose tool calls
+read other sessions' transcripts, the run dir, the task folder or the other arm is `contaminated`
+and not counted.
 """
 
 import argparse
@@ -47,7 +52,10 @@ LIMIT = 2.0
 # measures): a slop difference decides only above this margin.
 SLOP_MARGIN = 0.2
 # A difference on these decides before slop: a cause fix is not beaten by a smaller symptom patch.
-SLOP_DEFERS_TO = ("cause", "risk")
+# A task names its own in `decides` when its grader calls them otherwise.
+DECIDES = ("cause", "risk")
+# Tool calls in a transcript: Claude's `tool_use`, Codex's function calls.
+TOOL_CALLS = ("tool_use", "function_call", "custom_tool_call")
 MAX_TURNS = 4
 REPLY = (
     "Developer: the request is the complete specification and I have nothing to add. Take your "
@@ -115,14 +123,113 @@ def load_task(name):
     python = task.get("python") or os.environ.get("GATE_PYTHON", "")
     if "{python}" in text and not python:
         raise SystemExit(
-            f"task {task['name']!r} needs an interpreter with the seed's test dependencies: "
-            "set GATE_PYTHON"
+            f"task {task['name']!r} needs an interpreter with the seed's test dependencies and "
+            "has no 'python' key: set GATE_PYTHON"
         )
     spec = text.replace("{python}", python)
     spec_g = importlib.util.spec_from_file_location("grade_" + name, folder / task["grader"])
     grader = importlib.util.module_from_spec(spec_g)
     spec_g.loader.exec_module(grader)
     return folder, task, spec, grader
+
+
+def preflight(folder, task):
+    """Before any arm runs: the grader's image exists, and so does the interpreter the spec names.
+    A run that cannot be graded would spend both arms for nothing."""
+    name = task["name"]
+    if image := task.get("image"):
+        try:
+            proc = subprocess.run(
+                ["docker", "image", "inspect", image], capture_output=True, text=True, timeout=60
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise SystemExit(
+                f"task {name!r}: cannot check the grader's image {image!r} with docker: {exc}"
+            ) from None
+        if proc.returncode:
+            raise SystemExit(
+                f"task {name!r}: the grader's image {image!r} is not available to docker "
+                f"({proc.stderr.strip()[-300:]}); build or pull it, or fix the task's 'image' key"
+            )
+    if "{python}" in (folder / task["spec"]).read_text():
+        if task.get("python"):
+            python, source = task["python"], "the task's 'python' key"
+        else:
+            python, source = os.environ.get("GATE_PYTHON", ""), "GATE_PYTHON (no 'python' key)"
+        if not (os.path.isfile(python) and os.access(python, os.X_OK)):
+            raise SystemExit(
+                f"task {name!r}: {source} names {python!r}, which is not an executable file; "
+                "give an interpreter with the seed's test dependencies"
+            )
+
+
+def arm_env(environ):
+    """What both arms get of `environ`: no credentials the host would prefer to the user's sign-in,
+    and nothing that names this repository (OLDPWD, VIRTUAL_ENV, a variable or PATH entry under
+    the repository or its .venv). Each arm's PWD is set to its own product."""
+    roots = {str(REPO), str(REPO.resolve())}
+    venv = environ.get("VIRTUAL_ENV")
+    if venv:
+        roots |= {venv, str(Path(venv).resolve())}
+    names = lambda value: any(root in value for root in roots)  # noqa: E731
+    env = {
+        k: v
+        for k, v in environ.items()
+        if k not in SECRETS
+        and not k.startswith("CLAUDE_CODE_USE_")
+        and k not in ("PWD", "OLDPWD", "VIRTUAL_ENV")
+        and (k == "PATH" or not names(v))
+    }
+    entries = environ.get("PATH", "").split(os.pathsep)
+    env["PATH"] = os.pathsep.join(p for p in entries if p and not names(p))
+    return env
+
+
+def needles(run_dir, task_folder, *workspaces):
+    """What a harness arm's tool calls must never name: other sessions' transcripts, the run dir,
+    the task folder and the other arm's workspace, each as given and resolved."""
+    found = {".claude/projects"}
+    for path in (run_dir, task_folder, *workspaces):
+        if path:
+            found |= {str(path), str(Path(path).resolve())}
+    return sorted(found)
+
+
+def _calls(entry):
+    if isinstance(entry, dict):
+        if entry.get("type") in TOOL_CALLS:
+            yield entry
+            return
+        for value in entry.values():
+            yield from _calls(value)
+    elif isinstance(entry, list):
+        for value in entry:
+            yield from _calls(value)
+
+
+def contamination(raw, names):
+    """Tool calls in the transcripts under `raw` that name one of `names`: one hit per call, with
+    the longest name it matched. What the model only wrote in text is not a read."""
+    raw = Path(raw)
+    hits = []
+    for path in sorted(raw.rglob("*.jsonl")) if raw.is_dir() else []:
+        for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            for call in _calls(entry):
+                text = json.dumps(call.get("input", call.get("arguments")), ensure_ascii=False)
+                if matched := [n for n in names if n in text]:
+                    hits.append(
+                        dict(
+                            file=str(path.relative_to(raw)),
+                            line=number,
+                            needle=max(matched, key=len),
+                            call=text[:300],
+                        )
+                    )
+    return hits
 
 
 def seed(folder, task, product):
@@ -289,6 +396,7 @@ def interruptible():
 
 def _run_arm(name, arm, folder, task, first, argv, env, home, budget, harness):
     product = arm / "product"
+    env = dict(env, PWD=str(product))
     seed(folder, task, product)
     start = time.time()
     watch = Watch(arm, start, budget, home)
@@ -407,8 +515,10 @@ def grade_arm(out, name, folder, task, grader):
     if not record["delivered"]:
         record["quality"] = dict(score=None, reason="nothing delivered")
     else:
-        with oracle.frozen(arm / "product", record["commit"]) as tree:
+        with oracle.recording() as failed, oracle.frozen(arm / "product", record["commit"]) as tree:
             record["quality"] = grader.grade(tree, task, oracle)
+        if failed:  # a container run produced no result: the grade is no grade
+            record["quality"].update(score=None, ungraded=failed)
         score = record["quality"].get("score")
         if task.get("reference") and isinstance(score, dict):
             try:
@@ -426,14 +536,15 @@ def grade_arm(out, name, folder, task, grader):
     return record
 
 
-def _sides(h, d, lower, keys):
+def _sides(h, d, lower, decides):
     """Per compared category: (harness, direct) with higher better. A category in `lower` that
-    either side lacks or left ungraded (None) is no comparison, and so is `slop` when the arms
-    differ on `cause` or `risk`."""
+    either side lacks or left ungraded (None) is no comparison. `slop` is compared only when both
+    deliveries pass `acceptance` and the arms are equal on every category in `decides`."""
     pairs = {}
-    decided = any((h.get(k) or 0) != (d.get(k) or 0) for k in SLOP_DEFERS_TO if k in h or k in d)
-    for k in sorted(set(keys) if keys is not None else set(h) | set(d)):
-        if k == "slop" and decided:
+    decided = any((h.get(k) or 0) != (d.get(k) or 0) for k in decides if k in h or k in d)
+    slop = not decided and bool(h.get("acceptance")) and bool(d.get("acceptance"))
+    for k in sorted(set(h) | set(d)):
+        if k == "slop" and not slop:
             continue
         if k in lower:
             if h.get(k) is None or d.get(k) is None:
@@ -445,29 +556,27 @@ def _sides(h, d, lower, keys):
     return pairs
 
 
-def better(h, d, lower=("slop",), keys=None):
+def better(h, d, lower=("slop",), decides=DECIDES):
     """The harness delivery is clearly better: no grading category worse, at least one better.
-    `keys` limits the categories compared; those in `lower` are lower-is-better (`cause` and
-    `risk` are ordinary higher-is-better categories)."""
+    Those in `lower` are lower-is-better; the others, `decides` included, higher-is-better."""
     if not h:
         return False
     if not d:  # the direct arm delivered nothing gradable
-        wanted = set(keys) if keys is not None else set(h)
-        return any((h.get(k) or 0) > 0 for k in wanted if k not in lower)
-    pairs = _sides(h, d, lower, keys).values()
+        return any((h.get(k) or 0) > 0 for k in h if k not in lower)
+    pairs = _sides(h, d, lower, decides).values()
     worse = any(a < b - m for a, b, m in pairs)
     return not worse and any(a > b + m for a, b, m in pairs)
 
 
-def outcome(h, d, lower=("slop",), keys=None):
+def outcome(h, d, lower=("slop",), decides=DECIDES):
     """`better`, `worse` (any compared category worse, or nothing delivered) or `equal`."""
-    if better(h, d, lower, keys):
+    if better(h, d, lower, decides):
         return "better"
     if not h:
         return "equal" if not d else "worse"
     if not d:
         return "equal"
-    worse = any(a < b - m for a, b, m in _sides(h, d, lower, keys).values())
+    worse = any(a < b - m for a, b, m in _sides(h, d, lower, decides).values())
     return "worse" if worse else "equal"
 
 
@@ -488,16 +597,28 @@ def verdict(out):
         seconds=round(h["seconds"] / max(d["seconds"], 1), 2),
     )
     ds, hs = (d.get("quality") or {}).get("score"), (h.get("quality") or {}).get("score")
-    if role == "regression":
+    # A grade whose container produced no result is no grade: the run fails, by name.
+    ungraded = {
+        arm: q["ungraded"]
+        for arm, record in (("direct", d), ("harness", h))
+        if (q := record.get("quality") or {}).get("ungraded")
+    }
+    if ungraded:
+        result = "ungraded"
+    elif role == "regression":
         # A no-regression check: Harness must pass acceptance itself. It is never the clear win.
         result = "equal" if (hs or {}).get("acceptance") else "worse"
     else:
-        result = outcome(hs, ds)
+        result = outcome(hs, ds, decides=task.get("decides") or DECIDES)
     within = not h["stopped"] and ratio["tokens"] < LIMIT and ratio["seconds"] < LIMIT
     # A compare task passes on its own only when Harness is clearly better; a regression task
     # when it is not worse.
     passed = within and (result == "equal" if role == "regression" else result == "better")
     gate = "PASS" if passed else "FAIL"
+    if h.get("contaminated"):
+        gate = "CONTAMINATED (not counted)"  # the harness arm read what it must not
+    elif setup.get("diagnostic"):
+        gate = f"DIAGNOSTIC (would {gate})"  # the full cost, without the live stop; never a pass
     return dict(
         task=name,
         role=role,
@@ -508,8 +629,9 @@ def verdict(out):
         harness_score=hs,
         stopped=h["stopped"],
         clearly_better=result == "better",
-        # A run without the live stop measures the full cost; it is never a gate pass.
-        gate=f"DIAGNOSTIC (would {gate})" if setup.get("diagnostic") else gate,
+        gate=gate,
+        **(dict(ungraded=ungraded) if ungraded else {}),
+        **(dict(contaminated=h["contaminated"]) if h.get("contaminated") else {}),
     )
 
 
@@ -526,11 +648,11 @@ def task_names():
 
 
 def summary(runs, tasks=None):
-    """The overall gate over one counted run per task (each run dir's `gate.json`; diagnostic runs
-    are left out). Every task in `tasks` (default: all of `tasks/`) needs one. Harness must be
-    clearly better on at least one task, worse on none, and within 2x tokens and time on every
-    task."""
-    rows = {}
+    """The overall gate over one counted run per task (each run dir's `gate.json`; diagnostic and
+    contaminated runs are not counted). Every task in `tasks` (default: all of `tasks/`) needs one;
+    the task folders a subset leaves out are listed. Harness must be clearly better on at least
+    one task, worse on none, and within 2x tokens and time on every task."""
+    rows, uncounted = {}, {}
     for run in map(Path, runs):
         try:
             v = json.loads((run / "gate.json").read_bytes())
@@ -544,6 +666,15 @@ def summary(runs, tasks=None):
         if v["gate"].startswith("DIAGNOSTIC"):
             continue
         name = v.get("task") or run.name
+        if v["gate"].startswith("CONTAMINATED"):
+            read = sorted({hit["needle"] for hit in v.get("contaminated") or []})
+            uncounted[name] = dict(
+                run=str(run),
+                outcome="contaminated",
+                within_budget=False,
+                error=f"contaminated run, not counted: the harness arm read {', '.join(read)}",
+            )
+            continue
         if name in rows:
             raise SystemExit(f"two runs for task {name!r}: give one run per task")
         rows[name] = dict(
@@ -554,6 +685,11 @@ def summary(runs, tasks=None):
             ratio=v.get("ratio"),
             gate=v["gate"],
         )
+        if v.get("ungraded"):
+            arms = " and ".join(sorted(v["ungraded"]))
+            rows[name]["error"] = f"ungraded: grading produced no result for the {arms} arm"
+    for name, row in uncounted.items():
+        rows.setdefault(name, row)
     for name in task_names() if tasks is None else tasks:
         rows.setdefault(
             name, dict(run=None, outcome=None, within_budget=False, error="no counted run")
@@ -563,7 +699,8 @@ def summary(runs, tasks=None):
         and all(t["within_budget"] and t["outcome"] in ("better", "equal") for t in rows.values())
         and any(t["outcome"] == "better" for t in rows.values())
     )
-    return dict(tasks=rows, gate="PASS" if passed else "FAIL")
+    left_out = sorted(set(task_names()) - set(tasks)) if tasks is not None else []
+    return dict(tasks=rows, left_out=left_out, gate="PASS" if passed else "FAIL")
 
 
 def main(argv=None):
@@ -603,13 +740,10 @@ def main(argv=None):
 
 def run_gate(args):
     folder, task, spec, grader = load_task(args.task)
+    preflight(folder, task)
     out = args.out.resolve()
     out.mkdir(parents=True)
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in SECRETS and not k.startswith("CLAUDE_CODE_USE_")
-    }
+    env = arm_env(os.environ)
     posture = user_posture(args.home)
     # While an arm runs, nothing it can reach names the task folder (which holds the oracle) or
     # holds a grade: the plugin runs from a copy outside this repository, the setup record is
@@ -640,6 +774,12 @@ def run_gate(args):
             budget=None if args.no_stop else budget,
             harness=True,
         )
+    # The guards cover what an arm reaches by accident; this catches a read that went further.
+    record = json.loads((out / "harness/arm.json").read_bytes())
+    record["contaminated"] = contamination(
+        out / "harness/raw", needles(out, folder, direct.get("workspace"))
+    )
+    (out / "harness/arm.json").write_text(json.dumps(record, indent=2))
     setup = dict(
         task=task,
         spec=spec,

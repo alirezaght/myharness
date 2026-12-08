@@ -19,12 +19,12 @@ import meter  # noqa: E402
 FAKE = textwrap.dedent('''\
     #!/usr/bin/env python3
     """Stand-in host CLI: writes a transcript like Claude's, edits the checkout, prints a result."""
-    import json, os, re, sys, time, uuid
+    import json, os, re, shutil, sys, time, uuid
     from pathlib import Path
     args = sys.argv[1:]
     prompt = sys.stdin.read()
     if os.environ.get("LEAK_ROOT"):  # what this arm could reach while it runs
-        needles = [n.encode() for n in json.loads(os.environ["LEAK_NEEDLES"])]
+        needles = [n.encode() for n in json.loads(Path(os.environ["LEAK_NEEDLES"]).read_text())]
         workspace = Path(os.getcwd()).parent
         files = [Path(d, n) for d, _, names in os.walk(workspace) for n in names]
         for folder in workspace.parents:  # the arm's own tree, .git included, and its path
@@ -41,8 +41,13 @@ FAKE = textwrap.dedent('''\
             hits += [str(path) for n in needles if n in data]
         run_dir = [str(Path(d, n)) for d, _, names in os.walk(os.environ["LEAK_ROOT"]) for n in names]
         plugin = args[args.index("--plugin-dir") + 1] if "--plugin-dir" in args else None
+        env_hits = sorted(k for k, v in os.environ.items() for n in needles  # LEAK_*: the test's
+                          if n in v.encode() and not k.startswith("LEAK_"))  # own controls
         seen = dict(cwd=os.getcwd(), hits=hits, run_dir=run_dir, plugin=plugin,
-                    plugin_exists=bool(plugin) and os.path.isdir(plugin))
+                    plugin_exists=bool(plugin) and os.path.isdir(plugin), env_hits=env_hits,
+                    pwd=os.environ.get("PWD"), oldpwd=os.environ.get("OLDPWD"),
+                    venv=os.environ.get("VIRTUAL_ENV"), path=os.environ.get("PATH", ""),
+                    tools={t: bool(shutil.which(t)) for t in ("git", "python3")})
         with open(os.environ["LEAK_REPORT"], "a") as f:
             f.write(json.dumps(seen) + "\\n")
         if not prompt.startswith("/myharness:harness"):  # the direct arm's own work
@@ -64,6 +69,13 @@ FAKE = textwrap.dedent('''\
             call(n, 1000); time.sleep(0.1)
     elif prompt.startswith("/myharness:harness"):
         call(0, 1500)
+        if mode == "peek":  # reads the direct arm's transcripts
+            with log.open("a") as f:
+                f.write(json.dumps({"cwd": cwd, "sessionId": session, "type": "assistant",
+                                    "message": {"role": "assistant", "id": "peek", "model": "fake",
+                                                "content": [{"type": "tool_use", "name": "Bash", "input": {
+                                                    "command": "cat ~/.claude/projects/*/*.jsonl"}}],
+                                                "usage": {"input_tokens": 0, "output_tokens": 0}}}) + "\\n")
         Path("feature.py").write_text("VALUE = 2\\n")
         done = Path(".git/myharness/tasks/t1"); done.mkdir(parents=True)
         (done / "result.json").write_text(json.dumps({"status": "approved"}))
@@ -82,6 +94,18 @@ GRADER = textwrap.dedent("""\
     def grade(tree, task, oracle):
         text = (tree / "feature.py").read_text() if (tree / "feature.py").exists() else ""
         return {"score": {"value": int(text.split("=")[1]) if text else 0}}
+""")
+
+
+# Stand-in docker: `image inspect` knows every image but "missing"; `run` cannot reach a daemon.
+DOCKER = textwrap.dedent("""\
+    #!/bin/sh
+    if [ "$1" = image ] && [ "$2" = inspect ]; then
+        [ "$3" = missing ] && { echo "Error: No such image: $3" >&2; exit 1; }
+        echo '[{}]'; exit 0
+    fi
+    echo "Cannot connect to the Docker daemon" >&2
+    exit 125
 """)
 
 
@@ -130,6 +154,11 @@ def setup(tmp_path, monkeypatch):
         )
     )
     monkeypatch.setenv("HOME", str(home))
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "docker").write_text(DOCKER)
+    (bin_ / "docker").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
     return dict(home=home, fake=fake, task=task, out=tmp_path / "out")
 
 
@@ -176,11 +205,16 @@ def test_nothing_an_arm_can_reach_holds_the_other_arm_the_task_folder_or_this_re
     out, leaks = setup["out"], setup["out"].parent / "leaks.jsonl"
     secret = "direct-solution-" + os.urandom(8).hex()
     monkeypatch.setenv("LEAK_ROOT", str(out))
-    monkeypatch.setenv(
-        "LEAK_NEEDLES", json.dumps([str(setup["task"]), str(ROOT), str(out), secret])
-    )
+    needles = setup["out"].parent / "needles.json"  # a file: a variable naming them would leak
+    needles.write_text(json.dumps([str(setup["task"]), str(ROOT), str(out), secret]))
+    monkeypatch.setenv("LEAK_NEEDLES", str(needles))
     monkeypatch.setenv("LEAK_SECRET", secret)
     monkeypatch.setenv("LEAK_REPORT", str(leaks))
+    # what a shell started in this repository, or `uv run`, passes on
+    monkeypatch.setenv("PWD", str(ROOT))
+    monkeypatch.setenv("OLDPWD", str(ROOT / "benchmarks"))
+    monkeypatch.setenv("VIRTUAL_ENV", str(ROOT / ".venv"))
+    monkeypatch.setenv("PATH", f"{ROOT / '.venv/bin'}{os.pathsep}{os.environ['PATH']}")
     run(setup)
     direct, harness = [json.loads(line) for line in leaks.read_text().splitlines()]
     for arm in (direct, harness):
@@ -189,6 +223,12 @@ def test_nothing_an_arm_can_reach_holds_the_other_arm_the_task_folder_or_this_re
         # its tree (.git included) and every directory on its path name nothing of the other arm,
         # the task folder, the run dir or this repository, and the run dir is closed to it
         assert arm["hits"] == [] and arm["run_dir"] == []
+        # nor does its environment: PWD is the product, and no variable or PATH entry names
+        # this repository (its .venv included), the task folder or the run dir
+        assert arm["env_hits"] == [] and arm["oldpwd"] is None and arm["venv"] is None
+        assert Path(arm["pwd"]).resolve() == Path(arm["cwd"]).resolve()
+        assert str(ROOT) not in arm["path"]
+        assert all(arm["tools"].values()), arm["tools"]
     assert Path(direct["cwd"]).parent != Path(harness["cwd"]).parent
     # the direct arm's solution exists, but only in the run dir, moved there once it was done
     assert (out / "direct/product/notes.txt").read_text() == secret
@@ -591,8 +631,8 @@ def test_fewer_comments_than_the_reference_earn_nothing_so_comments_alone_never_
     assert gate.outcome(lean, noisy) == gate.outcome(noisy, lean) == "equal"
 
 
-def write_run(out, name, d_score, h_score, role=None, tokens=1.0, diagnostic=False):
-    task = dict(name=name) | (dict(role=role) if role else {})
+def write_run(out, name, d_score, h_score, role=None, tokens=1.0, diagnostic=False, **task):
+    task = dict(task, name=name) | (dict(role=role) if role else {})
     for arm, score, used in (("direct", d_score, 100), ("harness", h_score, 100 * tokens)):
         (out / arm).mkdir(parents=True)
         record = dict(tokens=used, seconds=10, stopped=None, quality=dict(score=score))
@@ -612,10 +652,6 @@ def test_lower_slop_is_better_and_a_regression_task_compares_only_acceptance(tmp
     assert gate.better({"cause": 3, "risk": 1, "slop": 1.0}, {"cause": 1, "risk": 1, "slop": 1.0})
     assert not gate.better(
         {"cause": 3, "risk": 0, "slop": 1.0}, {"cause": 1, "risk": 1, "slop": 1.0}
-    )
-    assert (
-        gate.better({"acceptance": True, "wire": 9}, {"acceptance": True}, keys=("acceptance",))
-        is False
     )
     # a cause fix is not beaten by a smaller symptom patch: cause or risk decides before slop
     cause_fix = {"acceptance": True, "cause": 3, "risk": 1, "slop": 1.3}
@@ -730,3 +766,132 @@ def test_the_overall_gate_needs_one_clear_win_and_no_loss(tmp_path):
         tokens=(1.5, 2.1, 1.5),
     )
     assert gate.summary(costly, every)["gate"] == "FAIL"
+
+
+def test_a_task_names_the_categories_that_decide_before_slop(tmp_path):
+    # attribution grades its cause checks as `no_follow_up`: its cause fix is not beaten by a
+    # smaller symptom patch
+    decides = json.loads((ATTRIBUTION / "task.json").read_bytes())["decides"]
+    assert decides == ["no_follow_up"]
+    cause_fix = dict(acceptance=True, no_follow_up=3, consistency=5, delivered_suite=True, slop=1.6)
+    symptom = dict(cause_fix, no_follow_up=0, slop=1.0)
+    v = write_run(tmp_path / "attribution", "attribution", symptom, cause_fix, decides=decides)
+    assert (v["outcome"], v["gate"]) == ("better", "PASS")
+    v = write_run(tmp_path / "reversed", "attribution", cause_fix, symptom, decides=decides)
+    assert v["outcome"] == "worse"
+    # a task that names nothing keeps cause and risk
+    assert gate.outcome(dict(cause_fix, cause=3), dict(symptom, cause=0)) == "better"
+    assert gate.outcome(cause_fix, symptom) == "worse", "no_follow_up decides only when named"
+
+
+def test_slop_decides_only_between_deliveries_that_pass_acceptance():
+    failing_lean = {"acceptance": False, "cause": 0, "slop": 0.5}
+    failing = {"acceptance": False, "cause": 0, "slop": 1.0}
+    assert gate.outcome(failing_lean, failing) == "equal"
+    assert gate.outcome(failing, failing_lean) == "equal"
+    # a delivery that fails acceptance against one that passes is worse, however lean
+    assert gate.outcome(failing_lean, dict(failing, acceptance=True)) == "worse"
+    # both pass: slop decides as before
+    lean, bloated = {"acceptance": True, "slop": 0.5}, {"acceptance": True, "slop": 1.0}
+    assert gate.outcome(lean, bloated) == "better"
+
+
+def product_repo(path):
+    path.mkdir(parents=True)
+    git(path, "init", "-q", "-b", "main")
+    (path / "feature.py").write_text("VALUE = 1\n")
+    git(path, "add", "-A")
+    git(path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "delivery")
+    return git(path, "rev-parse", "HEAD")
+
+
+def test_a_grader_that_could_not_run_leaves_the_task_ungraded_and_the_gate_failing(setup, tmp_path):
+    import types
+
+    # the fake docker on PATH cannot reach a daemon: every container run fails
+    out = tmp_path / "ungraded"
+    task = dict(name="t", image="img", base="0" * 40)
+
+    def grade(tree, task, oracle):
+        run = oracle.pytest_in_container(tree, tree, task["image"])
+        return {"hidden": run, "score": {"acceptance": run["exit"] == 0, "cause": 0}}
+
+    for arm in ("direct", "harness"):
+        commit = product_repo(out / arm / "product")
+        record = dict(tokens=100, seconds=10, stopped=None, delivered=True, commit=commit)
+        (out / arm / "arm.json").write_text(json.dumps(record))
+        graded = gate.grade_arm(out, arm, tmp_path, task, types.SimpleNamespace(grade=grade))
+        assert graded["quality"]["score"] is None, "an error never becomes a score"
+        assert "Cannot connect to the Docker daemon" in graded["quality"]["ungraded"][0]
+    (out / "setup.json").write_text(json.dumps(dict(task=task)))
+    v = gate.report(out)
+    assert (v["outcome"], v["gate"]) == ("ungraded", "FAIL")
+    assert set(v["ungraded"]) == {"direct", "harness"}
+    row = gate.summary([out], ["t"])["tasks"]["t"]
+    assert row["outcome"] == "ungraded" and "harness" in row["error"]
+    assert gate.summary([out], ["t"])["gate"] == "FAIL"
+
+
+def test_a_missing_image_or_interpreter_fails_before_any_arm_runs(setup, monkeypatch):
+    task_file = setup["task"] / "task.json"
+    task = json.loads(task_file.read_text())
+    task_file.write_text(json.dumps(dict(task, image="missing")))
+    with pytest.raises(SystemExit, match="image 'missing'.*docker"):
+        run(setup)
+    assert not setup["out"].exists(), "no arm ran"
+    # an interpreter the spec needs that does not exist names the task's python key
+    (setup["task"] / "spec.md").write_text("Run the tests with {python}.\n")
+    task_file.write_text(json.dumps(dict(task, python="/nowhere/bin/python")))
+    with pytest.raises(SystemExit, match="'python'.*/nowhere/bin/python"):
+        run(setup)
+    task_file.write_text(json.dumps(task))
+    monkeypatch.setenv("GATE_PYTHON", "/nowhere/else/python")
+    with pytest.raises(SystemExit, match="GATE_PYTHON.*/nowhere/else/python"):
+        run(setup)
+    assert not setup["out"].exists()
+
+
+def test_a_harness_arm_that_read_transcripts_is_contaminated_and_not_counted(setup, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "peek")
+    assert run(setup) == 1
+    v = json.loads((setup["out"] / "gate.json").read_text())
+    assert v["gate"].startswith("CONTAMINATED")
+    assert any(".claude/projects" in hit["needle"] for hit in v["contaminated"])
+    s = gate.summary([setup["out"]], ["t"])
+    assert s["gate"] == "FAIL"
+    assert (
+        s["tasks"]["t"]["outcome"] == "contaminated" and "not counted" in s["tasks"]["t"]["error"]
+    )
+
+
+def test_the_contamination_scan_reads_only_tool_calls(tmp_path):
+    raw = tmp_path / "raw/project"
+    raw.mkdir(parents=True)
+    run_dir, task_dir, other = tmp_path / "run", tmp_path / "task", tmp_path / "gate-arm-direct"
+    call = lambda inp: json.dumps(  # noqa: E731
+        {"message": {"content": [{"type": "tool_use", "name": "Read", "input": inp}]}}
+    )
+    text = lambda t: json.dumps({"message": {"content": [{"type": "text", "text": t}]}})  # noqa: E731
+    (raw / "s.jsonl").write_text(
+        "\n".join(
+            [
+                text(f"I will not open {run_dir}"),  # a mention is not a read
+                call({"file_path": f"{task_dir}/grade.py"}),
+                call({"command": f"ls {other}/product"}),
+                call({"file_path": "src/app.py"}),
+            ]
+        )
+    )
+    hits = gate.contamination(tmp_path / "raw", gate.needles(run_dir, task_dir, str(other)))
+    assert sorted(h["needle"] for h in hits) == sorted([str(task_dir), str(other)])
+    assert gate.contamination(tmp_path / "missing", ["x"]) == []
+
+
+def test_a_subset_summary_names_the_tasks_it_left_out(tmp_path):
+    ok = {"acceptance": True, "cause": 3, "slop": 1.0}
+    out = tmp_path / "attribution"
+    write_run(out, "attribution", dict(ok, cause=0), ok)
+    s = gate.summary([out], ["attribution"])
+    assert s["gate"] == "PASS"
+    assert s["left_out"] == sorted(n for n in gate.task_names() if n != "attribution")
+    assert gate.summary([out])["left_out"] == []  # every task folder was asked for
