@@ -32,7 +32,8 @@ Add `--direct-from DIR` to rerun only the harness arm against an earlier direct 
   functions and classes, broad exception handlers, comment lines, and files touched outside the
   reference fix. Each measure contributes `1 + (delivered - reference) / max(reference, 1)` and the
   seven are averaged, so the reference fix scores 1.0 and lower is better. The comments' excess is
-  capped at 1, so comments alone add at most 1/7 ≈ 0.14 however many there are. Test files are
+  clamped to [0, 1]: fewer comments than the reference earn nothing and more add at most 1/7 ≈ 0.14,
+  so two deliveries that differ only in comments differ by at most 1/7. Test files are
   those under a `test`, `tests` or `__tests__` folder, or named `test_*`, `*_test.*`, `*.test.*`,
   `*.spec.*`. The grader counts with git (`--text --no-textconv`, so `.gitattributes` cannot hide
   code) and does not import Harness. If the reference no longer applies, the arm's `slop` is `None`
@@ -43,7 +44,7 @@ Add `--direct-from DIR` to rerun only the harness arm against an earlier direct 
 Each task has a `role` in `task.json`:
 - `compare` (the default): every grading category counts. `cause` and `risk` are ordinary
   higher-is-better categories. `slop` is lower-is-better and decides only beyond 0.2. Comments
-  alone (at most 1/7 ≈ 0.14) never do. Structural slop does: an extra file the reference does not
+  alone (at most 1/7 ≈ 0.14 apart, more or fewer than the reference's) never do. Structural slop does: an extra file the reference does not
   touch adds 2/7 ≈ 0.29 (`files` and `outside`) plus its lines, and a single-use helper with a
   comment adds 1/7 (the new function) + 1/7 (the comment) plus its lines. Slop is compared only when the arms
   are equal on `cause` and `risk`: when they differ, that difference decides, so a cause fix is

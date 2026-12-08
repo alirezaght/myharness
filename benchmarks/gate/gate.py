@@ -40,7 +40,7 @@ import slop_score  # noqa: E402
 REPO = HERE.parents[1]
 PLUGIN = REPO / "plugins/myharness"
 LIMIT = 2.0
-# Comments alone move the slop score by at most 1/7 (their excess is capped at 1, of seven
+# Comments alone move the slop score by at most 1/7 (their excess is clamped to [0, 1], of seven
 # measures): a slop difference decides only above this margin.
 SLOP_MARGIN = 0.2
 # A difference on these decides before slop: a cause fix is not beaten by a smaller symptom patch.

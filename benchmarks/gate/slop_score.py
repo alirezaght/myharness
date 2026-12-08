@@ -16,8 +16,9 @@ diff from the task's base, rename-aware (a moved file is not new):
 the mean over the measures of `1 + (delivered - reference) / max(reference, 1)`. Where the reference
 has a measure (>= 1) that is `delivered / reference`; where it has none, a delivery without any
 scores 1 too, so the reference fix itself scores exactly 1.0 and each measure weighs the same.
-The comments' excess is capped at 1 (and comment lines are not counted in `lines`), so comments
-alone move the score by at most 1/7: never past the gate's slop margin.
+The comments' excess is clamped to [0, 1] (and comment lines are not counted in `lines`): fewer
+comments than the reference earn nothing, so two deliveries that differ only in comments differ by
+at most 1/7, never past the gate's slop margin.
 """
 
 import re
@@ -31,7 +32,7 @@ from statistics import mean
 KEYS = ("lines", "files", "new_files", "new_symbols", "broad_except", "comments")
 TEST_DIRS = {"test", "tests", "__tests__"}
 TEST_NAME = re.compile(r"(test_.*|.*_test|.*\.(test|spec)|conftest|[A-Z]\w*Tests?)\.\w+$")
-CAP = {"comments": 1.0}  # comments alone never decide: at most 1/7 of the score
+CAP = {"comments": 1.0}  # comments alone never decide: their excess stays in [0, 1], 1/7 at most
 PROSE = {".md", ".markdown", ".rst", ".txt", ".adoc"}
 SYMBOL = re.compile(
     r"^\s*(export\s+)?(default\s+)?(abstract\s+)?(async\s+)?"
@@ -147,7 +148,7 @@ def compare(repo, base, commit, reference):
     delivered["outside"] = len(touched - fix_touched)
     fix["outside"] = 0
     excess = {k: (delivered[k] - fix[k]) / max(fix[k], 1) for k in delivered}
-    excess["comments"] = min(excess["comments"], CAP["comments"])
+    excess["comments"] = min(max(excess["comments"], 0.0), CAP["comments"])
     score = mean(1 + e for e in excess.values())
     return dict(delivered=delivered, reference=fix, score=round(score, 4))
 

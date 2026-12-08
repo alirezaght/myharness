@@ -420,6 +420,41 @@ def test_the_slop_score_is_relative_to_the_reference_fix(tmp_path):
     assert gate.better({"acceptance": True, "slop": 1.0}, {"acceptance": True, "slop": spread})
 
 
+def test_fewer_comments_than_the_reference_earn_nothing_so_comments_alone_never_decide(tmp_path):
+    import slop_score
+
+    repo = tmp_path / "repo"
+    (repo / "src").mkdir(parents=True)
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.name", "t")
+    git(repo, "config", "user.email", "t@t")
+    (repo / "src/a.py").write_text("X = 1\n")
+    base = delivered(repo, "base")
+    code = "X = 1\n{}def f():\n    return X\n"
+    (repo / "src/a.py").write_text(code.format("# why f exists\n"))
+    reference = tmp_path / "reference.patch"
+    reference.write_text(git(repo, "diff") + "\n")
+    git(repo, "checkout", "-q", "--", ".")
+
+    def arm(comments):
+        git(repo, "checkout", "-q", base)
+        (repo / "src/a.py").write_text(code.format(comments))
+        return slop_score.compare(repo, base, delivered(repo, "arm"), reference)
+
+    silent, chatty = arm(""), arm("# why f exists\n# and what it returns\n")
+    assert (silent["reference"]["comments"], silent["delivered"]["comments"]) == (1, 0)
+    assert chatty["delivered"]["comments"] == 2
+    # the same code with no comment scores like the reference; one comment more adds 1/7
+    assert silent["score"] == 1.0
+    assert chatty["score"] == round(1 + 1 / 7, 4)
+    assert chatty["score"] - silent["score"] < gate.SLOP_MARGIN
+    lean, noisy = (
+        {"acceptance": True, "slop": silent["score"]},
+        {"acceptance": True, "slop": chatty["score"]},
+    )
+    assert gate.outcome(lean, noisy) == gate.outcome(noisy, lean) == "equal"
+
+
 def write_run(out, name, d_score, h_score, role=None, tokens=1.0, diagnostic=False):
     task = dict(name=name) | (dict(role=role) if role else {})
     for arm, score, used in (("direct", d_score, 100), ("harness", h_score, 100 * tokens)):
