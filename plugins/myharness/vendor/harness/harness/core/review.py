@@ -23,8 +23,9 @@ CHECKLIST = """Answer four questions, against the request:
    lets it change, that is a finding: name what closes it.
 2. Removal (`remove`, `reuse`). What can be deleted, or replaced with existing code, without
    losing a stated behavior? Look for defensive checks on values every caller already guarantees,
-   comments that restate the next line, docstrings on new private helpers, tests that assert on
-   internals, and code that breaks the existing patterns or names. Name the lines to delete or the
+   locks or other synchronization neither the request nor the cause needs, comments that restate
+   the next line, docstrings on new private helpers, tests that assert on internals, and code that
+   breaks the existing patterns or names. Name the lines to delete or the
    existing code to use.
 3. Requirement (`requirement`). Is a requirement the request states, error cases included, broken
    or untested, or is existing behavior broken? Nothing the request does not state.

@@ -857,7 +857,7 @@ def test_every_request_gets_the_cause_first_brief(repo, monkeypatch):
     assert "Use these before adding anything" not in brief("Add fee(x).", "", defect=False)
 
 
-def test_a_defect_brief_adds_the_ordering_analysis():
+def test_an_ordering_defect_brief_adds_the_ordering_analysis():
     from harness.core.coordination import DEFECT as IS_DEFECT
     from harness.core.executor import brief
 
@@ -885,6 +885,50 @@ def test_a_defect_brief_adds_the_ordering_analysis():
     # the defect brief keeps every rule of the feature brief
     for item in SLOP + ("existing patterns and names", "untrusted input", "per item"):
         assert item in flat, item
+
+
+ORDER_DEFECTS = (
+    "CI fails: the webhook was intermittent; the test pins the order that fails.",
+    "Fix the bug: when the provider retries a delivery, the order is charged twice.",
+    "Bug: two users saving at the same time overwrite each other.",
+    "The worker sometimes deadlocks when two jobs update one row in parallel.",
+    "Fix the double-charge on resubmit: the handler is not idempotent.",
+    "Events arrive in the wrong order and the status is broken.",
+)
+PLAIN_DEFECTS = (
+    "Fix: the product cache returns stale prices after an update.",
+    "Bug: the order total is wrong when a coupon applies.",
+    "CI fails: after set_price succeeds, get_product returns the previous price.",
+)
+
+
+@pytest.mark.parametrize("request_text", ORDER_DEFECTS)
+def test_a_defect_about_order_or_timing_gets_the_ordering_analysis(request_text):
+    from harness.core.coordination import DEFECT as IS_DEFECT
+    from harness.core.executor import brief
+
+    assert IS_DEFECT.search(request_text)
+    prompt = brief(request_text, "", defect=True)
+    for field in ("- ORDERS:", "- OPTIONS:", "- CHOICE:"):
+        assert field in prompt, field
+    assert "test a follow-up message that never arrives" in " ".join(prompt.split())
+
+
+@pytest.mark.parametrize("request_text", PLAIN_DEFECTS)
+def test_a_defect_without_order_or_timing_gets_no_ordering_analysis(request_text):
+    # asked of a wrong value with no order, timing or retry in it, the ordering analysis invents
+    # a race, and the writer adds a lock the defect does not need
+    from harness.core.coordination import DEFECT as IS_DEFECT
+    from harness.core.executor import brief
+
+    assert IS_DEFECT.search(request_text)
+    prompt = brief(request_text, "", defect=True)
+    for field in ("- ORDERS:", "- OPTIONS:", "- CHOICE:", "never arrives"):
+        assert field not in prompt, field
+    assert "- CAUSE:" in prompt and "- OWNER:" in prompt and "- CHANGE:" in prompt
+    flat = " ".join(prompt.split())
+    assert "Prefer the owner-side fix. If the request rules that fix out" in flat
+    assert "A risk you can name in code you may change is yours to fix in this change" in flat
 
 
 def test_a_reply_without_a_change_block_still_runs(repo, monkeypatch):

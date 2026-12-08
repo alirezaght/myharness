@@ -34,7 +34,8 @@ REVIEWER_MODEL = {"claude": "fable", "codex": "gpt-6.2-astra"}
 
 # The writer's brief (#313): cause first, then the smallest change that reuses existing code and
 # adds nothing on the slop list, keeping the four engineering qualities. Its final CHANGE block is
-# one analysis; a defect (#257) adds the ordering analysis and the owner-side preference to it.
+# one analysis; a defect (#257) adds the owner-side preference, and the ordering analysis when
+# its request names order, timing, retries or duplicates.
 BRIEF = """{request}
 {context}
 Before your first edit, find {target} and the component that owns it.
@@ -61,17 +62,27 @@ FEATURE_BRIEF = dict(
     owner="the component that owns it",
     fields="",
 )
+OWNER_SIDE = """
+Prefer the owner-side fix{race}. If the request rules that fix out (another service or
+repository, an API or interface it says to keep, files it may not change), do not coordinate around
+it: add the line `OUT_OF_SCOPE: <the owner-side fix>` after the block. A risk you can name in code
+you may change is yours to fix in this change, not OUT_OF_SCOPE."""
 DEFECT_BRIEF = dict(
     target="the cause of the defect",
     tested="each stated behavior and the regression",
-    defect="""
-Prefer the owner-side fix, and test a follow-up message that never arrives: coordination added
-between components only moves the race. If the request rules that fix out (another service or
-repository, an API or interface it says to keep, files it may not change), do not coordinate around
-it: add the line `OUT_OF_SCOPE: <the owner-side fix>` after the block. A risk you can name in code
-you may change is yours to fix in this change, not OUT_OF_SCOPE.""",
+    defect=OWNER_SIDE.format(race=""),
     first="CAUSE: the outcome that must hold, and why it fails today",
     owner="the component that holds the facts that outcome depends on",
+    fields="",
+)
+# Only a defect whose request names order, timing, retries or duplicates gets the ordering
+# analysis: asked of any other defect, it invents races and adds locks the defect does not need.
+ORDERING_BRIEF = dict(
+    DEFECT_BRIEF,
+    defect=OWNER_SIDE.format(
+        race=", and test a follow-up message that never arrives: coordination added\n"
+        "between components only moves the race"
+    ),
     fields="""
 - ORDERS: what happens when the messages involved arrive in either order, twice, or never
 - OPTIONS: the owner-side fix (the owner settles the outcome when its own facts change) and the
@@ -146,9 +157,10 @@ UNRELIABLE_FINDING = (
 def brief(spec, packet, defect):
     """The writer's first prompt for `spec`, with the context packet framed as code to reuse."""
     context = f"\n{PACKET}\n{packet}\n" if packet else ""
-    return BRIEF.format(
-        request=spec.strip(), context=context, **(DEFECT_BRIEF if defect else FEATURE_BRIEF)
-    )
+    variant = FEATURE_BRIEF
+    if defect:
+        variant = ORDERING_BRIEF if coordination.ORDERING.search(spec) else DEFECT_BRIEF
+    return BRIEF.format(request=spec.strip(), context=context, **variant)
 
 
 def analysis(reply):

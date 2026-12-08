@@ -13,7 +13,8 @@ The signals, each with its evidence line:
 - `gated`: an added condition that tests that new name.
 - `tests_send`: an existing test changed to send the new name.
 - `side_channel`: an added cookie, browser storage, header, retry, sleep, timer or resend.
-- `ordering`: the request talks about order, races, timing or lost and duplicate messages.
+- `ordering`: the request talks about order, races, timing, retries or lost and duplicate
+  messages.
 
 A defect request with a crossing key that a new condition tests or changed existing tests send, or
 with a new side channel, is a suspected coordination patch. That is only a question: the reviewer
@@ -41,8 +42,10 @@ DEFECT = re.compile(
 )
 ORDERING = re.compile(
     r"\b(race( condition)?s?|racing|out of order|ordering|in (either|the other|any) order|"
-    r"intermittent(ly)?|flaky|timing|concurren\w*|arriv\w*|lost|duplicat\w*|stale|"
-    r"(pins|the) order)\b",
+    r"wrong order|reorder\w*|order (that|in which)|intermittent(ly)?|flaky|sometimes|"
+    r"occasionally|under load|timing|concurren\w*|simultaneous\w*|at the same time|in parallel|"
+    r"deadlock\w*|idempoten\w*|lost|duplicat\w*|retr(y|ies|ied|ying)|twice|more than once|"
+    r"double[- ](charg|bill|book|process|submi)\w*)\b",
     re.IGNORECASE,
 )
 SIDE_CHANNEL = re.compile(

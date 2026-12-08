@@ -33,6 +33,10 @@ def test_the_checklist_asks_cause_removal_requirement_and_risk():
     assert "says the change it delivers (CHOICE, CHANGE) still leaves part of the request" in cause
     assert "in code the request lets it change, that is a finding: name what closes it" in cause
     assert asked[2].startswith("Removal") and "existing code" in asked[2]
+    # a lock the request gives no reason for is removable code, not safety
+    assert "locks or other synchronization neither the request nor the cause needs" in " ".join(
+        asked[2].split()
+    )
     assert asked[3].startswith("Requirement") and "untested" in asked[3]
     assert asked[4].startswith("Risk") and "security hole" in asked[4]
     # the judgment calls moved from the code checks (spec §3, 2026-12-08)
