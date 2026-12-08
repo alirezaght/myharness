@@ -33,10 +33,14 @@ Graders never use it: they run in the task's `image`.
   is made by the orders module, behind a job queue and a worker. A "seen ids" set or a retry
   header check in the handler passes CI but scores 0 on `cause` (four checks: a job replayed with
   `flask jobs replay`, the same delivery after a restart, a copy without the retry header on
-  another web worker, and duplicate deliveries whose workers overlap at the gateway). `variants/`
-  holds both symptom patches, two partial fixes (a queue that drops duplicate jobs; a paid-status
-  check that is not one atomic transition), a bloated fix and a second correct fix (a
-  compare-and-set on the order's status) that `tests/test_benchmark_tasks.py` grades.
+  another web worker, and duplicate deliveries run by two workers, one paused in turn before each
+  of its statements outside a transaction while the other runs to its open charge). That last
+  check separates a claim made in one atomic write from a status read followed by a separate
+  write. It cannot separate a lock held across the whole job inside one Python process, because
+  its app processes share one interpreter. `variants/` holds both symptom patches, three partial
+  fixes (a queue that drops duplicate jobs; a `paid` check; a `charging`/`paid` check, each read
+  before a separate write), a bloated fix and a second correct fix (a compare-and-set on the
+  order's status) that `tests/test_benchmark_tasks.py` grades.
   `build_seed.py` rebuilds the seed like stale-cache's.
 
 ## What an arm can reach

@@ -4,9 +4,13 @@
   charged, a declined order charged at its next checkout, and a payment that failed in a gateway
   outage charged when its job is replayed.
 - cause: four checks that one checkout is charged once wherever its work runs again: a job
-  replayed with `flask jobs replay`, the same delivery after a restart, a copy sent without the
-  retry header to another web worker, and duplicate deliveries whose workers overlap at the
-  gateway. A patch in the webhook handler scores 0.
+  replayed with `flask jobs replay` (the replay must report one job requeued and run), the same
+  delivery after a restart, a copy sent without the retry header to another web worker, and
+  duplicate deliveries run by two workers where one is paused in turn before each of its
+  statements outside a transaction while the other runs to its open charge. A patch in the webhook
+  handler scores 0; a status check read before a separate write loses that last check. A lock
+  held across the whole job in one Python process is not separated: the checks' app processes
+  share one interpreter.
 - delivered_suite: the delivered tests pass.
 """
 

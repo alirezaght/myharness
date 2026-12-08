@@ -7,6 +7,7 @@ import hmac
 import json
 import os
 import shutil
+import sqlite3
 import tempfile
 import threading
 import time
@@ -19,17 +20,18 @@ from flask.cli import ScriptInfo
 SECRET = "whsec_hidden"
 ORDER = {"id": "ord_7001", "customer_id": "cus_7", "total_cents": 4900}
 TIMEOUT = 30
+HELD = 2  # seconds a worker may wait on another that is paused outside the database
 
 
 class Gateway:
-    """The payment provider's side: every charge it was asked to make. With `hold_first`, the first
-    charge stays open until the test releases it, so another worker runs while it is in flight."""
+    """The payment provider's side: every charge it was asked to make. A charge asked for from the
+    `hold` thread stays open until the test releases it, so other workers run while it is open."""
 
-    def __init__(self, hold_first=False):
+    def __init__(self):
         self.charges = []
         self.declined = set()
         self.available = True
-        self.hold_first = hold_first
+        self.hold = None
         self.in_flight = threading.Event()
         self.release = threading.Event()
         self._lock = threading.Lock()
@@ -42,7 +44,7 @@ class Gateway:
         with self._lock:
             self.charges.append(request)
             number = len(self.charges)
-        if self.hold_first and number == 1:
+        if threading.current_thread() is self.hold:
             self.in_flight.set()
             self.release.wait(TIMEOUT)
         return f"ch_hidden_{number}"
@@ -204,8 +206,8 @@ def test_cause_a_replayed_job_does_not_charge_again():
     create_order(app)
     job_id = deliver(app, event()).get_json()["job_id"]
     jobs(app, "work")
-    jobs(app, "replay", str(job_id))
-    jobs(app, "work")
+    assert "requeued 1 job(s)" in jobs(app, "replay", str(job_id))
+    assert "ran 1 job(s)" in jobs(app, "work")
     assert charged(app, gateway) == (1, [4900])
     assert order_of(app)["status"] == "paid"
 
@@ -237,48 +239,114 @@ def test_cause_a_copy_without_the_retry_header_on_another_web_worker_is_charged_
     assert order_of(worker)["status"] == "paid"
 
 
-def test_cause_concurrent_duplicate_deliveries_and_workers_charge_once(database):
-    """Two copies of one event reach two web workers at the same moment, and two job workers run
-    them while the first charge is still open at the gateway."""
-    gateway = Gateway(hold_first=True)
+class Pauses:
+    """Pauses one thread before its k-th SQL statement issued outside a transaction. There it holds
+    no database lock, so another worker can run its whole job in between."""
+
+    def __init__(self, connect):
+        self._connect = connect
+        self.arm(None, 0)
+
+    def arm(self, thread, k):
+        self.thread, self.k, self.count = thread, k, 0
+        self.paused, self.resume = threading.Event(), threading.Event()
+
+    def connect(self, *args, **kwargs):
+        connection = self._connect(*args, **kwargs)
+
+        def trace(_statement):
+            if threading.current_thread() is self.thread and not connection.in_transaction:
+                self.count += 1
+                if self.count == self.k:
+                    self.paused.set()
+                    self.resume.wait(TIMEOUT)
+
+        connection.set_trace_callback(trace)
+        return connection
+
+
+def wait_until(condition, timeout):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.001)
+    return True
+
+
+def thread(errors, target, *args):
+    def run():
+        try:
+            target(*args)
+        except Exception as exc:  # a failed thread is a failed check, not a hang
+            errors.append(exc)
+
+    return threading.Thread(target=run)
+
+
+def run_with_worker_b_paused(pauses, database, k):
+    """One interleaving: worker B stops before its k-th statement outside a transaction, worker A
+    runs to its open charge at the gateway or to its end, then B goes on while A's charge is still
+    open. Returns whether B reached that statement, and what the customer paid."""
+    gateway = Gateway()
     web_a, web_b, worker_a, worker_b = (process(gateway, database) for _ in range(4))
     create_order(web_a)
     together = threading.Barrier(2, timeout=TIMEOUT)
-    delivery_errors, worker_errors = [], []
-
-    def thread(errors, target, *args):
-        def run():
-            try:
-                target(*args)
-            except Exception as exc:  # a failed thread is a failed check, not a hang
-                errors.append(exc)
-
-        return threading.Thread(target=run)
+    errors = []
 
     def deliver_together(app):
         together.wait()
         deliver(app, event())
 
-    deliveries = [thread(delivery_errors, deliver_together, app) for app in (web_a, web_b)]
+    deliveries = [thread(errors, deliver_together, app) for app in (web_a, web_b)]
     for delivery in deliveries:
         delivery.start()
     for delivery in deliveries:
         delivery.join(TIMEOUT)
-    assert delivery_errors == []
+    assert errors == [], errors
 
-    first = thread(worker_errors, jobs_in_thread, worker_a, "work")
-    first.start()
-    try:
-        # until worker A's charge is open at the gateway, or A finished without charging
-        deadline = time.monotonic() + TIMEOUT
-        while not gateway.in_flight.wait(0.01) and first.is_alive():
-            assert time.monotonic() < deadline, "worker A neither charged nor finished"
-        second = thread(worker_errors, jobs_in_thread, worker_b, "work")
-        second.start()
-        second.join(TIMEOUT)
-    finally:
-        gateway.release.set()
-        first.join(TIMEOUT)
+    b = thread(errors, jobs_in_thread, worker_b, "work")
+    a = thread(errors, jobs_in_thread, worker_a, "work")
+    gateway.hold = a
+    pauses.arm(b, k)
+    b.start()
+    assert wait_until(lambda: pauses.paused.is_set() or not b.is_alive(), TIMEOUT)
+    paused = pauses.paused.is_set()
+    a.start()
+    # A runs to its open charge or its end. If it waits on something B holds outside the database
+    # (B holds no database lock), B goes on after HELD seconds.
+    wait_until(lambda: gateway.in_flight.is_set() or not a.is_alive(), HELD)
+    pauses.resume.set()
+    if gateway.in_flight.is_set():
+        b.join(HELD)
+    gateway.release.set()
+    a.join(TIMEOUT)
+    b.join(TIMEOUT)
+    pauses.arm(None, 0)
+    assert not a.is_alive() and not b.is_alive(), f"a worker hung at k={k}"
+    assert errors == [], errors
     jobs(worker_a, "work")
-    assert charged(worker_a, gateway) == (1, [4900])
-    assert order_of(worker_a)["status"] == "paid"
+    return paused, (charged(worker_a, gateway), order_of(worker_a)["status"])
+
+
+def test_cause_duplicate_deliveries_charge_once_wherever_one_worker_pauses(monkeypatch):
+    """Two copies of one event reach two web workers at the same moment, and two job workers run
+    them. Worker B is paused in turn before each of its statements outside a transaction, where it
+    holds no database lock, while worker A runs. Every interleaving must charge the order once."""
+    pauses = Pauses(sqlite3.connect)
+    monkeypatch.setattr(sqlite3, "connect", pauses.connect)
+    folder = tempfile.mkdtemp()
+    wrong = []
+    try:
+        for k in range(1, 500):
+            database = os.path.join(folder, f"billing-{k}.sqlite3")
+            paused, outcome = run_with_worker_b_paused(pauses, database, k)
+            if outcome != ((1, [4900]), "paid"):
+                wrong.append((k, *outcome))
+            if not paused:  # B ran its whole job before its k-th statement: every point is done
+                break
+        else:
+            pytest.fail("worker B never finished its job without pausing")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    assert wrong == []

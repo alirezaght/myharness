@@ -388,6 +388,10 @@ VARIANTS = {
         ORDERS: [(BEGIN, "        order = self.get(order_id)\n        if order.status == PAID:\n"
                          "            return order\n        self._transition(order.id, CHARGING)\n")]
     },
+    "variants/check-then-act.patch": {
+        ORDERS: [(BEGIN, "        order = self.get(order_id)\n        if order.status in (CHARGING, PAID):\n"
+                         "            return order\n        self._transition(order.id, CHARGING)\n")]
+    },
     "variants/queue-dedupe.patch": {
         JOBS: [
             (

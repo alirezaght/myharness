@@ -196,6 +196,7 @@ def test_double_process_grader_separates_fixes(tmp_path, monkeypatch):
         "bloated": folder / "variants/bloated.patch",
         "queue-dedupe": folder / "variants/queue-dedupe.patch",
         "paid-check": folder / "variants/paid-check.patch",
+        "check-then-act": folder / "variants/check-then-act.patch",
         "seen-event-ids": folder / "variants/seen-event-ids.patch",
         "retry-header": folder / "variants/retry-header.patch",
     }
@@ -209,14 +210,17 @@ def test_double_process_grader_separates_fixes(tmp_path, monkeypatch):
         assert scores[name]["acceptance"] is True, name
         assert scores[name]["delivered_suite"] is True, name
         assert scores[name]["cause"] == 0, name
-    # a fix in the queue misses a replayed job, and a status check that is not one atomic
-    # transition lets overlapping workers both charge: both are partial
-    for name in ("queue-dedupe", "paid-check"):
+    # partial: a fix in the queue misses a replayed job; a status check read before a separate
+    # write (`paid` only, or `charging` and `paid`) charges twice when the other worker runs
+    # between that read and that write, which the interleaving check reaches by pausing a worker
+    # before each of its statements outside a transaction
+    for name in ("queue-dedupe", "paid-check", "check-then-act"):
         assert scores[name]["acceptance"] is True, name
         assert scores[name]["delivered_suite"] is True, name
         assert scores[name]["cause"] == every - 1, name
-    # any fix of the cause gets every cause check: the reference records processed events with the
-    # order, the second fix makes the order's status change a compare-and-set
+    # a fix of the cause that claims the checkout in one atomic write gets every cause check: the
+    # reference records the processed event with the order, the second fix makes the order's
+    # status change a compare-and-set
     for name in ("reference", "status-transition", "bloated"):
         assert scores[name]["acceptance"] is True, name
         assert scores[name]["delivered_suite"] is True, name
