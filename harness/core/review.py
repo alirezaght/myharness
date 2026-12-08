@@ -18,7 +18,8 @@ TITLES = {"removal": "remove"}
 CHECKLIST = """Answer four questions, against the request:
 1. Cause (`cause`). Does the change fix the cause in the component that owns it? A new flag,
    cookie, header, retry or follow-up message the outcome now depends on only moves the problem:
-   name the owner-side fix.
+   name the owner-side fix. When the writer's CHANGE block says its change still leaves something
+   the request covers broken (an order, a race, a path), that is a finding: name the fix.
 2. Removal (`remove`, `reuse`). What can be deleted, or replaced with existing code, without
    losing a stated behavior? Look for defensive checks on values every caller already guarantees,
    comments that restate the next line, docstrings on new private helpers, tests that assert on

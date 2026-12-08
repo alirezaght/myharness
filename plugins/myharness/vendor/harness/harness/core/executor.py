@@ -76,7 +76,8 @@ you may change is yours to fix in this change, not OUT_OF_SCOPE.""",
 - ORDERS: what happens when the messages involved arrive in either order, twice, or never
 - OPTIONS: the owner-side fix (the owner settles the outcome when its own facts change) and the
   local patch (a new flag, cookie, header, retry or follow-up message), and what each leaves broken
-- CHOICE: the one you implement, and why""",
+- CHOICE: the one you implement, and why. Fix what it would still leave broken in code you may
+  change""",
 )
 PACKET = "Existing code related to this request. Use these before adding anything:"
 

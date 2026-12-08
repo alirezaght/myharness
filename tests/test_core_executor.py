@@ -868,6 +868,8 @@ def test_a_defect_brief_adds_the_ordering_analysis():
         "it says to keep, files it may not change), do not coordinate around it" in flat
     )
     assert "A risk you can name in code you may change is yours to fix in this change" in flat
+    # the chosen fix leaves nothing broken that the writer may change (#313)
+    assert "- CHOICE: the one you implement, and why. Fix what it would still leave broken" in flat
     # one analysis, not a CHANGE block and a ROOT CAUSE block
     assert [line for line in prompt.splitlines() if line.strip() == "CHANGE:"] == ["CHANGE:"]
     assert "ROOT CAUSE" not in prompt
