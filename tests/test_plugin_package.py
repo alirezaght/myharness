@@ -24,6 +24,7 @@ def test_plugin_carries_only_the_request_path():
         ".claude-plugin/plugin.json",
         ".codex-plugin/plugin.json",
         "README.md",
+        "codex-mcp.json",  # the Codex progress widget's server (#318)
         "codex-skills/harness/SKILL.md",
         "hooks/codex-hooks.json",
         "hooks/hooks.json",
@@ -34,8 +35,20 @@ def test_plugin_carries_only_the_request_path():
         "tests/progress.test.tsx",
         "types/index.d.ts",
     ]
-    for manifest in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json"):
-        assert "mcpServers" not in json.loads((PLUGIN / manifest).read_text())
+    assert "mcpServers" not in json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())
+
+
+def test_codex_starts_the_progress_widget_server_through_the_plugin_launcher():
+    # Codex bundles it; Claude Code loads no MCP server from the plugin (it reads a root
+    # `.mcp.json`, so there is none). The server runs the vendored package, as `harness` does.
+    manifest = json.loads((PLUGIN / ".codex-plugin/plugin.json").read_text())
+    assert manifest["mcpServers"] == "./codex-mcp.json"
+    assert not (PLUGIN / ".mcp.json").exists()
+    (server,) = json.loads((PLUGIN / "codex-mcp.json").read_text())["mcpServers"].values()
+    assert server["cwd"] == "."
+    assert server["args"] == ["./scripts/harness", "-m", "harness.core.widget"]
+    assert "XDG_STATE_HOME" in server["env_vars"]  # where `harness run` leaves its notes
+    assert (PLUGIN / "vendor/harness/harness/core/widget.html").is_file()
 
 
 def test_skills_stay_small():

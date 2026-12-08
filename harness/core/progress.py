@@ -328,8 +328,9 @@ def view(records):
         kind = r.get("kind")
         if kind == "stage":
             stages.append([r["text"], r["t"], None])
+            action, tested = None, None  # the last stage's; its outcome line says how it ended
             if r.get("writer"):
-                plan, step, action, tested = [], None, None, None
+                plan, step = [], None
         elif kind == "outcome":
             stages.append([r["text"], r["t"], r["t"]])
         elif kind == "final":

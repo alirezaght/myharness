@@ -2,7 +2,8 @@
 """harness for myharness plugin sessions: runs the plugin's vendored Harness package.
 
 Harness needs Python 3.13 or later and has no third-party dependencies. The wrapper finds such an
-interpreter (python3.13, python3, then `uv python find 3.13` when uv exists) and runs
+interpreter (python3.13, python3, then `uv python find 3.13` when uv exists; on PATH, then in the
+usual install folders, for a client that starts it with a minimal PATH) and runs
 `python -m harness.core <args>` with the vendored package on PYTHONPATH. Without a suitable
 interpreter it prints the remedy and exits 3. The environment tells Harness it runs from the
 plugin (HARNESS_PLUGIN=1). With MYHARNESS_HARNESS_CHECK_ONLY=1 it
@@ -17,6 +18,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MODULE_PREFIX = "harness."
+# where python3.13 and uv usually are when PATH is cut down (a GUI app, a filtered MCP server)
+USUAL = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "~/.cargo/bin")
 REMEDY = (
     "myharness: Harness needs Python 3.13 or later and none was found. Install it (for example "
     "`uv python install 3.13`, or python3.13 from python.org or your package manager) and start a "
@@ -28,6 +31,7 @@ def suitable(executable):
     try:
         result = subprocess.run(
             [executable, "-c", "import sys;print(sys.version_info[:2] >= (3, 13))"],
+            stdin=subprocess.DEVNULL,  # never read the caller's stdin (an MCP server's requests)
             capture_output=True,
             text=True,
             timeout=30,
@@ -37,17 +41,27 @@ def suitable(executable):
     return result.returncode == 0 and result.stdout.strip() == "True"
 
 
+def which(name):
+    usual = os.pathsep.join(os.path.expanduser(folder) for folder in USUAL)
+    return shutil.which(name) or shutil.which(name, path=usual)
+
+
 def interpreter():
     if sys.version_info[:2] >= (3, 13):
         return sys.executable
     for name in ("python3.13", "python3"):
-        found = shutil.which(name)
+        found = which(name)
         if found and suitable(found):
             return found
-    if shutil.which("uv"):
+    uv = which("uv")
+    if uv:
         try:
             result = subprocess.run(
-                ["uv", "python", "find", "3.13"], capture_output=True, text=True, timeout=60
+                [uv, "python", "find", "3.13"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=60,
             )
         except (OSError, subprocess.TimeoutExpired):
             return None

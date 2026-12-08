@@ -15,6 +15,7 @@
   ],
   "skills": "./codex-skills/",
   "hooks": "./hooks/codex-hooks.json",
+  "mcpServers": "./codex-mcp.json",
   "interface": {
     "displayName": "myharness",
     "shortDescription": "Verified implementation at near-direct cost",

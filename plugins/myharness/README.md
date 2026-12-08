@@ -61,6 +61,12 @@ the same step list live under the running command's row and in the status line, 
 task's `progress.view.json`; it costs no model tokens and draws nothing where there is no step
 list. In any terminal, `harness watch [task]` shows the live step list until the task is final.
 
+In Codex the plugin bundles a small MCP server (`codex-mcp.json`, `harness.core.widget`, standard
+library only) whose `harness_progress` tool shows the same step list as a widget that refreshes
+itself every 2 s until the run is final. It reads only Harness's live notes and the progress files
+of the task folders they name: no shell, no network, no writes. The Codex skill calls it once just
+before `harness run`.
+
 ## Context graph
 
 Harness builds a graph of the repository in code, with no model calls: files, functions and

@@ -336,3 +336,24 @@ def test_the_step_list_a_client_draws_is_kept_current_in_the_task_folder(log):
     assert progress.render("t1", progress.read(p.path.parent)[0], now=41)[-1] == (
         "  → checks and review (fable) · 0:11"
     )
+
+
+def test_a_new_stage_drops_the_writer_s_last_action_and_test_result(tmp_path):
+    # The writer's own failing run is superseded once its round ends: the checks' outcome line
+    # says how the tests ended, so the step list never shows a stale failure under a pass.
+    p = Progress(tmp_path)
+    p.stage("writer, round 1", writer=True)
+    p.emit("edit", "edit shop.py")
+    p.emit("tests", "tests: 1 failed, 1 passed — test_discount: assert 350 == 315")
+    writing = progress.view(progress.read(tmp_path)[0])
+    assert writing["rest"] == [
+        "    edit shop.py",
+        "  tests: 1 failed, 1 passed — test_discount: assert 350 == 315",
+    ]
+    p.outcome("writer, round 1: done (0:11)")
+    p.stage("checks and review (fable)")
+    reviewing = progress.view(progress.read(tmp_path)[0])
+    assert (reviewing["stage"]["text"], reviewing["rest"]) == ("checks and review (fable)", [])
+    p.outcome("checks: tests: pass (2 passed) (0:00)")
+    p.emit("final", "APPROVED · 1 round(s) · 2,220 tokens")
+    assert progress.view(progress.read(tmp_path)[0])["rest"] == []

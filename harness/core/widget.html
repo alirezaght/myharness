@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harness progress</title>
+<style>
+  :root { color-scheme: light dark; --fg:#1a1a1a; --muted:#666; --bg:transparent; --err:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e8e8e8; --muted:#a0a0a0; --err:#ff8a80; } }
+  body { margin:0; padding:10px 12px; color:var(--fg); background:var(--bg);
+         font:13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #head { font-weight:600; white-space:pre-wrap; }
+  #lines { margin:4px 0 0; white-space:pre-wrap; color:var(--muted); }
+  #err { color:var(--err); font-size:12px; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<div id="head">harness · waiting for the run to start…</div>
+<pre id="lines"></pre>
+<div id="err"></div>
+<script>
+// Harness's live step list (#318). The host shows it for `harness_progress`; it then calls the
+// app-only `harness_progress_view` every 2 s (MCP Apps bridge, or window.openai) and stops once
+// the run is final. It reads nothing else and sends nothing else.
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const POLL_MS = 2000;
+  const WAIT_MS = 10 * 60 * 1000;   // no run started in this long: stop looking
+  const QUIET_MS = 30 * 60 * 1000;  // a run that shows nothing new this long has stopped (killed)
+  const pending = new Map();
+  let nextId = 1, bridge = "none", timer = null, over = false, busy = false;
+  let task = null, since = Date.now() / 1000, seen = "", changed = Date.now(), opened = Date.now();
+
+  let shownHeight = -1;
+  function size() {
+    const height = document.documentElement.scrollHeight;
+    if (height === shownHeight) return;  // tell the host only when it changes
+    shownHeight = height;
+    if (bridge === "mcp-apps") notify("ui/notifications/size-changed", { width: document.documentElement.scrollWidth, height });
+    if (window.openai && window.openai.notifyIntrinsicHeight) { try { window.openai.notifyIntrinsicHeight(height); } catch (_) {} }
+  }
+  function draw(shot) {
+    if (!shot || typeof shot !== "object") return;
+    if (typeof shot.since === "number") since = shot.since;
+    if (shot.task && !task) task = shot.task;  // keep following the run first seen
+    if (shot.error) { $("err").textContent = shot.error; stop(); }
+    if (!shot.waiting && Array.isArray(shot.lines) && shot.lines.length) {
+      $("head").textContent = shot.lines[0];
+      $("lines").textContent = shot.lines.slice(1).join("\n");
+      $("err").textContent = "";
+      const body = shot.lines.slice(1).join("\n");  // the head's clock changes every time
+      if (body !== seen) { seen = body; changed = Date.now(); }
+    }
+    if (shot.final) stop();
+    else if (shot.waiting && !seen && Date.now() - opened > WAIT_MS) {
+      $("err").textContent = "no Harness run started; this widget stopped looking"; stop();
+    } else if (seen && Date.now() - changed > QUIET_MS) {
+      $("err").textContent = "no progress for 30 minutes; this widget stopped refreshing"; stop();
+    }
+    size();
+  }
+  function stop() { over = true; if (timer) clearInterval(timer); }
+  function shotOf(res) {
+    if (!res) return null;
+    return res.structuredContent || (res.result && res.result.structuredContent) || null;
+  }
+
+  // MCP Apps bridge: JSON-RPC 2.0 over postMessage with the host.
+  function send(msg) { window.parent.postMessage(msg, "*"); }
+  function notify(method, params) { send({ jsonrpc: "2.0", method, params: params || {} }); }
+  function rpc(method, params, ms = 5000) {
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => { pending.delete(id); reject(new Error(method + ": no reply")); }, ms);
+      pending.set(id, { resolve: (v) => { clearTimeout(t); resolve(v); }, reject: (e) => { clearTimeout(t); reject(e); } });
+      send({ jsonrpc: "2.0", id, method, params });
+    });
+  }
+  window.addEventListener("message", (ev) => {
+    const m = ev.data;
+    if (!m || m.jsonrpc !== "2.0") return;
+    if (m.id !== undefined && pending.has(m.id) && (m.result !== undefined || m.error !== undefined)) {
+      const p = pending.get(m.id); pending.delete(m.id);
+      m.error ? p.reject(new Error(m.error.message || "error")) : p.resolve(m.result);
+      return;
+    }
+    if (m.method === "ui/notifications/tool-input") {
+      const args = (m.params && m.params.arguments) || {};
+      if (args.task && !task) task = args.task;
+    } else if (m.method === "ui/notifications/tool-result") {
+      draw(shotOf(m.params));
+    } else if (m.method === "ui/resource-teardown") {
+      stop();
+      if (m.id !== undefined) send({ jsonrpc: "2.0", id: m.id, result: {} });
+    } else if (m.id !== undefined && m.method) {
+      send({ jsonrpc: "2.0", id: m.id, result: {} });
+    }
+  });
+
+  async function view() {
+    const args = task ? { task, since } : { since };
+    if (bridge === "mcp-apps") {
+      try { return await rpc("tools/call", { name: "harness_progress_view", arguments: args }); }
+      catch (e) { if (!(window.openai && window.openai.callTool)) throw e; }
+    }
+    if (window.openai && window.openai.callTool) return await window.openai.callTool("harness_progress_view", args);
+    throw new Error("this host gives the widget no way to call its tool");
+  }
+  async function tick() {
+    if (over || busy) return;
+    busy = true;
+    try { draw(shotOf(await view())); }
+    catch (e) {
+      $("err").textContent = "progress not refreshed: " + (e && e.message ? e.message : e);
+      size();
+      if (!greeted && !retried) { retried = true; await greet(); }  // a host that answered late
+    }
+    finally { busy = false; }
+  }
+
+  let greeted = false, retried = false;
+  async function greet() {
+    try {
+      await rpc("ui/initialize", {
+        protocolVersion: "2026-01-26",
+        appInfo: { name: "myharness-progress", version: "1" },
+        appCapabilities: { availableDisplayModes: ["inline"] },
+      }, 4000);
+      notify("ui/notifications/initialized", {});
+      greeted = true;
+      bridge = "mcp-apps";
+    } catch (_) {
+      if (!greeted) bridge = window.openai && window.openai.callTool ? "openai" : "mcp-apps";
+    }
+  }
+
+  async function start() {
+    if (window.openai && window.openai.toolOutput) draw(window.openai.toolOutput);
+    await greet();
+    size();
+    await tick();
+    if (!over) timer = setInterval(tick, POLL_MS);
+  }
+  start();
+})();
+</script>
+</body>
+</html>

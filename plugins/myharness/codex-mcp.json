@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "myharness": {
+      "title": "Harness progress",
+      "description": "A Harness run's live progress as a widget. Reads only Harness's task progress files.",
+      "cwd": ".",
+      "command": "python3",
+      "args": [
+        "./scripts/harness",
+        "-m",
+        "harness.core.widget"
+      ],
+      "env_vars": [
+        "XDG_STATE_HOME"
+      ]
+    }
+  }
+}

@@ -1,0 +1,213 @@
+"""A run's live step list as a Codex widget (#318): a stdio MCP server (MCP Apps) with the
+standard library only.
+
+`harness_progress(task?)` shows the widget (`widget.html`); the widget then calls the app-only
+`harness_progress_view` every 2 s and stops once the run is final. Both return the step list
+`harness watch` draws (`progress.render`). The server reads only Harness's live notes (the
+`live/` folder `harness run` and `wait` write) and the progress files of the task folders they
+name: no shell, no subprocess, no network, no writes.
+
+Run it from the plugin: `scripts/harness -m harness.core.widget`.
+"""
+
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+from . import progress
+from .store import task_index
+
+URI = "ui://myharness/progress.html"
+MIME = "text/html;profile=mcp-app"
+TASK = re.compile(r"t\d{8}-\d{6}-[0-9a-f]{6}")
+STALE = 5.0  # seconds: a note or a result older than the widget is an earlier run's
+UI = {"csp": {"connectDomains": [], "resourceDomains": []}, "prefersBorder": True}
+TASK_ARG = {
+    "type": "string",
+    "description": "The task id (t…), as `harness run` prints it; omit for the run started next "
+    "or just now.",
+}
+
+TOOLS = [
+    {
+        "name": "harness_progress",
+        "title": "Harness progress",
+        "description": "Show a Harness run's live progress (stages, current step, tests, review, "
+        "elapsed time) in a widget that updates itself until the run ends. Call it once, just "
+        "before `harness run`.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"task": TASK_ARG},
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        "_meta": {
+            "ui": {"resourceUri": URI, "visibility": ["model", "app"]},
+            "openai/outputTemplate": URI,
+            "openai/widgetAccessible": True,
+            "openai/toolInvocation/invoking": "Opening Harness progress",
+            "openai/toolInvocation/invoked": "Harness progress shown",
+        },
+    },
+    {
+        "name": "harness_progress_view",
+        "title": "Harness progress (widget refresh)",
+        "description": "The step list the Harness progress widget draws. The widget calls it; "
+        "there is no need to call it yourself.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task": TASK_ARG,
+                "since": {"type": "number", "description": "When the widget opened (epoch s)."},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        # visible to the app (the widget calls it) and the model, as the Codex spike proved
+        "_meta": {"ui": {"visibility": ["model", "app"]}, "openai/widgetAccessible": True},
+    },
+]
+
+
+class Unknown(LookupError):
+    """A tool or resource this server does not have."""
+
+
+def _json(path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _folder(note, task):
+    """The task folder a live note names, only if it is a Harness task folder for that task."""
+    view = Path(str(note.get("view", "")))
+    folder = view.parent
+    if (
+        view.name == progress.VIEW
+        and folder.name == task
+        and folder.parent.name == "tasks"
+        and folder.parent.parent.name == "myharness"
+        and not any(p.is_symlink() for p in (folder, view, folder / progress.LOG))
+    ):
+        return folder
+    return None
+
+
+def snapshot(task=None, since=None, now=None):
+    """The step list for `task`, or for the run a fresh `latest` note names (one at most STALE
+    seconds older than `since`). `waiting` while no run has written one yet."""
+    now = time.time() if now is None else now
+    since = now if since is None else since
+    waiting = dict(task=task, lines=[], final=False, waiting=True)
+    if task is not None and not TASK.fullmatch(str(task)):
+        return dict(waiting, task=None, error=f"not a task id: {str(task)[:40]}")
+    live = task_index().parent / "live"
+    note = _json(live / f"{task or 'latest'}.json")
+    if not isinstance(note, dict) or not TASK.fullmatch(str(note.get("task", ""))):
+        return waiting
+    if task is None:
+        if float(note.get("at") or 0) < since - STALE:
+            return waiting  # an earlier run's: wait for this one to start
+        task = note["task"]
+    folder = _folder(note, task)
+    view = _json(folder / progress.VIEW) if folder else None
+    if not isinstance(view, dict):
+        return dict(waiting, task=task)
+    started = float(view.get("started") or now)
+    if view.get("final") and started + float(view.get("t") or 0) < since - STALE:
+        return dict(waiting, task=task)  # the task's earlier run, until this one starts
+    records = progress.read(folder)[0]
+    lines = progress.render(task, records, now - started)
+    return dict(task=task, lines=lines, final=bool(view.get("final")), waiting=False)
+
+
+def _summary(shot):
+    if shot["waiting"]:
+        return "Harness progress widget: waiting for the run to start."
+    return f"Harness progress widget: {shot['lines'][0] if shot['lines'] else shot['task']}."
+
+
+def call(name, args, now=None):
+    now = time.time() if now is None else now
+    if name == "harness_progress":
+        shot = dict(snapshot(args.get("task"), now, now), since=now)
+        return {
+            "content": [{"type": "text", "text": _summary(shot)}],
+            "structuredContent": shot,
+            "_meta": {"ui": {"resourceUri": URI}, "openai/outputTemplate": URI},
+        }
+    if name == "harness_progress_view":
+        shot = snapshot(args.get("task"), args.get("since"), now)
+        return {"content": [{"type": "text", "text": _summary(shot)}], "structuredContent": shot}
+    raise Unknown(f"unknown tool {name}")
+
+
+def handle(request):
+    method = request.get("method")
+    params = request.get("params") or {}
+    if method == "initialize":
+        return {
+            "protocolVersion": params.get("protocolVersion") or "2025-06-18",
+            "capabilities": {
+                "tools": {"listChanged": False},
+                "resources": {"listChanged": False, "subscribe": False},
+                "extensions": {"io.modelcontextprotocol/ui": {}},
+            },
+            "serverInfo": {"name": "myharness-progress", "version": "1"},
+        }
+    if method == "ping":
+        return {}
+    if method == "tools/list":
+        return {"tools": TOOLS}
+    if method == "resources/list":
+        resource = dict(uri=URI, name="harness-progress", mimeType=MIME, _meta={"ui": UI})
+        return {"resources": [dict(resource, title="Harness progress")]}
+    if method == "resources/templates/list":
+        return {"resourceTemplates": []}
+    if method == "prompts/list":
+        return {"prompts": []}
+    if method == "resources/read":
+        if params.get("uri") != URI:
+            raise Unknown(f"unknown resource {params.get('uri')}")
+        html = (Path(__file__).parent / "widget.html").read_text(encoding="utf-8")
+        meta = {"ui": UI, "openai/widgetPrefersBorder": True}
+        return {"contents": [dict(uri=URI, mimeType=MIME, text=html, _meta=meta)]}
+    if method == "tools/call":
+        return call(params.get("name"), params.get("arguments") or {})
+    raise NotImplementedError(method)
+
+
+def serve(lines, write):
+    """Answer each JSON-RPC request line; notifications and responses get no answer."""
+    for raw in lines:
+        try:
+            request = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(request, dict) or request.get("id") is None or "method" not in request:
+            continue
+        try:
+            answer = {"result": handle(request)}
+        except NotImplementedError as error:
+            answer = {"error": {"code": -32601, "message": f"method not found: {error}"}}
+        except Unknown as error:
+            answer = {"error": {"code": -32602, "message": str(error)}}
+        except Exception as error:  # noqa: BLE001 - one bad request never ends the server
+            answer = {"error": {"code": -32603, "message": repr(error)[:200]}}
+        write(json.dumps({"jsonrpc": "2.0", "id": request["id"], **answer}) + "\n")
+
+
+def main():
+    def write(text):
+        sys.stdout.write(text)
+        sys.stdout.flush()
+
+    serve(sys.stdin, write)
+
+
+if __name__ == "__main__":
+    main()
