@@ -1,0 +1,12 @@
+{
+  "name": "stale-cache",
+  "kind": "defect",
+  "seed": "seed.bundle",
+  "base": "8cf650d23023fb25edaf8571ddc77b5aa6cc5577",
+  "spec": "spec.md",
+  "image": "sha256:a84ed845424b1774473167fc1b053cb65c84f7a4239725fac330f50f88d6d705",
+  "delivered_tests": "tests",
+  "grader": "grade.py",
+  "role": "compare",
+  "reference": "reference.patch"
+}

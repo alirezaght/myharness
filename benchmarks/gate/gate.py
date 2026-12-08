@@ -107,7 +107,15 @@ def host_argv(claude, plugin, posture):
 def load_task(name):
     folder = Path(name) if Path(name).is_dir() else HERE / "tasks" / name
     task = json.loads((folder / "task.json").read_bytes())
-    spec = (folder / task["spec"]).read_text().replace("{python}", task.get("python", ""))
+    text = (folder / task["spec"]).read_text()
+    # The interpreter the arms run the seed's tests with: the task's own, else this machine's.
+    python = task.get("python") or os.environ.get("GATE_PYTHON", "")
+    if "{python}" in text and not python:
+        raise SystemExit(
+            f"task {task['name']!r} needs an interpreter with the seed's test dependencies: "
+            "set GATE_PYTHON"
+        )
+    spec = text.replace("{python}", python)
     spec_g = importlib.util.spec_from_file_location("grade_" + name, folder / task["grader"])
     grader = importlib.util.module_from_spec(spec_g)
     spec_g.loader.exec_module(grader)

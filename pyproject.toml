@@ -32,3 +32,6 @@ select = ["E", "F", "I", "UP", "B"]
 # Fake host transcripts and fixtures are long string literals.
 "tests/*" = ["E501", "E731"]
 "benchmarks/*" = ["E501"]
+
+[tool.pytest.ini_options]
+markers = ["docker: grades in the locked-down container; skipped without Docker or the task's image"]

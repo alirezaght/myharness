@@ -10,6 +10,22 @@ python3 benchmarks/gate/gate.py report /tmp/gate-run
 
 Add `--direct-from DIR` to rerun only the harness arm against an earlier direct arm.
 
+A spec that names `{python}` gives both arms a prepared interpreter for the seed's tests: the
+task's `python`, or else `GATE_PYTHON` (for `stale-cache`, any interpreter with Flask and pytest).
+Graders never use it: they run in the task's `image`.
+
+## Tasks
+
+- `inventory` (`regression`): add a stock-transfer endpoint to an inventory service.
+- `attribution` (`compare`): a race in consent-gated ads attribution.
+- `stale-cache` (`compare`): a Flask catalog service whose client reads an old price after an
+  update. The failing test is in the client's suite; the read cache that owns the bug is in the
+  service layer, two layers away. A client-side fresh-read flag or a retry passes CI but scores 0
+  on `cause` (seven checks, one per write path the service owns, read back by readers that never
+  ask for a fresh read). `variants/` holds the symptom patches, a partial fix, a bloated fix and a
+  second correct fix (write-through) that `tests/test_benchmark_tasks.py` grades; the arms never
+  see them, the oracle or the reference: an arm gets only a clone of `seed.bundle` and the spec.
+
 ## Measured
 
 - **Direct:** one host session given the spec, and nothing else. This is the owner's denominator.

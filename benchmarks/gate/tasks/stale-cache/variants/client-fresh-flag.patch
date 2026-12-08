@@ -1,0 +1,13 @@
+diff --git a/catalog_client/client.py b/catalog_client/client.py
+index 78acd70..bb06c1b 100644
+--- a/catalog_client/client.py
++++ b/catalog_client/client.py
+@@ -31,7 +31,7 @@ class CatalogClient:
+         body = self._request("GET", "/products")
+         return [Product.from_json(item) for item in body["products"]]
+ 
+-    def get_product(self, sku, *, fresh=False):
++    def get_product(self, sku, *, fresh=True):
+         params = {"fresh": "1"} if fresh else None
+         return Product.from_json(self._request("GET", _product_path(sku), params=params))
+ 

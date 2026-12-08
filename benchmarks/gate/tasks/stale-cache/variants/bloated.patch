@@ -1,0 +1,67 @@
+diff --git a/catalog/cache_manager.py b/catalog/cache_manager.py
+new file mode 100644
+index 0000000..62fac92
+--- /dev/null
++++ b/catalog/cache_manager.py
+@@ -0,0 +1,19 @@
++class ProductCacheManager:
++    """Coordinates the product read cache with writes to the catalog."""
++
++    def __init__(self, cache):
++        # Keep a reference to the underlying cache.
++        self._cache = cache
++
++    def invalidate(self, sku):
++        # Remove the product from the cache.
++        self._cache.delete(sku)
++
++    def invalidate_many(self, skus):
++        # Remove each product from the cache.
++        for sku in skus:
++            self.invalidate(sku)
++
++    def refresh(self, product):
++        # Store the latest version of the product in the cache.
++        self._cache.set(product.sku, product)
+diff --git a/catalog/service.py b/catalog/service.py
+index 5949148..640f19d 100644
+--- a/catalog/service.py
++++ b/catalog/service.py
+@@ -1,5 +1,6 @@
+ from dataclasses import replace
+ 
++from catalog.cache_manager import ProductCacheManager
+ from catalog.errors import ProductNotFound
+ from catalog.models import ImportSummary, Product
+ 
+@@ -8,6 +9,8 @@ class CatalogService:
+     def __init__(self, repository, cache):
+         self._repository = repository
+         self._cache = cache
++        # Manage cache invalidation for writes.
++        self._cache_manager = ProductCacheManager(cache)
+ 
+     def list_products(self):
+         return self._repository.list()
+@@ -32,6 +35,8 @@ class CatalogService:
+         updated = replace(self.get_product(sku), **changes)
+         if not self._repository.save(updated):
+             raise ProductNotFound(sku)
++        # Invalidate the cached product after the update.
++        self._cache_manager.invalidate(sku)
+         return updated
+ 
+     def set_price(self, sku, price_cents):
+@@ -39,8 +44,12 @@ class CatalogService:
+ 
+     def import_products(self, products):
+         created, updated = self._repository.save_many(products)
++        # Invalidate every imported product.
++        self._cache_manager.invalidate_many(p.sku for p in products)
+         return ImportSummary(created=created, updated=updated)
+ 
+     def delete_product(self, sku):
+         if not self._repository.remove(sku):
+             raise ProductNotFound(sku)
++        # Invalidate the deleted product.
++        self._cache_manager.invalidate(sku)

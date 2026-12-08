@@ -1,0 +1,2 @@
+CI fails on tests/test_client.py::test_new_price_is_returned_by_get_product. After `CatalogClient.set_price("LAMP-01", 4500)` succeeds, the next `get_product("LAMP-01")` still returns the previous price, 3900. The storefront reads products through this client, so it shows the old price right after merchandising changes it. Fix the defect. Keep the HTTP API, the client's interface (`CatalogClient`) and `create_app` as they are, and keep the test suite green.
+Use the prepared Flask and pytest interpreter for your test command: {python}

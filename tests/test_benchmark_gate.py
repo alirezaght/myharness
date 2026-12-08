@@ -556,8 +556,12 @@ def test_the_overall_gate_needs_one_clear_win_and_no_loss(tmp_path):
     assert gate.summary(passing, every)["gate"] == "PASS"
     assert gate.main(["summary", *map(str, passing), "--tasks", ",".join(every)]) == 0
     # by default every task folder under tasks/ needs a counted run
-    assert set(gate.task_names()) >= {"attribution", "inventory"}
-    assert gate.summary(passing)["gate"] == "PASS"
+    assert set(gate.task_names()) >= {"attribution", "inventory", "stale-cache"}
+    rest = [name for name in gate.task_names() if name not in every]
+    s = gate.summary(passing)
+    assert s["gate"] == "FAIL" and s["tasks"]["stale-cache"]["error"] == "no counted run"
+    everything = passing + runs("rest", *((n, equal) for n in rest), tokens=(1.5,) * len(rest))
+    assert gate.summary(everything)["gate"] == "PASS"
     s = gate.summary(passing[:1])
     assert s["gate"] == "FAIL" and s["tasks"]["inventory"]["error"] == "no counted run"
     # a diagnostic run is never counted: a task with only one has no run, and the gate fails
