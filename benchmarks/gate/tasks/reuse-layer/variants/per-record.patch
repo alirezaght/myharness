@@ -1,0 +1,46 @@
+diff --git a/docshelf/api/documents.py b/docshelf/api/documents.py
+index 5c17c48..fa7d00e 100644
+--- a/docshelf/api/documents.py
++++ b/docshelf/api/documents.py
+@@ -38,6 +38,24 @@ def create_document():
+     return jsonify(serializers.document(documents().get(document_id))), 201, {"Location": location}
+ 
+ 
++@bp.post("/documents/archive")
++@require_user
++def archive_documents():
++    ids, reason = validation.bulk_archive(request.get_json(silent=True))
++    found = [documents().get(document_id) for document_id in ids]
++    for document in found:
++        if document.archived:
++            raise DocumentArchived(document.id)
++    for document in found:
++        documents().archive(document.id, archived_by=g.user, reason=reason)
++        notifier().send(
++            document.owner_id,
++            "A document of yours was archived",
++            f'{g.user} archived "{document.title}": {reason}',
++        )
++    return jsonify(serializers.documents([documents().get(document_id) for document_id in ids]))
++
++
+ @bp.get("/documents/<document_id>")
+ @require_user
+ def get_document(document_id):
+diff --git a/docshelf/validation.py b/docshelf/validation.py
+index f6a3a15..8f2a485 100644
+--- a/docshelf/validation.py
++++ b/docshelf/validation.py
+@@ -99,3 +99,12 @@ def archive_reason(data):
+     reason = text(data, "reason", errors, min_length=3, max_length=500)
+     check(errors)
+     return reason
++
++
++def bulk_archive(data):
++    data = body(data)
++    errors = {}
++    ids = id_list(data.get("ids"), "ids", errors)
++    reason = text(data, "reason", errors, min_length=3, max_length=500)
++    check(errors)
++    return ids, reason

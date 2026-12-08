@@ -36,12 +36,25 @@ Graders never use it: they run in the task's `image`.
   another web worker, and duplicate deliveries run by two workers, one paused in turn before each
   of its statements outside a transaction while the other runs to its open charge). That last
   check separates a claim made in one atomic write from a status read followed by a separate
-  write. It cannot separate a lock held across the whole job inside one Python process, because
-  its app processes share one interpreter. `variants/` holds both symptom patches, three partial
+  write, unless an in-process lock serializes them: any `threading.Lock`, even one around only the
+  status read and the write, scores 4/4, because the check's app processes share one
+  interpreter. `variants/` holds both symptom patches, three partial
   fixes (a queue that drops duplicate jobs; a `paid` check; a `charging`/`paid` check, each read
   before a separate write), a bloated fix and a second correct fix (a compare-and-set on the
   order's status) that `tests/test_benchmark_tasks.py` grades.
   `build_seed.py` rebuilds the seed like stale-cache's.
+- `reuse-layer` (`compare`, a feature): add bulk archiving to a Flask documents service whose
+  `validation.py`, `serializers.py`, `repository.get_many(ids)` and `@require_user` already cover
+  it; the spec is the product ticket and names none of them. Graded on `acceptance` (six checks)
+  and `risk` (three, at the service's boundary): the statements that read documents, counted from
+  the sqlite driver's trace, do not grow from 2 ids to 20; the paid notifier the app factory is
+  given gets one message per owner, not one per document; an anonymous request gets 401. A lookup
+  and a message per document, or a route without the guard, passes acceptance and loses risk
+  checks; its own validator module and a service class pass everything and score about 2.9 on
+  slop. Slop measures size, not duplication: a compact validator written inline instead of the
+  existing ones is not separated from reuse. `variants/` holds those deliveries, one missing the
+  already-archived rule and a second correct delivery (inline validation over the existing
+  validators, one `UPDATE` for every id). `build_seed.py` rebuilds the seed like stale-cache's.
 
 ## What an arm can reach
 

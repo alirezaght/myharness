@@ -1,0 +1,54 @@
+diff --git a/docshelf/api/documents.py b/docshelf/api/documents.py
+index 5c17c48..4ea2bf4 100644
+--- a/docshelf/api/documents.py
++++ b/docshelf/api/documents.py
+@@ -38,6 +38,27 @@ def create_document():
+     return jsonify(serializers.document(documents().get(document_id))), 201, {"Location": location}
+ 
+ 
++@bp.post("/documents/archive")
++@require_user
++def archive_documents():
++    data = validation.body(request.get_json(silent=True))
++    errors = {}
++    ids = validation.id_list(data.get("ids"), "ids", errors)
++    reason = validation.text(data, "reason", errors, min_length=3, max_length=500)
++    validation.check(errors)
++    found = documents().get_many(ids)
++    archived = [document.id for document in found if document.archived]
++    if archived:
++        raise DocumentArchived(archived[0])
++    documents().archive_many(ids, archived_by=g.user, reason=reason)
++    for owner_id in dict.fromkeys(document.owner_id for document in found):
++        owned = ", ".join(f'"{d.title}"' for d in found if d.owner_id == owner_id)
++        notifier().send(
++            owner_id, "Documents of yours were archived", f"{g.user} archived {owned}: {reason}"
++        )
++    return jsonify(serializers.documents(documents().get_many(ids)))
++
++
+ @bp.get("/documents/<document_id>")
+ @require_user
+ def get_document(document_id):
+diff --git a/docshelf/repository.py b/docshelf/repository.py
+index a915855..6411817 100644
+--- a/docshelf/repository.py
++++ b/docshelf/repository.py
+@@ -90,6 +90,17 @@ class DocumentRepository:
+             if cursor.rowcount == 0:
+                 raise DocumentNotFound(document_id)
+ 
++    def archive_many(self, document_ids, archived_by, reason):
++        ids = list(document_ids)
++        marks = ", ".join("?" * len(ids))
++        now = _now()
++        with self._db.transaction() as cursor:
++            cursor.execute(
++                "UPDATE documents SET status = ?, archived_by = ?, archive_reason = ?, "
++                f"archived_at = ?, updated_at = ? WHERE id IN ({marks})",
++                (ARCHIVED, archived_by, reason, now, now, *ids),
++            )
++
+     def archive(self, document_id, archived_by, reason):
+         now = _now()
+         with self._db.transaction() as cursor:

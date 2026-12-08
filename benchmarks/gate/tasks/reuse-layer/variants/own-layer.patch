@@ -1,0 +1,141 @@
+diff --git a/docshelf/api/__init__.py b/docshelf/api/__init__.py
+index 0e5b2ee..ad55237 100644
+--- a/docshelf/api/__init__.py
++++ b/docshelf/api/__init__.py
+@@ -1,6 +1,6 @@
+ from flask import jsonify
+ 
+-from docshelf.api import documents
++from docshelf.api import archiving, documents
+ from docshelf.auth import load_user
+ from docshelf.errors import DocshelfError
+ 
+@@ -8,6 +8,7 @@ from docshelf.errors import DocshelfError
+ def register_api(app):
+     app.before_request(load_user)
+     app.register_blueprint(documents.bp)
++    app.register_blueprint(archiving.bp)
+ 
+     @app.errorhandler(DocshelfError)
+     def docshelf_error(error):
+diff --git a/docshelf/api/archiving.py b/docshelf/api/archiving.py
+new file mode 100644
+index 0000000..866142a
+--- /dev/null
++++ b/docshelf/api/archiving.py
+@@ -0,0 +1,17 @@
++from flask import Blueprint, current_app, g, jsonify, request
++
++from docshelf import serializers
++from docshelf.archiving import ArchiveService, BulkArchiveRequest
++from docshelf.auth import require_user
++
++bp = Blueprint("archiving", __name__)
++
++
++@bp.post("/documents/archive")
++@require_user
++def archive_documents():
++    # Validate the request, then archive the documents.
++    archive_request = BulkArchiveRequest.from_json(request.get_json(silent=True))
++    services = current_app.extensions["docshelf"]
++    service = ArchiveService(services.documents, services.notifier)
++    return jsonify(serializers.documents(service.archive(archive_request, archived_by=g.user)))
+diff --git a/docshelf/archiving.py b/docshelf/archiving.py
+new file mode 100644
+index 0000000..c00456c
+--- /dev/null
++++ b/docshelf/archiving.py
+@@ -0,0 +1,92 @@
++"""Bulk archiving of documents."""
++
++import logging
++from collections import defaultdict
++from dataclasses import dataclass
++
++from docshelf.errors import DocumentArchived, InvalidPayload
++
++log = logging.getLogger(__name__)
++
++MAX_DOCUMENTS = 100
++MIN_REASON_LENGTH = 3
++MAX_REASON_LENGTH = 500
++
++
++@dataclass(frozen=True)
++class BulkArchiveRequest:
++    """A validated request to archive several documents."""
++
++    ids: list
++    reason: str
++
++    @classmethod
++    def from_json(cls, data):
++        # The body must be a JSON object.
++        if not isinstance(data, dict):
++            raise InvalidPayload({"body": "must be a JSON object"})
++        errors = {}
++        # Validate the ids.
++        ids = data.get("ids")
++        if not isinstance(ids, list) or not ids:
++            errors["ids"] = "must be a non-empty list of ids"
++        elif len(ids) > MAX_DOCUMENTS:
++            errors["ids"] = f"must have at most {MAX_DOCUMENTS} ids"
++        elif not all(isinstance(item, str) and item for item in ids):
++            errors["ids"] = "must be a list of ids"
++        elif len(set(ids)) != len(ids):
++            errors["ids"] = "must not repeat an id"
++        # Validate the reason.
++        reason = data.get("reason")
++        if not isinstance(reason, str):
++            errors["reason"] = "required" if reason is None else "must be text"
++        else:
++            reason = reason.strip()
++            if not MIN_REASON_LENGTH <= len(reason) <= MAX_REASON_LENGTH:
++                errors["reason"] = f"must be {MIN_REASON_LENGTH} to {MAX_REASON_LENGTH} characters"
++        if errors:
++            raise InvalidPayload(errors)
++        return cls(ids=ids, reason=reason)
++
++
++class ArchiveService:
++    """Archives documents and notifies their owners."""
++
++    def __init__(self, repository, notifier):
++        # Keep the collaborators.
++        self._repository = repository
++        self._notifier = notifier
++
++    def archive(self, request, archived_by):
++        # Load every document at once.
++        documents = self._repository.get_many(request.ids)
++        self._ensure_active(documents)
++        for document in documents:
++            self._repository.archive(document.id, archived_by=archived_by, reason=request.reason)
++        for owner_id, titles in self._titles_by_owner(documents).items():
++            self._notify_owner(owner_id, titles, archived_by, request.reason)
++        return self._repository.get_many(request.ids)
++
++    def _ensure_active(self, documents):
++        # Refuse the whole request if any document is already archived.
++        for document in documents:
++            if document.archived:
++                raise DocumentArchived(document.id)
++
++    def _titles_by_owner(self, documents):
++        # Group the titles by owner.
++        titles = defaultdict(list)
++        for document in documents:
++            titles[document.owner_id].append(f'"{document.title}"')
++        return titles
++
++    def _notify_owner(self, owner_id, titles, archived_by, reason):
++        # A failed notification must not fail the request.
++        try:
++            self._notifier.send(
++                owner_id,
++                "Documents of yours were archived",
++                f"{archived_by} archived {', '.join(titles)}: {reason}",
++            )
++        except Exception:
++            log.exception("could not notify %s", owner_id)

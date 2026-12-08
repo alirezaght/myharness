@@ -8,9 +8,9 @@
   delivery after a restart, a copy sent without the retry header to another web worker, and
   duplicate deliveries run by two workers where one is paused in turn before each of its
   statements outside a transaction while the other runs to its open charge. A patch in the webhook
-  handler scores 0; a status check read before a separate write loses that last check. A lock
-  held across the whole job in one Python process is not separated: the checks' app processes
-  share one interpreter.
+  handler scores 0; a status check read before a separate write loses that last check, unless an
+  in-process lock serializes them: any `threading.Lock`, even one around only the status read and
+  the write, scores 4/4, because the checks' app processes share one interpreter.
 - delivered_suite: the delivered tests pass.
 """
 

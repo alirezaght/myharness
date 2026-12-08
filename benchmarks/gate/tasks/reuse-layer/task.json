@@ -1,0 +1,11 @@
+{
+  "name": "reuse-layer",
+  "kind": "feature",
+  "seed": "seed.bundle",
+  "base": "3ae7b172522083d7a8ab93b0a9e5bde66578e41a",
+  "spec": "spec.md",
+  "image": "sha256:a84ed845424b1774473167fc1b053cb65c84f7a4239725fac330f50f88d6d705",
+  "grader": "grade.py",
+  "role": "compare",
+  "reference": "reference.patch"
+}
