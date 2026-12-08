@@ -51,6 +51,16 @@ def test_skills_describe_the_smallest_change_and_ask_about_scale_trust_and_cost(
         assert "only when" in gap, skill  # still asked only when unknown
 
 
+def test_skills_relay_the_result_without_investigating():
+    # The printed result is complete: the outer session reads no files or diffs and runs no
+    # commands before asking the developer.
+    for skill in ("skills/harness/SKILL.md", "codex-skills/harness/SKILL.md"):
+        text = (PLUGIN / skill).read_text()
+        report = " ".join(text[text.index("3. **Report.**") :].split())
+        assert "The printed result is complete" in report, skill
+        assert "read no files or diffs and run no commands before asking the developer" in report
+
+
 def test_vendored_package_is_current():
     check = subprocess.run(
         [sys.executable, str(ROOT / "scripts/build_plugin.py"), "--check"],

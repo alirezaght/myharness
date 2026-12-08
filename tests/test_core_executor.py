@@ -53,8 +53,6 @@ FAKE = textwrap.dedent(f'''\
                 reply += ("\\nCHANGE:\\n- CAUSE: the server waits for a follow-up\\n"
                           "- OWNER: the server holds the state\\n"
                           "- CHOICE: the client flag, the smallest change")
-                if scenario == "flag-out-of-scope":
-                    reply += "\\nOUT_OF_SCOPE: the server should settle when its state changes"
             else:
                 Path("client.py").write_text("def send():\\n    return {{}}\\n")
                 Path("server.py").write_text(
@@ -64,6 +62,11 @@ FAKE = textwrap.dedent(f'''\
                 reply += ("\\nCHANGE:\\n- CAUSE: the server waits for a follow-up\\n"
                           "- OWNER: the server holds the state\\n"
                           "- CHOICE: the server settles on its own")
+            # flag-out-of-scope names an owner-side fix outside the request in round 1 only;
+            # flag-out-of-scope-kept names it in every round.
+            if scenario == "flag-out-of-scope-kept" or (
+                    scenario == "flag-out-of-scope" and len(writes) == 1):
+                reply += "\\nOUT_OF_SCOPE: the server should settle when its state changes"
         elif scenario.startswith("bloated"):
             # Round 1 adds a single-use helper and a comment that restates the code; round 2
             # removes them, breaks the suite (-break) or adds more (-grow).
@@ -86,6 +89,14 @@ FAKE = textwrap.dedent(f'''\
             else:
                 Path("calc.py").write_text(
                     "def fee(x):\\n    if x <= 10:\\n        return 0\\n    return 5\\n")
+        elif scenario == "stale-comment":
+            # Round 1 adds a branch under the base's comment, which it leaves stale; the removal
+            # round trims that comment in place, one line for one line.
+            comment = "every value is free" if len(writes) == 1 else "values above 10 cost 5"
+            Path("calc.py").write_text(
+                f"def fee(x):\\n    # {{comment}}\\n    if x > 10:\\n        return 5\\n    return 0\\n")
+            tests = ["from calc import fee", "def test_fee():", "    assert fee(10) == 0",
+                     "    assert fee(11) == 5"]
         elif scenario in ("test-cut", "equal-cut"):
             # Round 1 delivers working code plus a test on internals (test-cut) or a roundabout
             # condition (equal-cut); round 2 deletes that test, or rewrites the condition in as
@@ -726,20 +737,60 @@ def test_the_detector_only_asks_the_reviewers_answer_decides(repo, monkeypatch, 
     assert "coordination_patch" in {n["code"] for n in result["notes"]}
 
 
-def test_an_owner_fix_outside_the_request_is_the_developers_decision(repo, monkeypatch):
+@pytest.mark.parametrize("answer", ["approve", "coordination"])
+def test_an_out_of_scope_fix_with_no_findings_still_ends_for_the_developer(
+    repo, monkeypatch, answer
+):
+    # The review raises nothing to send. On "coordination" the reviewer confirms the patch, but the
+    # detector's finding is withheld: the writer already named the owner-side fix, which lies
+    # outside the request and is the developer's decision.
     monkeypatch.setenv("FAKE_SCENARIO", "flag-out-of-scope")
+    monkeypatch.setenv("FAKE_REVIEW", answer)
     store = Store(repo["repo"])
     task = store.create(DEFECT)
     result = Run(
         store, task, repo["repo"], executable=str(repo["fake"]), home=repo["home"]
     ).execute()
     assert result["status"] == "needs_attention" and result["rounds"] == 1
+    assert [c["role"] for c in calls(repo)].count("writer") == 1
     notes = {n["code"]: n for n in result["notes"]}
     assert (
         "owner_fix_outside_scope" in notes
         and "server should settle" in notes["owner_fix_outside_scope"]["detail"]
     )
+    assert result["coordination"]["suspected"]
+    assert result["coordination"]["ownership"] == (None if answer == "approve" else answer)
     assert not any("Harness coordination check" in f for f in result["open_findings"])
+
+
+@pytest.mark.parametrize(
+    "scenario, status", [("flag-out-of-scope", "approved"), ("flag-out-of-scope-kept", None)]
+)
+def test_a_risk_finding_is_sent_even_when_the_writer_named_an_out_of_scope_fix(
+    repo, monkeypatch, scenario, status
+):
+    # Round 1 names an owner-side fix outside the request and the review raises a risk: the risk
+    # still goes back to the writer. The proposal follows the writer's latest reply: dropped, the
+    # run can end approved; still named, the developer decides.
+    monkeypatch.setenv("FAKE_SCENARIO", scenario)
+    monkeypatch.setenv("FAKE_REVIEW", "risk")
+    store = Store(repo["repo"])
+    task = store.create(DEFECT)
+    result = Run(
+        store, task, repo["repo"], executable=str(repo["fake"]), home=repo["home"]
+    ).execute()
+    writers = [c for c in calls(repo) if c["role"] == "writer"]
+    assert len(writers) == 2 and [c["role"] for c in calls(repo)].count("reviewer") == 2
+    assert "read once per item" in writers[1]["prompt"]
+    flat = " ".join(writers[1]["prompt"].split())
+    assert "If a finding needs the change you named OUT_OF_SCOPE and the request allows it" in flat
+    assert result["open_findings"] == []
+    notes = {n["code"]: n for n in result["notes"]}
+    if status:
+        assert result["status"] == status and "owner_fix_outside_scope" not in notes
+    else:
+        assert result["status"] == "needs_attention"
+        assert "server should settle" in notes["owner_fix_outside_scope"]["detail"]
 
 
 def test_a_feature_request_never_gets_the_ordering_analysis(repo, monkeypatch):
@@ -805,11 +856,17 @@ def test_a_defect_brief_adds_the_ordering_analysis():
     for field in ("- CAUSE:", "- OWNER:", "- ORDERS:", "- OPTIONS:", "- CHOICE:", "- CHANGE:"):
         assert field in prompt, field
     assert "- REUSE:" in prompt and "OUT_OF_SCOPE" in prompt and "- PLACE:" not in prompt
+    # OUT_OF_SCOPE is for a change the request rules out, never for a risk the writer may fix
+    flat = " ".join(prompt.split())
+    assert (
+        "If the request rules that fix out (another service or repository, an API or interface "
+        "it says to keep, files it may not change), do not coordinate around it" in flat
+    )
+    assert "A risk you can name in code you may change is yours to fix in this change" in flat
     # one analysis, not a CHANGE block and a ROOT CAUSE block
     assert [line for line in prompt.splitlines() if line.strip() == "CHANGE:"] == ["CHANGE:"]
     assert "ROOT CAUSE" not in prompt
     # the defect brief keeps every rule of the feature brief
-    flat = " ".join(prompt.split())
     for item in SLOP + ("existing patterns and names", "untrusted input", "per item"):
         assert item in flat, item
 
@@ -965,6 +1022,8 @@ def test_a_risk_finding_gets_its_round_even_past_the_budget(repo, monkeypatch):
     assert len(reviewers) == 2
     assert "read once per item" in reviewers[1]["prompt"], "the re-review checks the finding"
     assert "cut_skipped" not in {n["code"] for n in result["notes"]}
+    writers = [c for c in calls(repo) if c["role"] == "writer"]
+    assert "OUT_OF_SCOPE" not in writers[1]["prompt"], "no out-of-scope line without a proposal"
 
 
 @pytest.mark.parametrize(
@@ -1169,9 +1228,31 @@ def test_a_removal_round_that_grows_the_change_ends_cut_failed(repo, monkeypatch
     result = run.execute()
     assert result["status"] == "needs_attention" and result["tests"]["passed"]
     notes = {n["code"]: n for n in result["notes"]}
-    assert "cut_failed" in notes and "grew" in notes["cut_failed"]["detail"]
+    assert "cut_failed" in notes
+    assert (
+        "net non-test lines (added minus removed) grew from 9 to 13"
+        in notes["cut_failed"]["detail"]
+    )
     assert f"refs/myharness/{task}/round-1" in result["restore"]["command"]
     assert [c["role"] for c in calls(repo)].count("reviewer") == 1
+
+
+def test_a_cut_that_edits_a_line_in_place_is_not_growth(repo, monkeypatch):
+    # The base's comment goes stale; the removal round trims it in place. Against the base, the
+    # change now adds 3 non-test lines and removes 1: net 2, as before the cut.
+    (repo["repo"] / "calc.py").write_text("def fee(x):\n    # every value is free\n    return 0\n")
+    subprocess.run(["git", "add", "."], cwd=repo["repo"], check=True)
+    subprocess.run(["git", "commit", "-qm", "fee"], cwd=repo["repo"], check=True)
+    monkeypatch.setenv("FAKE_SCENARIO", "stale-comment")
+    monkeypatch.setenv("FAKE_REVIEW", "remove")
+    store, task, run = execute(repo)
+    clock(monkeypatch, run)
+    result = run.execute()
+    assert result["rounds"] == 2 and [c["role"] for c in calls(repo)].count("reviewer") == 1
+    assert "# values above 10 cost 5" in (repo["repo"] / "calc.py").read_text()
+    assert "cut_failed" not in {n["code"] for n in result["notes"]}
+    assert result["status"] == "approved" and result["restore"] is None
+    assert result["removal_candidates"] == [] and result["open_findings"] == []
 
 
 def test_a_removal_round_that_removes_nothing_keeps_its_findings_listed(repo, monkeypatch):
@@ -1247,7 +1328,7 @@ def test_a_growth_measurement_that_fails_never_blocks_the_run(repo, monkeypatch)
     def broken(self, base, commit):
         raise subprocess.CalledProcessError(128, ["git", "diff"], stderr="bad object")
 
-    monkeypatch.setattr(Run, "added", broken)
+    monkeypatch.setattr(Run, "net", broken)
     monkeypatch.setenv("FAKE_SCENARIO", "bloated")
     monkeypatch.setenv("FAKE_REVIEW", "remove")
     store, task, run = execute(repo)

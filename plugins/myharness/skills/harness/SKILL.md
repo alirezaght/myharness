@@ -13,9 +13,9 @@ Request: $ARGUMENTS
    - Open points: ask them together with AskUserQuestion, your recommendation first. Record the answers verbatim before running:
      `"${CLAUDE_PLUGIN_ROOT}/scripts/harness" amend <task> <<'HARNESS_EOF'` … `HARNESS_EOF`
    - If the developer asks for a full interview, or the request is too vague to build, interview until the behavior is clear. Confirm a 3–5 line plan and record it the same way.
-2. **Run.** Run `"${CLAUDE_PLUGIN_ROOT}/scripts/harness" run <task>` exactly as written, without `cd`, with a 600000 ms timeout. The task already knows its repository. Do not write the code yourself. Harness builds the smallest change that fixes the cause: a cause-first writer, slop and risk checks, one review that cuts, with the tests run on every round. It prints one result line. If it prints `still running`, run `"${CLAUDE_PLUGIN_ROOT}/scripts/harness" wait <task>` the same way until it prints the result.
-3. **Report.** Relay the result verbatim, with at most two sentences of summary. It lists removal candidates and, on `cut_failed`, the restore command and files to delete: relay them to the developer. The change is left uncommitted in the checkout.
-   - On NEEDS_ATTENTION or open findings, show them. Ask whether to accept, or to clarify (`amend`) and run again.
+2. **Run.** Run `"${CLAUDE_PLUGIN_ROOT}/scripts/harness" run <task>` exactly as written, without `cd`, with a 600000 ms timeout. The task already knows its repository. Do not write the code yourself. Harness builds the smallest change that fixes the cause: a cause-first writer, slop and risk checks, one review that cuts. It prints one result line. If it prints `still running`, run `"${CLAUDE_PLUGIN_ROOT}/scripts/harness" wait <task>` the same way until it prints the result.
+3. **Report.** The printed result is complete. Relay it verbatim, with at most two sentences of summary; read no files or diffs and run no commands before asking the developer. It lists removal candidates and, on `cut_failed`, the restore command and files to delete. The change is left uncommitted in the checkout.
+   - On NEEDS_ATTENTION or open findings, ask whether to accept, or to clarify (`amend`) and run again.
    - On a stop, relay its remedy.
 
 If no task id is in your context, run `harness run --spec-file -` from the developer's repository (your working directory, never the plugin's folder), passing the request on stdin in a quoted heredoc.

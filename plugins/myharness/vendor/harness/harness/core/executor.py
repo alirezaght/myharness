@@ -71,9 +71,10 @@ DEFECT_BRIEF = dict(
     tested="each stated behavior and the regression",
     defect="""
 Prefer the owner-side fix, and test a follow-up message that never arrives: coordination added
-between components only moves the race. If that fix lies outside what the request lets you
-change, do not coordinate around it: add the line `OUT_OF_SCOPE: <the owner-side fix>` after the
-block.""",
+between components only moves the race. If the request rules that fix out (another service or
+repository, an API or interface it says to keep, files it may not change), do not coordinate around
+it: add the line `OUT_OF_SCOPE: <the owner-side fix>` after the block. A risk you can name in code
+you may change is yours to fix in this change, not OUT_OF_SCOPE.""",
     first="CAUSE: the outcome that must hold, and why it fails today",
     owner="the component that holds the facts that outcome depends on",
     fields="""
@@ -85,13 +86,15 @@ block.""",
 PACKET = "Existing code related to this request. Use these before adding anything:"
 
 CORRECT = """Independent checks of your last change found the problems below. {task} Run the
-tests again.{claim}
+tests again.{outside}{claim}
 
 {findings}
 
 End your reply with {ending}"""
 FIX = "Fix them within the original request and keep every test passing."
 CUT = "Make these deletions or replacements, add nothing else, and keep the suite passing."
+OUTSIDE_LINE = """
+If a finding needs the change you named OUT_OF_SCOPE and the request allows it, make it."""
 CLAIM_LINE = """
 A surviving mutant that cannot change any observable behavior needs no test: instead write one
 line `UNOBSERVABLE: <path>:<line> <why>` (an independent reviewer checks the claim)."""
@@ -130,8 +133,8 @@ COORDINATION_FINDING = (
     "Harness coordination check: the reviewer found that this defect fix coordinates components "
     "({keys}) instead of repairing the component that owns the facts:\n{evidence}\nMake the owner "
     "settle the outcome itself when its facts change, with no follow-up message, and add a test "
-    "where the follow-up never arrives. If that fix is outside what the request lets you change, "
-    "end with OUT_OF_SCOPE: <the owner-side fix>."
+    "where the follow-up never arrives. If the request rules that fix out, end with "
+    "OUT_OF_SCOPE: <the owner-side fix>."
 )
 UNRELIABLE_FINDING = (
     "Mutation testing could not check {files}: the test command `{command}` fails on that code "
@@ -157,10 +160,12 @@ def analysis(reply):
     return "\n".join(f"{k}: {fields[k]}" for k in FIELDS if k in fields)
 
 
-def correction(findings, cut, change_block, claims):
-    """The writer's correction prompt: a cut (only `remove`/`reuse` findings) adds nothing."""
+def correction(findings, cut, change_block, claims, outside=None):
+    """The writer's correction prompt: a cut (only `remove`/`reuse` findings) adds nothing; when
+    the writer named an `outside` fix, a finding that needs it is made if the request allows."""
     return CORRECT.format(
         task=CUT if cut else FIX,
+        outside=OUTSIDE_LINE if outside else "",
         claim=CLAIM_LINE if claims else "",
         findings="\n".join(f"{i}. {f}" for i, f in enumerate(findings, 1)),
         ending=CHANGE_ENDING if change_block else ENDING,
@@ -347,10 +352,9 @@ class Run:
             )
         return self.scans[commit]
 
-    def size(self, base, commit):
-        """How big the change from `base` to `commit` is: lines added and removed by `git diff
-        --numstat` (a binary file counts 0), split by test path; files touched; new non-test files
-        and symbols; and the removal candidates on round 1's capture and on this one."""
+    def lines(self, base, commit):
+        """(non-test lines added, non-test lines removed, test lines added, files touched) from
+        `base` to `commit`, by `git diff --numstat`; a binary file counts 0."""
         added = removed = test_added = files = 0
         rows = capture.git(self.repo, "diff", "--numstat", "--no-renames", "-z", base, commit)
         for row in filter(None, rows.split("\0")):
@@ -361,6 +365,13 @@ class Run:
                 test_added += plus
             else:
                 added, removed = added + plus, removed + minus
+        return added, removed, test_added, files
+
+    def size(self, base, commit):
+        """How big the change from `base` to `commit` is: its lines() split by test path; new
+        non-test files and symbols; and the removal candidates on round 1's capture and on this
+        one."""
+        added, removed, test_added, files = self.lines(base, commit)
 
         def scanned(at):  # no change has no candidates
             return ([], 0) if at == base else self.scan(base, at)
@@ -377,10 +388,11 @@ class Run:
             candidates_after=final and len(final[0]),
         )
 
-    def added(self, base, commit):
-        """Non-test lines the change adds; a line that only moved is not added."""
-        lines = coordination.added_lines(self.repo, base, commit)
-        return sum(1 for path, _, _ in lines if not coordination.TEST.search(path))
+    def net(self, base, commit):
+        """Non-test lines the change adds minus those it removes: a line edited or moved in place
+        is not growth."""
+        added, removed, _, _ = self.lines(base, commit)
+        return added - removed
 
     def review(self, base, commit, previous, command=None, candidates=None, risks=None):
         started = time.time()
@@ -545,8 +557,10 @@ class Run:
                 break
             command = checks.reported_command(reply) or command or checks.detect_command(self.repo)
             self.analysis = analysis(reply) or self.analysis
-            if proposal := out_of_scope(reply):
-                outside = proposal
+            # The writer's latest reply decides: a correction that no longer names one clears it.
+            outside = out_of_scope(reply)
+            self.notes = [n for n in self.notes if n["code"] != "owner_fix_outside_scope"]
+            if outside:
                 self.note(Stop("owner_fix_outside_scope", outside[:300]))
             # A cut is not reviewed again: the model-free checks only feed a review.
             candidates, risks = self.signals(base, commit, reviewed=not cut)
@@ -633,12 +647,12 @@ class Run:
                 failed = bool(checked) and not checked["tests"]["passed"]
                 sizes = None
                 if not failed:
-                    # (non-test lines added before, after, whether the cut changed nothing)
+                    # (net non-test lines before, after, whether the cut changed nothing)
                     sizes = self.safely(
                         "growth",
                         lambda p=previous, c=commit: (
-                            self.added(base, p),
-                            self.added(base, c),
+                            self.net(base, p),
+                            self.net(base, c),
                             not capture.changed_files(self.repo, p, c),
                         ),
                     )
@@ -654,7 +668,8 @@ class Run:
                     why = (
                         "the suite fails"
                         if failed
-                        else f"the change grew from {sizes[0]} to {sizes[1]} non-test lines"
+                        else f"the net non-test lines (added minus removed) grew from "
+                        f"{sizes[0]} to {sizes[1]}"
                     )
                     self.note(Stop("cut_failed", f"{why} after the removal round"))
                     findings = sent + findings
@@ -662,9 +677,13 @@ class Run:
                 if settled and (sizes is None or sizes[2]):
                     # The cut changed nothing, or it cannot be measured: the findings stay listed.
                     self.removal_candidates = sent
-            if not findings or outside:
-                break  # an owner-side fix outside the request is the developer's decision
+            if not findings:
+                break
             cut = all(k in CUTS for k in kinds)
+            if outside and cut:
+                # Nothing but removals to send: the owner-side fix outside the request is the
+                # developer's decision. Cause, risk and requirement findings are still sent.
+                break
             last = round_ == self.rounds
             # Removals alone never need attention: past the budget, or with no round left, they
             # are listed and the change is approved.
@@ -681,6 +700,7 @@ class Run:
                 cut,
                 review.has_change_block(self.analysis),
                 claims=self.use_mutants and not cut,
+                outside=outside,
             )
         status = (
             "approved"
