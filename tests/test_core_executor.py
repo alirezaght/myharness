@@ -782,6 +782,11 @@ def test_a_risk_finding_is_sent_even_when_the_writer_named_an_out_of_scope_fix(
     writers = [c for c in calls(repo) if c["role"] == "writer"]
     assert len(writers) == 2 and [c["role"] for c in calls(repo)].count("reviewer") == 2
     assert "read once per item" in writers[1]["prompt"]
+    # the reviewer judges a named gap against the writer's latest OUT_OF_SCOPE line, not without it
+    reviewers = [c["prompt"] for c in calls(repo) if c["role"] == "reviewer"]
+    heading = "## The writer's OUT_OF_SCOPE line\n"
+    assert heading in reviewers[0] and "server should settle" in reviewers[0]
+    assert (heading in reviewers[1]) is (status is None), "it follows the writer's latest reply"
     flat = " ".join(writers[1]["prompt"].split())
     assert (
         "For a finding that needs the change you named OUT_OF_SCOPE: if the request allows it, "
@@ -869,7 +874,7 @@ def test_a_defect_brief_adds_the_ordering_analysis():
     )
     assert "A risk you can name in code you may change is yours to fix in this change" in flat
     # the chosen fix leaves nothing broken that the writer may change (#313)
-    assert "- CHOICE: the one you implement, and why. Fix what it would still leave broken" in flat
+    assert "fix what it would still leave of this defect in code you may change" in flat
     # one analysis, not a CHANGE block and a ROOT CAUSE block
     assert [line for line in prompt.splitlines() if line.strip() == "CHANGE:"] == ["CHANGE:"]
     assert "ROOT CAUSE" not in prompt

@@ -76,8 +76,8 @@ you may change is yours to fix in this change, not OUT_OF_SCOPE.""",
 - ORDERS: what happens when the messages involved arrive in either order, twice, or never
 - OPTIONS: the owner-side fix (the owner settles the outcome when its own facts change) and the
   local patch (a new flag, cookie, header, retry or follow-up message), and what each leaves broken
-- CHOICE: the one you implement, and why. Fix what it would still leave broken in code you may
-  change""",
+- CHOICE: the one you implement, and why; fix what it would still leave of this defect in code
+  you may change, so it leaves nothing""",
 )
 PACKET = "Existing code related to this request. Use these before adding anything:"
 
@@ -249,6 +249,7 @@ class Run:
         # (source, finding, review kind or None) across rounds, written back to the context graph
         self.raised = []
         self.analysis = ""  # the writer's CHANGE block
+        self.outside = None  # the writer's latest OUT_OF_SCOPE line, shown to the reviewer
         self.coordination = None  # the last round's coordination report
         self.ownership = None  # the reviewer's answer to the ownership question
         self.review_partial = False
@@ -412,6 +413,7 @@ class Run:
             candidates=candidates,
             risks=risks,
             coordination=self.coordination,
+            outside=self.outside,
             previous=previous,
             command=command,
         )
@@ -548,7 +550,7 @@ class Run:
             command = checks.reported_command(reply) or command or checks.detect_command(self.repo)
             self.analysis = analysis(reply) or self.analysis
             # The writer's latest reply decides: a correction that no longer names one clears it.
-            outside = out_of_scope(reply)
+            outside = self.outside = out_of_scope(reply)
             self.notes = [n for n in self.notes if n["code"] != "owner_fix_outside_scope"]
             if outside:
                 self.note(Stop("owner_fix_outside_scope", outside[:300]))

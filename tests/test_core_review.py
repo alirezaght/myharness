@@ -30,8 +30,8 @@ def test_the_checklist_asks_cause_removal_requirement_and_risk():
     assert asked[1].startswith("Cause") and "component that owns it" in asked[1]
     # a gap the writer itself names in its CHANGE block is never approved past (#313)
     cause = " ".join(asked[1].split())
-    assert "says its change still leaves something the request covers broken" in cause
-    assert "that is a finding: name the fix" in cause
+    assert "says the change it delivers (CHOICE, CHANGE) still leaves part of the request" in cause
+    assert "in code the request lets it change, that is a finding: name what closes it" in cause
     assert asked[2].startswith("Removal") and "existing code" in asked[2]
     assert asked[3].startswith("Requirement") and "untested" in asked[3]
     assert asked[4].startswith("Risk") and "security hole" in asked[4]

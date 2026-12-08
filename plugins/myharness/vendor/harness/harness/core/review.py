@@ -18,8 +18,9 @@ TITLES = {"removal": "remove"}
 CHECKLIST = """Answer four questions, against the request:
 1. Cause (`cause`). Does the change fix the cause in the component that owns it? A new flag,
    cookie, header, retry or follow-up message the outcome now depends on only moves the problem:
-   name the owner-side fix. When the writer's CHANGE block says its change still leaves something
-   the request covers broken (an order, a race, a path), that is a finding: name the fix.
+   name the owner-side fix. When the writer's CHANGE block says the change it delivers (CHOICE,
+   CHANGE) still leaves part of the request broken (an order, a race, a path) in code the request
+   lets it change, that is a finding: name what closes it.
 2. Removal (`remove`, `reuse`). What can be deleted, or replaced with existing code, without
    losing a stated behavior? Look for defensive checks on values every caller already guarantees,
    comments that restate the next line, docstrings on new private helpers, tests that assert on
@@ -70,19 +71,24 @@ def packet(
     candidates=None,
     risks=None,
     coordination=None,
+    outside=None,
     previous=None,
     command=None,
 ):
     """The reviewer's prompt. `analysis` is the writer's CHANGE block (executor.analysis),
     `context` the context-graph packet, `candidates` and `risks` the slop and risk checks' finds,
-    `coordination` the coordination report. The review runs while the tests run, so it never
-    gets their result."""
+    `coordination` the coordination report, `outside` the writer's OUT_OF_SCOPE line. The review
+    runs while the tests run, so it never gets their result."""
     asked = coordination_check.reviewer_section(coordination) if coordination else ""
     parts = [
         "You are reviewing a change made for this request.",
         "## Request",
         request.strip(),
         _change_block(analysis),
+        f"## The writer's OUT_OF_SCOPE line\n{outside.strip()}\nThe writer says the request rules "
+        "this fix out. If the request allows it, a gap the change leaves is still a finding."
+        if outside
+        else None,
         "## Diff",
         diff,
         context,
