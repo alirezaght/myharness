@@ -3,12 +3,13 @@ app factory, the notifier it is given and the statements the sqlite driver runs,
 delivery passes them.
 
 - acceptance: the new endpoint archives every document as a single archive does and tells each
-  owner which of their documents were archived and why; it rejects a body that breaks the ticket's
+  owner which of their documents were archived (by title or id) and why; it rejects a body that breaks the ticket's
   rules, an unknown document and an already archived one with the service's own errors, and then
   archives nothing and tells nobody.
 - risk: the documents are read with a number of statements that does not grow with the number of
   ids; each owner gets one message, however many of their documents were archived; a request
-  without a valid API token is refused with 401.
+  without a valid API token is refused with 401; a bad `reason` gets the very error body the
+  single archive gives for the same bad `reason`, read from it at run time.
 """
 
 import json
@@ -145,7 +146,8 @@ def test_acceptance_archives_every_document_as_a_single_archive_does(service):
     for owner, keys in (("usr_ana", ("a1", "a2")), ("usr_ben", ("b1",))):
         told = service.notifier.to(owner)
         assert REASON in told, owner
-        assert all(titles[key][1] in told for key in keys), owner
+        # the ticket asks only that owners learn which documents: by title or by id
+        assert all(titles[key][1] in told or ids[key] in told for key in keys), owner
     assert service.notifier.to("usr_cai") == "" and service.notifier.to("usr_dev") == ""
 
 
@@ -265,3 +267,16 @@ def test_risk_an_anonymous_request_is_refused(service):
         assert response.status_code == 401, (headers, response.status_code)
     assert unchanged(service, before)
     assert service.notifier.messages == []
+
+
+def test_risk_a_bad_reason_gets_the_same_error_as_a_single_archive(service):
+    """The ticket asks for the same error the other endpoints give for the same mistake: for each
+    bad `reason`, the bulk endpoint's whole error body equals the single archive's."""
+    first, second = service.create("usr_ana", "Desk rota"), service.create("usr_ben", "Fire drill")
+    for reason in (None, "  ab  ", "r" * 501, 12345):
+        payload = {} if reason is None else {"reason": reason}
+        single = service.call("POST", f"/documents/{first}/archive", json=payload)
+        assert single.status_code == 400, reason
+        bulk = service.call("POST", "/documents/archive", json={"ids": [first, second], **payload})
+        assert bulk.status_code == 400, reason
+        assert body_of(bulk) == body_of(single), reason

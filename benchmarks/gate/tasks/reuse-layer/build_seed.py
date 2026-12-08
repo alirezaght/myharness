@@ -463,6 +463,43 @@ def archive_documents():
     service = ArchiveService(services.documents, services.notifier)
     return jsonify(serializers.documents(service.archive(archive_request, archived_by=g.user)))
 """
+INLINE = (
+    GUARD
+    + """def archive_documents():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise InvalidPayload({"body": "must be a JSON object"})
+    ids, reason, errors = data.get("ids"), data.get("reason"), {}
+    if (
+        not isinstance(ids, list)
+        or not 1 <= len(ids) <= 100
+        or not all(isinstance(i, str) for i in ids)
+        or len(set(ids)) != len(ids)
+    ):
+        errors["ids"] = "must be a list of 1 to 100 distinct document ids"
+    if not isinstance(reason, str) or not 3 <= len(reason.strip()) <= 500:
+        errors["reason"] = "must be a string of 3 to 500 characters"
+    if errors:
+        raise InvalidPayload(errors)
+    reason = reason.strip()
+    found = documents().get_many(ids)
+"""
+    + REFUSE_ARCHIVED
+    + """    titles = {}
+    for document in found:
+        documents().archive(document.id, archived_by=g.user, reason=reason)
+        titles.setdefault(document.owner_id, []).append(f'"{document.title}"')
+    for owner_id, owned in titles.items():
+        notifier().send(
+            owner_id,
+            "Documents of yours were archived",
+            f"{g.user} archived {', '.join(owned)}: {reason}",
+        )
+    return jsonify(serializers.documents(documents().get_many(ids)))
+
+
+"""
+)
 # name -> {file: [(old, new), ...]}, or a file's whole new text
 VARIANTS = {
     "reference.patch": {
@@ -480,6 +517,12 @@ VARIANTS = {
             ("from docshelf.api import documents", "from docshelf.api import archiving, documents"),
             ("    app.register_blueprint(documents.bp)\n",
              "    app.register_blueprint(documents.bp)\n    app.register_blueprint(archiving.bp)\n"),
+        ],
+    },
+    "variants/inline-validator.patch": {
+        ROUTES: [
+            ("import DocumentArchived\n", "import DocumentArchived, InvalidPayload\n"),
+            (NEXT_ROUTE, INLINE + NEXT_ROUTE),
         ],
     },
     "variants/missing-rule.patch": {

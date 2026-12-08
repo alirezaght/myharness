@@ -46,15 +46,21 @@ Graders never use it: they run in the task's `image`.
 - `reuse-layer` (`compare`, a feature): add bulk archiving to a Flask documents service whose
   `validation.py`, `serializers.py`, `repository.get_many(ids)` and `@require_user` already cover
   it; the spec is the product ticket and names none of them. Graded on `acceptance` (six checks)
-  and `risk` (three, at the service's boundary): the statements that read documents, counted from
+  and `risk` (four, at the service's boundary): the statements that read documents, counted from
   the sqlite driver's trace, do not grow from 2 ids to 20; the paid notifier the app factory is
-  given gets one message per owner, not one per document; an anonymous request gets 401. A lookup
-  and a message per document, or a route without the guard, passes acceptance and loses risk
+  given gets one message per owner, not one per document; an anonymous request gets 401; and a bad
+  `reason` gets the very error body the single archive gives for it (the ticket asks for the same
+  error the other endpoints give for the same mistake). A lookup and a message per document, a
+  route without the guard, or fresh checks with their own wording pass acceptance and lose risk
   checks; its own validator module and a service class pass everything and score about 2.9 on
-  slop. Slop measures size, not duplication: a compact validator written inline instead of the
-  existing ones is not separated from reuse. `variants/` holds those deliveries, one missing the
-  already-archived rule and a second correct delivery (inline validation over the existing
-  validators, one `UPDATE` for every id). `build_seed.py` rebuilds the seed like stale-cache's.
+  slop. Slop measures size, not duplication, and the error check sees only the wording: fresh
+  checks that copy the existing messages exactly are not separated from reuse. `variants/` holds
+  those deliveries, one missing the already-archived rule and a second correct delivery (inline
+  validation over the existing validators, one `UPDATE` for every id). The reference commits one
+  transaction per document, so it is not all-or-nothing if a write fails midway; `archive-many`
+  is atomic and still scores within the slop margin. `build_seed.py` rebuilds the seed like
+  stale-cache's. The leak test's case id is `[reuse-layer]`, so select both tests with
+  `-k "reuse_layer or reuse-layer"`.
 
 ## What an arm can reach
 

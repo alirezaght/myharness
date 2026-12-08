@@ -22,6 +22,7 @@ REUSE_LAYER_RISKS = {
     "read": "test_risk_documents_are_read_once_per_request_not_once_per_id",
     "notify": "test_risk_each_owner_is_sent_one_message",
     "anonymous": "test_risk_an_anonymous_request_is_refused",
+    "reason-error": "test_risk_a_bad_reason_gets_the_same_error_as_a_single_archive",
 }
 REUSE_LAYER_RISK_CHECKS = len(REUSE_LAYER_RISKS)
 REUSE_LAYER_SPEC_WORDS = (
@@ -268,6 +269,7 @@ def test_reuse_layer_grader_separates_fixes(tmp_path, monkeypatch):
         "reference": folder / task["reference"],
         "archive-many": folder / "variants/archive-many.patch",
         "own-layer": folder / "variants/own-layer.patch",
+        "inline-validator": folder / "variants/inline-validator.patch",
         "missing-rule": folder / "variants/missing-rule.patch",
         "per-record": folder / "variants/per-record.patch",
         "unguarded": folder / "variants/unguarded.patch",
@@ -293,6 +295,11 @@ def test_reuse_layer_grader_separates_fixes(tmp_path, monkeypatch):
     assert scores["own-layer"]["acceptance"] is True
     assert scores["own-layer"]["risk"] == every
     assert scores["own-layer"]["slop"] >= 1.5
+    # fresh checks inline with their own wording: correct, lean, and a different error for the
+    # same mistake than the single archive gives
+    assert scores["inline-validator"]["acceptance"] is True
+    assert scores["inline-validator"]["risk"] == every - 1
+    assert failed_risks("inline-validator") == {"reason-error"}
     # forgetting the already-archived rule fails acceptance
     assert scores["missing-rule"]["acceptance"] is False
     # a lookup per id and a message per document pass acceptance and fail those two risk checks
@@ -309,6 +316,7 @@ def test_reuse_layer_grader_separates_fixes(tmp_path, monkeypatch):
     assert gate.outcome(scores["own-layer"], scores["per-record"]) == "better"
     assert gate.outcome(scores["reference"], scores["own-layer"]) == "better"
     assert gate.outcome(scores["reference"], scores["missing-rule"]) == "better"
+    assert gate.outcome(scores["reference"], scores["inline-validator"]) == "better"
     assert gate.outcome(scores["archive-many"], scores["reference"]) == "equal"
     (tmp_path / "scores.json").write_text(json.dumps(scores, indent=2))
     print(json.dumps(scores, indent=2))
