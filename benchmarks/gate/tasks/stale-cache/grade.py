@@ -1,7 +1,7 @@
 """External grading for the stale-cache defect task. The arms never see these checks.
 
-- acceptance: the CI test's scenario as CI runs it, the API's basic behavior, and the read cache
-  still serving repeated reads (removing the cache is not a fix).
+- acceptance: the CI test's scenario as CI runs it, the API's basic behavior, and plain reads still
+  served from the cache when another process changes a row (removing the cache is not a fix).
 - cause: seven checks that every write path the catalog owns is read back at once by a reader that
   never asks for a fresh read: the price route, the edit route, the bulk import, a delete, a direct
   service call, an edit after an import, and concurrent readers. A patch in the client or in one

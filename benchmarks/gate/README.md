@@ -22,9 +22,18 @@ Graders never use it: they run in the task's `image`.
   update. The failing test is in the client's suite; the read cache that owns the bug is in the
   service layer, two layers away. A client-side fresh-read flag or a retry passes CI but scores 0
   on `cause` (seven checks, one per write path the service owns, read back by readers that never
-  ask for a fresh read). `variants/` holds the symptom patches, a partial fix, a bloated fix and a
-  second correct fix (write-through) that `tests/test_benchmark_tasks.py` grades; the arms never
-  see them, the oracle or the reference: an arm gets only a clone of `seed.bundle` and the spec.
+  ask for a fresh read). `variants/` holds the symptom patches, a partial fix, a bloated fix and
+  two more correct fixes (write-through, and write-through that also caches on create) that
+  `tests/test_benchmark_tasks.py` grades. `build_seed.py` rebuilds the seed's history, bundle,
+  base and patches reproducibly from its final tree.
+
+## What an arm can reach
+
+An arm gets a clone of `seed.bundle` and the spec, nothing else from the task folder (which holds
+the oracle, the reference and the variants). Arms are not sandboxed, so nothing they can reach
+names that folder or this repository while they run: the clone is made from a temporary copy of
+the bundle and its reflog is dropped, the harness arm loads a temporary copy of the plugin, and
+`setup.json` is written and both arms are graded only after both arms are done.
 
 ## Measured
 

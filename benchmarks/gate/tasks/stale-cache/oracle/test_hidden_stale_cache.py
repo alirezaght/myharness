@@ -1,7 +1,12 @@
 """Hidden checks for the stale-cache defect. They use only public behavior: the HTTP API, the
 client SDK and the catalog service the app exposes, so any fix of the cause passes them."""
 
+import os
+import shutil
+import sqlite3
+import tempfile
 import threading
+from contextlib import closing
 
 import pytest
 from catalog import create_app
@@ -55,25 +60,22 @@ def test_acceptance_products_api_basics(http):
     assert [p["sku"] for p in http.get("/products").get_json()["products"]] == ["LAMP-01", "MUG-02"]
 
 
-def test_acceptance_repeated_reads_are_still_served_from_the_cache():
-    # imported here, so a fix that reorganizes these modules loses only this check
-    from catalog.cache import TTLCache
-    from catalog.db import Database
-    from catalog.repository import ProductRepository
-    from catalog.service import CatalogService
-
-    reads = []
-
-    class Counting(ProductRepository):
-        def get(self, sku):
-            reads.append(sku)
-            return super().get(sku)
-
-    service = CatalogService(Counting(Database(":memory:")), TTLCache(ttl=60))
-    service.create_product("LAMP-01", "Desk lamp", 3900)
-    for _ in range(3):
-        assert service.get_product("LAMP-01").price_cents == 3900
-    assert len(reads) == 1
+def test_acceptance_plain_reads_are_still_served_from_the_cache():
+    """Removing the cache is no fix. Another process changes the row behind the service's back:
+    a plain read still serves the product it read before, and only a fresh read sees the change."""
+    folder = tempfile.mkdtemp()
+    database = os.path.join(folder, "catalog.sqlite3")
+    try:
+        app = create_app({"TESTING": True, "DATABASE": database, "PRODUCT_CACHE_TTL": 60})
+        http = app.test_client()
+        assert http.post("/products", json=LAMP).status_code == 201
+        warm(http)
+        with closing(sqlite3.connect(database)) as other_process, other_process:
+            other_process.execute("UPDATE products SET price_cents = 9900 WHERE sku = 'LAMP-01'")
+        assert read(http)["price_cents"] == 3900
+        assert http.get("/products/LAMP-01?fresh=1").get_json()["price_cents"] == 9900
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 # cause: every write path the catalog owns, read back by readers that never ask for a fresh read

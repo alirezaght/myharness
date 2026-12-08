@@ -1,0 +1,31 @@
+diff --git a/catalog/service.py b/catalog/service.py
+index 5949148..1845511 100644
+--- a/catalog/service.py
++++ b/catalog/service.py
+@@ -26,12 +26,14 @@ class CatalogService:
+     def create_product(self, sku, name, price_cents):
+         product = Product(sku=sku, name=name, price_cents=price_cents)
+         self._repository.add(product)
++        self._cache.set(sku, product)
+         return product
+ 
+     def update_product(self, sku, changes):
+         updated = replace(self.get_product(sku), **changes)
+         if not self._repository.save(updated):
+             raise ProductNotFound(sku)
++        self._cache.set(sku, updated)
+         return updated
+ 
+     def set_price(self, sku, price_cents):
+@@ -39,8 +41,11 @@ class CatalogService:
+ 
+     def import_products(self, products):
+         created, updated = self._repository.save_many(products)
++        for product in products:
++            self._cache.set(product.sku, product)
+         return ImportSummary(created=created, updated=updated)
+ 
+     def delete_product(self, sku):
+         if not self._repository.remove(sku):
+             raise ProductNotFound(sku)
++        self._cache.delete(sku)

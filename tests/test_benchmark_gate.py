@@ -22,6 +22,17 @@ FAKE = textwrap.dedent('''\
     from pathlib import Path
     args = sys.argv[1:]
     prompt = sys.stdin.read()
+    if os.environ.get("LEAK_ROOT"):  # what this arm could read while it runs
+        needles = [n.encode() for n in json.loads(os.environ["LEAK_NEEDLES"])]
+        hits = []
+        for folder, _, names in os.walk(os.environ["LEAK_ROOT"]):
+            for name in names:
+                data = Path(folder, name).read_bytes()
+                hits += [str(Path(folder, name)) for n in needles if n in data]
+        plugin = args[args.index("--plugin-dir") + 1] if "--plugin-dir" in args else None
+        seen = dict(hits=hits, plugin=plugin, plugin_exists=bool(plugin) and os.path.isdir(plugin))
+        with open(os.environ["LEAK_REPORT"], "a") as f:
+            f.write(json.dumps(seen) + "\\n")
     session = args[args.index("--resume") + 1] if "--resume" in args else str(uuid.uuid4())
     cwd = os.path.realpath(os.getcwd())
     folder = Path(os.environ["HOME"]) / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", cwd)
@@ -138,6 +149,24 @@ def test_harness_over_twice_direct_is_stopped_early_and_kept(setup, monkeypatch)
     # stopped well before the fake session would have finished (60 calls, 6 s)
     assert harness["tokens"] < 60000 and harness["seconds"] < 5.5
     assert json.loads((setup["out"] / "gate.json").read_text())["gate"] == "FAIL"
+
+
+def test_nothing_an_arm_can_reach_names_the_task_folder_or_this_repository(setup, monkeypatch):
+    leaks = setup["out"].parent / "leaks.jsonl"
+    monkeypatch.setenv("LEAK_ROOT", str(setup["out"]))
+    monkeypatch.setenv("LEAK_NEEDLES", json.dumps([str(setup["task"]), str(ROOT)]))
+    monkeypatch.setenv("LEAK_REPORT", str(leaks))
+    run(setup)
+    direct, harness = [json.loads(line) for line in leaks.read_text().splitlines()]
+    # the run dir, both arms' products and their .git included, while each arm runs
+    assert direct["hits"] == [] and harness["hits"] == []
+    assert direct["plugin"] is None
+    # the harness arm loads a copy of the plugin from outside this repository
+    assert harness["plugin_exists"] and not harness["plugin"].startswith(str(ROOT))
+    assert not Path(harness["plugin"]).exists(), "the copy is removed after the run"
+    setup_record = json.loads((setup["out"] / "setup.json").read_text())
+    assert setup_record["plugin"] == str(gate.PLUGIN.resolve())
+    assert json.loads((setup["out"] / "gate.json").read_text())["gate"] == "PASS"
 
 
 def test_meter_counts_each_response_once_and_includes_subagents(tmp_path):

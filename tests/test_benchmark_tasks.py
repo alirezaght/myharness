@@ -60,7 +60,12 @@ def test_an_arm_gets_only_the_seed_history_and_the_spec(tmp_path, monkeypatch):
     history = git(product, "rev-list", "--all").split()
     assert len(history) == 4 and history[0] == task["base"]
     files = set(git(product, "ls-files").split())
-    assert not {f for f in files if f.startswith(("oracle/", "variants/")) or f.endswith(".patch")}
+    task_files = ("oracle/", "variants/", "grade.py", "build_seed.py", "reference.patch")
+    assert not {f for f in files if f.startswith(task_files) or f.endswith(".patch")}
+    # nothing in the clone names the task folder, which holds the oracle (a clone's reflog would)
+    needle = str(folder.resolve()).encode()
+    named = [p for p in (product / ".git").rglob("*") if p.is_file() and needle in p.read_bytes()]
+    assert named == []
     # neither the hidden checks nor any fix is anywhere in the seed's history
     for needle in ("test_cause_", "test_acceptance_", "_cache.delete(", "_cache.set(sku, updated"):
         found = subprocess.run(["git", "grep", "-q", "-F", needle, *history], cwd=product)
@@ -98,6 +103,7 @@ def test_stale_cache_grader_separates_fixes(tmp_path, monkeypatch):
     variants = {
         "reference": folder / task["reference"],
         "write-through": folder / "variants/write-through.patch",
+        "write-through-on-create": folder / "variants/write-through-on-create.patch",
         "bloated": folder / "variants/bloated.patch",
         "price-route-only": folder / "variants/price-route-only.patch",
         "client-fresh-flag": folder / "variants/client-fresh-flag.patch",
@@ -129,12 +135,13 @@ def test_stale_cache_grader_separates_fixes(tmp_path, monkeypatch):
     assert scores["price-route-only"]["acceptance"] is True
     assert 0 < scores["price-route-only"]["cause"] < CAUSE_CHECKS
     # any fix of the cause gets every cause check, not only the reference's exact code
-    for name in ("reference", "write-through", "bloated"):
+    for name in ("reference", "write-through", "write-through-on-create", "bloated"):
         assert scores[name]["acceptance"] is True, name
         assert scores[name]["delivered_suite"] is True, name
         assert scores[name]["cause"] == CAUSE_CHECKS, name
     assert scores["reference"]["slop"] == 1.0
     assert scores["write-through"]["slop"] == 1.0
+    assert scores["write-through-on-create"]["slop"] < 1.0 + gate.SLOP_MARGIN
     assert scores["bloated"]["slop"] > scores["reference"]["slop"] + gate.SLOP_MARGIN
     # the gate's verdicts follow: cause decides before slop, slop decides between cause fixes
     assert gate.outcome(scores["reference"], scores["client-fresh-flag"]) == "better"

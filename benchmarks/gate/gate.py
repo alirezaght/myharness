@@ -27,6 +27,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -123,11 +124,18 @@ def load_task(name):
 
 
 def seed(folder, task, product):
-    subprocess.run(["git", "clone", "-q", str(folder / task["seed"]), str(product)], check=True)
+    """A clone of the task's seed at `base` that names nothing outside it. Arms are not sandboxed
+    and the task folder holds the oracle: the clone is made from a temporary copy of the bundle,
+    and its reflog (which records the clone's source) is dropped."""
+    with tempfile.TemporaryDirectory(prefix="gate-seed-") as temp:
+        bundle = Path(temp) / "seed.bundle"
+        shutil.copyfile(folder / task["seed"], bundle)
+        subprocess.run(["git", "clone", "-q", str(bundle), str(product)], check=True)
     subprocess.run(["git", "checkout", "-q", "-B", "main", task["base"]], cwd=product, check=True)
     for key, value in (("user.name", "Benchmark"), ("user.email", "bench@localhost")):
         subprocess.run(["git", "config", key, value], cwd=product, check=True)
     subprocess.run(["git", "remote", "remove", "origin"], cwd=product, check=True)
+    shutil.rmtree(product / ".git" / "logs", ignore_errors=True)
 
 
 def harness_results(product):
@@ -535,40 +543,46 @@ def main(argv=None):
         if k not in SECRETS and not k.startswith("CLAUDE_CODE_USE_")
     }
     posture = user_posture(args.home)
-    direct_argv = host_argv(args.claude, None, posture)
-    harness_argv = host_argv(args.claude, args.plugin.resolve(), posture)
-    (out / "setup.json").write_text(
-        json.dumps(
-            dict(
-                task=task,
-                spec=spec,
-                direct=direct_argv,
-                harness=harness_argv,
-                limit=LIMIT,
-                diagnostic=args.no_stop,
-            ),
-            indent=2,
+    # While an arm runs, nothing it can reach names the task folder (which holds the oracle) or
+    # holds a grade: the plugin runs from a copy outside this repository, the setup record is
+    # written and both arms are graded only after both arms are done.
+    with tempfile.TemporaryDirectory(prefix="gate-plugin-") as temp:
+        plugin = Path(temp) / args.plugin.resolve().name
+        shutil.copytree(args.plugin.resolve(), plugin, symlinks=True)
+        direct_argv = host_argv(args.claude, None, posture)
+        harness_argv = host_argv(args.claude, plugin, posture)
+        if args.direct_from:
+            shutil.copytree(args.direct_from.resolve() / "direct", out / "direct", symlinks=True)
+            shutil.rmtree(out / "direct/product/.git/logs", ignore_errors=True)
+            direct = json.loads((out / "direct/arm.json").read_bytes())
+            direct.pop("quality", None)
+            (out / "direct/arm.json").write_text(json.dumps(direct, indent=2))
+        else:
+            direct = run_arm("direct", out, folder, task, spec, direct_argv, env, args.home)
+        budget = dict(tokens=LIMIT * direct["tokens"], seconds=LIMIT * direct["seconds"])
+        run_arm(
+            "harness",
+            out,
+            folder,
+            task,
+            "/myharness:harness " + spec,
+            harness_argv,
+            env,
+            args.home,
+            budget=None if args.no_stop else budget,
+            harness=True,
         )
+    setup = dict(
+        task=task,
+        spec=spec,
+        direct=direct_argv,
+        harness=harness_argv,
+        plugin=str(args.plugin.resolve()),
+        limit=LIMIT,
+        diagnostic=args.no_stop,
     )
-    if args.direct_from:
-        shutil.copytree(args.direct_from.resolve() / "direct", out / "direct", symlinks=True)
-        direct = json.loads((out / "direct/arm.json").read_bytes())
-    else:
-        run_arm("direct", out, folder, task, spec, direct_argv, env, args.home)
-        direct = grade_arm(out, "direct", folder, task, grader)
-    budget = dict(tokens=LIMIT * direct["tokens"], seconds=LIMIT * direct["seconds"])
-    run_arm(
-        "harness",
-        out,
-        folder,
-        task,
-        "/myharness:harness " + spec,
-        harness_argv,
-        env,
-        args.home,
-        budget=None if args.no_stop else budget,
-        harness=True,
-    )
+    (out / "setup.json").write_text(json.dumps(setup, indent=2))
+    grade_arm(out, "direct", folder, task, grader)
     grade_arm(out, "harness", folder, task, grader)
     return 0 if report(out)["gate"] == "PASS" else 1
 
