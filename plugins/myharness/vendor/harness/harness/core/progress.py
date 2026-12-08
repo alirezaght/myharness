@@ -1,8 +1,9 @@
 """Live progress of a run (#318): what Harness and its writer are doing, as it happens.
 
 The writer's turn streams events (Claude `stream-json`, Codex `--json`); `Turn` folds them into
-short lines: the writer's plan and current step (`Step N:`), its one-line narration, each edit and
-command, and for a test run its result with the first failing test. Harness adds its own stages.
+short lines: the writer's plan and current step when it gives them (`Step N:`; the brief does not
+ask, so no prompt line is paid for it), its one-line narration, each edit and command, and for a
+test run its result with the first failing test. Harness adds its own stages.
 Every line goes to `progress.log` in the task folder (one JSON object per line); `harness run`
 prints them as they arrive and `harness watch` renders the step list. No model reads any of it,
 and a progress failure never affects the run.

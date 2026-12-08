@@ -1589,7 +1589,9 @@ def test_a_run_records_its_progress_live_from_the_writers_stream(repo, monkeypat
     assert result["usage"]["sessions"]["writer"]["thread"]
     writer = [c for c in calls(repo) if c["role"] == "writer"][0]
     assert "stream-json" in writer["args"] and "--verbose" in writer["args"]
-    assert "start each step's narration with `Step N:`" in writer["prompt"]
+    # the writer is not asked for a plan (owner's choice: no prompt line for progress); a plan it
+    # gives on its own still shows
+    assert "numbered plan" not in writer["prompt"] and "Step N" not in writer["prompt"]
     # timings vary; checks and review run at the same time, so either may finish first
     texts = [re.sub(r" \(\d+:\d\d\)$", "", r["text"]) for r in progress_records(store, task)]
     assert texts[:12] == [

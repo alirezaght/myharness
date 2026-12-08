@@ -47,7 +47,6 @@ Follow the code's existing patterns and names. Validate untrusted input at the b
 the existing auth, secret and injection guards. Make no query, network or paid call per item where
 a batch or an existing cache would do, and no unbounded read on a request path.
 Test {tested} once, through public behavior, and run the tests.{defect}
-Begin with a short numbered plan, and start each step's narration with `Step N:`.
 End your reply with only this block, then the test command, and no other summary:
 CHANGE:
 - {first}
