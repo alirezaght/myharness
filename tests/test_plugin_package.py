@@ -53,12 +53,12 @@ def test_skills_describe_the_smallest_change_and_ask_about_scale_trust_and_cost(
 
 def test_skills_relay_the_result_without_investigating():
     # The printed result is complete: the outer session reads no files or diffs and runs no
-    # commands before asking the developer.
+    # commands, whatever the status.
     for skill in ("skills/harness/SKILL.md", "codex-skills/harness/SKILL.md"):
         text = (PLUGIN / skill).read_text()
         report = " ".join(text[text.index("3. **Report.**") :].split())
         assert "The printed result is complete" in report, skill
-        assert "read no files or diffs and run no commands before asking the developer" in report
+        assert "read no files or diffs and run no commands." in report, skill
 
 
 def test_vendored_package_is_current():

@@ -783,12 +783,17 @@ def test_a_risk_finding_is_sent_even_when_the_writer_named_an_out_of_scope_fix(
     assert len(writers) == 2 and [c["role"] for c in calls(repo)].count("reviewer") == 2
     assert "read once per item" in writers[1]["prompt"]
     flat = " ".join(writers[1]["prompt"].split())
-    assert "If a finding needs the change you named OUT_OF_SCOPE and the request allows it" in flat
+    assert (
+        "For a finding that needs the change you named OUT_OF_SCOPE: if the request allows it, "
+        "make it and drop that line; if not, repeat the line and do not coordinate around it."
+    ) in flat
     assert result["open_findings"] == []
     notes = {n["code"]: n for n in result["notes"]}
     if status:
+        # round 2 made the fix and dropped the line: approved, no note
         assert result["status"] == status and "owner_fix_outside_scope" not in notes
     else:
+        # round 2 repeated the line: the developer decides
         assert result["status"] == "needs_attention"
         assert "server should settle" in notes["owner_fix_outside_scope"]["detail"]
 
@@ -907,6 +912,9 @@ def test_a_reply_without_a_change_block_still_runs(repo, monkeypatch):
         ("OUT_OF_SCOPE: Not applicable; the fix is in scope", "", None),
         ("OUT_OF_SCOPE: `none`", "", None),
         ("OUT_OF_SCOPE: No - the profile must settle", "", "No - the profile must settle"),
+        ("OUT_OF_SCOPE: done, the claim is now part of this change", "", None),
+        ("OUT_OF_SCOPE: Fixed in this change.", "", None),
+        ("OUT_OF_SCOPE: resolved", "", None),
         ("Owner: the team\nchoice: later", "", None),
         ("Done, no analysis.", "", None),
     ],

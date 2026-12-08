@@ -94,7 +94,8 @@ End your reply with {ending}"""
 FIX = "Fix them within the original request and keep every test passing."
 CUT = "Make these deletions or replacements, add nothing else, and keep the suite passing."
 OUTSIDE_LINE = """
-If a finding needs the change you named OUT_OF_SCOPE and the request allows it, make it."""
+For a finding that needs the change you named OUT_OF_SCOPE: if the request allows it, make it and
+drop that line; if not, repeat the line and do not coordinate around it."""
 CLAIM_LINE = """
 A surviving mutant that cannot change any observable behavior needs no test: instead write one
 line `UNOBSERVABLE: <path>:<line> <why>` (an independent reviewer checks the claim)."""
@@ -125,9 +126,11 @@ ANALYSIS = re.compile(
     re.MULTILINE,
 )
 OUT_OF_SCOPE = re.compile(_LABEL % "OUT_OF_SCOPE" + r"(.+?)[ \t]*$", re.MULTILINE)
-# "OUT_OF_SCOPE: none" or "n/a (the fix is in scope)" is not a proposal.
+# "OUT_OF_SCOPE: none", "n/a (the fix is in scope)" or "done: made in this change" is not a
+# proposal.
 NOT_A_PROPOSAL = re.compile(
-    r"^(none|n/?a|not applicable|nothing|nil|in scope|-+)(\W|$)|^no\W*$", re.IGNORECASE
+    r"^(none|n/?a|not applicable|nothing|nil|in scope|done|fixed|resolved|-+)(\W|$)|^no\W*$",
+    re.IGNORECASE,
 )
 COORDINATION_FINDING = (
     "Harness coordination check: the reviewer found that this defect fix coordinates components "
@@ -162,7 +165,8 @@ def analysis(reply):
 
 def correction(findings, cut, change_block, claims, outside=None):
     """The writer's correction prompt: a cut (only `remove`/`reuse` findings) adds nothing; when
-    the writer named an `outside` fix, a finding that needs it is made if the request allows."""
+    the writer named an `outside` fix, a finding that needs it is made (and the line dropped) if
+    the request allows it, and otherwise the line is repeated."""
     return CORRECT.format(
         task=CUT if cut else FIX,
         outside=OUTSIDE_LINE if outside else "",
