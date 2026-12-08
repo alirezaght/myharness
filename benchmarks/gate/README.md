@@ -159,7 +159,8 @@ Each task has a `role` in `task.json`:
 
 One run's verdict (`report`) is `better`, `equal` or `worse` (any compared category worse). Harness
 passes the run when all of the following hold:
-- tokens are below 2× direct, and wall time is below 2× direct;
+- tokens are below 2× direct, and wall time is below 10× direct, both without the interview
+  (see the target below);
 - for a `compare` task, it is clearly better: no category is worse and at least one is better. For
   a `regression` task, it is not worse.
 
@@ -172,12 +173,17 @@ python3 benchmarks/gate/gate.py summary RUN_DIR... [--tasks attribution,inventor
 Every task under `tasks/` (or in `--tasks`) needs a counted run; a missing one, a run dir without
 `gate.json`, an ungraded run or a contaminated one is a named failure. With `--tasks`, the output's
 `left_out` lists the task folders the subset skipped. It passes when Harness is clearly better on
-at least one task, worse on none, and within 2× on every task.
+at least one task, worse on none, and within the target on every task.
 
-## The 2× target
+## The target
 
-The direct arm runs first. The harness arm always runs to its end: 2× direct tokens and 2× direct
-time is the target the report checks (`within_budget`), never a reason to stop the arm (owner,
-2026-12-08). Only a hung arm is stopped, after an hour. The arm keeps its transcripts (`raw/`), the
+Owner, 2026-12-08: tokens are the binding cost. A run is within the target (`within_budget`) when
+its tokens are under 2× direct; its wall time may run to 10× direct while they are. Both are
+counted without the harness arm's interview and planning: its outer session from the
+`/myharness:harness` prompt to the call that launches `harness run`, that call included. That part
+is reported apart (`interview`), with the totals that include it (`ratio_with_interview`).
+
+The direct arm runs first. The harness arm always runs to its end: the target is what the report
+checks, never a reason to stop the arm. Only a hung arm is stopped, after an hour. The arm keeps its transcripts (`raw/`), the
 per-session context growth (`contexts` in `arm.json`), the Harness result receipts and the grade of
 what it delivered. From those you can see which stage spent the time without running it again.

@@ -418,6 +418,7 @@ class Run:
         if since:
             delta, whole = capture.review_diff(self.repo, since, commit)
             if not whole:
+                self.review_partial = True
                 self.note(Stop("review_partial", "the correction's diff exceeded the review limit"))
         text = review.packet(
             self.spec,

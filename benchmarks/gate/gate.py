@@ -9,14 +9,17 @@ permission mode, the plugin under test, and no user instructions, user plugins o
 direct arm is one session given the spec, with nothing else (the owner's denominator). The
 harness arm starts with `/myharness:harness <spec>` and gets one fixed developer reply per question.
 
-The direct arm runs first. The harness arm always runs to its end: 2x direct tokens and 2x direct
-wall time is the target the report checks, never a reason to stop the arm. Its transcripts, stage
+The direct arm runs first. The harness arm always runs to its end. The target the report checks
+(owner, 2026-12-08): under 2x direct tokens, and under 10x direct wall time, both counted without
+the harness arm's interview and planning (its outer session up to the launch of `harness run`),
+which are reported apart. Neither is a reason to stop the arm. Its transcripts, stage
 breakdown and grade are kept, so a miss can be diagnosed without running it again.
 
 A task's `role` decides what counts. A `compare` task (the default) compares every grading
 category, with the slop score against the task's reference fix lower-is-better. A `regression`
 task compares only `acceptance`: it must not get worse. The overall gate (`summary`) passes when
-Harness is clearly better on at least one task, worse on none, and within 2x on every task.
+Harness is clearly better on at least one task, worse on none, and within the target on every
+task.
 
 Before any arm runs, the grader's image and the interpreter the spec names must exist. A grade
 whose container produced no result is `ungraded`, never a score. A harness arm whose tool calls
@@ -28,6 +31,7 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -36,6 +40,7 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -46,7 +51,11 @@ import slop_score  # noqa: E402
 
 REPO = HERE.parents[1]
 PLUGIN = REPO / "plugins/myharness"
-LIMIT = 2.0
+# The target (owner, 2026-12-08): tokens are the binding cost; time may run long while tokens hold.
+TOKEN_LIMIT = 2.0
+TIME_LIMIT = 10.0
+# The outer session's call that launches the run ends its interview and planning.
+LAUNCH = re.compile(r"harness[\"']?\s+run\b")
 # Comments alone move the slop score by at most 1/7 (their excess is clamped to [0, 1], of seven
 # measures): a slop difference decides only above this margin.
 SLOP_MARGIN = 0.2
@@ -456,10 +465,48 @@ def _run_arm(name, arm, folder, task, first, argv, env, home, harness):
         delivered=commit != task["base"],
         contexts=contexts(rows),
     )
+    if harness:
+        record["interview"] = interview(raw)
     for path in harness_results(product):
         record.setdefault("harness_results", []).append(json.loads(path.read_bytes()))
     (arm / "arm.json").write_text(json.dumps(record, indent=2))
     return record
+
+
+def interview(raw):
+    """The harness arm's interview and planning, {seconds, tokens}: its outer session (the one given
+    the `/myharness:harness` prompt) from that prompt to the call that launches `harness run`,
+    that call included. Zero when no launch is found, so nothing is left out by mistake."""
+    for path in sorted(Path(raw).rglob("*.jsonl")):
+        start, used = None, {}
+        for entry in meter._lines(path):
+            message = entry.get("message") or {}
+            if start is None:
+                if (
+                    entry.get("type") == "user"
+                    and "/myharness:harness" in json.dumps(message.get("content"))[:400]
+                ):
+                    start = entry.get("timestamp")
+                continue
+            if message.get("role") != "assistant" or not message.get("id"):
+                continue
+            usage = message.get("usage") or {}
+            used[message["id"]] = sum(int(usage.get(k) or 0) for k in meter.CLAUDE_PARTS)
+            launch = [
+                b
+                for b in message.get("content") or []
+                if isinstance(b, dict)
+                and b.get("type") == "tool_use"
+                and LAUNCH.search(" ".join(map(str, (b.get("input") or {}).values())))
+            ]
+            if launch and entry.get("timestamp"):
+                seconds = _at(entry["timestamp"]) - _at(start)
+                return dict(seconds=round(max(seconds, 0.0), 1), tokens=sum(used.values()))
+    return dict(seconds=0.0, tokens=0)
+
+
+def _at(stamp):
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
 
 
 def contexts(rows):
@@ -560,7 +607,15 @@ def verdict(out):
         return dict(task=name, role=role, direct=d, harness=None, gate="PILOT (direct arm only)")
     if h is None:
         return dict(task=name, role=role, direct=d, harness=None, gate="INCOMPLETE")
+    # Interview and planning are reported apart and not counted against the target.
+    spent = h.get("interview")
+    if spent is None:
+        spent = interview(out / "harness/raw")
     ratio = dict(
+        tokens=round((h["tokens"] - spent["tokens"]) / max(d["tokens"], 1), 2),
+        seconds=round((h["seconds"] - spent["seconds"]) / max(d["seconds"], 1), 2),
+    )
+    total = dict(
         tokens=round(h["tokens"] / max(d["tokens"], 1), 2),
         seconds=round(h["seconds"] / max(d["seconds"], 1), 2),
     )
@@ -578,7 +633,7 @@ def verdict(out):
         result = "equal" if (hs or {}).get("acceptance") else "worse"
     else:
         result = outcome(hs, ds, decides=task.get("decides") or DECIDES)
-    within = ratio["tokens"] < LIMIT and ratio["seconds"] < LIMIT
+    within = ratio["tokens"] < TOKEN_LIMIT and ratio["seconds"] < TIME_LIMIT
     # A compare task passes on its own only when Harness is clearly better; a regression task
     # when it is not worse.
     passed = within and (result == "equal" if role == "regression" else result == "better")
@@ -591,6 +646,8 @@ def verdict(out):
         outcome=result,
         within_budget=within,
         ratio=ratio,
+        interview=spent,
+        ratio_with_interview=total,
         direct_score=ds,
         harness_score=hs,
         clearly_better=result == "better",
@@ -616,7 +673,8 @@ def summary(runs, tasks=None):
     """The overall gate over one counted run per task (each run dir's `gate.json`; pilot, legacy diagnostic
     and contaminated runs are not counted). Every task in `tasks` (default: all of `tasks/`) needs one;
     the task folders a subset leaves out are listed. Harness must be clearly better on at least
-    one task, worse on none, and within 2x tokens and time on every task."""
+    one task, worse on none, and within the target (TOKEN_LIMIT tokens, TIME_LIMIT time, without
+    the interview) on every task."""
     rows, uncounted = {}, {}
     for run in map(Path, runs):
         try:
@@ -719,7 +777,7 @@ def run_gate(args):
     if args.direct_only:
         direct_argv = host_argv(args.claude, None, posture)
         direct = run_arm("direct", out, folder, task, spec, direct_argv, env, args.home)
-        setup = dict(task=task, spec=spec, direct=direct_argv, limit=LIMIT, pilot=True)
+        setup = dict(task=task, spec=spec, direct=direct_argv, pilot=True)
         (out / "setup.json").write_text(json.dumps(setup, indent=2))
         grade_arm(out, "direct", folder, task, grader)
         report(out)
@@ -763,7 +821,7 @@ def run_gate(args):
         direct=direct_argv,
         harness=harness_argv,
         plugin=str(args.plugin.resolve()),
-        limit=LIMIT,
+        limits=dict(tokens=TOKEN_LIMIT, seconds=TIME_LIMIT),
     )
     (out / "setup.json").write_text(json.dumps(setup, indent=2))
     grade_arm(out, "direct", folder, task, grader)

@@ -653,11 +653,14 @@ def test_fewer_comments_than_the_reference_earn_nothing_so_comments_alone_never_
     assert gate.outcome(lean, noisy) == gate.outcome(noisy, lean) == "equal"
 
 
-def write_run(out, name, d_score, h_score, role=None, tokens=1.0, **task):
+def write_run(out, name, d_score, h_score, role=None, tokens=1.0, seconds=1.0, **task):
     task = dict(task, name=name) | (dict(role=role) if role else {})
-    for arm, score, used in (("direct", d_score, 100), ("harness", h_score, 100 * tokens)):
+    for arm, score, used, took in (
+        ("direct", d_score, 100, 10),
+        ("harness", h_score, 100 * tokens, 10 * seconds),
+    ):
         (out / arm).mkdir(parents=True)
-        record = dict(tokens=used, seconds=10, quality=dict(score=score))
+        record = dict(tokens=used, seconds=took, quality=dict(score=score))
         (out / arm / "arm.json").write_text(json.dumps(record))
     (out / "setup.json").write_text(json.dumps(dict(task=task)))
     return gate.report(out)
@@ -920,3 +923,82 @@ def test_a_subset_summary_names_the_tasks_it_left_out(tmp_path):
     assert s["gate"] == "PASS"
     assert s["left_out"] == sorted(n for n in gate.task_names() if n != "attribution")
     assert gate.summary([out])["left_out"] == []  # every task folder was asked for
+
+
+@pytest.mark.parametrize(
+    "tokens, seconds, within",
+    [(1.5, 5.0, True), (1.9, 9.9, True), (2.1, 1.0, False), (1.5, 10.5, False)],
+)
+def test_tokens_bind_at_2x_and_time_may_run_to_10x(tmp_path, tokens, seconds, within):
+    # Owner, 2026-12-08: time may go to 10x direct if and only if tokens stay under 2x.
+    v = write_run(
+        tmp_path / "run", "feature", {"value": 1}, {"value": 2}, tokens=tokens, seconds=seconds
+    )
+    assert v["within_budget"] is within
+    assert v["gate"] == ("PASS" if within else "FAIL")
+
+
+def test_the_interview_and_planning_are_reported_apart_and_not_counted(tmp_path):
+    def entry(at, **fields):
+        return json.dumps(dict(timestamp=f"2026-12-08T10:00:{at:04.1f}Z", **fields)) + "\n"
+
+    def assistant(mid, tokens, *content):
+        usage = {"input_tokens": tokens, "output_tokens": 0}
+        return dict(
+            type="assistant",
+            message=dict(role="assistant", id=mid, usage=usage, content=list(content)),
+        )
+
+    launch = {
+        "type": "tool_use",
+        "name": "Bash",
+        "input": {"command": '"/plugin/scripts/harness" run t1'},
+    }
+    raw = tmp_path / "run/harness/raw/project"
+    raw.mkdir(parents=True)
+    # the outer session: the prompt, a gap check reading code, the launch at 6 s, the relay
+    (raw / "outer.jsonl").write_text(
+        entry(
+            0,
+            type="user",
+            message=dict(
+                role="user",
+                content="<command-name>/myharness:harness</command-name> Add bulk archiving.",
+            ),
+        )
+        + entry(
+            2,
+            **assistant(
+                "m1",
+                300,
+                {"type": "tool_use", "name": "Bash", "input": {"command": "git ls-files"}},
+            ),
+        )
+        + entry(6, **assistant("m2", 200, launch))
+        + entry(50, **assistant("m3", 500, {"type": "text", "text": "Approved."}))
+    )
+    (raw / "writer.jsonl").write_text(
+        entry(7, type="user", message=dict(role="user", content="Add bulk archiving."))
+        + entry(40, **assistant("w1", 4000, {"type": "text", "text": "CHANGE: ..."}))
+    )
+    assert gate.interview(raw.parent) == {"seconds": 6.0, "tokens": 500}
+    out = tmp_path / "run"
+    for arm, tokens, seconds in (("direct", 2500, 10), ("harness", 5500, 30)):
+        (out / arm).mkdir(exist_ok=True)
+        record = dict(tokens=tokens, seconds=seconds, quality=dict(score={"value": 1}))
+        (out / arm / "arm.json").write_text(json.dumps(record))
+    (out / "setup.json").write_text(json.dumps(dict(task=dict(name="feature"))))
+    v = gate.verdict(out)
+    assert v["interview"] == {"seconds": 6.0, "tokens": 500}
+    assert v["ratio"] == {"tokens": 2.0, "seconds": 2.4}, "the interview is left out"
+    assert v["ratio_with_interview"] == {"tokens": 2.2, "seconds": 3.0}
+    assert v["within_budget"] is False, "tokens at 2.0x are not under 2x"
+    # no launch found: nothing is left out
+    (raw / "outer.jsonl").write_text(
+        entry(
+            0,
+            type="user",
+            message=dict(role="user", content="<command-name>/myharness:harness</command-name> x"),
+        )
+    )
+    assert gate.interview(raw.parent) == {"seconds": 0.0, "tokens": 0}

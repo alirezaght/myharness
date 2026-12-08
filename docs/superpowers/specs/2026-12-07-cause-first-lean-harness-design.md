@@ -198,8 +198,11 @@ writer (brief) → capture → [tests ∥ slop + coordination] ∥ review → fi
 ```
 
 - Default rounds: 2 (one write, one correction). `--rounds` stays for experiments.
-- **Time target (owner, 2026-12-08: "that 2x is a target we have to meet. we shouldnt stop in
-  the code").** 2× direct is what the benchmark measures, not a limit the code enforces. Harness
+- **Target (owner, 2026-12-08: "that 2x is a target we have to meet. we shouldnt stop in the
+  code"; then "that 2x should not include the interview time and planning time" and "the time
+  can even go up to 5x or 6x or even 10x if and only if the token usage stays under 2x").** The
+  benchmark measures tokens under 2× direct and time under 10× direct, both without the interview
+  and planning; nothing in the code enforces it. Harness
   never skips or stops a round for time. Larger tasks absorb the fixed cost of the review and a
   short cut round. This replaces the 2026-12-07 rule (b) that skipped a removal-only round past
   an estimated budget. A removal-only finding with no round left is still listed as a removal
