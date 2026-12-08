@@ -1,106 +1,129 @@
-diff --git a/billing/checkout_events.py b/billing/checkout_events.py
+diff --git a/billing/charge_claims.py b/billing/charge_claims.py
 new file mode 100644
-index 0000000..cbbe2a8
+index 0000000..727f857
 --- /dev/null
-+++ b/billing/checkout_events.py
-@@ -0,0 +1,38 @@
++++ b/billing/charge_claims.py
+@@ -0,0 +1,42 @@
 +import logging
-+import sqlite3
++
++from billing.models import CHARGING, PAYMENT_FAILED, PENDING
 +
 +log = logging.getLogger(__name__)
 +
 +
-+class ProcessedEventRegistry:
-+    """Keeps track of which checkout events have already been processed for an order."""
++class ChargeClaims:
++    """Keeps track of which orders are being charged right now."""
 +
 +    def __init__(self, database):
 +        # Keep a reference to the database.
 +        self._db = database
 +
-+    def claim(self, cursor, event_id, order_id):
-+        # Try to record the event; recording the same event twice fails.
++    def claim(self, order_id):
++        # Try to mark the order as being charged; only pending or failed orders can be claimed.
 +        try:
-+            cursor.execute(
-+                "INSERT INTO processed_events (event_id, order_id) VALUES (?, ?)",
-+                (event_id, order_id),
-+            )
-+        except sqlite3.IntegrityError:
-+            # The event was already processed.
-+            log.info("event %s was already processed", event_id)
-+            return False
++            with self._db.transaction() as cursor:
++                cursor.execute(
++                    "UPDATE orders SET status = ? WHERE id = ? AND status IN (?, ?)",
++                    (CHARGING, order_id, PENDING, PAYMENT_FAILED),
++                )
++                claimed = cursor.rowcount == 1
 +        except Exception:
 +            # Any other error is the caller's to handle.
 +            raise
-+        return True
++        if not claimed:
++            # Somebody else has the order, or it was paid already.
++            log.info("order %s could not be claimed", order_id)
++        return claimed
 +
-+    def release(self, event_id):
-+        # Forget the event, so a later attempt can process it again.
++    def release(self, order_id, status):
++        # Give the order back, so a later attempt can charge it.
 +        with self._db.transaction() as cursor:
-+            cursor.execute("DELETE FROM processed_events WHERE event_id = ?", (event_id,))
++            cursor.execute("UPDATE orders SET status = ? WHERE id = ?", (status, order_id))
 +
-+    def is_processed(self, event_id):
-+        # Check whether the event was already processed.
-+        rows = self._db.query("SELECT 1 FROM processed_events WHERE event_id = ?", (event_id,))
++    def is_claimed(self, order_id):
++        # Check whether the order is being charged.
++        rows = self._db.query(
++            "SELECT 1 FROM orders WHERE id = ? AND status = ?", (order_id, CHARGING)
++        )
 +        return bool(rows)
-diff --git a/billing/db.py b/billing/db.py
-index 5f1661f..54a7fc5 100644
---- a/billing/db.py
-+++ b/billing/db.py
-@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS charges (
-     created_at TEXT NOT NULL
- );
+diff --git a/billing/models.py b/billing/models.py
+index e28921c..f3ef1eb 100644
+--- a/billing/models.py
++++ b/billing/models.py
+@@ -1,6 +1,7 @@
+ from dataclasses import dataclass
  
-+CREATE TABLE IF NOT EXISTS processed_events (
-+    event_id TEXT PRIMARY KEY,
-+    order_id TEXT NOT NULL REFERENCES orders (id)
-+);
-+
- CREATE TABLE IF NOT EXISTS jobs (
-     id INTEGER PRIMARY KEY AUTOINCREMENT,
-     kind TEXT NOT NULL,
+ PENDING = "pending"
++CHARGING = "charging"
+ PAID = "paid"
+ PAYMENT_FAILED = "payment_failed"
+ CANCELLED = "cancelled"
 diff --git a/billing/orders.py b/billing/orders.py
-index 2f3eaa3..13a7aeb 100644
+index ae9dba4..34ee6f3 100644
 --- a/billing/orders.py
 +++ b/billing/orders.py
-@@ -2,6 +2,7 @@ import logging
+@@ -2,9 +2,11 @@ import logging
  import sqlite3
  from datetime import UTC, datetime
  
-+from billing.checkout_events import ProcessedEventRegistry
++from billing.charge_claims import ChargeClaims
  from billing.errors import OrderExists, OrderNotFound, OrderStateConflict
  from billing.models import (
      CANCELLED,
-@@ -30,6 +31,8 @@ class OrderBook:
++    CHARGING,
+     PAID,
+     PAYMENT_FAILED,
+     PENDING,
+@@ -12,14 +14,16 @@ from billing.models import (
+     Charge,
+     Order,
+ )
+-from billing.payments import PaymentDeclined
++from billing.payments import GatewayUnavailable, PaymentDeclined
+ 
+ log = logging.getLogger(__name__)
+ 
+ # the statuses an order can move to each status from
+ MOVES = {
+-    PAID: (PENDING, PAYMENT_FAILED),
+-    PAYMENT_FAILED: (PENDING, PAYMENT_FAILED),
++    PENDING: (CHARGING,),
++    CHARGING: (PENDING, PAYMENT_FAILED),
++    PAID: (CHARGING,),
++    PAYMENT_FAILED: (CHARGING,),
+     CANCELLED: (PENDING, PAYMENT_FAILED),
+     REFUNDED: (PAID,),
+ }
+@@ -35,6 +39,8 @@ class OrderBook:
      def __init__(self, database, gateway):
          self._db = database
          self._gateway = gateway
-+        # Registry of processed checkout events.
-+        self._processed_events = ProcessedEventRegistry(database)
++        # Claims on the orders being charged.
++        self._claims = ChargeClaims(database)
  
      def create(self, order_id, customer_id, total_cents, currency):
          now = _now()
-@@ -71,7 +74,14 @@ class OrderBook:
-     def capture(self, order_id, event_id):
+@@ -73,6 +79,12 @@ class OrderBook:
+     def capture(self, order_id):
          """Charge the order's total for a completed checkout."""
          order = self.get(order_id)
--        self._transition(order.id, CHARGING)
-+        # Skip the event if it was already processed.
-+        if self._processed_events.is_processed(event_id):
++        # Skip the order if it is being charged already.
++        if self._claims.is_claimed(order.id):
 +            return order
-+        with self._db.transaction() as cursor:
-+            # Claim the event and start the payment in one transaction.
-+            if not self._processed_events.claim(cursor, event_id, order.id):
-+                return order
-+            self._set_status(cursor, order.id, CHARGING)
++        # Claim the order before the gateway is asked for money.
++        if not self._claims.claim(order.id):
++            return self.get(order.id)
          try:
              charge_id = self._gateway.charge(
                  customer=order.customer_id,
-@@ -85,6 +95,8 @@ class OrderBook:
+@@ -84,6 +96,10 @@ class OrderBook:
+             log.info("payment for order %s declined: %s", order.id, declined.reason)
+             self._move(order.id, PAYMENT_FAILED, "capture")
              return self.get(order.id)
-         except GatewayUnavailable:
-             self._transition(order.id, order.status)
-+            # Release the event so the payment can be retried.
-+            self._processed_events.release(event_id)
-             raise
++        except GatewayUnavailable:
++            # Release the claim so the payment can be retried.
++            self._claims.release(order.id, order.status)
++            raise
          with self._db.transaction() as cursor:
              cursor.execute(
+                 "INSERT INTO charges (id, order_id, amount_cents, created_at) VALUES (?, ?, ?, ?)",

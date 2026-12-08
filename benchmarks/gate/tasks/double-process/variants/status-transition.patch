@@ -1,12 +1,51 @@
+diff --git a/billing/models.py b/billing/models.py
+index e28921c..f3ef1eb 100644
+--- a/billing/models.py
++++ b/billing/models.py
+@@ -1,6 +1,7 @@
+ from dataclasses import dataclass
+ 
+ PENDING = "pending"
++CHARGING = "charging"
+ PAID = "paid"
+ PAYMENT_FAILED = "payment_failed"
+ CANCELLED = "cancelled"
 diff --git a/billing/orders.py b/billing/orders.py
-index 2f3eaa3..32a35be 100644
+index ae9dba4..4d7a575 100644
 --- a/billing/orders.py
 +++ b/billing/orders.py
-@@ -71,7 +71,13 @@ class OrderBook:
-     def capture(self, order_id, event_id):
+@@ -5,6 +5,7 @@ from datetime import UTC, datetime
+ from billing.errors import OrderExists, OrderNotFound, OrderStateConflict
+ from billing.models import (
+     CANCELLED,
++    CHARGING,
+     PAID,
+     PAYMENT_FAILED,
+     PENDING,
+@@ -12,14 +13,16 @@ from billing.models import (
+     Charge,
+     Order,
+ )
+-from billing.payments import PaymentDeclined
++from billing.payments import GatewayUnavailable, PaymentDeclined
+ 
+ log = logging.getLogger(__name__)
+ 
+ # the statuses an order can move to each status from
+ MOVES = {
+-    PAID: (PENDING, PAYMENT_FAILED),
+-    PAYMENT_FAILED: (PENDING, PAYMENT_FAILED),
++    PENDING: (CHARGING,),
++    CHARGING: (PENDING, PAYMENT_FAILED),
++    PAID: (CHARGING,),
++    PAYMENT_FAILED: (CHARGING,),
+     CANCELLED: (PENDING, PAYMENT_FAILED),
+     REFUNDED: (PAID,),
+ }
+@@ -73,6 +76,13 @@ class OrderBook:
+     def capture(self, order_id):
          """Charge the order's total for a completed checkout."""
          order = self.get(order_id)
--        self._transition(order.id, CHARGING)
 +        with self._db.transaction() as cursor:
 +            cursor.execute(
 +                "UPDATE orders SET status = ?, updated_at = ? WHERE id = ? AND status IN (?, ?)",
@@ -17,3 +56,13 @@ index 2f3eaa3..32a35be 100644
          try:
              charge_id = self._gateway.charge(
                  customer=order.customer_id,
+@@ -84,6 +94,9 @@ class OrderBook:
+             log.info("payment for order %s declined: %s", order.id, declined.reason)
+             self._move(order.id, PAYMENT_FAILED, "capture")
+             return self.get(order.id)
++        except GatewayUnavailable:
++            self._move(order.id, order.status, "capture")
++            raise
+         with self._db.transaction() as cursor:
+             cursor.execute(
+                 "INSERT INTO charges (id, order_id, amount_cents, created_at) VALUES (?, ?, ?, ?)",

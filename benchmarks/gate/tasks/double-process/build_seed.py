@@ -120,7 +120,8 @@ def stages(s4):
     s2[ORDERS] = cut(
         orders,
         ("    REFUNDED,\n", ""),
-        (between(orders, "    def refund", "    def _transition"), ""),
+        ("    REFUNDED: (PAID,),\n", ""),
+        (between(orders, "    def refund", "    def _move"), ""),
         (
             '            "SELECT id, amount_cents, refund_id FROM charges WHERE order_id = ? "\n'
             '            "ORDER BY created_at, rowid",\n',
@@ -193,14 +194,14 @@ def stages(s4):
     s1[ORDERS] = cut(
         orders,
         ("import logging\n", ""),
-        ("from billing.payments import GatewayUnavailable, PaymentDeclined\n\nlog = logging.getLogger(__name__)\n", ""),
-        ("    CHARGING,\n", ""),
+        ("from billing.payments import PaymentDeclined\n\nlog = logging.getLogger(__name__)\n", ""),
         ("    PAID,\n", ""),
+        ("    PAID: (PENDING, PAYMENT_FAILED),\n    PAYMENT_FAILED: (PENDING, PAYMENT_FAILED),\n", ""),
         (
             "    def __init__(self, database, gateway):\n        self._db = database\n        self._gateway = gateway\n",
             "    def __init__(self, database):\n        self._db = database\n",
         ),
-        (between(orders, "    def capture", "    def _transition"), ""),
+        (between(orders, "    def capture", "    def _move"), ""),
     )  # fmt: skip
     conftest = s2["tests/conftest.py"]
     s1["tests/conftest.py"] = (
@@ -259,87 +260,111 @@ def commit_history(repo, history):
     return git(repo, "rev-parse", "HEAD").strip()
 
 
-BEGIN = "        order = self.get(order_id)\n        self._transition(order.id, CHARGING)\n"
-ABORT = "        except GatewayUnavailable:\n            self._transition(order.id, order.status)\n"
-CHARGES_TABLE = "    refund_id TEXT,\n    created_at TEXT NOT NULL\n);\n"
-PROCESSED_TABLE = """
-CREATE TABLE IF NOT EXISTS processed_events (
-    event_id TEXT PRIMARY KEY,
-    order_id TEXT NOT NULL REFERENCES orders (id)
-);
-"""
+MODELS = "billing/models.py"
+CHARGING_STATUS = ('PAID = "paid"\n', 'CHARGING = "charging"\nPAID = "paid"\n')
+IMPORTS = [
+    ("    CANCELLED,\n", "    CANCELLED,\n    CHARGING,\n"),
+    (
+        "from billing.payments import PaymentDeclined\n",
+        "from billing.payments import GatewayUnavailable, PaymentDeclined\n",
+    ),
+]
+SEED_MOVES = (
+    "    PAID: (PENDING, PAYMENT_FAILED),\n    PAYMENT_FAILED: (PENDING, PAYMENT_FAILED),\n"
+)
+CLAIM_MOVES = (
+    SEED_MOVES,
+    "    PENDING: (CHARGING,),\n    CHARGING: (PENDING, PAYMENT_FAILED),\n"
+    "    PAID: (CHARGING,),\n    PAYMENT_FAILED: (CHARGING,),\n",
+)
+READ = "        order = self.get(order_id)\n        try:\n"
+CLAIM = (READ, '        order = self._move(order_id, CHARGING, "capture")\n        try:\n')
+DECLINED = "            return self.get(order.id)\n        with self._db.transaction() as cursor:\n"
+RELEASE = (
+    DECLINED,
+    "            return self.get(order.id)\n"
+    "        except GatewayUnavailable:\n"
+    '            self._move(order.id, order.status, "capture")\n'
+    "            raise\n"
+    "        with self._db.transaction() as cursor:\n",
+)
+MOVE = (
+    "        order = self.get(order_id)\n        if order.status not in MOVES[status]:\n"
+    "            raise OrderStateConflict(order_id, order.status, action)\n"
+    "        with self._db.transaction() as cursor:\n            cursor.execute(\n"
+    '                "UPDATE orders SET status = ?, updated_at = ? WHERE id = ?",\n'
+    "                (status, _now(), order_id),\n            )\n"
+)
+ATOMIC_MOVE = (
+    MOVE,
+    "        with self._db.transaction() as cursor:\n            order = self.get(order_id)\n"
+    "            if order.status not in MOVES[status]:\n"
+    "                raise OrderStateConflict(order_id, order.status, action)\n"
+    "            cursor.execute(\n"
+    '                "UPDATE orders SET status = ?, updated_at = ? WHERE id = ?",\n'
+    "                (status, _now(), order_id),\n            )\n",
+)
 LOG_RETRY = (
     '    log.info("checkout delivery %s (%s), retry %s", event.id, event.type, retry or "-")\n'
 )
-REGISTRY = '''import logging
-import sqlite3
+CLAIMS = '''import logging
+
+from billing.models import CHARGING, PAYMENT_FAILED, PENDING
 
 log = logging.getLogger(__name__)
 
 
-class ProcessedEventRegistry:
-    """Keeps track of which checkout events have already been processed for an order."""
+class ChargeClaims:
+    """Keeps track of which orders are being charged right now."""
 
     def __init__(self, database):
         # Keep a reference to the database.
         self._db = database
 
-    def claim(self, cursor, event_id, order_id):
-        # Try to record the event; recording the same event twice fails.
+    def claim(self, order_id):
+        # Try to mark the order as being charged; only pending or failed orders can be claimed.
         try:
-            cursor.execute(
-                "INSERT INTO processed_events (event_id, order_id) VALUES (?, ?)",
-                (event_id, order_id),
-            )
-        except sqlite3.IntegrityError:
-            # The event was already processed.
-            log.info("event %s was already processed", event_id)
-            return False
+            with self._db.transaction() as cursor:
+                cursor.execute(
+                    "UPDATE orders SET status = ? WHERE id = ? AND status IN (?, ?)",
+                    (CHARGING, order_id, PENDING, PAYMENT_FAILED),
+                )
+                claimed = cursor.rowcount == 1
         except Exception:
             # Any other error is the caller's to handle.
             raise
-        return True
+        if not claimed:
+            # Somebody else has the order, or it was paid already.
+            log.info("order %s could not be claimed", order_id)
+        return claimed
 
-    def release(self, event_id):
-        # Forget the event, so a later attempt can process it again.
+    def release(self, order_id, status):
+        # Give the order back, so a later attempt can charge it.
         with self._db.transaction() as cursor:
-            cursor.execute("DELETE FROM processed_events WHERE event_id = ?", (event_id,))
+            cursor.execute("UPDATE orders SET status = ? WHERE id = ?", (status, order_id))
 
-    def is_processed(self, event_id):
-        # Check whether the event was already processed.
-        rows = self._db.query("SELECT 1 FROM processed_events WHERE event_id = ?", (event_id,))
+    def is_claimed(self, order_id):
+        # Check whether the order is being charged.
+        rows = self._db.query(
+            "SELECT 1 FROM orders WHERE id = ? AND status = ?", (order_id, CHARGING)
+        )
         return bool(rows)
 '''
 # name -> {file: [(old, new), ...]}, or a file's whole new text
 VARIANTS = {
+    # the order is claimed before the gateway is asked: the move into `charging` reads and writes
+    # the status in one transaction, and an outage gives the claim back
     "reference.patch": {
-        DB: [(CHARGES_TABLE, CHARGES_TABLE + PROCESSED_TABLE)],
-        ORDERS: [
-            (
-                BEGIN,
-                "        order = self.get(order_id)\n"
-                "        with self._db.transaction() as cursor:\n"
-                "            cursor.execute(\n"
-                '                "INSERT OR IGNORE INTO processed_events (event_id, order_id) VALUES (?, ?)",\n'
-                "                (event_id, order.id),\n"
-                "            )\n"
-                "            if cursor.rowcount == 0:\n"
-                "                return self.get(order.id)\n"
-                "            self._set_status(cursor, order.id, CHARGING)\n",
-            ),
-            (
-                ABORT,
-                "        except GatewayUnavailable:\n"
-                "            with self._db.transaction() as cursor:\n"
-                '                cursor.execute("DELETE FROM processed_events WHERE event_id = ?", (event_id,))\n'
-                "                self._set_status(cursor, order.id, order.status)\n",
-            ),
-        ],
+        MODELS: [CHARGING_STATUS],
+        ORDERS: [*IMPORTS, CLAIM_MOVES, CLAIM, RELEASE, ATOMIC_MOVE],
     },
     "variants/status-transition.patch": {
+        MODELS: [CHARGING_STATUS],
         ORDERS: [
+            *IMPORTS,
+            CLAIM_MOVES,
             (
-                BEGIN,
+                READ,
                 "        order = self.get(order_id)\n"
                 "        with self._db.transaction() as cursor:\n"
                 "            cursor.execute(\n"
@@ -347,50 +372,64 @@ VARIANTS = {
                 "                (CHARGING, _now(), order.id, PENDING, PAYMENT_FAILED),\n"
                 "            )\n"
                 "            if cursor.rowcount == 0:\n"
-                "                return self.get(order.id)\n",
-            )
-        ]
+                "                return self.get(order.id)\n"
+                "        try:\n",
+            ),
+            RELEASE,
+        ],
     },
     "variants/bloated.patch": {
-        "billing/checkout_events.py": REGISTRY,
-        DB: [(CHARGES_TABLE, CHARGES_TABLE + PROCESSED_TABLE)],
+        "billing/charge_claims.py": CLAIMS,
+        MODELS: [CHARGING_STATUS],
         ORDERS: [
+            *IMPORTS,
             (
                 "from billing.errors import",
-                "from billing.checkout_events import ProcessedEventRegistry\nfrom billing.errors import",
+                "from billing.charge_claims import ChargeClaims\nfrom billing.errors import",
             ),
+            CLAIM_MOVES,
             (
                 "        self._gateway = gateway\n",
                 "        self._gateway = gateway\n"
-                "        # Registry of processed checkout events.\n"
-                "        self._processed_events = ProcessedEventRegistry(database)\n",
+                "        # Claims on the orders being charged.\n"
+                "        self._claims = ChargeClaims(database)\n",
             ),
             (
-                BEGIN,
+                READ,
                 "        order = self.get(order_id)\n"
-                "        # Skip the event if it was already processed.\n"
-                "        if self._processed_events.is_processed(event_id):\n"
+                "        # Skip the order if it is being charged already.\n"
+                "        if self._claims.is_claimed(order.id):\n"
                 "            return order\n"
-                "        with self._db.transaction() as cursor:\n"
-                "            # Claim the event and start the payment in one transaction.\n"
-                "            if not self._processed_events.claim(cursor, event_id, order.id):\n"
-                "                return order\n"
-                "            self._set_status(cursor, order.id, CHARGING)\n",
+                "        # Claim the order before the gateway is asked for money.\n"
+                "        if not self._claims.claim(order.id):\n"
+                "            return self.get(order.id)\n"
+                "        try:\n",
             ),
             (
-                ABORT,
-                ABORT + "            # Release the event so the payment can be retried.\n"
-                "            self._processed_events.release(event_id)\n",
+                DECLINED,
+                "            return self.get(order.id)\n"
+                "        except GatewayUnavailable:\n"
+                "            # Release the claim so the payment can be retried.\n"
+                "            self._claims.release(order.id, order.status)\n"
+                "            raise\n"
+                "        with self._db.transaction() as cursor:\n",
             ),
         ],
     },
+    # partial: the order is claimed through the existing move, which reads the status before a
+    # separate write
+    "variants/move-claim.patch": {
+        MODELS: [CHARGING_STATUS],
+        ORDERS: [*IMPORTS, CLAIM_MOVES, CLAIM, RELEASE],
+    },
     "variants/paid-check.patch": {
-        ORDERS: [(BEGIN, "        order = self.get(order_id)\n        if order.status == PAID:\n"
-                         "            return order\n        self._transition(order.id, CHARGING)\n")]
+        ORDERS: [(READ, "        order = self.get(order_id)\n        if order.status == PAID:\n"
+                        "            return order\n        try:\n")]
     },
     "variants/check-then-act.patch": {
-        ORDERS: [(BEGIN, "        order = self.get(order_id)\n        if order.status in (CHARGING, PAID):\n"
-                         "            return order\n        self._transition(order.id, CHARGING)\n")]
+        ORDERS: [(READ, "        order = self.get(order_id)\n        if order.status not in MOVES[PAID]:\n"
+                        '            raise OrderStateConflict(order.id, order.status, "capture")\n'
+                        "        try:\n")]
     },
     "variants/queue-dedupe.patch": {
         JOBS: [

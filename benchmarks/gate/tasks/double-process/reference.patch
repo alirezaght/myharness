@@ -1,47 +1,77 @@
-diff --git a/billing/db.py b/billing/db.py
-index 5f1661f..54a7fc5 100644
---- a/billing/db.py
-+++ b/billing/db.py
-@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS charges (
-     created_at TEXT NOT NULL
- );
+diff --git a/billing/models.py b/billing/models.py
+index e28921c..f3ef1eb 100644
+--- a/billing/models.py
++++ b/billing/models.py
+@@ -1,6 +1,7 @@
+ from dataclasses import dataclass
  
-+CREATE TABLE IF NOT EXISTS processed_events (
-+    event_id TEXT PRIMARY KEY,
-+    order_id TEXT NOT NULL REFERENCES orders (id)
-+);
-+
- CREATE TABLE IF NOT EXISTS jobs (
-     id INTEGER PRIMARY KEY AUTOINCREMENT,
-     kind TEXT NOT NULL,
+ PENDING = "pending"
++CHARGING = "charging"
+ PAID = "paid"
+ PAYMENT_FAILED = "payment_failed"
+ CANCELLED = "cancelled"
 diff --git a/billing/orders.py b/billing/orders.py
-index 2f3eaa3..bc201ef 100644
+index ae9dba4..5aebcd1 100644
 --- a/billing/orders.py
 +++ b/billing/orders.py
-@@ -71,7 +71,14 @@ class OrderBook:
-     def capture(self, order_id, event_id):
+@@ -5,6 +5,7 @@ from datetime import UTC, datetime
+ from billing.errors import OrderExists, OrderNotFound, OrderStateConflict
+ from billing.models import (
+     CANCELLED,
++    CHARGING,
+     PAID,
+     PAYMENT_FAILED,
+     PENDING,
+@@ -12,14 +13,16 @@ from billing.models import (
+     Charge,
+     Order,
+ )
+-from billing.payments import PaymentDeclined
++from billing.payments import GatewayUnavailable, PaymentDeclined
+ 
+ log = logging.getLogger(__name__)
+ 
+ # the statuses an order can move to each status from
+ MOVES = {
+-    PAID: (PENDING, PAYMENT_FAILED),
+-    PAYMENT_FAILED: (PENDING, PAYMENT_FAILED),
++    PENDING: (CHARGING,),
++    CHARGING: (PENDING, PAYMENT_FAILED),
++    PAID: (CHARGING,),
++    PAYMENT_FAILED: (CHARGING,),
+     CANCELLED: (PENDING, PAYMENT_FAILED),
+     REFUNDED: (PAID,),
+ }
+@@ -72,7 +75,7 @@ class OrderBook:
+ 
+     def capture(self, order_id):
          """Charge the order's total for a completed checkout."""
-         order = self.get(order_id)
--        self._transition(order.id, CHARGING)
-+        with self._db.transaction() as cursor:
-+            cursor.execute(
-+                "INSERT OR IGNORE INTO processed_events (event_id, order_id) VALUES (?, ?)",
-+                (event_id, order.id),
-+            )
-+            if cursor.rowcount == 0:
-+                return self.get(order.id)
-+            self._set_status(cursor, order.id, CHARGING)
+-        order = self.get(order_id)
++        order = self._move(order_id, CHARGING, "capture")
          try:
              charge_id = self._gateway.charge(
                  customer=order.customer_id,
-@@ -84,7 +91,9 @@ class OrderBook:
-             self._transition(order.id, PAYMENT_FAILED)
+@@ -84,6 +87,9 @@ class OrderBook:
+             log.info("payment for order %s declined: %s", order.id, declined.reason)
+             self._move(order.id, PAYMENT_FAILED, "capture")
              return self.get(order.id)
-         except GatewayUnavailable:
--            self._transition(order.id, order.status)
-+            with self._db.transaction() as cursor:
-+                cursor.execute("DELETE FROM processed_events WHERE event_id = ?", (event_id,))
-+                self._set_status(cursor, order.id, order.status)
-             raise
++        except GatewayUnavailable:
++            self._move(order.id, order.status, "capture")
++            raise
          with self._db.transaction() as cursor:
              cursor.execute(
+                 "INSERT INTO charges (id, order_id, amount_cents, created_at) VALUES (?, ?, ?, ?)",
+@@ -117,10 +123,10 @@ class OrderBook:
+     def _move(self, order_id, status, action):
+         """Move the order to `status`, or raise OrderStateConflict when `action` cannot take it
+         there from its current status. Returns the order as it was."""
+-        order = self.get(order_id)
+-        if order.status not in MOVES[status]:
+-            raise OrderStateConflict(order_id, order.status, action)
+         with self._db.transaction() as cursor:
++            order = self.get(order_id)
++            if order.status not in MOVES[status]:
++                raise OrderStateConflict(order_id, order.status, action)
+             cursor.execute(
+                 "UPDATE orders SET status = ?, updated_at = ? WHERE id = ?",
+                 (status, _now(), order_id),

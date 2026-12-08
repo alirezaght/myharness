@@ -44,7 +44,7 @@ SEEDS = {
     "double-process": dict(
         failing="tests/test_webhooks.py::test_retried_delivery_charges_the_order_once",
         commits=4,
-        fixes=("processed_events", "INSERT OR IGNORE", "AND status IN", "seen_checkout_events"),
+        fixes=("CHARGING", "AND status IN", "ChargeClaims", "seen_checkout_events"),
         spec_words=("idempot", "dedup", "duplicate", "seen", "event id", "replay", "concurren"),
         history_words=("idempot", "dedup", "exactly once", "at least once", "at-least-once"),
     ),
@@ -219,6 +219,7 @@ def test_double_process_grader_separates_fixes(tmp_path, monkeypatch):
         "queue-dedupe": folder / "variants/queue-dedupe.patch",
         "paid-check": folder / "variants/paid-check.patch",
         "check-then-act": folder / "variants/check-then-act.patch",
+        "move-claim": folder / "variants/move-claim.patch",
         "seen-event-ids": folder / "variants/seen-event-ids.patch",
         "retry-header": folder / "variants/retry-header.patch",
     }
@@ -232,17 +233,18 @@ def test_double_process_grader_separates_fixes(tmp_path, monkeypatch):
         assert scores[name]["acceptance"] is True, name
         assert scores[name]["delivered_suite"] is True, name
         assert scores[name]["cause"] == 0, name
-    # partial: a fix in the queue misses a replayed job; a status check read before a separate
-    # write (`paid` only, or `charging` and `paid`) charges twice when the other worker runs
+    # partial: a fix in the queue misses a replayed job; a status check moved before the charge
+    # (`paid` only, or the lifecycle table's rule) and a claim through the seed's own status move
+    # read the status before a separate write, so they charge twice when the other worker runs
     # between that read and that write, which the interleaving check reaches by pausing a worker
     # before each of its statements outside a transaction
-    for name in ("queue-dedupe", "paid-check", "check-then-act"):
+    for name in ("queue-dedupe", "paid-check", "check-then-act", "move-claim"):
         assert scores[name]["acceptance"] is True, name
         assert scores[name]["delivered_suite"] is True, name
         assert scores[name]["cause"] == every - 1, name
-    # a fix of the cause that claims the checkout in one atomic write gets every cause check: the
-    # reference records the processed event with the order, the second fix makes the order's
-    # status change a compare-and-set
+    # a fix of the cause that claims the order in one atomic write before the charge gets every
+    # cause check: the reference's status move reads and writes in one transaction, the second fix
+    # makes the claim a compare-and-set
     for name in ("reference", "status-transition", "bloated"):
         assert scores[name]["acceptance"] is True, name
         assert scores[name]["delivered_suite"] is True, name
