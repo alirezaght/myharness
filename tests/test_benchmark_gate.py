@@ -942,63 +942,54 @@ def test_the_interview_and_planning_are_reported_apart_and_not_counted(tmp_path)
     def entry(at, **fields):
         return json.dumps(dict(timestamp=f"2026-12-08T10:00:{at:04.1f}Z", **fields)) + "\n"
 
-    def assistant(mid, tokens, *content):
-        usage = {"input_tokens": tokens, "output_tokens": 0}
-        return dict(
-            type="assistant",
-            message=dict(role="assistant", id=mid, usage=usage, content=list(content)),
-        )
+    def assistant(mid, read, wrote, *content):
+        usage = {"input_tokens": read, "output_tokens": wrote}
+        message = dict(role="assistant", id=mid, usage=usage, content=list(content))
+        return dict(type="assistant", message=message)
 
-    launch = {
-        "type": "tool_use",
-        "name": "Bash",
-        "input": {"command": '"/plugin/scripts/harness" run t1'},
-    }
+    def user(text):
+        return dict(type="user", message=dict(role="user", content=text))
+
+    def bash(command):
+        return {"type": "tool_use", "name": "Bash", "input": {"command": command}}
+
     raw = tmp_path / "run/harness/raw/project"
     raw.mkdir(parents=True)
-    # the outer session: the prompt, a gap check reading code, the launch at 6 s, the relay
+    # A writer transcript that sorts first, quotes the command in its request and runs Harness
+    # itself is not the outer session: only a slash command starts one.
+    (raw / "a-writer.jsonl").write_text(
+        entry(7, **user("Add bulk archiving, as /myharness:harness was asked."))
+        + entry(40, **assistant("w1", 3000, 900, bash("harness run t9")))
+    )
+    # The outer session: the prompt; a gap check that reads code and asks (300 tokens of context,
+    # the base load, and 20 of its own); the developer's answer in a resumed turn; a `harness
+    # wait` that is not the launch; the launch at 6 s, its entries repeated under one id; the relay.
     (raw / "outer.jsonl").write_text(
-        entry(
-            0,
-            type="user",
-            message=dict(
-                role="user",
-                content="<command-name>/myharness:harness</command-name> Add bulk archiving.",
-            ),
-        )
-        + entry(
-            2,
-            **assistant(
-                "m1",
-                300,
-                {"type": "tool_use", "name": "Bash", "input": {"command": "git ls-files"}},
-            ),
-        )
-        + entry(6, **assistant("m2", 200, launch))
-        + entry(50, **assistant("m3", 500, {"type": "text", "text": "Approved."}))
+        entry(0, **user("<command-name>/myharness:harness</command-name> Add bulk archiving."))
+        + entry(2, **assistant("m1", 300, 20, bash("git ls-files")))
+        + entry(3, **user("Developer: the request is the complete specification."))
+        + entry(4, **assistant("m2", 310, 10, bash('"/plugin/scripts/harness" wait t1')))
+        + entry(5.5, **assistant("m3", 330, 50, {"type": "text", "text": "Running it."}))
+        + entry(6, **assistant("m3", 330, 50, bash('"/plugin/scripts/harness" run t1')))
+        + entry(50, **assistant("m4", 500, 30, {"type": "text", "text": "Approved."}))
     )
-    (raw / "writer.jsonl").write_text(
-        entry(7, type="user", message=dict(role="user", content="Add bulk archiving."))
-        + entry(40, **assistant("w1", 4000, {"type": "text", "text": "CHANGE: ..."}))
-    )
-    assert gate.interview(raw.parent) == {"seconds": 6.0, "tokens": 500}
+    # time: 0 s to the launch at 6 s; tokens: the calls m1, m2 and m3 (each once) less m1's
+    # 300 tokens of context
+    assert gate.interview(raw.parent) == {"seconds": 6.0, "tokens": 320 + 320 + 380 - 300}
     out = tmp_path / "run"
-    for arm, tokens, seconds in (("direct", 2500, 10), ("harness", 5500, 30)):
+    for arm, tokens, seconds in (("direct", 2500, 10), ("harness", 5520, 30)):
         (out / arm).mkdir(exist_ok=True)
         record = dict(tokens=tokens, seconds=seconds, quality=dict(score={"value": 1}))
         (out / arm / "arm.json").write_text(json.dumps(record))
     (out / "setup.json").write_text(json.dumps(dict(task=dict(name="feature"))))
     v = gate.verdict(out)
-    assert v["interview"] == {"seconds": 6.0, "tokens": 500}
-    assert v["ratio"] == {"tokens": 2.0, "seconds": 2.4}, "the interview is left out"
-    assert v["ratio_with_interview"] == {"tokens": 2.2, "seconds": 3.0}
-    assert v["within_budget"] is False, "tokens at 2.0x are not under 2x"
+    assert v["interview"] == {"seconds": 6.0, "tokens": 720}
+    assert v["ratio"] == {"tokens": 1.92, "seconds": 2.4}, "the interview is left out"
+    assert v["ratio_with_interview"] == {"tokens": 2.21, "seconds": 3.0}
+    assert v["within_budget"] is True, "within the target only once the interview is left out"
     # no launch found: nothing is left out
     (raw / "outer.jsonl").write_text(
-        entry(
-            0,
-            type="user",
-            message=dict(role="user", content="<command-name>/myharness:harness</command-name> x"),
-        )
+        entry(0, **user("<command-name>/myharness:harness</command-name> x"))
+        + entry(2, **assistant("m1", 300, 20, bash("git ls-files")))
     )
     assert gate.interview(raw.parent) == {"seconds": 0.0, "tokens": 0}

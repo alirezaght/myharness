@@ -474,17 +474,23 @@ def _run_arm(name, arm, folder, task, first, argv, env, home, harness):
 
 
 def interview(raw):
-    """The harness arm's interview and planning, {seconds, tokens}: its outer session (the one given
-    the `/myharness:harness` prompt) from that prompt to the call that launches `harness run`,
-    that call included. Zero when no launch is found, so nothing is left out by mistake."""
+    """The harness arm's interview and planning, {seconds, tokens}: its outer session (the one the
+    `/myharness:harness` command started) from that prompt to the call that launches `harness run`,
+    that call included, across resumed turns. The time is all of it. The tokens leave out the first
+    call's context, the base load every session pays (the direct arm pays it too and keeps it), so
+    only the interview's own work is left out. Zero when no launch is found, so nothing is left out
+    by mistake."""
     for path in sorted(Path(raw).rglob("*.jsonl")):
-        start, used = None, {}
+        start, used, base = None, {}, None
         for entry in meter._lines(path):
             message = entry.get("message") or {}
             if start is None:
+                content = message.get("content")
                 if (
                     entry.get("type") == "user"
-                    and "/myharness:harness" in json.dumps(message.get("content"))[:400]
+                    and isinstance(content, str)
+                    and content.lstrip().startswith("<command-")
+                    and "/myharness:harness" in content[:400]
                 ):
                     start = entry.get("timestamp")
                 continue
@@ -492,6 +498,10 @@ def interview(raw):
                 continue
             usage = message.get("usage") or {}
             used[message["id"]] = sum(int(usage.get(k) or 0) for k in meter.CLAUDE_PARTS)
+            if base is None:
+                base = sum(
+                    int(usage.get(k) or 0) for k in meter.CLAUDE_PARTS if k != "output_tokens"
+                )
             launch = [
                 b
                 for b in message.get("content") or []
@@ -499,9 +509,10 @@ def interview(raw):
                 and b.get("type") == "tool_use"
                 and LAUNCH.search(" ".join(map(str, (b.get("input") or {}).values())))
             ]
-            if launch and entry.get("timestamp"):
+            if launch and entry.get("timestamp") and start:
                 seconds = _at(entry["timestamp"]) - _at(start)
-                return dict(seconds=round(max(seconds, 0.0), 1), tokens=sum(used.values()))
+                tokens = sum(used.values()) - (base or 0)
+                return dict(seconds=round(max(seconds, 0.0), 1), tokens=max(tokens, 0))
     return dict(seconds=0.0, tokens=0)
 
 
@@ -608,9 +619,9 @@ def verdict(out):
     if h is None:
         return dict(task=name, role=role, direct=d, harness=None, gate="INCOMPLETE")
     # Interview and planning are reported apart and not counted against the target.
-    spent = h.get("interview")
-    if spent is None:
-        spent = interview(out / "harness/raw")
+    # Measured from the transcripts when they are kept, so a re-report uses the current rule.
+    raw = out / "harness/raw"
+    spent = interview(raw) if raw.is_dir() else h.get("interview") or interview(raw)
     ratio = dict(
         tokens=round((h["tokens"] - spent["tokens"]) / max(d["tokens"], 1), 2),
         seconds=round((h["seconds"] - spent["seconds"]) / max(d["seconds"], 1), 2),
@@ -708,6 +719,8 @@ def summary(runs, tasks=None):
             outcome=v.get("outcome"),
             within_budget=bool(v.get("within_budget")),
             ratio=v.get("ratio"),
+            interview=v.get("interview"),
+            ratio_with_interview=v.get("ratio_with_interview"),
             gate=v["gate"],
         )
         if v.get("ungraded"):

@@ -180,8 +180,11 @@ at least one task, worse on none, and within the target on every task.
 Owner, 2026-12-08: tokens are the binding cost. A run is within the target (`within_budget`) when
 its tokens are under 2× direct; its wall time may run to 10× direct while they are. Both are
 counted without the harness arm's interview and planning: its outer session from the
-`/myharness:harness` prompt to the call that launches `harness run`, that call included. That part
-is reported apart (`interview`), with the totals that include it (`ratio_with_interview`).
+`/myharness:harness` prompt to the call that launches `harness run`, that call included, with the
+gap check's code reading and any questions and answers. Its time is left out in full; of its
+tokens, only the interview's own work is (the first call's context is the base load every
+session pays, and the direct arm keeps it too). That part is reported apart (`interview`), with
+the totals that include it (`ratio_with_interview`).
 
 The direct arm runs first. The harness arm always runs to its end: the target is what the report
 checks, never a reason to stop the arm. Only a hung arm is stopped, after an hour. The arm keeps its transcripts (`raw/`), the
