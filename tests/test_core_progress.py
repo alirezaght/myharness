@@ -60,7 +60,8 @@ def test_codex_events_become_the_same_progress_lines(log):
         turn(event)
     turn.close()
     assert texts(p) == [
-        "plan: 2 steps",
+        "Plan:",
+        "plan: 2 steps",  # the list is the plan once a `Step N:` line follows it
         "step 2/2: fix it.",
         "edit billing/orders.py",
         "run go test ./...",  # once, though both its start and its end arrive
@@ -268,3 +269,34 @@ def test_a_step_past_the_plan_is_shown_without_a_total(log):
         turn({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
     assert texts(p)[-1] == "step 3: add a test."
     assert progress.render("t1", progress.read(p.path.parent)[0])[0].endswith("step 3: add a test.")
+
+
+def test_with_no_plan_progress_shows_narration_and_actions_and_no_steps(log):
+    p, now = log
+    p.stage("writer, round 1", writer=True)
+    turn = p.turn("claude", "/repo")
+    say = lambda t: turn(  # noqa: E731
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": t}]}}
+    )
+    say("Two causes:\n1. the cache is stale\n2. the key is wrong")  # findings, not a plan
+    turn(
+        {
+            "type": "assistant",
+            "message": {
+                "content": [
+                    {"type": "tool_use", "id": "e", "name": "Edit", "input": {"file_path": "c.py"}}
+                ]
+            },
+        }
+    )
+    turn.close()
+    assert texts(p)[1:] == ["Two causes:", "edit c.py"]
+    running = progress.render("t1", progress.read(p.path.parent)[0], now=9)
+    assert running == ["harness t1 · 0:09", "  → writer, round 1 · 0:09", "    edit c.py"]
+    p.outcome("writer, round 1: done (0:09)")
+    p.emit("final", "APPROVED · 1 round(s) · 10 tokens")
+    final = progress.render("t1", progress.read(p.path.parent)[0])
+    assert final == [
+        "harness t1 · 0:00 · APPROVED · 1 round(s) · 10 tokens",
+        "  ✓ writer, round 1: done (0:09)",
+    ]

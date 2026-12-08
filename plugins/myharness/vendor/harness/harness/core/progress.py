@@ -153,6 +153,7 @@ class Turn:
     def __init__(self, progress, host, repo):
         self.progress, self.host, self.repo = progress, host, str(repo).rstrip("/") + "/"
         self.plan = []
+        self.listed = []  # a numbered list, the plan once a `Step N:` line follows it
         self.reads = self.searches = 0
         self.commands = {}  # tool id -> command, for the result that follows
         self.closed = False
@@ -190,23 +191,24 @@ class Turn:
         return path[len(self.repo) :] if path.startswith(self.repo) else path
 
     def text(self, text):
-        """The writer's words: its plan, a `Step N:` line, or one line of narration."""
+        """The writer's words: a `Step N:` line, or one line of narration. A numbered list counts
+        as the writer's plan only once a `Step N:` line follows it (a list of causes is not)."""
         lines = (text or "").splitlines()
         items = [m for m in map(PLAN_ITEM.match, lines) if m]
-        numbers = [int(m[1]) for m in items]
-        if not self.plan and len(items) >= 2 and numbers[:2] == [1, 2]:
-            self.plan = [short(m[2], 70) for m in items if int(m[1]) <= len(items)]
-            self.emit("plan", f"plan: {len(self.plan)} steps", steps=self.plan)
+        if not self.plan and len(items) >= 2 and [int(m[1]) for m in items[:2]] == [1, 2]:
+            self.listed = [short(m[2], 70) for m in items if int(m[1]) <= len(items)]
         for line in lines:
             step = STEP.match(line)
             if step:
+                if not self.plan and self.listed:
+                    self.plan = self.listed
+                    self.emit("plan", f"plan: {len(self.plan)} steps", steps=self.plan)
                 n, title = int(step[1]), sentence(step[2])
                 total = f"/{len(self.plan)}" if n <= len(self.plan) else ""  # past the plan
                 self.emit("step", f"step {n}{total}: {title}", n=n, title=title)
                 return
-        if items and numbers[:2] == [1, 2]:
-            return  # the plan itself is not narration
-        if said := sentence(text):
+        # a list's own items are not narration; the line that introduces it is
+        if said := sentence("\n".join(line for line in lines if not PLAN_ITEM.match(line))):
             if not re.match(r"^(CHANGE|TEST_COMMAND|OUT_OF_SCOPE)\b", said):
                 self.emit("say", said)
 
