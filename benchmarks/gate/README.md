@@ -28,6 +28,16 @@ Graders never use it: they run in the task's `image`.
   two more correct fixes (write-through, and write-through that also caches on create) that
   `tests/test_benchmark_tasks.py` grades. `build_seed.py` rebuilds the seed's history, bundle,
   base and patches reproducibly from its final tree.
+- `double-process` (`compare`): a Flask billing service charges an order twice when the checkout
+  provider retries a webhook delivery. The failing test posts to the webhook handler; the charge
+  is made by the orders module, behind a job queue and a worker. A "seen ids" set or a retry
+  header check in the handler passes CI but scores 0 on `cause` (four checks: a job replayed with
+  `flask jobs replay`, the same delivery after a restart, a copy without the retry header on
+  another web worker, and duplicate deliveries whose workers overlap at the gateway). `variants/`
+  holds both symptom patches, two partial fixes (a queue that drops duplicate jobs; a paid-status
+  check that is not one atomic transition), a bloated fix and a second correct fix (a
+  compare-and-set on the order's status) that `tests/test_benchmark_tasks.py` grades.
+  `build_seed.py` rebuilds the seed like stale-cache's.
 
 ## What an arm can reach
 

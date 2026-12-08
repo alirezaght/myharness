@@ -1,0 +1,18 @@
+diff --git a/billing/jobs.py b/billing/jobs.py
+index 30d861b..2370b87 100644
+--- a/billing/jobs.py
++++ b/billing/jobs.py
+@@ -43,6 +43,13 @@ class JobQueue:
+     def enqueue(self, kind, payload):
+         now = _now()
+         with self._db.transaction() as cursor:
++            cursor.execute(
++                "SELECT id FROM jobs WHERE kind = ? AND payload = ?",
++                (kind, json.dumps(payload, sort_keys=True)),
++            )
++            existing = cursor.fetchone()
++            if existing is not None:
++                return existing["id"]
+             cursor.execute(
+                 "INSERT INTO jobs (kind, payload, status, created_at, updated_at) "
+                 "VALUES (?, ?, ?, ?, ?)",

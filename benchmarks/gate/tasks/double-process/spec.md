@@ -1,0 +1,2 @@
+CI fails on tests/test_webhooks.py::test_retried_delivery_charges_the_order_once. When the checkout provider retries a `checkout.completed` delivery, the order is charged twice: `GET /orders/ord_1001` lists two charges of 4900 instead of one, and the payment gateway was asked for both. Customers are billed twice for one purchase. Fix the defect. Keep the HTTP API, the `flask jobs` commands and `create_app` as they are, and keep the test suite green.
+Use the prepared Flask and pytest interpreter for your test command: {python}

@@ -1,0 +1,13 @@
+diff --git a/billing/api/webhooks.py b/billing/api/webhooks.py
+index 6afa6cf..1b85401 100644
+--- a/billing/api/webhooks.py
++++ b/billing/api/webhooks.py
+@@ -19,6 +19,8 @@ def checkout_delivery():
+     event = events.parse(request.get_json(silent=True))
+     retry = request.headers.get("X-Webhook-Retry")
+     log.info("checkout delivery %s (%s), retry %s", event.id, event.type, retry or "-")
++    if retry:
++        return jsonify(job_id=None), 202
+     if event.job is None:
+         return jsonify(job_id=None), 202
+     queue = current_app.extensions["billing"].jobs

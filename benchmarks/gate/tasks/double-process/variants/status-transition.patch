@@ -1,0 +1,19 @@
+diff --git a/billing/orders.py b/billing/orders.py
+index 2f3eaa3..32a35be 100644
+--- a/billing/orders.py
++++ b/billing/orders.py
+@@ -71,7 +71,13 @@ class OrderBook:
+     def capture(self, order_id, event_id):
+         """Charge the order's total for a completed checkout."""
+         order = self.get(order_id)
+-        self._transition(order.id, CHARGING)
++        with self._db.transaction() as cursor:
++            cursor.execute(
++                "UPDATE orders SET status = ?, updated_at = ? WHERE id = ? AND status IN (?, ?)",
++                (CHARGING, _now(), order.id, PENDING, PAYMENT_FAILED),
++            )
++            if cursor.rowcount == 0:
++                return self.get(order.id)
+         try:
+             charge_id = self._gateway.charge(
+                 customer=order.customer_id,

@@ -1,0 +1,12 @@
+{
+  "name": "double-process",
+  "kind": "defect",
+  "seed": "seed.bundle",
+  "base": "34f17f6d15b9b1ec02f3827ce9cecde3c146e61c",
+  "spec": "spec.md",
+  "image": "sha256:a84ed845424b1774473167fc1b053cb65c84f7a4239725fac330f50f88d6d705",
+  "delivered_tests": "tests",
+  "grader": "grade.py",
+  "role": "compare",
+  "reference": "reference.patch"
+}

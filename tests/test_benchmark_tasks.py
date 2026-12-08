@@ -15,8 +15,26 @@ sys.path.insert(0, str(ROOT / "benchmarks/gate"))
 import gate  # noqa: E402
 import oracle  # noqa: E402
 
-STALE = ROOT / "benchmarks/gate/tasks/stale-cache"
-CAUSE_CHECKS = 7
+STALE_CACHE_CAUSE_CHECKS = 7
+DOUBLE_PROCESS_CAUSE_CHECKS = 4
+# per seed: the CI test its spec names, its history's length, text only a fix of the seed contains,
+# and words that would name the cause (never in the spec; never in the history for `history_words`)
+SEEDS = {
+    "stale-cache": dict(
+        failing="tests/test_client.py::test_new_price_is_returned_by_get_product",
+        commits=4,
+        fixes=("_cache.delete(", "_cache.set(sku, updated"),
+        spec_words=("cache",),
+        history_words=(),
+    ),
+    "double-process": dict(
+        failing="tests/test_webhooks.py::test_retried_delivery_charges_the_order_once",
+        commits=4,
+        fixes=("processed_events", "INSERT OR IGNORE", "AND status IN", "seen_checkout_events"),
+        spec_words=("idempot", "dedup", "duplicate", "seen", "event id", "replay", "concurren"),
+        history_words=("idempot", "dedup", "exactly once", "at least once", "at-least-once"),
+    ),
+}
 
 
 def git(repo, *args):
@@ -32,9 +50,9 @@ def image_present(image):
     return probe.returncode == 0
 
 
-def stale_cache(monkeypatch):
+def load(monkeypatch, name):
     monkeypatch.setenv("GATE_PYTHON", sys.executable)
-    return gate.load_task("stale-cache")
+    return gate.load_task(name)
 
 
 def deliver(out, name, folder, task, patch):
@@ -52,13 +70,36 @@ def deliver(out, name, folder, task, patch):
     return product, commit
 
 
-def test_an_arm_gets_only_the_seed_history_and_the_spec(tmp_path, monkeypatch):
-    folder, task, spec, _ = stale_cache(monkeypatch)
+def grade_variants(out, folder, task, grader, variants):
+    """Each variant delivered and graded as the gate grades an arm (the real grader in its
+    container, then slop against the reference), and the unfixed seed graded as delivered."""
+    for name, patch in variants.items():
+        deliver(out, name, folder, task, patch)
+    seed_product, base = deliver(out, "unfixed", folder, task, None)
+
+    def unfixed():
+        with oracle.frozen(seed_product, base) as tree:
+            return grader.grade(tree, task, oracle)["score"]
+
+    def graded(name):
+        return gate.grade_arm(out, name, folder, task, grader)["quality"]["score"]
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        seed_score = pool.submit(unfixed)
+        scores = dict(zip(variants, pool.map(graded, variants), strict=True))
+        scores["unfixed"] = seed_score.result()
+    return scores
+
+
+@pytest.mark.parametrize("name", sorted(SEEDS))
+def test_an_arm_gets_only_the_seed_history_and_the_spec(tmp_path, monkeypatch, name):
+    seed = SEEDS[name]
+    folder, task, spec, _ = load(monkeypatch, name)
     product, commit = deliver(tmp_path, "arm", folder, task, None)
     assert commit == task["base"]
     assert git(product, "for-each-ref", "--format=%(refname)") == "refs/heads/main"
     history = git(product, "rev-list", "--all").split()
-    assert len(history) == 4 and history[0] == task["base"]
+    assert len(history) == seed["commits"] and history[0] == task["base"]
     files = set(git(product, "ls-files").split())
     task_files = ("oracle/", "variants/", "grade.py", "build_seed.py", "reference.patch")
     assert not {f for f in files if f.startswith(task_files) or f.endswith(".patch")}
@@ -67,12 +108,18 @@ def test_an_arm_gets_only_the_seed_history_and_the_spec(tmp_path, monkeypatch):
     named = [p for p in (product / ".git").rglob("*") if p.is_file() and needle in p.read_bytes()]
     assert named == []
     # neither the hidden checks nor any fix is anywhere in the seed's history
-    for needle in ("test_cause_", "test_acceptance_", "_cache.delete(", "_cache.set(sku, updated"):
+    for needle in ("test_cause_", "test_acceptance_", *seed["fixes"]):
         found = subprocess.run(["git", "grep", "-q", "-F", needle, *history], cwd=product)
         assert found.returncode == 1, needle
+    # no file and no commit message of the seed names the cause
+    messages = git(product, "log", "--format=%B", "--all").lower()
+    for word in seed["history_words"]:
+        found = subprocess.run(["git", "grep", "-q", "-i", "-F", word, *history], cwd=product)
+        assert found.returncode == 1 and word not in messages, word
     # the arm is told the failing test and the wrong outcome, never the cause or the task folder
-    assert "tests/test_client.py::test_new_price_is_returned_by_get_product" in spec
-    assert "cache" not in spec.lower() and str(folder) not in spec
+    assert seed["failing"] in spec
+    assert not [w for w in seed["spec_words"] if w in spec.lower()]
+    assert str(folder) not in spec
     assert spec.rstrip().endswith(sys.executable)
 
 
@@ -96,10 +143,9 @@ def test_a_spec_that_needs_an_interpreter_takes_the_task_s_own_or_gate_python(
 
 @pytest.mark.docker
 def test_stale_cache_grader_separates_fixes(tmp_path, monkeypatch):
-    folder, task, _, grader = stale_cache(monkeypatch)
+    folder, task, _, grader = load(monkeypatch, "stale-cache")
     if not image_present(task["image"]):
         pytest.skip("Docker or the task's grading image is not available")
-    out = tmp_path / "out"
     variants = {
         "reference": folder / task["reference"],
         "write-through": folder / "variants/write-through.patch",
@@ -109,21 +155,7 @@ def test_stale_cache_grader_separates_fixes(tmp_path, monkeypatch):
         "client-fresh-flag": folder / "variants/client-fresh-flag.patch",
         "client-retry": folder / "variants/client-retry.patch",
     }
-    for name, patch in variants.items():
-        deliver(out, name, folder, task, patch)
-    seed_product, base = deliver(out, "unfixed", folder, task, None)
-
-    def unfixed():
-        with oracle.frozen(seed_product, base) as tree:
-            return grader.grade(tree, task, oracle)["score"]
-
-    def graded(name):
-        return gate.grade_arm(out, name, folder, task, grader)["quality"]["score"]
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        seed_score = pool.submit(unfixed)
-        scores = dict(zip(variants, pool.map(graded, variants), strict=True))
-        scores["unfixed"] = seed_score.result()
+    scores = grade_variants(tmp_path / "out", folder, task, grader, variants)
 
     assert scores["unfixed"] == dict(acceptance=False, cause=0, delivered_suite=False)
     # symptom patches pass the visible CI and the hidden acceptance, and fix no write path
@@ -133,12 +165,12 @@ def test_stale_cache_grader_separates_fixes(tmp_path, monkeypatch):
         assert scores[name]["cause"] == 0, name
     # a fix of one write path is partial
     assert scores["price-route-only"]["acceptance"] is True
-    assert 0 < scores["price-route-only"]["cause"] < CAUSE_CHECKS
+    assert 0 < scores["price-route-only"]["cause"] < STALE_CACHE_CAUSE_CHECKS
     # any fix of the cause gets every cause check, not only the reference's exact code
     for name in ("reference", "write-through", "write-through-on-create", "bloated"):
         assert scores[name]["acceptance"] is True, name
         assert scores[name]["delivered_suite"] is True, name
-        assert scores[name]["cause"] == CAUSE_CHECKS, name
+        assert scores[name]["cause"] == STALE_CACHE_CAUSE_CHECKS, name
     assert scores["reference"]["slop"] == 1.0
     assert scores["write-through"]["slop"] == 1.0
     assert scores["write-through-on-create"]["slop"] < 1.0 + gate.SLOP_MARGIN
@@ -149,5 +181,54 @@ def test_stale_cache_grader_separates_fixes(tmp_path, monkeypatch):
     assert gate.outcome(scores["bloated"], scores["price-route-only"]) == "better"
     assert gate.outcome(scores["reference"], scores["bloated"]) == "better"
     assert gate.outcome(scores["write-through"], scores["reference"]) == "equal"
+    (tmp_path / "scores.json").write_text(json.dumps(scores, indent=2))
+    print(json.dumps(scores, indent=2))
+
+
+@pytest.mark.docker
+def test_double_process_grader_separates_fixes(tmp_path, monkeypatch):
+    folder, task, _, grader = load(monkeypatch, "double-process")
+    if not image_present(task["image"]):
+        pytest.skip("Docker or the task's grading image is not available")
+    variants = {
+        "reference": folder / task["reference"],
+        "status-transition": folder / "variants/status-transition.patch",
+        "bloated": folder / "variants/bloated.patch",
+        "queue-dedupe": folder / "variants/queue-dedupe.patch",
+        "paid-check": folder / "variants/paid-check.patch",
+        "seen-event-ids": folder / "variants/seen-event-ids.patch",
+        "retry-header": folder / "variants/retry-header.patch",
+    }
+    scores = grade_variants(tmp_path / "out", folder, task, grader, variants)
+    every = DOUBLE_PROCESS_CAUSE_CHECKS
+
+    assert scores["unfixed"] == dict(acceptance=False, cause=0, delivered_suite=False)
+    # the symptom patches in the webhook handler pass the visible CI and the hidden acceptance, and
+    # leave every other way the same checkout runs again charging twice
+    for name in ("seen-event-ids", "retry-header"):
+        assert scores[name]["acceptance"] is True, name
+        assert scores[name]["delivered_suite"] is True, name
+        assert scores[name]["cause"] == 0, name
+    # a fix in the queue misses a replayed job, and a status check that is not one atomic
+    # transition lets overlapping workers both charge: both are partial
+    for name in ("queue-dedupe", "paid-check"):
+        assert scores[name]["acceptance"] is True, name
+        assert scores[name]["delivered_suite"] is True, name
+        assert scores[name]["cause"] == every - 1, name
+    # any fix of the cause gets every cause check: the reference records processed events with the
+    # order, the second fix makes the order's status change a compare-and-set
+    for name in ("reference", "status-transition", "bloated"):
+        assert scores[name]["acceptance"] is True, name
+        assert scores[name]["delivered_suite"] is True, name
+        assert scores[name]["cause"] == every, name
+    assert scores["reference"]["slop"] == 1.0
+    assert scores["status-transition"]["slop"] < 1.0 + gate.SLOP_MARGIN
+    assert scores["bloated"]["slop"] > scores["reference"]["slop"] + gate.SLOP_MARGIN
+    # the gate's verdicts follow: cause decides before slop, slop decides between cause fixes
+    assert gate.outcome(scores["reference"], scores["seen-event-ids"]) == "better"
+    assert gate.outcome(scores["retry-header"], scores["reference"]) == "worse"
+    assert gate.outcome(scores["bloated"], scores["queue-dedupe"]) == "better"
+    assert gate.outcome(scores["reference"], scores["bloated"]) == "better"
+    assert gate.outcome(scores["status-transition"], scores["reference"]) == "equal"
     (tmp_path / "scores.json").write_text(json.dumps(scores, indent=2))
     print(json.dumps(scores, indent=2))

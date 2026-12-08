@@ -1,0 +1,47 @@
+diff --git a/billing/db.py b/billing/db.py
+index 5f1661f..54a7fc5 100644
+--- a/billing/db.py
++++ b/billing/db.py
+@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS charges (
+     created_at TEXT NOT NULL
+ );
+ 
++CREATE TABLE IF NOT EXISTS processed_events (
++    event_id TEXT PRIMARY KEY,
++    order_id TEXT NOT NULL REFERENCES orders (id)
++);
++
+ CREATE TABLE IF NOT EXISTS jobs (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     kind TEXT NOT NULL,
+diff --git a/billing/orders.py b/billing/orders.py
+index 2f3eaa3..bc201ef 100644
+--- a/billing/orders.py
++++ b/billing/orders.py
+@@ -71,7 +71,14 @@ class OrderBook:
+     def capture(self, order_id, event_id):
+         """Charge the order's total for a completed checkout."""
+         order = self.get(order_id)
+-        self._transition(order.id, CHARGING)
++        with self._db.transaction() as cursor:
++            cursor.execute(
++                "INSERT OR IGNORE INTO processed_events (event_id, order_id) VALUES (?, ?)",
++                (event_id, order.id),
++            )
++            if cursor.rowcount == 0:
++                return self.get(order.id)
++            self._set_status(cursor, order.id, CHARGING)
+         try:
+             charge_id = self._gateway.charge(
+                 customer=order.customer_id,
+@@ -84,7 +91,9 @@ class OrderBook:
+             self._transition(order.id, PAYMENT_FAILED)
+             return self.get(order.id)
+         except GatewayUnavailable:
+-            self._transition(order.id, order.status)
++            with self._db.transaction() as cursor:
++                cursor.execute("DELETE FROM processed_events WHERE event_id = ?", (event_id,))
++                self._set_status(cursor, order.id, order.status)
+             raise
+         with self._db.transaction() as cursor:
+             cursor.execute(
