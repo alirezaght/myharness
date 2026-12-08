@@ -13,8 +13,8 @@ gets built, and then runs the whole change in code:
 - One review on a different model asks about the cause, what to remove, the requirement and the
   risks.
 - Findings go back to the same writer (2 rounds by default). A round of removals only is not
-  reviewed again. It is skipped, with the candidates listed, when it would take the run past its
-  own time budget. If it breaks the tests or grows the change, the result gives a restore line.
+  reviewed again. With no round left, its candidates are listed and the change approved. If it
+  breaks the tests or grows the change, the result gives a restore line.
 - The result gives the size as `+added/-removed` lines. Mutants run only with `--mutants`.
 
 A governed context graph gives the writer and the reviewer the cited code, tests, decisions and

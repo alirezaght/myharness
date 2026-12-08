@@ -1,5 +1,7 @@
 # Cause-first, lean Harness Implementation Plan
 
+> **Superseded in part (owner, 2026-12-08):** 2× is a target the benchmark measures, never a stop. The loop's time budget (`BUDGET`, `CUT_ESTIMATE`, the skip rule), the gate's early stop and `--no-stop` were removed; see the spec's time target and `docs/refactor/PLAN.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Harness delivers the smallest change that fixes the real cause and adds no security, scalability or cost risk, within 2× a plain session in tokens and wall time, and the benchmark measures exactly that.

@@ -4,8 +4,7 @@
 
 The run ends APPROVED when the captured commit's delivered tests pass and the reviewer approves.
 Findings go back to the same writer for one correction round. A round that answers only `remove`
-and `reuse` findings is a cut: it may add nothing, gets no second review, and is skipped (its
-findings listed) when it would likely take the run past its own time budget. When findings
+and `reuse` findings is a cut: it may add nothing and gets no second review. When findings
 remain, the run ends NEEDS_ATTENTION with them: Harness reports instead of blocking. Mutation
 testing runs only when asked (--mutants). Only a safety stop (stops.SAFETY) ends a run early.
 """
@@ -22,10 +21,6 @@ from .hosts import Session
 from .stops import ADVISORY, Stop
 
 ROUNDS = 2  # the first write and one correction
-# The run's own time budget (owner, 2026-12-07), from what the run measured: BUDGET times the
-# writer's first round. A removal round is estimated at CUT_ESTIMATE of that round.
-BUDGET = 2.0
-CUT_ESTIMATE = 0.5
 CUTS = ("remove", "reuse")  # the finding kinds a removal round answers
 # Only the paths the cut modified or deleted, read literally (no glob or pathspec magic).
 RESTORE = "git --literal-pathspecs restore --source={ref} --worktree -- {paths}"
@@ -174,12 +169,6 @@ def correction(findings, cut, change_block, claims, outside=None):
         findings="\n".join(f"{i}. {f}" for i, f in enumerate(findings, 1)),
         ending=CHANGE_ENDING if change_block else ENDING,
     )
-
-
-def over_budget(elapsed, first):
-    """Whether a removal round would likely take the run past its budget. `elapsed` is the run's
-    wall time so far and `first` the writer's first round, in seconds; under 1 s counts as 1 s."""
-    return elapsed + CUT_ESTIMATE * first > BUDGET * max(first, 1)
 
 
 def restore(repo, ref, previous, commit, to):
@@ -489,7 +478,6 @@ class Run:
             raise
 
     def _execute(self):
-        run_started = time.time()
         try:
             start_head = capture.head(self.repo)
         except subprocess.CalledProcessError:
@@ -522,7 +510,6 @@ class Run:
         # line is a new finding.
         claims = {}
         last_survivors = []
-        first = 0.0  # the writer's first round, in seconds: the run's own budget unit
         cut = False  # this round answers only `remove`/`reuse` findings
         settled = False  # the last review's findings were all removals, made or listed
         for round_ in range(1, self.rounds + 1):
@@ -537,8 +524,6 @@ class Run:
                 # findings: reported, not thrown away.
                 self.note(Stop("correction_failed", stop.detail[:300]))
                 break
-            if round_ == 1:
-                first = time.time() - started
             self.stage("write", started, round=round_)
             if capture.branch(self.repo) != branch:
                 raise Stop("checkout_moved", "the writer switched branches")
@@ -689,11 +674,12 @@ class Run:
                 # developer's decision. Cause, risk and requirement findings are still sent.
                 break
             last = round_ == self.rounds
-            # Removals alone never need attention: past the budget, or with no round left, they
-            # are listed and the change is approved.
-            if cut and (last or over_budget(time.time() - run_started, first)):
-                why = "no correction round left" if last else "past the time budget"
-                self.note(Stop("cut_skipped", f"{len(findings)} removal candidate(s), {why}"))
+            # Removals alone never need attention: with no round left, they are listed and the
+            # change is approved.
+            if cut and last:
+                self.note(
+                    Stop("cut_skipped", f"{len(findings)} removal candidate(s), no round left")
+                )
                 self.removal_candidates, findings, settled = findings, [], True
                 break
             if last:

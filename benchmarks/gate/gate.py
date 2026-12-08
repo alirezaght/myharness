@@ -9,9 +9,9 @@ permission mode, the plugin under test, and no user instructions, user plugins o
 direct arm is one session given the spec, with nothing else (the owner's denominator). The
 harness arm starts with `/myharness:harness <spec>` and gets one fixed developer reply per question.
 
-The direct arm runs first. The harness arm is metered live from the host's transcripts and stopped
-as soon as it passes 2x direct tokens or 2x direct wall time; whatever it produced is kept, graded
-and broken down, so a miss can be diagnosed without running it again.
+The direct arm runs first. The harness arm always runs to its end: 2x direct tokens and 2x direct
+wall time is the target the report checks, never a reason to stop the arm. Its transcripts, stage
+breakdown and grade are kept, so a miss can be diagnosed without running it again.
 
 A task's `role` decides what counts. A `compare` task (the default) compares every grading
 category, with the slop score against the task's reference fix lower-is-better. A `regression`
@@ -34,7 +34,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -313,34 +312,7 @@ def stop_all(proc, product, sig=signal.SIGTERM, pids=None):
     return pids
 
 
-class Watch(threading.Thread):
-    """Poll the arm's transcripts; stop the running turn once the arm passes its budget."""
-
-    def __init__(self, root, start, budget, home):
-        super().__init__(daemon=True)
-        self.root, self.start_at, self.budget, self.home = root, start, budget, home
-        self.proc = None
-        self.over = None
-        self.done = threading.Event()
-        self.peak = 0
-
-    def run(self):
-        while not self.done.wait(2.0):
-            elapsed = time.time() - self.start_at
-            tokens = meter.measure(self.root, self.start_at - 5, home=self.home, quick=True)[
-                "tokens"
-            ]
-            self.peak = max(self.peak, tokens)
-            if self.budget and not self.over:
-                if tokens > self.budget["tokens"]:
-                    self.over = dict(reason="tokens", tokens=tokens, seconds=round(elapsed, 1))
-                elif elapsed > self.budget["seconds"]:
-                    self.over = dict(reason="time", tokens=tokens, seconds=round(elapsed, 1))
-                if self.over:
-                    stop_all(self.proc, self.root / "product")
-
-
-def run_arm(name, out, folder, task, first, argv, env, home, budget=None, harness=False):
+def run_arm(name, out, folder, task, first, argv, env, home, harness=False):
     """Run one arm and move it to `out/name`. The arm works in a fresh temporary directory outside
     the run dir, so nothing of the other arm, the task folder or the run's records is in it or on
     its path, and the run dir is closed (mode 000) while it runs, wherever it lives. The arm's
@@ -353,7 +325,7 @@ def run_arm(name, out, folder, task, first, argv, env, home, budget=None, harnes
     )
     out.chmod(0)
     try:
-        record = _run_arm(name, workspace, folder, task, first, argv, env, home, budget, harness)
+        record = _run_arm(name, workspace, folder, task, first, argv, env, home, harness)
     except BaseException:
         _land(out, mode, workspace, name, raise_error=False)  # the arm's own error goes on
         raise
@@ -394,13 +366,12 @@ def interruptible():
             signal.signal(s, handler)
 
 
-def _run_arm(name, arm, folder, task, first, argv, env, home, budget, harness):
+def _run_arm(name, arm, folder, task, first, argv, env, home, harness):
     product = arm / "product"
     env = dict(env, PWD=str(product))
     seed(folder, task, product)
     start = time.time()
-    watch = Watch(arm, start, budget, home)
-    watch.start()
+    proc = None
     session = None
     turns = []
     prompt = first
@@ -422,7 +393,6 @@ def _run_arm(name, arm, folder, task, first, argv, env, home, budget, harness):
                     text=True,
                     start_new_session=True,
                 )
-                watch.proc = proc
                 try:
                     proc.communicate(prompt, timeout=3600)
                 except subprocess.TimeoutExpired:
@@ -443,13 +413,13 @@ def _run_arm(name, arm, folder, task, first, argv, env, home, budget, harness):
                     result=(result.get("result") or "")[:4000],
                 )
             )
-            if watch.over or proc.returncode or not harness or harness_results(product):
+            if proc.returncode or not harness or harness_results(product):
                 break
             prompt = REPLY
         # A detached Harness worker may outlive the session's last turn: the arm ends with it.
-        while workers(product) and not watch.over and time.time() - start < 3600:
+        while workers(product) and time.time() - start < 3600:
             time.sleep(2)
-        if workers(product):  # over budget or past the hour: nothing may edit the product now
+        if workers(product):  # past the hour, a hung worker: nothing may edit the product now
             pids = stop_all(None, product)
             deadline = time.time() + 30
             while workers(product) and time.time() < deadline:
@@ -457,14 +427,11 @@ def _run_arm(name, arm, folder, task, first, argv, env, home, budget, harness):
             stop_all(None, product, signal.SIGKILL, pids)
     except BaseException:
         # the gate is stopping: so is the arm, before its workspace moves
-        pids = stop_all(watch.proc, product)
+        pids = stop_all(proc, product)
         time.sleep(1)
         stop_all(None, product, signal.SIGKILL, pids)
-        watch.done.set()
         raise
     end = time.time()
-    watch.done.set()
-    watch.join()
     subprocess.run(["git", "add", "-A"], cwd=product, check=True)
     if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=product).returncode:
         subprocess.run(["git", "commit", "-qm", "Delivery"], cwd=product, check=True)
@@ -485,7 +452,6 @@ def _run_arm(name, arm, folder, task, first, argv, env, home, budget, harness):
         tokens=usage["tokens"],
         usage=usage,
         turns=turns,
-        stopped=watch.over,
         commit=commit,
         delivered=commit != task["base"],
         contexts=contexts(rows),
@@ -612,15 +578,13 @@ def verdict(out):
         result = "equal" if (hs or {}).get("acceptance") else "worse"
     else:
         result = outcome(hs, ds, decides=task.get("decides") or DECIDES)
-    within = not h["stopped"] and ratio["tokens"] < LIMIT and ratio["seconds"] < LIMIT
+    within = ratio["tokens"] < LIMIT and ratio["seconds"] < LIMIT
     # A compare task passes on its own only when Harness is clearly better; a regression task
     # when it is not worse.
     passed = within and (result == "equal" if role == "regression" else result == "better")
     gate = "PASS" if passed else "FAIL"
     if h.get("contaminated"):
         gate = "CONTAMINATED (not counted)"  # the harness arm read what it must not
-    elif setup.get("diagnostic"):
-        gate = f"DIAGNOSTIC (would {gate})"  # the full cost, without the live stop; never a pass
     return dict(
         task=name,
         role=role,
@@ -629,7 +593,6 @@ def verdict(out):
         ratio=ratio,
         direct_score=ds,
         harness_score=hs,
-        stopped=h["stopped"],
         clearly_better=result == "better",
         gate=gate,
         **(dict(ungraded=ungraded) if ungraded else {}),
@@ -650,8 +613,8 @@ def task_names():
 
 
 def summary(runs, tasks=None):
-    """The overall gate over one counted run per task (each run dir's `gate.json`; diagnostic, pilot and
-    contaminated runs are not counted). Every task in `tasks` (default: all of `tasks/`) needs one;
+    """The overall gate over one counted run per task (each run dir's `gate.json`; pilot, legacy diagnostic
+    and contaminated runs are not counted). Every task in `tasks` (default: all of `tasks/`) needs one;
     the task folders a subset leaves out are listed. Harness must be clearly better on at least
     one task, worse on none, and within 2x tokens and time on every task."""
     rows, uncounted = {}, {}
@@ -665,7 +628,9 @@ def summary(runs, tasks=None):
                 name = (json.loads(setup.read_bytes()).get("task") or {}).get("name") or name
             rows[name] = dict(run=str(run), outcome=None, within_budget=False, error=str(exc))
             continue
-        if v["gate"].startswith(("DIAGNOSTIC", "PILOT")):
+        # A legacy `DIAGNOSTIC (would ...)` record is a rerun of the harness arm from before every
+        # arm ran to its end: never counted, so it cannot double a task's counted run.
+        if v["gate"].startswith(("PILOT", "DIAGNOSTIC")):
             continue
         name = v.get("task") or run.name
         if v["gate"].startswith("CONTAMINATED"):
@@ -721,11 +686,6 @@ def main(argv=None):
         action="store_true",
         help="pilot a seed: run and grade only the direct arm (PILOT, never counted)",
     )
-    r.add_argument(
-        "--no-stop",
-        action="store_true",
-        help="diagnostic: let the harness arm finish past the budget (never a gate pass)",
-    )
     r.add_argument("--plugin", type=Path, default=PLUGIN)
     r.add_argument("--claude", default="claude")
     r.add_argument("--home", type=Path, default=Path.home())
@@ -780,7 +740,6 @@ def run_gate(args):
             (out / "direct/arm.json").write_text(json.dumps(direct, indent=2))
         else:
             direct = run_arm("direct", out, folder, task, spec, direct_argv, env, args.home)
-        budget = dict(tokens=LIMIT * direct["tokens"], seconds=LIMIT * direct["seconds"])
         run_arm(
             "harness",
             out,
@@ -790,7 +749,6 @@ def run_gate(args):
             harness_argv,
             env,
             args.home,
-            budget=None if args.no_stop else budget,
             harness=True,
         )
     # The guards cover what an arm reaches by accident; this catches a read that went further.
@@ -806,7 +764,6 @@ def run_gate(args):
         harness=harness_argv,
         plugin=str(args.plugin.resolve()),
         limit=LIMIT,
-        diagnostic=args.no_stop,
     )
     (out / "setup.json").write_text(json.dumps(setup, indent=2))
     grade_arm(out, "direct", folder, task, grader)

@@ -1011,7 +1011,6 @@ def test_a_cause_finding_gets_a_second_review(repo, monkeypatch):
     store = Store(repo["repo"])
     task = store.create(DEFECT)
     run = Run(store, task, repo["repo"], executable=str(repo["fake"]), home=repo["home"])
-    clock(monkeypatch, run, write=10, review=20)  # past the budget: a cause still gets its round
     result = run.execute()
     assert result["status"] == "approved" and result["rounds"] == 2
     assert [c["role"] for c in calls(repo)].count("reviewer") == 2
@@ -1019,11 +1018,10 @@ def test_a_cause_finding_gets_a_second_review(repo, monkeypatch):
     assert "add nothing else" not in writers[1]["prompt"]
 
 
-def test_a_risk_finding_gets_its_round_even_past_the_budget(repo, monkeypatch):
+def test_a_risk_finding_gets_its_correction_round_and_a_re_review(repo, monkeypatch):
     monkeypatch.setenv("FAKE_SCENARIO", "strong")
     monkeypatch.setenv("FAKE_REVIEW", "risk")
     store, task, run = execute(repo)
-    clock(monkeypatch, run, write=10, review=20)
     result = run.execute()
     assert result["status"] == "approved" and result["rounds"] == 2
     reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
@@ -1351,25 +1349,18 @@ def test_a_growth_measurement_that_fails_never_blocks_the_run(repo, monkeypatch)
     assert len(result["removal_candidates"]) == 1 and result["restore"] is None
 
 
-def test_a_removal_only_round_is_skipped_past_the_budget(repo, monkeypatch):
+def test_a_slow_run_still_gets_its_removal_round(repo, monkeypatch):
+    # 2x direct is a target the benchmark measures, never a reason for the run to stop early: a
+    # run whose review took twice its writing still makes the cut the reviewer asked for.
     monkeypatch.setenv("FAKE_SCENARIO", "bloated")
     monkeypatch.setenv("FAKE_REVIEW", "remove")
     store, task, run = execute(repo)
-    # 10 s of writing and 20 s of checks and review: a cut round would pass 2x the writer's time
     clock(monkeypatch, run, write=10, review=20)
     result = run.execute()
-    assert result["status"] == "approved" and result["rounds"] == 1
-    assert "cut_skipped" in {n["code"] for n in result["notes"]}
-    assert len(result["removal_candidates"]) == 1
-    assert "`_is_small` is a single-use helper" in result["removal_candidates"][0]
-    assert result["open_findings"] == [] and result["restore"] is None
-    assert "_is_small" in compact(result), "the developer sees the candidate"
-    # the next task about this code learns the candidate is still open, not resolved
-    from harness.core import context
-
-    later = store.create("Change fee for small values.")
-    text, _ = context.writer_packet(store, repo["repo"], result["commit"], "fee small", later)
-    assert f"[finding, reviewer, open, task {task}] remove: calc.py:1: `_is_small`" in text
+    assert result["status"] == "approved" and result["rounds"] == 2
+    assert "cut_skipped" not in {n["code"] for n in result["notes"]}
+    assert result["removal_candidates"] == [] and result["restore"] is None
+    assert "_is_small" not in (repo["repo"] / "calc.py").read_text(), "the cut was made"
 
 
 def test_mutants_run_only_when_asked(repo, monkeypatch):

@@ -38,8 +38,8 @@ Prerequisites: `git` and Python 3.11 or later.
      reviewer on a different model. The reviewer asks about the cause, what to remove, the
      requirement and the risks. Mutants run too, only with `harness run --mutants`.
    - Findings go back to the same writer session (2 rounds by default). A round that only removes
-     code is not reviewed again. It must add nothing. Harness skips it, and lists the removal
-     candidates, when it would take the run past its own time budget.
+     code is not reviewed again. It must add nothing. With no round left, Harness lists the removal
+     candidates and approves the change.
    - The context graph gives the writer and the reviewer the cited code, tests, decisions and past
      findings that matter for the request.
 4. The session gets one result line and a few lines below it:

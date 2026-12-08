@@ -97,8 +97,8 @@ CATALOGUE = {
     ),
     "cut_skipped": (
         ADVISORY,
-        "A removal round would likely have taken the run past its time budget, or no round was "
-        "left; the change is approved and the removal candidates are listed for you.",
+        "No correction round was left for the removal findings; the change is approved and the "
+        "removal candidates are listed for you.",
     ),
 }
 

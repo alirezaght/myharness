@@ -159,12 +159,11 @@ Each task has a `role` in `task.json`:
 
 One run's verdict (`report`) is `better`, `equal` or `worse` (any compared category worse). Harness
 passes the run when all of the following hold:
-- it was not stopped;
 - tokens are below 2× direct, and wall time is below 2× direct;
 - for a `compare` task, it is clearly better: no category is worse and at least one is better. For
   a `regression` task, it is not worse.
 
-The overall gate takes one counted run per task. Diagnostic runs are not counted:
+The overall gate takes one counted run per task:
 
 ```sh
 python3 benchmarks/gate/gate.py summary RUN_DIR... [--tasks attribution,inventory]
@@ -175,9 +174,10 @@ Every task under `tasks/` (or in `--tasks`) needs a counted run; a missing one, 
 `left_out` lists the task folders the subset skipped. It passes when Harness is clearly better on
 at least one task, worse on none, and within 2× on every task.
 
-## Early stop
+## The 2× target
 
-The direct arm runs first. The harness arm is metered every 2 s and stopped as soon as it passes
-2× direct tokens or 2× direct time. The arm still keeps its transcripts (`raw/`), the per-session
-context growth (`contexts` in `arm.json`), the Harness result receipts and the grade of whatever it
-delivered. From those you can see which stage spent the budget without running it again.
+The direct arm runs first. The harness arm always runs to its end: 2× direct tokens and 2× direct
+time is the target the report checks (`within_budget`), never a reason to stop the arm (owner,
+2026-12-08). Only a hung arm is stopped, after an hour. The arm keeps its transcripts (`raw/`), the
+per-session context growth (`contexts` in `arm.json`), the Harness result receipts and the grade of
+what it delivered. From those you can see which stage spent the time without running it again.

@@ -189,14 +189,14 @@ def test_harness_within_budget_and_better_passes(setup):
     assert list((setup["out"] / "harness/raw").rglob("*.jsonl")), "the arm keeps its transcripts"
 
 
-def test_harness_over_twice_direct_is_stopped_early_and_kept(setup, monkeypatch):
+def test_harness_over_twice_direct_runs_to_its_end_and_misses_the_target(setup, monkeypatch):
     monkeypatch.setenv("FAKE_MODE", "spend")
     assert run(setup) == 1
     harness = json.loads((setup["out"] / "harness/arm.json").read_text())
-    assert harness["stopped"]["reason"] == "tokens"
-    # stopped well before the fake session would have finished (60 calls, 6 s)
-    assert harness["tokens"] < 60000 and harness["seconds"] < 5.5
-    assert json.loads((setup["out"] / "gate.json").read_text())["gate"] == "FAIL"
+    # 2x is a target the report checks, never a stop: the fake session made all its 60 calls
+    assert harness["tokens"] >= 60000 and "stopped" not in harness
+    v = json.loads((setup["out"] / "gate.json").read_text())
+    assert v["gate"] == "FAIL" and v["within_budget"] is False and v["ratio"]["tokens"] >= 2
 
 
 def test_nothing_an_arm_can_reach_holds_the_other_arm_the_task_folder_or_this_repository(
@@ -390,17 +390,6 @@ def test_stopping_an_arm_reaches_agents_a_worker_started_in_their_own_session(tm
         time.sleep(0.05)
     else:
         raise AssertionError("the grandchild survived")
-
-
-def test_a_diagnostic_run_lets_the_harness_finish_and_is_never_a_pass(setup, monkeypatch):
-    monkeypatch.setenv("FAKE_MODE", "spend")
-    out = setup["out"]
-    argv = ["run", "--task", str(setup["task"]), "--claude", str(setup["fake"])]
-    argv += ["--home", str(setup["home"]), "--no-stop", "--out", str(out)]
-    assert gate.main(argv) == 1
-    harness = json.loads((out / "harness/arm.json").read_text())
-    assert harness["stopped"] is None and harness["tokens"] >= 60000, "it ran to the end"
-    assert json.loads((out / "gate.json").read_text())["gate"].startswith("DIAGNOSTIC (would ")
 
 
 def test_direct_only_pilots_a_seed_without_the_harness_arm_and_is_never_counted(
@@ -664,13 +653,13 @@ def test_fewer_comments_than_the_reference_earn_nothing_so_comments_alone_never_
     assert gate.outcome(lean, noisy) == gate.outcome(noisy, lean) == "equal"
 
 
-def write_run(out, name, d_score, h_score, role=None, tokens=1.0, diagnostic=False, **task):
+def write_run(out, name, d_score, h_score, role=None, tokens=1.0, **task):
     task = dict(task, name=name) | (dict(role=role) if role else {})
     for arm, score, used in (("direct", d_score, 100), ("harness", h_score, 100 * tokens)):
         (out / arm).mkdir(parents=True)
-        record = dict(tokens=used, seconds=10, stopped=None, quality=dict(score=score))
+        record = dict(tokens=used, seconds=10, quality=dict(score=score))
         (out / arm / "arm.json").write_text(json.dumps(record))
-    (out / "setup.json").write_text(json.dumps(dict(task=task, diagnostic=diagnostic)))
+    (out / "setup.json").write_text(json.dumps(dict(task=task)))
     return gate.report(out)
 
 
@@ -769,10 +758,13 @@ def test_the_overall_gate_needs_one_clear_win_and_no_loss(tmp_path):
     assert gate.summary(everything)["gate"] == "PASS"
     s = gate.summary(passing[:1])
     assert s["gate"] == "FAIL" and s["tasks"]["inventory"]["error"] == "no counted run"
-    # a diagnostic run is never counted: a task with only one has no run, and the gate fails
-    diagnostic = tmp_path / "pass/diagnostic"
-    write_run(diagnostic, "feature", *win, diagnostic=True)
-    s = gate.summary(passing + [diagnostic], every + ("feature",))
+    # a legacy diagnostic record (from before every arm ran to its end) is never counted
+    legacy = tmp_path / "pass/legacy"
+    write_run(legacy, "feature", *win)
+    (legacy / "gate.json").write_text(
+        json.dumps(dict(gate.report(legacy), gate="DIAGNOSTIC (would PASS)"))
+    )
+    s = gate.summary(passing + [legacy], every + ("feature",))
     assert s["gate"] == "FAIL" and s["tasks"]["feature"]["error"] == "no counted run"
     # a run dir without a gate.json is a named failure, not a traceback
     unreported = tmp_path / "pass/unreported"
@@ -851,7 +843,7 @@ def test_a_grader_that_could_not_run_leaves_the_task_ungraded_and_the_gate_faili
 
     for arm in ("direct", "harness"):
         commit = product_repo(out / arm / "product")
-        record = dict(tokens=100, seconds=10, stopped=None, delivered=True, commit=commit)
+        record = dict(tokens=100, seconds=10, delivered=True, commit=commit)
         (out / arm / "arm.json").write_text(json.dumps(record))
         graded = gate.grade_arm(out, arm, tmp_path, task, types.SimpleNamespace(grade=grade))
         assert graded["quality"]["score"] is None, "an error never becomes a score"

@@ -7,8 +7,6 @@ the message id). Codex sessions report cumulative totals; the last one counts.
 """
 
 import json
-import os
-import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -41,20 +39,12 @@ def _lines(path):
             yield entry
 
 
-def claude_files(projects, root, since, quick=False):
-    """Transcripts (main and subagent) written since `since` by sessions working under `root`.
-
-    quick=True only looks in the project folders Claude names after `root` and its subfolders (cheap
-    enough to poll); the full scan also finds a session started from any other folder whose
-    recorded working directory is under `root`.
-    """
+def claude_files(projects, root, since):
+    """Transcripts (main and subagent) written since `since` by sessions working under `root`,
+    including a session started from any other folder whose recorded working directory is under
+    `root`."""
     root = Path(root).resolve()
-    if quick:
-        prefix = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(root))
-        folders = [d for d in Path(projects).glob(prefix + "*") if d.is_dir()]
-        candidates = [f for d in folders for f in d.rglob("*.jsonl")]
-    else:
-        candidates = Path(projects).rglob("*.jsonl")
+    candidates = Path(projects).rglob("*.jsonl")
     owned = set()
     for path in candidates:
         if path.parent.name == "subagents":
@@ -184,8 +174,8 @@ def summary(rows):
     )
 
 
-def measure(root, since, host="claude", home=None, quick=False):
+def measure(root, since, host="claude", home=None):
     home = Path(home or Path.home())
     if host == "codex":
         return summary(codex_usage(codex_files(home / ".codex/sessions", root, since)))
-    return summary(claude_usage(claude_files(home / ".claude/projects", root, since, quick)))
+    return summary(claude_usage(claude_files(home / ".claude/projects", root, since)))

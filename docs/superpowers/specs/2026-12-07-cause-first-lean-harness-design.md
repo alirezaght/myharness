@@ -198,15 +198,12 @@ writer (brief) → capture → [tests ∥ slop + coordination] ∥ review → fi
 ```
 
 - Default rounds: 2 (one write, one correction). `--rounds` stays for experiments.
-- **Time budget (owner, 2026-12-07: "a plus b").** The 2× limit is not relaxed. Larger tasks
-  absorb the fixed cost of the review and a short cut round (a). Harness also manages its own
-  time (b): it measures the writer's first round, and when a correction round would likely push
-  the run past the budget, it skips a round that has only `remove`/`reuse` findings and reports
-  them as removal candidates instead (NEEDS_ATTENTION is not used for this: the change is
-  approved with the candidates listed). A `cause`, `requirement` or `risk` finding still gets its
-  round.
-  The budget estimate is the builder's call, as long as it uses only what the run itself measured
-  (the writer's first-round time and tokens), never a benchmark number.
+- **Time target (owner, 2026-12-08: "that 2x is a target we have to meet. we shouldnt stop in
+  the code").** 2× direct is what the benchmark measures, not a limit the code enforces. Harness
+  never skips or stops a round for time. Larger tasks absorb the fixed cost of the review and a
+  short cut round. This replaces the 2026-12-07 rule (b) that skipped a removal-only round past
+  an estimated budget. A removal-only finding with no round left is still listed as a removal
+  candidate and the change approved.
 - The correction prompt for `remove`/`reuse` findings says: make these deletions or
   replacements, add nothing else, keep the suite passing.
 - A correction round that fails the suite, or (when every finding was `remove`/`reuse`) grows
@@ -230,8 +227,8 @@ for repositories that want test-strength evidence; when on, it behaves as today.
 
 ## Benchmark changes
 
-The graders must measure the owner's two problems; the 2× budget, the early stop and the
-diagnostic `--no-stop` run stay.
+The graders must measure the owner's two problems. The 2× target is checked in the report; the
+harness arm always runs to its end (owner, 2026-12-08: the early stop and `--no-stop` are gone).
 
 - **Slop score.** A shared grader helper computes, on the delivered diff against the task's
   base: non-test lines added, new non-test files, new functions/classes, files touched outside
