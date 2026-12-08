@@ -21,7 +21,7 @@ from pathlib import Path
 from . import progress
 from .executor import ROUNDS, Run, compact
 from .stops import Stop
-from .store import Store, repository_of
+from .store import Store, repository_of, task_index
 
 # `/harness`, `/myharness:harness` (Claude) and `$harness`, `$myharness:harness` (Codex).
 ENTRY = re.compile(r"^\s*[/$](?:myharness:)?harness(?:\s+|$)(.*)\Z", re.DOTALL)
@@ -116,6 +116,7 @@ class _Printer:
         self.heard, self.t, self.stage = time.time(), 0, None
         # A later wait starts mid-log: the stage still running was printed by the one before.
         for record in progress.read(folder)[0] if offset else []:
+            self.t = record.get("t", self.t)  # the quiet note counts from the run's start
             if record.get("kind") == "stage":
                 self.stage = record["text"]
 
@@ -145,11 +146,28 @@ def _seen(folder):
         return 0
 
 
+def announce(task, folder):
+    """Say where this task's step list is, for a client that draws it while `run` or `wait` runs
+    (the Claude Code plugin's progress card): `live/<task>.json` and `live/latest.json` in
+    Harness's state folder. Never fails the wait."""
+    live = task_index().parent / "live"
+    note = json.dumps(dict(task=task, view=str(folder / progress.VIEW), at=time.time()))
+    try:
+        live.mkdir(parents=True, exist_ok=True)
+        for name in (f"{task}.json", "latest.json"):
+            tmp = live / f".{name}.{os.getpid()}"
+            tmp.write_text(note)
+            tmp.replace(live / name)
+    except OSError:
+        pass
+
+
 def wait_for(store, task, seconds, as_json=False, offset=None):
     """Wait for the task's result, printing its progress lines from `offset` (default: where the
     last wait stopped) as they arrive."""
     deadline = time.time() + seconds
     folder = store.folder(task)
+    announce(task, folder)
     printer = _Printer(folder, _seen(folder) if offset is None else offset)
     while True:
         row = store.get(task)
@@ -170,7 +188,7 @@ def wait_for(store, task, seconds, as_json=False, offset=None):
             last = stages[-1]["stage"] if stages else "starting"
             print(
                 f"task {task}: still running (last stage: {last}); run "
-                f"`harness wait {task}` the same way to keep waiting"
+                f"`harness wait {task} --wait {seconds}` the same way to keep waiting"
             )
             return 4
         time.sleep(1.0)
@@ -224,7 +242,7 @@ def start_worker(store, task, repo, args):
     if _worker(store, task):
         return False
     folder = store.folder(task)
-    for name in (progress.LOG, progress.SEEN):  # the new run's progress starts empty
+    for name in (progress.LOG, progress.SEEN, progress.VIEW):  # the new run's starts empty
         (folder / name).unlink(missing_ok=True)
     store.set_status(task, "queued")
     argv = [sys.executable, "-m", "harness.core", "run", task, "--foreground"]

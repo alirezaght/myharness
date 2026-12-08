@@ -52,6 +52,15 @@ Prerequisites: `git` and Python 3.11 or later.
 
    The change is left uncommitted in your checkout; Harness never rewrites it.
 
+## Watching a run
+
+While `harness run` or `harness wait` works it prints short progress lines: Harness's stages,
+the writer's current action, each edit and command, test results with the first failing test, the
+review's verdict and the elapsed time. In Claude Code a hooks module (`hooks/progress.tsx`) draws
+the same step list live under the running command's row and in the status line, reading the
+task's `progress.view.json`; it costs no model tokens and draws nothing where there is no step
+list. In any terminal, `harness watch [task]` shows the live step list until the task is final.
+
 ## Context graph
 
 Harness builds a graph of the repository in code, with no model calls: files, functions and

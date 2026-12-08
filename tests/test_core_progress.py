@@ -222,6 +222,14 @@ def test_a_command_that_only_mentions_a_test_runner_reports_no_test_result(log):
     assert texts(p) == ["run grep -rn pytest ."]
 
 
+def test_a_record_whose_data_names_a_record_field_is_still_logged(tmp_path):
+    p = Progress(tmp_path)
+    p.emit("note", "kept", t=99, extra=1)
+    (record,) = progress.read(tmp_path)[0]
+    assert (record["kind"], record["text"], record["extra"]) == ("note", "kept", 1)
+    assert record["t"] != 99
+
+
 def test_a_new_run_forgets_where_the_last_wait_stopped(tmp_path):
     (tmp_path / progress.SEEN).write_text("4096")
     Progress(tmp_path)
@@ -231,12 +239,15 @@ def test_a_new_run_forgets_where_the_last_wait_stopped(tmp_path):
 def test_a_later_wait_still_says_which_stage_is_working(tmp_path, monkeypatch, capsys):
     from harness.core import cli
 
-    p = Progress(tmp_path)
+    now = [1000.0]
+    p = Progress(tmp_path, clock=lambda: now[0])
+    now[0] += 360  # six minutes in
     p.stage("checks and review (fable)")
     _, offset, _ = progress.read(tmp_path)  # the first wait printed it
     monkeypatch.setattr(cli, "QUIET", 0)
     cli._Printer(tmp_path, offset).drain()
-    assert "still working: checks and review (fable)" in capsys.readouterr().out
+    # the note counts from the run's start, not from this wait's
+    assert capsys.readouterr().out.startswith("6:00 … still working: checks and review (fable)")
 
 
 def test_a_turn_that_dies_without_a_result_is_a_failed_writer_not_a_signed_out_host(tmp_path):
@@ -300,3 +311,28 @@ def test_with_no_plan_progress_shows_narration_and_actions_and_no_steps(log):
         "harness t1 · 0:00 · APPROVED · 1 round(s) · 10 tokens",
         "  ✓ writer, round 1: done (0:09)",
     ]
+
+
+def test_the_step_list_a_client_draws_is_kept_current_in_the_task_folder(log):
+    import json
+
+    p, now = log
+    p.stage("writer, round 1", writer=True)
+    now[0] += 30
+    p.outcome("writer, round 1: done (0:30)")
+    p.stage("checks and review (fable)")
+    shown = json.loads((p.path.parent / progress.VIEW).read_text())
+    assert shown == {
+        "task": p.path.parent.name,
+        "started": 100.0,
+        "head": "",
+        "done": ["  ✓ writer, round 1: done (0:30)"],
+        "stage": {"text": "checks and review (fable)", "t": 30.0},
+        "rest": [],
+        "final": False,
+        "t": 30.0,
+    }
+    # it draws as `harness watch` draws it, with a live clock
+    assert progress.render("t1", progress.read(p.path.parent)[0], now=41)[-1] == (
+        "  → checks and review (fable) · 0:11"
+    )

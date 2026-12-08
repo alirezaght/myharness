@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 LOG = "progress.log"
+VIEW = "progress.view.json"  # the step list as of the last line, for a client that draws it
 SEEN = "progress.seen"  # how far the last wait printed the log, so `wait` goes on from there
 WIDTH = 100  # a printed line's text is cut here, so the run's output stays small
 
@@ -121,18 +122,27 @@ class Progress:
         self.clock = clock
         self.started = clock()
         self.lock = threading.Lock()
+        self.records = []
         try:
             self.path.write_text("")  # a run starts its own log, read from its start
             (self.path.parent / SEEN).unlink(missing_ok=True)
+            (self.path.parent / VIEW).unlink(missing_ok=True)
         except OSError:
             pass
 
     def emit(self, kind, text, **data):
-        record = dict(t=round(self.clock() - self.started, 1), kind=kind, text=short(text), **data)
         try:
-            with self.lock, self.path.open("a") as out:
-                out.write(json.dumps(record) + "\n")
-        except OSError:
+            record = dict(t=round(self.clock() - self.started, 1), kind=kind, text=short(text))
+            record.update((key, value) for key, value in data.items() if key not in record)
+            with self.lock:
+                with self.path.open("a") as out:
+                    out.write(json.dumps(record) + "\n")
+                self.records.append(record)
+                shown = dict(view(self.records), task=self.path.parent.name, started=self.started)
+                tmp = self.path.parent / (VIEW + ".tmp")
+                tmp.write_text(json.dumps(shown))
+                tmp.replace(self.path.parent / VIEW)
+        except Exception:  # noqa: BLE001, S110 - progress is a view; it never stops the run
             pass
 
     def stage(self, text, **data):
@@ -308,10 +318,11 @@ def line(record):
     return f"{clock(record.get('t', 0))} {indent}{record.get('text', '')}"
 
 
-def render(task, records, now=None):
-    """The step list `harness watch` shows: Harness's stages, then the writer's plan with the
-    current step and its latest action, and the last test result. `now` is seconds since the run
-    started (None once it is final)."""
+def view(records):
+    """The step list as of `records`: `head` (the current step, or the final status), the finished
+    stages (`done`), the stage still running (`stage`, with its start `t`), then the writer's plan
+    with the current step and its latest action, and the last test result (`rest`); `t` is the
+    last record's time. `render` draws it, and so does a client that adds a live clock."""
     stages, plan, step, action, tested, final = [], [], None, None, None, None
     for r in records:
         kind = r.get("kind")
@@ -331,30 +342,41 @@ def render(task, records, now=None):
             tested = r["text"]
         elif kind in ("say", "edit", "run", "read", "agent"):
             action = r["text"]
-    elapsed = final["t"] if final else now
-    if elapsed is None:
-        elapsed = records[-1]["t"] if records else 0
-    head = f"harness {task} · {clock(elapsed)}"
+    head = ""
     if final:
-        head += f" · {final['text']}"
+        head = final["text"]
     elif step:
         total = f" of {len(plan)}" if step["n"] <= len(plan) else ""
-        head += f" · step {step['n']}{total}: {step.get('title', '')}"
-    out = [short(head, WIDTH + 30)]
-    current = None if final else next((s for s in reversed(stages) if s[2] is None), None)
-    for s in stages:
-        if s[2] is not None:
-            out.append(f"  ✓ {s[0]}")
-        elif s is current and s is stages[-1]:
-            out.append(f"  → {s[0]} · {clock(elapsed - s[1])}")
+        head = f"step {step['n']}{total}: {step.get('title', '')}"
+    current = None if final or not stages or stages[-1][2] is not None else stages[-1]
+    rest = []
     n = len(plan) + 1 if final else step["n"] if step else 0  # a final run did every step
     action = None if final else action
     for i, title in enumerate(plan, 1):
         mark = "✓" if i < n else "→" if i == n else " "
         tail = f" — {action}" if i == n and action else ""
-        out.append(f"    {mark} " + short(f"{i} {title}{tail}"))
+        rest.append(f"    {mark} " + short(f"{i} {title}{tail}"))
     if action and not (plan and step):
-        out.append(f"    {action}")
+        rest.append(f"    {action}")
     if tested:
-        out.append(f"  {tested}")
-    return out
+        rest.append(f"  {tested}")
+    return dict(
+        head=head,
+        done=[f"  ✓ {s[0]}" for s in stages if s[2] is not None],
+        stage=current and dict(text=current[0], t=current[1]),
+        rest=rest,
+        final=bool(final),
+        t=final["t"] if final else records[-1]["t"] if records else 0,
+    )
+
+
+def render(task, records, now=None):
+    """The step list `harness watch` shows (see `view`). `now` is seconds since the run started
+    (None: the last record's time)."""
+    v = view(records)
+    elapsed = v["t"] if v["final"] or now is None else now
+    head = f"harness {task} · {clock(elapsed)}" + (f" · {v['head']}" if v["head"] else "")
+    out = [short(head, WIDTH + 30), *v["done"]]
+    if v["stage"]:
+        out.append(f"  → {v['stage']['text']} · {clock(elapsed - v['stage']['t'])}")
+    return out + v["rest"]

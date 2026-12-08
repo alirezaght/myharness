@@ -14,7 +14,11 @@ def test_plugin_carries_only_the_request_path():
     files = sorted(
         p.relative_to(PLUGIN).as_posix()
         for p in PLUGIN.rglob("*")
-        if p.is_file() and "vendor" not in p.parts and "__pycache__" not in p.parts
+        if p.is_file()
+        and "vendor" not in p.parts
+        and "__pycache__" not in p.parts
+        # the types Claude Code lays beside a loaded mod for the editor
+        and not p.relative_to(PLUGIN).as_posix().startswith(".claude-plugin/types/")
     )
     assert files == [
         ".claude-plugin/plugin.json",
@@ -23,9 +27,12 @@ def test_plugin_carries_only_the_request_path():
         "codex-skills/harness/SKILL.md",
         "hooks/codex-hooks.json",
         "hooks/hooks.json",
+        "hooks/progress.tsx",  # the live progress card (#318)
         "scripts/harness",
         "scripts/intake.py",
         "skills/harness/SKILL.md",
+        "tests/progress.test.tsx",
+        "types/index.d.ts",
     ]
     for manifest in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json"):
         assert "mcpServers" not in json.loads((PLUGIN / manifest).read_text())

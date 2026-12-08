@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -1646,6 +1647,15 @@ def test_harness_run_prints_progress_before_the_result_and_wait_goes_on_from_the
     tests_at = next(i for i, line in enumerate(lines) if "tests: 1 failed" in line)
     assert writer_at < tests_at < result_at
     assert len(out) < 2000, "the output the outer model reads stays small"
+    # the plugin's progress card finds the step list through the note the wait leaves
+    from harness.core.store import task_index
+
+    live = task_index().parent / "live"
+    for name in (f"{task}.json", "latest.json"):
+        note = json.loads((live / name).read_text())
+        assert note["task"] == task
+        shown = json.loads(Path(note["view"]).read_text())
+        assert shown["task"] == task and shown["final"] and shown["head"].startswith("APPROVED")
     # a later wait prints only the result: the progress was already shown
     assert cli.main(["wait", task]) == 0
     again = capsys.readouterr().out
@@ -1668,3 +1678,49 @@ def test_watch_follows_a_live_run_and_exits_when_it_is_final(repo, monkeypatch, 
     monkeypatch.chdir(repo["repo"])
     assert cli.main(["watch"]) == 0
     assert capsys.readouterr().out.rstrip().endswith(f"task {task}: APPROVED")
+
+
+def test_short_waits_each_print_only_the_new_progress_lines_then_the_result(
+    repo, monkeypatch, capsys
+):
+    # Codex draws no command output live: its skill checks in with `--wait 150`, and each wait
+    # prints the lines new since the last one, until the result.
+    from harness.core import progress
+
+    store = Store(repo["repo"])
+    task = store.create("Add clamp(x): values above 10 become 10.")
+    log = progress.Progress(store.folder(task))
+    monkeypatch.setattr(cli, "_worker", lambda store, task: 4242)  # a worker is running
+    log.stage("writer, round 1", writer=True)
+    log.emit("edit", "edit calc.py")
+    assert cli.main(["wait", task, "--repository", str(repo["repo"]), "--wait", "0"]) == 4
+    first = capsys.readouterr().out
+    log.emit("tests", "tests: 1 failed — test_edges: assert 5 == 0")
+    log.outcome("writer, round 1: done (0:40)")
+    assert cli.main(["wait", task, "--repository", str(repo["repo"]), "--wait", "0"]) == 4
+    second = capsys.readouterr().out
+    lines = [row.split(" ", 1)[1] for row in first.splitlines()[:-1]]
+    assert lines == ["writer, round 1", "  edit calc.py"]
+    lines = [row.split(" ", 1)[1] for row in second.splitlines()[:-1]]
+    assert lines == [
+        "  tests: 1 failed — test_edges: assert 5 == 0",
+        "writer, round 1: done (0:40)",
+    ]
+    for out in (first, second):  # and how to keep waiting, the same way
+        assert out.splitlines()[-1].endswith(
+            f"`harness wait {task} --wait 0` the same way to keep waiting"
+        )
+    # the run ends: the last wait prints what is left, then the result (one a real run made)
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    other = store.create("Add clamp(x): values above 10 become 10.")
+    finished = Run(store, other, repo["repo"], executable=str(repo["fake"]), home=repo["home"])
+    finished = finished.execute()
+    assert finished["status"] == "approved"
+    capsys.readouterr()  # what that run printed
+    log.emit("final", "APPROVED · 1 round(s) · 2,220 tokens")
+    store.finish(task, {**finished, "task": task})
+    assert cli.main(["wait", task, "--repository", str(repo["repo"]), "--wait", "0"]) == 0
+    last = capsys.readouterr().out.splitlines()
+    assert last[0].endswith("APPROVED · 1 round(s) · 2,220 tokens")
+    assert not any("edit calc.py" in row or "tests:" in row for row in last)
+    assert any(row.startswith(f"task {task}: APPROVED") for row in last)
