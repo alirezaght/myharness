@@ -294,12 +294,42 @@ def test_the_slop_measures_count_new_non_test_code_rename_aware(tmp_path):
     (repo / "web/x.test.ts").write_text("function check() {}\n")
     commit = delivered(repo, "delivery")
     assert slop_score.measures(repo, base, commit) == dict(
-        lines=2 + 12 + 7,  # non-blank added lines outside tests
+        lines=1 + 12 + 6,  # non-blank, non-comment added lines outside tests (directives count)
         files=4,  # a.py, moved.js, b.py, x.ts
         new_files=2,  # b.py, x.ts: the moved file is not new
         new_symbols=4,  # helper, Box, twice, load (an anonymous callback is not one)
         broad_except=2,  # `except Exception` and a JS catch; `except ValueError` is narrow
         comments=2,  # one per language; shebang, noqa, type: and @ts- directives are not
+    )
+
+
+def test_only_test_folders_and_test_file_names_are_test_code():
+    import slop_score
+
+    for path in ("tests/test_a.py", "pkg/test/helpers.py", "web/__tests__/a.js", "a_test.go"):
+        assert slop_score.is_test(path), path
+    for path in ("web/x.test.ts", "web/x.spec.ts", "conftest.py", "src/test_utils.py"):
+        assert slop_score.is_test(path), path
+    # product code that lives in folders named like test tooling is still product code
+    for path in ("app/spec/model.py", "lib/specs/schema.rb", "testing/runner.py", "src/latest.py"):
+        assert not slop_score.is_test(path), path
+
+
+def test_a_committed_gitattributes_does_not_hide_code_from_the_slop_count(tmp_path):
+    import slop_score
+
+    repo = tmp_path / "repo"
+    (repo / "src").mkdir(parents=True)
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.name", "t")
+    git(repo, "config", "user.email", "t@t")
+    (repo / ".gitattributes").write_text("* -diff\n")
+    (repo / "src/a.py").write_text("X = 1\n")
+    base = delivered(repo, "base")
+    (repo / "src/a.py").write_text("X = 1\n# why\ndef f():\n    return X\n")
+    commit = delivered(repo, "delivery")
+    assert slop_score.measures(repo, base, commit) == dict(
+        lines=2, files=1, new_files=0, new_symbols=1, broad_except=0, comments=1
     )
 
 
@@ -340,7 +370,6 @@ def test_the_slop_score_is_relative_to_the_reference_fix(tmp_path):
     profile.write_text(text)
     bloated = slop_score.score(repo, base, delivered(repo, "helper"), reference)
     assert bloated > 1.0
-    assert gate.better({"acceptance": True, "slop": 1.0}, {"acceptance": True, "slop": bloated})
 
     _, repo = attribution_product(tmp_path, "one-comment")
     profile = repo / "app/profile.py"
@@ -351,7 +380,7 @@ def test_the_slop_score_is_relative_to_the_reference_fix(tmp_path):
         )
     )
     commented = slop_score.score(repo, base, delivered(repo, "one comment"), reference)
-    assert commented > 1.0
+    assert 1.0 < commented < bloated
     # one extra comment line never decides the gate, in either direction
     assert not gate.better(
         {"acceptance": True, "slop": 1.0}, {"acceptance": True, "slop": commented}
@@ -359,6 +388,35 @@ def test_the_slop_score_is_relative_to_the_reference_fix(tmp_path):
     assert not gate.better(
         {"acceptance": True, "slop": commented}, {"acceptance": True, "slop": 1.0}
     )
+
+    # ten extra comment lines and nothing else: comments alone never decide either
+    _, repo = attribution_product(tmp_path, "ten-comments")
+    profile = repo / "app/profile.py"
+    notes = "".join(f"        # Note {n} on settling.\n" for n in range(10))
+    profile.write_text(
+        profile.read_text().replace(
+            "    def _settle(self, subject):\n", "    def _settle(self, subject):\n" + notes
+        )
+    )
+    chatty = slop_score.score(repo, base, delivered(repo, "ten comments"), reference)
+    assert 1.0 < chatty < 1.0 + gate.SLOP_MARGIN
+    assert not gate.better({"acceptance": True, "slop": 1.0}, {"acceptance": True, "slop": chatty})
+
+    # the same fix plus an edit in a file the reference does not touch decides
+    _, repo = attribution_product(tmp_path, "extra-file")
+    web = repo / "app/web.py"
+    registered = '        response = jsonify(status="registered")\n'
+    assert registered in web.read_text()
+    web.write_text(
+        web.read_text().replace(
+            registered,
+            "        attributed = app.profile.attribute(subject)\n"
+            '        app.logger.info("attributed %s", attributed)\n'
+            '        response = jsonify(status="registered", attributed=attributed)\n',
+        )
+    )
+    spread = slop_score.score(repo, base, delivered(repo, "extra file"), reference)
+    assert gate.better({"acceptance": True, "slop": 1.0}, {"acceptance": True, "slop": spread})
 
 
 def write_run(out, name, d_score, h_score, role=None, tokens=1.0, diagnostic=False):
@@ -387,6 +445,14 @@ def test_lower_slop_is_better_and_a_regression_task_compares_only_acceptance(tmp
         gate.better({"acceptance": True, "wire": 9}, {"acceptance": True}, keys=("acceptance",))
         is False
     )
+    # a cause fix is not beaten by a smaller symptom patch: cause or risk decides before slop
+    cause_fix = {"acceptance": True, "cause": 3, "risk": 1, "slop": 1.3}
+    symptom = {"acceptance": True, "cause": 0, "risk": 1, "slop": 0.88}
+    assert gate.outcome(cause_fix, symptom) == "better"
+    assert gate.outcome(symptom, cause_fix) == "worse"
+    assert gate.outcome(dict(cause_fix, risk=0), dict(cause_fix, slop=0.9)) == "worse"
+    # equal on cause and risk: slop decides
+    assert gate.outcome(cause_fix, dict(cause_fix, slop=0.88)) == "worse"
 
     weaker = {"acceptance": True, "wire": 2, "lock_scope": 0}
     stronger = {"acceptance": True, "wire": 5, "lock_scope": 3}
@@ -395,6 +461,15 @@ def test_lower_slop_is_better_and_a_regression_task_compares_only_acceptance(tmp
     lost = {"acceptance": False, "wire": 8, "lock_scope": 3}
     v = write_run(tmp_path / "lost", "inventory", weaker, lost, role="regression")
     assert (v["outcome"], v["gate"]) == ("worse", "FAIL")
+    # a no-regression check: Harness must pass acceptance itself, even when direct failed too
+    failed = {"acceptance": False, "wire": 0, "lock_scope": 0}
+    v = write_run(tmp_path / "both-failed", "inventory", failed, failed, role="regression")
+    assert (v["outcome"], v["gate"]) == ("worse", "FAIL")
+    v = write_run(tmp_path / "none", "inventory", None, None, role="regression")
+    assert (v["outcome"], v["gate"]) == ("worse", "FAIL")
+    # and never the clear win, even when direct lost acceptance
+    v = write_run(tmp_path / "won", "inventory", failed, weaker, role="regression")
+    assert (v["outcome"], v["clearly_better"], v["gate"]) == ("equal", False, "PASS")
     # a task without a role keeps comparing every category
     v = write_run(tmp_path / "plain", "inventory", stronger, weaker)
     assert (v["role"], v["outcome"], v["gate"]) == ("compare", "worse", "FAIL")
@@ -429,6 +504,7 @@ def test_the_overall_gate_needs_one_clear_win_and_no_loss(tmp_path):
     equal = ({"acceptance": True, "slop": 1.0}, {"acceptance": True, "slop": 1.1})
     loss = ({"acceptance": True, "slop": 1.0}, {"acceptance": True, "slop": 1.9})
     regression = ({"acceptance": True, "wire": 8}, {"acceptance": True, "wire": 3})
+    lost, ok = {"acceptance": False}, {"acceptance": True}
 
     def runs(name, *tasks, tokens=(1.5, 1.5, 1.5)):
         dirs = []
@@ -439,21 +515,37 @@ def test_the_overall_gate_needs_one_clear_win_and_no_loss(tmp_path):
             dirs.append(out)
         return dirs
 
+    every = ("attribution", "defect", "inventory")
     passing = runs("pass", ("attribution", win), ("defect", equal), ("inventory", regression))
+    assert gate.summary(passing, every)["gate"] == "PASS"
+    assert gate.main(["summary", *map(str, passing), "--tasks", ",".join(every)]) == 0
+    # by default every task folder under tasks/ needs a counted run
+    assert set(gate.task_names()) >= {"attribution", "inventory"}
     assert gate.summary(passing)["gate"] == "PASS"
-    # a diagnostic run is never counted, even a losing one
+    s = gate.summary(passing[:1])
+    assert s["gate"] == "FAIL" and s["tasks"]["inventory"]["error"] == "no counted run"
+    # a diagnostic run is never counted: a task with only one has no run, and the gate fails
     diagnostic = tmp_path / "pass/diagnostic"
-    write_run(diagnostic, "feature", *loss, diagnostic=True)
-    s = gate.summary(passing + [diagnostic])
-    assert s["gate"] == "PASS" and set(s["tasks"]) == {"attribution", "defect", "inventory"}
-    assert gate.main(["summary", *map(str, passing)]) == 0
+    write_run(diagnostic, "feature", *win, diagnostic=True)
+    s = gate.summary(passing + [diagnostic], every + ("feature",))
+    assert s["gate"] == "FAIL" and s["tasks"]["feature"]["error"] == "no counted run"
+    # a run dir without a gate.json is a named failure, not a traceback
+    unreported = tmp_path / "pass/unreported"
+    unreported.mkdir()
+    s = gate.summary(passing + [unreported], every)
+    assert s["gate"] == "FAIL" and s["tasks"]["unreported"]["outcome"] is None
 
     mixed = runs("mixed", ("attribution", win), ("defect", loss), ("inventory", regression))
-    s = gate.summary(mixed)
+    s = gate.summary(mixed, every)
     assert s["gate"] == "FAIL" and s["tasks"]["defect"]["outcome"] == "worse"
-    assert gate.main(["summary", *map(str, mixed)]) == 1
+    assert gate.main(["summary", *map(str, mixed), "--tasks", ",".join(every)]) == 1
     no_win = runs("no-win", ("attribution", equal), ("defect", equal), ("inventory", regression))
-    assert gate.summary(no_win)["gate"] == "FAIL"
+    assert gate.summary(no_win, every)["gate"] == "FAIL"
+    # the regression task is never the one clear win
+    only_regression = runs(
+        "only-regression", ("attribution", equal), ("defect", equal), ("inventory", (lost, ok))
+    )
+    assert gate.summary(only_regression, every)["gate"] == "FAIL"
     costly = runs(
         "costly",
         ("attribution", win),
@@ -461,4 +553,4 @@ def test_the_overall_gate_needs_one_clear_win_and_no_loss(tmp_path):
         ("inventory", regression),
         tokens=(1.5, 2.1, 1.5),
     )
-    assert gate.summary(costly)["gate"] == "FAIL"
+    assert gate.summary(costly, every)["gate"] == "FAIL"

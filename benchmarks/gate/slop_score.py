@@ -4,7 +4,7 @@ The grader counts with git and its own small parsing. It never imports Harness: 
 share the blind spots of the product it grades. Every measure counts non-test code only, on the
 diff from the task's base, rename-aware (a moved file is not new):
 
-- lines: non-blank added lines;
+- lines: non-blank added lines that are not comments;
 - files: files touched;
 - new_files: files added;
 - new_symbols: added Python `def`/`class`, JS/TS `function`/`class` and `const f = (...) =>`;
@@ -16,6 +16,8 @@ diff from the task's base, rename-aware (a moved file is not new):
 the mean over the measures of `1 + (delivered - reference) / max(reference, 1)`. Where the reference
 has a measure (>= 1) that is `delivered / reference`; where it has none, a delivery without any
 scores 1 too, so the reference fix itself scores exactly 1.0 and each measure weighs the same.
+The comments' excess is capped at 1 (and comment lines are not counted in `lines`), so comments
+alone move the score by at most 1/7: never past the gate's slop margin.
 """
 
 import re
@@ -27,8 +29,9 @@ from pathlib import Path, PurePosixPath
 from statistics import mean
 
 KEYS = ("lines", "files", "new_files", "new_symbols", "broad_except", "comments")
-TEST_DIRS = {"test", "tests", "__tests__", "spec", "specs", "testing"}
+TEST_DIRS = {"test", "tests", "__tests__"}
 TEST_NAME = re.compile(r"(test_.*|.*_test|.*\.(test|spec)|conftest|[A-Z]\w*Tests?)\.\w+$")
+CAP = {"comments": 1.0}  # comments alone never decide: at most 1/7 of the score
 PROSE = {".md", ".markdown", ".rst", ".txt", ".adoc"}
 SYMBOL = re.compile(
     r"^\s*(export\s+)?(default\s+)?(abstract\s+)?(async\s+)?"
@@ -71,7 +74,9 @@ def _unquote(path):
 
 def _diff(cwd, *spec):
     """Measures and touched non-test files of the diff `spec` (`base commit` or `--cached base`)."""
-    flags = ("--no-color", "--no-ext-diff", "-M", "--src-prefix=a/", "--dst-prefix=b/")
+    # A committed .gitattributes (`-diff`, a textconv driver) must not hide code from the count.
+    flags = ("--no-color", "--no-ext-diff", "--text", "--no-textconv", "-M")
+    flags += ("--src-prefix=a/", "--dst-prefix=b/")
     names = _git(cwd, "diff", *flags, "--name-status", "-z", *spec).split("\0")
     touched, new = set(), set()
     i = 0
@@ -102,12 +107,13 @@ def _diff(cwd, *spec):
             text = line.strip()
             if not text:
                 continue
-            counts["lines"] += 1
-            if prose:
+            if not prose and text.startswith(("#", "//")) and not DIRECTIVE.match(text):
+                counts["comments"] += 1
                 continue
-            counts["new_symbols"] += bool(SYMBOL.match(line))
-            counts["broad_except"] += bool(BROAD.search(line))
-            counts["comments"] += text.startswith(("#", "//")) and not DIRECTIVE.match(text)
+            counts["lines"] += 1
+            if not prose:
+                counts["new_symbols"] += bool(SYMBOL.match(line))
+                counts["broad_except"] += bool(BROAD.search(line))
     return counts, touched
 
 
@@ -140,7 +146,9 @@ def compare(repo, base, commit, reference):
         fix, fix_touched = _diff(tree, "--cached", base)
     delivered["outside"] = len(touched - fix_touched)
     fix["outside"] = 0
-    score = mean(1 + (delivered[k] - fix[k]) / max(fix[k], 1) for k in delivered)
+    excess = {k: (delivered[k] - fix[k]) / max(fix[k], 1) for k in delivered}
+    excess["comments"] = min(excess["comments"], CAP["comments"])
+    score = mean(1 + e for e in excess.values())
     return dict(delivered=delivered, reference=fix, score=round(score, 4))
 
 

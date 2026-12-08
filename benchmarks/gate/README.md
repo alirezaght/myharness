@@ -28,19 +28,27 @@ Add `--direct-from DIR` to rerun only the harness arm against an earlier direct 
   - whether the delivered tests kill three lock-scope mutants (majority of three runs).
 
 - **Slop:** for a task with a `reference` fix, `slop_score.py` counts on the delivered diff's
-  non-test code, rename-aware: non-blank lines added, files touched, new files, new functions and
-  classes, broad exception handlers, comment lines, and files touched outside the reference fix.
-  Each is divided by the reference's own (at least 1) and the seven are averaged, so the reference
-  fix scores 1.0 and lower is better. The grader counts with git and does not import Harness. If
-  the reference no longer applies, the arm's `slop` is `None` and slop is not compared.
+  non-test code, rename-aware: non-blank non-comment lines added, files touched, new files, new
+  functions and classes, broad exception handlers, comment lines, and files touched outside the
+  reference fix. Each measure contributes `1 + (delivered - reference) / max(reference, 1)` and the
+  seven are averaged, so the reference fix scores 1.0 and lower is better. The comments' excess is
+  capped at 1, so comments alone add at most 1/7 ≈ 0.14 however many there are. Test files are
+  those under a `test`, `tests` or `__tests__` folder, or named `test_*`, `*_test.*`, `*.test.*`,
+  `*.spec.*`. The grader counts with git (`--text --no-textconv`, so `.gitattributes` cannot hide
+  code) and does not import Harness. If the reference no longer applies, the arm's `slop` is `None`
+  and slop is not compared.
 
 ## Gate
 
 Each task has a `role` in `task.json`:
-- `compare` (the default): every grading category counts. `slop` is lower-is-better and decides
-  only beyond 0.3, so one extra comment line never does. `cause` and `risk` are ordinary
-  higher-is-better categories.
-- `regression` (`inventory`): only `acceptance` counts. It must not get worse.
+- `compare` (the default): every grading category counts. `cause` and `risk` are ordinary
+  higher-is-better categories. `slop` is lower-is-better and decides only beyond 0.3: comments
+  alone (at most 1/7 ≈ 0.14) never do, an extra file the reference does not touch adds 2/7 ≈ 0.29
+  (`files` and `outside`) plus its lines, a new function 1/7. Slop is compared only when the arms
+  are equal on `cause` and `risk`: when they differ, that difference decides, so a cause fix is
+  never beaten by a smaller symptom patch.
+- `regression` (`inventory`): a no-regression check. Harness passes only if its own `acceptance`
+  passes; the other categories do not count. It is `equal` or `worse`, never the clear win.
 
 One run's verdict (`report`) is `better`, `equal` or `worse` (any compared category worse). Harness
 passes the run when all of the following hold:
@@ -49,14 +57,15 @@ passes the run when all of the following hold:
 - for a `compare` task, it is clearly better: no category is worse and at least one is better. For
   a `regression` task, it is not worse.
 
-The overall gate takes one run per task. Diagnostic runs are left out:
+The overall gate takes one counted run per task. Diagnostic runs are not counted:
 
 ```sh
-python3 benchmarks/gate/gate.py summary RUN_DIR...
+python3 benchmarks/gate/gate.py summary RUN_DIR... [--tasks attribution,inventory]
 ```
 
-It passes when Harness is clearly better on at least one task, worse on none, and within 2× on
-every task.
+Every task under `tasks/` (or in `--tasks`) needs a counted run; a missing one, or a run dir
+without `gate.json`, is a named failure. It passes when Harness is clearly better on at least one
+task, worse on none, and within 2× on every task.
 
 ## Early stop
 

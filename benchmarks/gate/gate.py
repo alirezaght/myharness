@@ -40,9 +40,11 @@ import slop_score  # noqa: E402
 REPO = HERE.parents[1]
 PLUGIN = REPO / "plugins/myharness"
 LIMIT = 2.0
-# One extra comment line moves the slop score by at most 2/7 (1/7 in `lines`, 1/7 in `comments`, of
-# the seven measures): a slop difference decides only above that.
+# Comments alone move the slop score by at most 1/7 (their excess is capped at 1, of seven
+# measures): a slop difference decides only above this margin.
 SLOP_MARGIN = 0.3
+# A difference on these decides before slop: a cause fix is not beaten by a smaller symptom patch.
+SLOP_DEFERS_TO = ("cause", "risk")
 MAX_TURNS = 4
 REPLY = (
     "Developer: the request is the complete specification and I have nothing to add. Take your "
@@ -347,9 +349,13 @@ def grade_arm(out, name, folder, task, grader):
 
 def _sides(h, d, lower, keys):
     """Per compared category: (harness, direct) with higher better. A category in `lower` that
-    either side lacks or left ungraded (None) is no comparison."""
+    either side lacks or left ungraded (None) is no comparison, and so is `slop` when the arms
+    differ on `cause` or `risk`."""
     pairs = {}
+    decided = any((h.get(k) or 0) != (d.get(k) or 0) for k in SLOP_DEFERS_TO if k in h or k in d)
     for k in sorted(set(keys) if keys is not None else set(h) | set(d)):
+        if k == "slop" and decided:
+            continue
         if k in lower:
             if h.get(k) is None or d.get(k) is None:
                 continue
@@ -403,12 +409,15 @@ def verdict(out):
         seconds=round(h["seconds"] / max(d["seconds"], 1), 2),
     )
     ds, hs = (d.get("quality") or {}).get("score"), (h.get("quality") or {}).get("score")
-    keys = ("acceptance",) if role == "regression" else None
-    result = outcome(hs, ds, keys=keys)
+    if role == "regression":
+        # A no-regression check: Harness must pass acceptance itself. It is never the clear win.
+        result = "equal" if (hs or {}).get("acceptance") else "worse"
+    else:
+        result = outcome(hs, ds)
     within = not h["stopped"] and ratio["tokens"] < LIMIT and ratio["seconds"] < LIMIT
     # A compare task passes on its own only when Harness is clearly better; a regression task
     # when it is not worse.
-    passed = within and (result != "worse" if role == "regression" else result == "better")
+    passed = within and (result == "equal" if role == "regression" else result == "better")
     gate = "PASS" if passed else "FAIL"
     return dict(
         task=name,
@@ -432,19 +441,33 @@ def report(out):
     return v
 
 
-def summary(runs):
-    """The overall gate over one run per task (each run dir's `gate.json`; diagnostic runs are
-    left out): Harness clearly better on at least one task, worse on none, and within 2x tokens
-    and time on every task."""
-    tasks = {}
+def task_names():
+    """Every benchmark task: the folders under `tasks/` with a task.json."""
+    return sorted(p.parent.name for p in (HERE / "tasks").glob("*/task.json"))
+
+
+def summary(runs, tasks=None):
+    """The overall gate over one counted run per task (each run dir's `gate.json`; diagnostic runs
+    are left out). Every task in `tasks` (default: all of `tasks/`) needs one. Harness must be
+    clearly better on at least one task, worse on none, and within 2x tokens and time on every
+    task."""
+    rows = {}
     for run in map(Path, runs):
-        v = json.loads((run / "gate.json").read_bytes())
+        try:
+            v = json.loads((run / "gate.json").read_bytes())
+        except (OSError, ValueError) as exc:
+            setup = run / "setup.json"
+            name = run.name
+            if setup.exists():
+                name = (json.loads(setup.read_bytes()).get("task") or {}).get("name") or name
+            rows[name] = dict(run=str(run), outcome=None, within_budget=False, error=str(exc))
+            continue
         if v["gate"].startswith("DIAGNOSTIC"):
             continue
         name = v.get("task") or run.name
-        if name in tasks:
+        if name in rows:
             raise SystemExit(f"two runs for task {name!r}: give one run per task")
-        tasks[name] = dict(
+        rows[name] = dict(
             run=str(run),
             role=v.get("role", "compare"),
             outcome=v.get("outcome"),
@@ -452,13 +475,16 @@ def summary(runs):
             ratio=v.get("ratio"),
             gate=v["gate"],
         )
-    rows = tasks.values()
+    for name in task_names() if tasks is None else tasks:
+        rows.setdefault(
+            name, dict(run=None, outcome=None, within_budget=False, error="no counted run")
+        )
     passed = (
-        bool(tasks)
-        and all(t["within_budget"] and t["outcome"] in ("better", "equal") for t in rows)
-        and any(t["outcome"] == "better" for t in rows)
+        bool(rows)
+        and all(t["within_budget"] and t["outcome"] in ("better", "equal") for t in rows.values())
+        and any(t["outcome"] == "better" for t in rows.values())
     )
-    return dict(tasks=tasks, gate="PASS" if passed else "FAIL")
+    return dict(tasks=rows, gate="PASS" if passed else "FAIL")
 
 
 def main(argv=None):
@@ -484,11 +510,12 @@ def main(argv=None):
     p.add_argument("out", type=Path)
     s = sub.add_parser("summary", help="the overall gate over one run dir per task")
     s.add_argument("runs", type=Path, nargs="+")
+    s.add_argument("--tasks", help="comma-separated task names (default: every task in tasks/)")
     args = parser.parse_args(argv)
     if args.cmd == "report":
         return 0 if report(args.out)["gate"] == "PASS" else 1
     if args.cmd == "summary":
-        result = summary(args.runs)
+        result = summary(args.runs, args.tasks.split(",") if args.tasks else None)
         print(json.dumps(result, indent=2))
         return 0 if result["gate"] == "PASS" else 1
     folder, task, spec, grader = load_task(args.task)
