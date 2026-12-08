@@ -8,7 +8,9 @@ python3 benchmarks/gate/gate.py run --task inventory --out /tmp/gate-run
 python3 benchmarks/gate/gate.py report /tmp/gate-run
 ```
 
-Add `--direct-from DIR` to rerun only the harness arm against an earlier direct arm.
+Add `--direct-from DIR` to rerun only the harness arm against an earlier direct arm. It copies
+`DIR/direct`; do not reuse a run made before arms ran in their own workspaces (#313): its direct
+arm may carry a reflog naming the task folder, and its transcripts may quote it.
 
 A spec that names `{python}` gives both arms a prepared interpreter for the seed's tests: the
 task's `python`, or else `GATE_PYTHON` (for `stale-cache`, any interpreter with Flask and pytest).
@@ -31,9 +33,12 @@ Graders never use it: they run in the task's `image`.
 
 An arm gets a clone of `seed.bundle` and the spec, nothing else from the task folder (which holds
 the oracle, the reference and the variants). Arms are not sandboxed, so nothing they can reach
-names that folder or this repository while they run: the clone is made from a temporary copy of
-the bundle and its reflog is dropped, the harness arm loads a temporary copy of the plugin, and
-`setup.json` is written and both arms are graded only after both arms are done.
+names that folder, this repository or the other arm while they run:
+- each arm works in a fresh temporary directory outside the run dir, and moves into the run dir
+  (`out/direct`, `out/harness`) only once it is done; the run dir is closed (mode 000) meanwhile;
+- the clone is made from a temporary copy of the bundle and its reflog is dropped;
+- the harness arm loads a temporary copy of the plugin;
+- `setup.json` is written and both arms are graded only after both arms are done.
 
 ## Measured
 

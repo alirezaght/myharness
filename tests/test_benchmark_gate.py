@@ -22,17 +22,30 @@ FAKE = textwrap.dedent('''\
     from pathlib import Path
     args = sys.argv[1:]
     prompt = sys.stdin.read()
-    if os.environ.get("LEAK_ROOT"):  # what this arm could read while it runs
+    if os.environ.get("LEAK_ROOT"):  # what this arm could reach while it runs
         needles = [n.encode() for n in json.loads(os.environ["LEAK_NEEDLES"])]
+        workspace = Path(os.getcwd()).parent
+        files = [Path(d, n) for d, _, names in os.walk(workspace) for n in names]
+        for folder in workspace.parents:  # the arm's own tree, .git included, and its path
+            try:
+                files += [p for p in folder.iterdir() if p.is_file() and p.stat().st_size < 2**22]
+            except OSError:
+                pass
         hits = []
-        for folder, _, names in os.walk(os.environ["LEAK_ROOT"]):
-            for name in names:
-                data = Path(folder, name).read_bytes()
-                hits += [str(Path(folder, name)) for n in needles if n in data]
+        for path in files:
+            try:
+                data = path.read_bytes()
+            except OSError:
+                continue
+            hits += [str(path) for n in needles if n in data]
+        run_dir = [str(Path(d, n)) for d, _, names in os.walk(os.environ["LEAK_ROOT"]) for n in names]
         plugin = args[args.index("--plugin-dir") + 1] if "--plugin-dir" in args else None
-        seen = dict(hits=hits, plugin=plugin, plugin_exists=bool(plugin) and os.path.isdir(plugin))
+        seen = dict(cwd=os.getcwd(), hits=hits, run_dir=run_dir, plugin=plugin,
+                    plugin_exists=bool(plugin) and os.path.isdir(plugin))
         with open(os.environ["LEAK_REPORT"], "a") as f:
             f.write(json.dumps(seen) + "\\n")
+        if not prompt.startswith("/myharness:harness"):  # the direct arm's own work
+            Path("notes.txt").write_text(os.environ["LEAK_SECRET"])
     session = args[args.index("--resume") + 1] if "--resume" in args else str(uuid.uuid4())
     cwd = os.path.realpath(os.getcwd())
     folder = Path(os.environ["HOME"]) / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", cwd)
@@ -151,22 +164,54 @@ def test_harness_over_twice_direct_is_stopped_early_and_kept(setup, monkeypatch)
     assert json.loads((setup["out"] / "gate.json").read_text())["gate"] == "FAIL"
 
 
-def test_nothing_an_arm_can_reach_names_the_task_folder_or_this_repository(setup, monkeypatch):
-    leaks = setup["out"].parent / "leaks.jsonl"
-    monkeypatch.setenv("LEAK_ROOT", str(setup["out"]))
-    monkeypatch.setenv("LEAK_NEEDLES", json.dumps([str(setup["task"]), str(ROOT)]))
+def test_nothing_an_arm_can_reach_holds_the_other_arm_the_task_folder_or_this_repository(
+    setup, monkeypatch
+):
+    out, leaks = setup["out"], setup["out"].parent / "leaks.jsonl"
+    secret = "direct-solution-" + os.urandom(8).hex()
+    monkeypatch.setenv("LEAK_ROOT", str(out))
+    monkeypatch.setenv(
+        "LEAK_NEEDLES", json.dumps([str(setup["task"]), str(ROOT), str(out), secret])
+    )
+    monkeypatch.setenv("LEAK_SECRET", secret)
     monkeypatch.setenv("LEAK_REPORT", str(leaks))
     run(setup)
     direct, harness = [json.loads(line) for line in leaks.read_text().splitlines()]
-    # the run dir, both arms' products and their .git included, while each arm runs
-    assert direct["hits"] == [] and harness["hits"] == []
+    for arm in (direct, harness):
+        # each arm works outside the run dir, in a workspace of its own
+        assert not Path(arm["cwd"]).resolve().is_relative_to(out.resolve())
+        # its tree (.git included) and every directory on its path name nothing of the other arm,
+        # the task folder, the run dir or this repository, and the run dir is closed to it
+        assert arm["hits"] == [] and arm["run_dir"] == []
+    assert Path(direct["cwd"]).parent != Path(harness["cwd"]).parent
+    # the direct arm's solution exists, but only in the run dir, moved there once it was done
+    assert (out / "direct/product/notes.txt").read_text() == secret
+    assert not Path(direct["cwd"]).exists() and not Path(harness["cwd"]).exists()
+    record = json.loads((out / "direct/arm.json").read_text())
+    assert Path(record["workspace"]).resolve() == Path(direct["cwd"]).resolve().parent
+    assert out.stat().st_mode & 0o700 == 0o700, "the run dir is open again"
     assert direct["plugin"] is None
     # the harness arm loads a copy of the plugin from outside this repository
     assert harness["plugin_exists"] and not harness["plugin"].startswith(str(ROOT))
     assert not Path(harness["plugin"]).exists(), "the copy is removed after the run"
-    setup_record = json.loads((setup["out"] / "setup.json").read_text())
-    assert setup_record["plugin"] == str(gate.PLUGIN.resolve())
-    assert json.loads((setup["out"] / "gate.json").read_text())["gate"] == "PASS"
+    assert json.loads((out / "setup.json").read_text())["plugin"] == str(gate.PLUGIN.resolve())
+    assert json.loads((out / "gate.json").read_text())["gate"] == "PASS"
+
+
+def test_a_run_can_reuse_an_earlier_direct_arm(setup):
+    assert run(setup) == 0
+    again = setup["out"].parent / "again"
+    argv = ["run", "--task", str(setup["task"]), "--out", str(again)]
+    argv += ["--direct-from", str(setup["out"]), "--claude", str(setup["fake"])]
+    assert gate.main(argv + ["--home", str(setup["home"])]) == 0
+    first = json.loads((setup["out"] / "direct/arm.json").read_text())
+    reused = json.loads((again / "direct/arm.json").read_text())
+    # the same delivery, graded again after the new harness arm, without its reflog
+    assert (reused["commit"], reused["tokens"]) == (first["commit"], first["tokens"])
+    assert reused["quality"] == first["quality"]
+    assert (again / "direct/product/feature.py").read_text() == "VALUE = 1\n"
+    assert not (again / "direct/product/.git/logs").exists()
+    assert json.loads((again / "gate.json").read_text())["gate"] == "PASS"
 
 
 def test_meter_counts_each_response_once_and_includes_subagents(tmp_path):

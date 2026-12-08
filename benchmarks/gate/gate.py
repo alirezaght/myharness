@@ -25,6 +25,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -232,9 +233,22 @@ class Watch(threading.Thread):
 
 
 def run_arm(name, out, folder, task, first, argv, env, home, budget=None, harness=False):
-    arm = out / name
+    """Run one arm and move it to `out/name`. The arm works in a fresh temporary directory outside
+    the run dir, so nothing of the other arm, the task folder or the run's records is in it or on
+    its path, and the run dir is closed (mode 000) while it runs, wherever it lives. The arm's
+    product and evidence move into the run dir once it is done."""
+    workspace = Path(tempfile.mkdtemp(prefix="gate-arm-"))
+    mode = stat.S_IMODE(out.stat().st_mode)
+    out.chmod(0)
+    try:
+        return _run_arm(name, workspace, folder, task, first, argv, env, home, budget, harness)
+    finally:
+        out.chmod(mode)
+        shutil.move(str(workspace), str(out / name))
+
+
+def _run_arm(name, arm, folder, task, first, argv, env, home, budget, harness):
     product = arm / "product"
-    arm.mkdir(parents=True)
     seed(folder, task, product)
     start = time.time()
     watch = Watch(arm, start, budget, home)
@@ -310,6 +324,7 @@ def run_arm(name, out, folder, task, first, argv, env, home, budget=None, harnes
     usage = meter.summary(rows)
     record = dict(
         arm=name,
+        workspace=str(arm),
         seconds=round(end - start, 1),
         tokens=usage["tokens"],
         usage=usage,
