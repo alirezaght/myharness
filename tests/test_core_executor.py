@@ -701,8 +701,8 @@ def test_a_coordination_patch_goes_back_to_the_writer_until_the_owner_settles(re
         writers[1]["prompt"]
         .rstrip()
         .endswith(
-            "the CHANGE block again, updated to the change you now deliver, then the TEST_COMMAND "
-            "line last."
+            "only the CHANGE block lines that differ for the change you now deliver (always "
+            "`- CHANGE:`), then the TEST_COMMAND line last, and no other summary."
         )
     )
     # the second change has no coordination left, so the reviewer is not asked again
@@ -875,6 +875,9 @@ def test_a_defect_brief_adds_the_ordering_analysis():
     assert "A risk you can name in code you may change is yours to fix in this change" in flat
     # the chosen fix leaves nothing broken that the writer may change (#313)
     assert "fix what it would still leave of this defect in code you may change" in flat
+    assert (
+        "End your reply with only this block, then the test command, and no other summary" in flat
+    )
     # one analysis, not a CHANGE block and a ROOT CAUSE block
     assert [line for line in prompt.splitlines() if line.strip() == "CHANGE:"] == ["CHANGE:"]
     assert "ROOT CAUSE" not in prompt
@@ -1034,6 +1037,28 @@ def test_a_risk_finding_gets_its_correction_round_and_a_re_review(repo, monkeypa
     reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
     assert len(reviewers) == 2
     assert "read once per item" in reviewers[1]["prompt"], "the re-review checks the finding"
+    # the re-review asks about the finding and the correction's own diff, not the whole change
+    assert "\n1. Cause" in reviewers[0]["prompt"] and "re-review" not in reviewers[0]["prompt"]
+    assert "re-review of a correction" in reviewers[1]["prompt"]
+    # this writer's correction rewrote the files unchanged: the re-review is told so
+    assert (
+        "## The correction (diff since the reviewed change)\nThe correction changed no file."
+        in reviewers[1]["prompt"]
+    )
+    assert "\n1. Cause" not in reviewers[1]["prompt"]
+
+
+def test_a_re_review_gets_the_correction_diff(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "weak-then-strong")
+    monkeypatch.setenv("FAKE_REVIEW", "risk")
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert result["rounds"] == 2
+    second = [c["prompt"] for c in calls(repo) if c["role"] == "reviewer"][1]
+    delta = second.split("## The correction (diff since the reviewed change)\n", 1)[1]
+    delta = delta.split("\n\nThis is a re-review", 1)[0]
+    # only what round 2 changed: the edge tests it added, not round 1's whole change
+    assert "+    assert fee(11) == 5" in delta and "+def fee(x):" not in delta
     assert "cut_skipped" not in {n["code"] for n in result["notes"]}
     writers = [c for c in calls(repo) if c["role"] == "writer"]
     assert "OUT_OF_SCOPE" not in writers[1]["prompt"], "no out-of-scope line without a proposal"
@@ -1311,7 +1336,7 @@ def test_a_mixed_removal_and_risk_round_is_a_fix_round_that_may_grow(repo, monke
     clock(monkeypatch, run)
     result = run.execute()
     writers = [c for c in calls(repo) if c["role"] == "writer"]
-    assert "Fix them within the original request" in writers[1]["prompt"]
+    assert "Fix only what they name, within the original request" in writers[1]["prompt"]
     assert "add nothing else" not in writers[1]["prompt"]
     assert [c["role"] for c in calls(repo)].count("reviewer") == 2
     assert added_source_lines(repo, result["base"], result["commit"]) > added_source_lines(
@@ -1445,3 +1470,20 @@ def test_a_failing_model_free_check_never_blocks_the_run(repo, monkeypatch):
         assert f"check_unavailable ({name}: RuntimeError: check bug)" in text
     remedy = notes[0]["remedy"]
     assert all(name in remedy for name in ("slop", "risk", "coordination", "growth", "size"))
+
+
+def test_a_correction_restates_only_the_change_block_lines_that_changed():
+    from harness.core.executor import analysis, merged
+
+    first = analysis(
+        "CHANGE:\n- CAUSE: two workers charge\n- OWNER: the order book\n"
+        "- CHOICE: a status check\n- CHANGE: check `paid` first"
+    )
+    # the correction restates CHOICE and CHANGE only: the cause and owner stay, the rest is new
+    after = merged(first, analysis("- CHOICE: an atomic claim\n- CHANGE: claim in one UPDATE"))
+    assert after == (
+        "CAUSE: two workers charge\nOWNER: the order book\nCHANGE: claim in one UPDATE\n"
+        "CHOICE: an atomic claim"
+    )
+    assert merged(first, "") == first, "a reply without a block keeps the last one"
+    assert merged("", "") == ""

@@ -133,7 +133,6 @@ def test_the_packet_carries_analysis_candidates_risks_and_the_coordination_quest
         candidates=CANDIDATES,
         risks=RISKS,
         coordination=COORDINATION,
-        previous=["calc.py:2: fee(11) returns 0"],
         command="pytest -q",
     )
     assert "## The writer's CHANGE block\n" + ANALYSIS in text
@@ -142,11 +141,33 @@ def test_the_packet_carries_analysis_candidates_risks_and_the_coordination_quest
     assert "## Risk signals" in text and "client.py:7 tls_off" in text
     assert "## Coordination check" in text and "`settle_now`" in text
     assert '"ownership": "owner" | "coordination"' in text
-    assert "- calc.py:2: fee(11) returns 0" in text
     assert "`pytest -q`" in text and "existing tests" in text
     assert "no CHANGE block" not in text
     # sections come before the questions they inform
     assert text.index("## Risk signals") < text.index("\n1. Cause")
+    assert "re-review" not in text and "## The correction" not in text
+
+
+def test_a_re_review_asks_only_whether_the_findings_are_resolved_and_the_correction_is_sound():
+    # A correction is not reviewed from scratch: the four questions were answered on the change
+    # already, so a re-review asks about the sent findings and the lines the correction changed.
+    correction = "--- a/calc.py\n+++ b/calc.py\n-    return 0\n+    return x // 10"
+    text = review.packet(
+        REQUEST,
+        DIFF,
+        analysis=ANALYSIS,
+        previous=["calc.py:2: fee(11) returns 0"],
+        correction=correction,
+        command="pytest -q",
+    )
+    assert "- calc.py:2: fee(11) returns 0" in text
+    assert "## The correction (diff since the reviewed change)\n" + correction in text
+    asked = questions(text)
+    assert sorted(asked) == [1, 2]
+    assert asked[1].startswith("Is each finding from the previous round resolved?")
+    assert asked[2].startswith("Do the lines the correction changed break a requirement")
+    assert "Raise nothing else" in text and "\n1. Cause" not in text
+    assert text.index("## The correction") < text.index("re-review of a correction")
 
 
 def test_without_a_change_block_or_signals_the_packet_says_so_and_skips_their_sections():

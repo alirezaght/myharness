@@ -33,6 +33,13 @@ CHECKLIST = """Answer four questions, against the request:
    unbounded read on a request path, a new route without the guard its sibling routes share? Only
    with evidence from the diff or the risk signals."""
 
+# A re-review checks the correction, not the whole change again (it was reviewed already).
+RECHECK = """This is a re-review of a correction. Answer only these two questions:
+1. Is each finding from the previous round resolved? One that is not stays a finding, with its
+   kind (`cause`, `remove`, `reuse`, `requirement`, `risk`).
+2. Do the lines the correction changed break a requirement the request states, or add a risk?
+Raise nothing else: the rest of the change was reviewed already."""
+
 FORMAT = """Reply with only a JSON object:
 {"verdict": "APPROVE" | "REQUEST_CHANGES",
  "findings": [{"kind": "cause" | "remove" | "reuse" | "requirement" | "risk",
@@ -74,11 +81,14 @@ def packet(
     outside=None,
     previous=None,
     command=None,
+    correction=None,
 ):
     """The reviewer's prompt. `analysis` is the writer's CHANGE block (executor.analysis),
     `context` the context-graph packet, `candidates` and `risks` the slop and risk checks' finds,
-    `coordination` the coordination report, `outside` the writer's OUT_OF_SCOPE line. The review
-    runs while the tests run, so it never gets their result."""
+    `coordination` the coordination report, `outside` the writer's OUT_OF_SCOPE line. With
+    `previous` findings it is a re-review: `correction` is the diff since the reviewed capture and
+    only the resolution and the corrected lines are asked. The review runs while the tests run, so
+    it never gets their result."""
     asked = coordination_check.reviewer_section(coordination) if coordination else ""
     parts = [
         "You are reviewing a change made for this request.",
@@ -106,8 +116,12 @@ def packet(
         parts += [
             "## Findings from the previous round (check each is resolved)",
             "\n".join(f"- {f}" for f in previous),
+            None
+            if correction is None
+            else "## The correction (diff since the reviewed change)\n"
+            + (correction or "The correction changed no file."),
         ]
-    parts += [CHECKLIST, OWNERSHIP_FORMAT if asked else FORMAT]
+    parts += [RECHECK if previous else CHECKLIST, OWNERSHIP_FORMAT if asked else FORMAT]
     return "\n\n".join(p for p in parts if p)
 
 

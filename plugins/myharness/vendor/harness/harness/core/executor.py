@@ -46,7 +46,7 @@ Follow the code's existing patterns and names. Validate untrusted input at the b
 the existing auth, secret and injection guards. Make no query, network or paid call per item where
 a batch or an existing cache would do, and no unbounded read on a request path.
 Test {tested} once, through public behavior, and run the tests.{defect}
-End your reply with this block, then the test command:
+End your reply with only this block, then the test command, and no other summary:
 CHANGE:
 - {first}
 - OWNER: {owner}{fields}
@@ -87,7 +87,7 @@ tests again.{outside}{claim}
 {findings}
 
 End your reply with {ending}"""
-FIX = "Fix them within the original request and keep every test passing."
+FIX = "Fix only what they name, within the original request, and keep every test passing."
 CUT = "Make these deletions or replacements, add nothing else, and keep the suite passing."
 OUTSIDE_LINE = """
 For a finding that needs the change you named OUT_OF_SCOPE: if the request allows it, make it and
@@ -97,8 +97,8 @@ A surviving mutant that cannot change any observable behavior needs no test: ins
 line `UNOBSERVABLE: <path>:<line> <why>` (an independent reviewer checks the claim)."""
 ENDING = "the TEST_COMMAND line."
 CHANGE_ENDING = (
-    "the CHANGE block again, updated to the change you now deliver, then the TEST_COMMAND line "
-    "last."
+    "only the CHANGE block lines that differ for the change you now deliver (always `- CHANGE:`), "
+    "then the TEST_COMMAND line last, and no other summary."
 )
 
 CLAIM = re.compile(r"^\s*UNOBSERVABLE:\s*(\S+?):(\d+)\s+(.+?)\s*$", re.MULTILINE)
@@ -156,6 +156,13 @@ def analysis(reply):
     for key, value in ANALYSIS.findall(reply or ""):
         if value := " ".join(value.replace("**", "").split()):
             fields[key] = value  # a bare `CHANGE:` header is not a value
+    return "\n".join(f"{k}: {fields[k]}" for k in FIELDS if k in fields)
+
+
+def merged(previous, restated):
+    """The CHANGE block after a correction: the fields the writer restated replace the earlier
+    ones, and the rest stay (a correction restates only what changed)."""
+    fields = dict(line.split(": ", 1) for line in f"{previous}\n{restated}".splitlines() if line)
     return "\n".join(f"{k}: {fields[k]}" for k in FIELDS if k in fields)
 
 
@@ -389,7 +396,7 @@ class Run:
         added, removed, _, _ = self.lines(base, commit)
         return added - removed
 
-    def review(self, base, commit, previous, command=None, candidates=None, risks=None):
+    def review(self, base, commit, previous, command=None, candidates=None, risks=None, since=None):
         started = time.time()
         session = self.make_reviewer(len(self.reviewers) + 1)
         self.reviewers.append(session)
@@ -405,6 +412,8 @@ class Run:
         if not complete:
             self.note(Stop("review_partial", "the diff exceeded the review limit"))
         self.ownership = None
+        # A re-review also gets what the correction changed since the reviewed capture.
+        delta = capture.review_diff(self.repo, since, commit)[0] if since else None
         text = review.packet(
             self.spec,
             diff,
@@ -416,6 +425,7 @@ class Run:
             outside=self.outside,
             previous=previous,
             command=command,
+            correction=delta,
         )
         try:
             try:
@@ -548,7 +558,7 @@ class Run:
                 self.note(Stop("no_changes"))
                 break
             command = checks.reported_command(reply) or command or checks.detect_command(self.repo)
-            self.analysis = analysis(reply) or self.analysis
+            self.analysis = merged(self.analysis, analysis(reply))
             # The writer's latest reply decides: a correction that no longer names one clears it.
             outside = self.outside = out_of_scope(reply)
             self.notes = [n for n in self.notes if n["code"] != "owner_fix_outside_scope"]
@@ -573,7 +583,14 @@ class Run:
                 review_job = None
                 if not cut:
                     review_job = pool.submit(
-                        self.review, base, commit, to_verify or None, command, candidates, risks
+                        self.review,
+                        base,
+                        commit,
+                        to_verify or None,
+                        command,
+                        candidates,
+                        risks,
+                        previous if to_verify else None,
                     )
                 checked = self.check(base, commit, command) if command else None
                 review_findings = []  # an unreviewed capture keeps the last review's answer
