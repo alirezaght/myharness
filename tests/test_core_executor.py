@@ -911,7 +911,10 @@ def test_a_defect_about_order_or_timing_gets_the_ordering_analysis(request_text)
     prompt = brief(request_text, "", defect=True)
     for field in ("- ORDERS:", "- OPTIONS:", "- CHOICE:"):
         assert field in prompt, field
-    assert "test a follow-up message that never arrives" in " ".join(prompt.split())
+    flat = " ".join(prompt.split())
+    assert "test a follow-up message that never arrives" in flat
+    # a duplicate handled at the same moment, not only one after the other
+    assert "twice (one after the other or at the same time)" in flat
 
 
 @pytest.mark.parametrize("request_text", PLAIN_DEFECTS)

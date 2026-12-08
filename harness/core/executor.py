@@ -84,7 +84,8 @@ ORDERING_BRIEF = dict(
         "between components only moves the race"
     ),
     fields="""
-- ORDERS: what happens when the messages involved arrive in either order, twice, or never
+- ORDERS: what happens when the messages involved arrive in either order, twice (one after the
+  other or at the same time), or never
 - OPTIONS: the owner-side fix (the owner settles the outcome when its own facts change) and the
   local patch (a new flag, cookie, header, retry or follow-up message), and what each leaves broken
 - CHOICE: the one you implement, and why; fix what it would still leave of this defect in code
