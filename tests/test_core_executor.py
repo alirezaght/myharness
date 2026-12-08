@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import textwrap
@@ -139,6 +140,21 @@ FAKE = textwrap.dedent(f'''\
                 tests += ["def test_edges():", "    assert fee(10) == 0", "    assert fee(11) == 5"]
         if tests:
             Path("test_calc.py").write_text("\\n".join(tests) + "\\n")
+        if "stream-json" in args and "--verbose" in args:
+            # What the writer's turn streams before its result: a plan, its steps, a read, an
+            # edit and a failing test run.
+            def say(*blocks):
+                print(json.dumps(dict(type="assistant", message=dict(content=list(blocks)))))
+            text = lambda t: dict(type="text", text=t)
+            tool = lambda i, name, **kw: dict(type="tool_use", id=i, name=name, input=kw)
+            say(text("1. Find the fee rule\\n2. Change calc.py\\n3. Run the tests"))
+            say(text("Step 1: find the fee rule."), tool("r1", "Read", file_path="README.md"))
+            say(text("Step 2: change calc.py."), tool("w1", "Write", file_path=os.getcwd() + "/calc.py"))
+            say(text("Step 3: run the tests."), tool("b1", "Bash", command="python3 -m pytest -q"))
+            print(json.dumps(dict(type="user", message=dict(content=[dict(
+                type="tool_result", tool_use_id="b1", is_error=True,
+                content="Exit code 1\\nFAILED test_calc.py::test_edges - assert 5 == 0\\n"
+                        "1 failed, 1 passed in 0.01s")]))))
     else:
         review = os.environ.get("FAKE_REVIEW", "approve")
         if review == "fail":
@@ -163,6 +179,7 @@ FAKE = textwrap.dedent(f'''\
     print(json.dumps(dict(type="result", subtype="success", is_error=False, session_id=session, result=reply,
                           usage=dict(input_tokens=100, output_tokens=10, cache_read_input_tokens=1000,
                                      cache_creation_input_tokens=0))))
+    print(json.dumps(dict(type="system", subtype="task_summary", detail=None)))
 ''')
 
 
@@ -1019,8 +1036,8 @@ def clock(monkeypatch, run, write=0.0, review=0.0):
     monkeypatch.setattr(executor, "time", SimpleNamespace(time=lambda: now[0]))
     send, reviewed = run.writer.send, run.review
 
-    def timed_send(prompt):
-        reply = send(prompt)
+    def timed_send(prompt, **kwargs):
+        reply = send(prompt, **kwargs)
         now[0] += write
         return reply
 
@@ -1552,3 +1569,100 @@ def test_a_correction_restates_only_the_change_block_lines_that_changed():
     # a value may itself hold ": "
     assert "CHANGE: claim: one UPDATE" in merged(first, "CHANGE: claim: one UPDATE")
     assert merged("", "") == ""
+
+
+# -- live progress (#318) ---------------------------------------------------------------------------
+def progress_records(store, task):
+    from harness.core import progress
+
+    return progress.read(store.folder(task))[0]
+
+
+def test_a_run_records_its_progress_live_from_the_writers_stream(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store, task, run = execute(repo)
+    result = run.execute()
+    # the reply, usage and session still come from the streamed turn's `result` event, though a
+    # system event follows it
+    assert result["status"] == "approved"
+    assert result["usage"]["tokens"] == 2 * 1110
+    assert result["usage"]["sessions"]["writer"]["thread"]
+    writer = [c for c in calls(repo) if c["role"] == "writer"][0]
+    assert "stream-json" in writer["args"] and "--verbose" in writer["args"]
+    assert "start each step's narration with `Step N:`" in writer["prompt"]
+    # timings vary; checks and review run at the same time, so either may finish first
+    texts = [re.sub(r" \(\d+:\d\d\)$", "", r["text"]) for r in progress_records(store, task)]
+    assert texts[:12] == [
+        "preparing the writer's context",
+        "writer, round 1",
+        "plan: 3 steps",
+        "step 1/3: find the fee rule.",
+        "read 1 file(s)",
+        "step 2/3: change calc.py.",
+        "edit calc.py",  # relative to the repository
+        "step 3/3: run the tests.",
+        "run python3 -m pytest -q",
+        "tests: 1 failed, 1 passed — test_edges: assert 5 == 0",
+        "writer, round 1: done",
+        "checks and review (fable)",
+    ]
+    assert set(texts[12:14]) == {
+        "checks: tests: pass (2 passed)",
+        "review (fable): APPROVE, 0 finding(s)",
+    }
+    assert texts[14:] == ["APPROVED · 1 round(s) · 2,220 tokens"]
+    plan = next(r for r in progress_records(store, task) if r["kind"] == "plan")
+    assert plan["steps"] == ["Find the fee rule", "Change calc.py", "Run the tests"]
+
+
+def test_review_findings_and_the_correction_round_show_in_progress(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_REVIEW", "risk+remove")
+    store, task, run = execute(repo)
+    run.execute()
+    texts = [r["text"] for r in progress_records(store, task)]
+    assert any(
+        t.startswith("review (fable): REQUEST_CHANGES, 2 finding(s) (1 risk, 1 remove)")
+        for t in texts
+    ), texts
+    assert "writer, round 2 (correction: 2 finding(s))" in texts
+
+
+def test_harness_run_prints_progress_before_the_result_and_wait_goes_on_from_there(
+    repo, monkeypatch, capsys
+):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store = Store(repo["repo"])
+    task = store.create("Add clamp(x): values above 10 become 10.")
+    monkeypatch.setenv("HOME", str(repo["home"]))
+    code = cli.main(["run", task, "--executable", str(repo["fake"])])
+    out = capsys.readouterr().out
+    assert code == 0
+    lines = out.splitlines()
+    result_at = next(i for i, line in enumerate(lines) if line.startswith(f"task {task}: APPROVED"))
+    writer_at = next(i for i, line in enumerate(lines) if line.endswith(" writer, round 1"))
+    tests_at = next(i for i, line in enumerate(lines) if "tests: 1 failed" in line)
+    assert writer_at < tests_at < result_at
+    assert len(out) < 2000, "the output the outer model reads stays small"
+    # a later wait prints only the result: the progress was already shown
+    assert cli.main(["wait", task]) == 0
+    again = capsys.readouterr().out
+    assert "writer, round 1" not in again and f"task {task}: APPROVED" in again
+
+
+def test_watch_follows_a_live_run_and_exits_when_it_is_final(repo, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store = Store(repo["repo"])
+    task = store.create("Add clamp(x): values above 10 become 10.")
+    monkeypatch.setenv("HOME", str(repo["home"]))
+    # return as soon as the worker starts; the run goes on in the background
+    assert cli.main(["run", task, "--executable", str(repo["fake"]), "--wait", "0"]) == 4
+    capsys.readouterr()
+    assert cli.main(["watch", task, "--repository", str(repo["repo"])]) == 0
+    out = capsys.readouterr().out
+    assert "step 2/3: change calc.py." in out
+    assert out.rstrip().endswith(f"task {task}: APPROVED")
+    # a final task renders at once; the default is the repository's latest task
+    monkeypatch.chdir(repo["repo"])
+    assert cli.main(["watch"]) == 0
+    assert capsys.readouterr().out.rstrip().endswith(f"task {task}: APPROVED")

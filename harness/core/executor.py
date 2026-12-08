@@ -16,7 +16,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
-from . import capture, checks, context, coordination, mutants, review, risk, slop
+from . import capture, checks, context, coordination, mutants, progress, review, risk, slop
 from .hosts import Session
 from .stops import ADVISORY, Stop
 
@@ -47,6 +47,7 @@ Follow the code's existing patterns and names. Validate untrusted input at the b
 the existing auth, secret and injection guards. Make no query, network or paid call per item where
 a batch or an existing cache would do, and no unbounded read on a request path.
 Test {tested} once, through public behavior, and run the tests.{defect}
+Begin with a short numbered plan, and start each step's narration with `Step N:`.
 End your reply with only this block, then the test command, and no other summary:
 CHANGE:
 - {first}
@@ -250,6 +251,7 @@ class Run:
             home=home,
         )
         reviewer_model = reviewer_model or REVIEWER_MODEL.get(host)
+        self.reviewer_model = reviewer_model or "your model"
         self.make_reviewer = lambda n: Session(
             host,
             f"reviewer{n}",
@@ -279,6 +281,7 @@ class Run:
         self.round_one = None  # round 1's capture, which the size record compares against
         self.scans = {}  # capture -> slop.scan() of it, or None when the check failed
         self.context_stats = dict(writer=None, reviewers=[], remembered=0)
+        self.progress = progress.Progress(self.folder)  # live progress (#318)
 
     def stage(self, name, started, **extra):
         self.stages.append(dict(stage=name, seconds=round(time.time() - started, 1), **extra))
@@ -333,6 +336,11 @@ class Run:
             tests=tests["passed"],
             mutants=(result["mutants"] or {}).get("killed"),
             total=(result["mutants"] or {}).get("total"),
+        )
+        killed = result["mutants"] and f", mutants killed {killed_of(result['mutants'])}"
+        self.progress.outcome(
+            f"checks: {progress.tests(tests['tail'], not tests['passed'])}{killed or ''}"
+            f" ({progress.clock(time.time() - started)})"
         )
         return result
 
@@ -467,6 +475,7 @@ class Run:
             # An unreviewed change is reported, never approved, and never sent back as a finding.
             self.note(Stop("reviewer_failed", stop.detail[:300]))
             self.stage("review", started, verdict=None, findings=0)
+            self.progress.outcome(f"review: the reviewer failed ({stop.detail[:60]})")
             return None, []
         verdict, findings = review.parse(reply)
         self.ownership = review.ownership(reply)
@@ -474,6 +483,15 @@ class Run:
             self.note(Stop("reviewer_unparsed", reply[:300]))
             findings = []
         self.stage("review", started, verdict=verdict, findings=len(findings))
+        kinds = {}
+        for f in findings:
+            kinds[f["kind"]] = kinds.get(f["kind"], 0) + 1
+        by_kind = ", ".join(f"{n} {k}" for k, n in kinds.items())
+        self.progress.outcome(
+            f"review ({session.model or 'your model'}): {verdict or 'no verdict'}, "
+            f"{len(findings)} finding(s){f' ({by_kind})' if by_kind else ''}"
+            f" ({progress.clock(time.time() - started)})"
+        )
         return verdict, findings
 
     def execute(self):
@@ -497,6 +515,7 @@ class Run:
                 (self.folder / "error.txt").write_text(traceback.format_exc())
                 raise Stop("internal_error", f"{type(exc).__name__}: {exc}"[:300]) from exc
         except Stop as stop:
+            self.progress.emit("final", f"STOPPED: {stop.code}")
             self.store.finish(
                 self.task,
                 dict(
@@ -528,6 +547,7 @@ class Run:
             f"Harness {self.task} start",
         )
         self.store.set_status(self.task, "running")
+        self.progress.stage("preparing the writer's context")
         packet = self._context(
             "writer",
             lambda: context.writer_packet(self.store, self.repo, base, self.spec, self.task),
@@ -548,8 +568,13 @@ class Run:
         for round_ in range(1, self.rounds + 1):
             started = time.time()
             self.log(f"harness: round {round_}: writer")
+            why = ""
+            if round_ > 1:
+                why = f" ({'cut' if cut else 'correction'}: {len(findings)} finding(s))"
+            self.progress.stage(f"writer, round {round_}{why}", writer=True)
+            turn = self.progress.turn(self.writer.host, self.repo)
             try:
-                reply = self.writer.send(prompt)
+                reply = self.writer.send(prompt, listener=turn)
             except Stop as stop:
                 if round_ == 1 or stop.code != "writer_failed":
                     raise
@@ -557,7 +582,12 @@ class Run:
                 # findings: reported, not thrown away.
                 self.note(Stop("correction_failed", stop.detail[:300]))
                 break
+            finally:
+                turn.close()
             self.stage("write", started, round=round_)
+            self.progress.outcome(
+                f"writer, round {round_}: done ({progress.clock(time.time() - started)})"
+            )
             if capture.branch(self.repo) != branch:
                 raise Stop("checkout_moved", "the writer switched branches")
             previous = commit  # the last round's capture, which a cut is measured against
@@ -599,6 +629,10 @@ class Run:
                 for (p, n, desc), why in new_claims.items()
             ]
             self.log(f"harness: round {round_}: checks" + ("" if cut else " and review"))
+            self.progress.stage(
+                ("checks" if command else "no test command")
+                + ("" if cut else f"{' and ' if command else '; '}review ({self.reviewer_model})")
+            )
             with ThreadPoolExecutor(2) as pool:
                 review_job = None
                 if not cut:
@@ -805,8 +839,17 @@ class Run:
             except Exception as exc:  # noqa: BLE001 - memory must never fail a finished run
                 self.note(Stop("context_unavailable", f"write-back: {exc}"[:300]))
                 result["notes"] = [n for n in self.notes if n["kind"] == ADVISORY]
+        self.progress.emit(
+            "final",
+            f"{status.upper()} · {result['rounds']} round(s) · "
+            f"{result['usage']['tokens']:,} tokens",
+        )
         self.store.finish(self.task, result)
         return result
+
+
+def killed_of(m):
+    return f"{m['killed']}/{m['total']}"
 
 
 def compact(result):

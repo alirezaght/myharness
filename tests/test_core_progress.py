@@ -1,0 +1,260 @@
+"""Live progress (#318): writer events from either host become the same short lines, and the
+step list renders the plan, the current step and the last test result."""
+
+import pytest
+
+from harness.core import progress
+from harness.core.progress import Progress
+
+
+@pytest.fixture
+def log(tmp_path):
+    now = [100.0]
+    p = Progress(tmp_path, clock=lambda: now[0])
+    return p, now
+
+
+def texts(p):
+    return [r["text"] for r in progress.read(p.path.parent)[0]]
+
+
+CODEX_TURN = [
+    {"type": "thread.started", "thread_id": "th"},
+    {"type": "item.completed", "item": {"id": "e", "type": "error", "message": "deprecated"}},
+    {
+        "type": "item.completed",
+        "item": {"type": "agent_message", "text": "Plan:\n1. Read the capture path\n2. Fix it"},
+    },
+    {"type": "item.completed", "item": {"type": "agent_message", "text": "Step 2: fix it."}},
+    {
+        "type": "item.completed",
+        "item": {
+            "id": "f",
+            "type": "file_change",
+            "changes": [{"path": "/repo/billing/orders.py", "kind": "update"}],
+        },
+    },
+    {
+        "type": "item.started",
+        "item": {"id": "c", "type": "command_execution", "command": "bash -lc 'go test ./...'"},
+    },
+    {
+        "type": "item.completed",
+        "item": {
+            "id": "c",
+            "type": "command_execution",
+            "command": "bash -lc 'go test ./...'",
+            "exit_code": 1,
+            "aggregated_output": "--- FAIL: TestRetryChargesOnce (0.00s)\n"
+            "    orders_test.go:40: expected 1 charge, got 2\nFAIL\n",
+        },
+    },
+    {"type": "turn.completed", "usage": {"input_tokens": 10, "output_tokens": 2}},
+]
+
+
+def test_codex_events_become_the_same_progress_lines(log):
+    p, _ = log
+    turn = p.turn("codex", "/repo")
+    for event in CODEX_TURN:
+        turn(event)
+    turn.close()
+    assert texts(p) == [
+        "plan: 2 steps",
+        "step 2/2: fix it.",
+        "edit billing/orders.py",
+        "run go test ./...",  # once, though both its start and its end arrive
+        "tests: failed — TestRetryChargesOnce: expected 1 charge, got 2",
+    ]
+
+
+def test_claude_reads_collapse_into_one_line_and_commands_that_are_not_tests_show_no_result(log):
+    p, _ = log
+    turn = p.turn("claude", "/repo")
+    use = lambda i, name, **kw: {  # noqa: E731
+        "type": "assistant",
+        "message": {"content": [{"type": "tool_use", "id": i, "name": name, "input": kw}]},
+    }
+    for i, path in enumerate(("a.py", "b.py", "c.py")):
+        turn(use(f"r{i}", "Read", file_path=f"/repo/{path}"))
+    turn(use("g", "Grep", pattern="charge"))
+    turn(use("b", "Bash", command="ls -la"))
+    turn(
+        {
+            "type": "user",
+            "message": {"content": [{"type": "tool_result", "tool_use_id": "b", "content": "x"}]},
+        }
+    )
+    turn({"type": "assistant", "message": {"content": [{"type": "text", "text": "Done. More."}]}})
+    turn.close()
+    assert texts(p) == ["read 3 file(s), 1 search(es)", "run ls -la", "Done."]
+
+
+def test_a_broken_event_never_stops_progress(log):
+    p, _ = log
+    turn = p.turn("claude", "/repo")
+    turn({"type": "assistant", "message": {"content": [{"type": "tool_use", "input": None}]}})
+    turn({"type": "assistant", "message": {"content": [{"type": "text", "text": "Still here."}]}})
+    assert texts(p) == ["Still here."]
+
+
+@pytest.mark.parametrize(
+    ("output", "failed", "line"),
+    [
+        (
+            "F.\nFAILED tests/test_pay.py::test_retry_charges_once - AssertionError: 2 charges\n"
+            "1 failed, 11 passed in 0.3s",
+            True,
+            "tests: 1 failed, 11 passed — test_retry_charges_once: AssertionError: 2 charges",
+        ),
+        ("12 passed in 0.2s", False, "tests: pass (12 passed)"),
+        (
+            "FAIL: test_x (pkg.tests.T)\nTraceback...\nAssertionError: 3 != 4\n\n"
+            "FAILED (failures=1)",
+            True,
+            "tests: failed — test_x: AssertionError: 3 != 4",
+        ),
+        (
+            "test orders::retry ... FAILED\n---- orders::retry stdout ----\n"
+            "thread 'orders::retry' panicked at src/lib.rs:9: left == right\n",
+            True,
+            "tests: failed — orders::retry: panicked at src/lib.rs:9: left == right",
+        ),
+        (
+            "  ● Orders › charges once\n    expect(received).toBe(expected)\n"
+            "Tests:       1 failed, 3 passed, 4 total",
+            True,
+            "tests: 1 failed, 3 passed — Orders › charges once: expect(received).toBe(expected)",
+        ),
+        ("Segmentation fault", True, "tests: failed"),
+    ],
+)
+def test_a_test_run_is_summarised_with_its_first_failure(output, failed, line):
+    assert progress.tests(output, failed) == line
+
+
+def test_the_step_list_marks_done_current_and_remaining_steps(log):
+    p, now = log
+    p.stage("writer, round 1", writer=True)
+    now[0] += 5
+    turn = p.turn("claude", "/repo")
+    say = lambda t: turn(  # noqa: E731
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": t}]}}
+    )
+    say("1. Read the path\n2. Implement the claim\n3. Write the tests")
+    say("Step 2: implementing the claim.")
+    turn(
+        {
+            "type": "assistant",
+            "message": {
+                "content": [
+                    {"type": "tool_use", "id": "e", "name": "Edit", "input": {"file_path": "x.py"}}
+                ]
+            },
+        }
+    )
+    records = progress.read(p.path.parent)[0]
+    lines = progress.render("t1", records, now=14)
+    assert lines == [
+        "harness t1 · 0:14 · step 2 of 3: implementing the claim.",
+        "  → writer, round 1 · 0:14",
+        "    ✓ 1 Read the path",
+        "    → 2 Implement the claim — edit x.py",
+        "      3 Write the tests",
+    ]
+    p.outcome("writer, round 1: done (0:20)")
+    p.emit("final", "APPROVED · 1 round(s) · 1,000 tokens")
+    final = progress.render("t1", progress.read(p.path.parent)[0])
+    assert final[0] == "harness t1 · 0:05 · APPROVED · 1 round(s) · 1,000 tokens"
+    assert "  ✓ writer, round 1: done (0:20)" in final
+
+
+def test_a_restarted_log_is_read_from_its_start(tmp_path):
+    first = Progress(tmp_path)
+    first.stage("writer, round 1")
+    first.stage("checks")
+    _, offset, _ = progress.read(tmp_path)
+    again = Progress(tmp_path)  # the task runs again
+    again.stage("writer, round 1")
+    records, _, restarted = progress.read(tmp_path, offset)
+    assert restarted and [r["text"] for r in records] == ["writer, round 1"]
+
+
+@pytest.mark.parametrize(
+    ("output", "failed", "line"),
+    [
+        # `pytest | tail` exits 0: the counts decide
+        ("FAILED t.py::test_a - assert 1 == 2\n1 failed, 11 passed in 0.1s", False, "tests: 1"),
+        # Jest's suites line is not added to the tests line
+        ("Test Suites: 1 failed, 1 total\nTests:       1 failed, 11 passed, 12 total", True, None),
+    ],
+)
+def test_counts_and_failures_outrank_the_exit_status(output, failed, line):
+    got = progress.tests(output, failed)
+    assert got.startswith(line or "tests: 1 failed, 11 passed")
+
+
+@pytest.mark.parametrize(
+    "output",
+    ["ERROR: file or directory not found", "tests/test_pay.py:3:import pytest", "1) apples"],
+)
+def test_output_with_no_test_result_gives_no_tests_line(output):
+    assert progress.tests(output, True, known=True) is None
+
+
+def test_a_command_that_only_mentions_a_test_runner_reports_no_test_result(log):
+    p, _ = log
+    turn = p.turn("codex", "/repo")
+    turn(
+        {
+            "type": "item.completed",
+            "item": {
+                "id": "c",
+                "type": "command_execution",
+                "command": "grep -rn pytest .",
+                "exit_code": 0,
+                "aggregated_output": "pyproject.toml:9:pytest = '*'",
+            },
+        }
+    )
+    assert texts(p) == ["run grep -rn pytest ."]
+
+
+def test_a_new_run_forgets_where_the_last_wait_stopped(tmp_path):
+    (tmp_path / progress.SEEN).write_text("4096")
+    Progress(tmp_path)
+    assert not (tmp_path / progress.SEEN).exists()
+
+
+def test_a_later_wait_still_says_which_stage_is_working(tmp_path, monkeypatch, capsys):
+    from harness.core import cli
+
+    p = Progress(tmp_path)
+    p.stage("checks and review (fable)")
+    _, offset, _ = progress.read(tmp_path)  # the first wait printed it
+    monkeypatch.setattr(cli, "QUIET", 0)
+    cli._Printer(tmp_path, offset).drain()
+    assert "still working: checks and review (fable)" in capsys.readouterr().out
+
+
+def test_a_turn_that_dies_without_a_result_is_a_failed_writer_not_a_signed_out_host(tmp_path):
+    import json
+    import sys
+
+    from harness.core.hosts import Session
+    from harness.core.stops import Stop
+
+    host = tmp_path / "claude"
+    event = {"type": "assistant", "message": {"content": [{"type": "text", "text": "Fix login"}]}}
+    host.write_text(
+        f"#!{sys.executable}\nimport sys\nsys.stdin.read()\n"
+        f"print({json.dumps(json.dumps(event))}, flush=True)\n"
+        "sys.stderr.write('Segmentation fault')\nsys.exit(139)\n"
+    )
+    host.chmod(0o755)
+    session = Session("claude", "writer", tmp_path, tmp_path, executable=str(host), home=tmp_path)
+    seen = []
+    with pytest.raises(Stop) as stop:
+        session.send("go", listener=seen.append)
+    assert stop.value.code == "writer_failed" and "Segmentation fault" in stop.value.detail
+    assert seen == [event], "the event still reached progress as it arrived"

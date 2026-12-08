@@ -1,8 +1,11 @@
-"""Harness command line: `intake` (prompt hook), `run`, `wait`, `amend`, `status`, `context`.
+"""Harness command line: `intake` (prompt hook), `run`, `wait`, `watch`, `amend`, `status`,
+`context`.
 
 `run` starts the task in a detached worker (its own process group, logging to the task folder)
 and waits for it up to `--wait` seconds, so a run is never cut short by the caller's own command
-time limit. When the wait ends first it says so; `harness wait <task>` keeps waiting.
+time limit. While it waits it prints the run's progress lines as they arrive (#318). When the
+wait ends first it says so; `harness wait <task>` keeps waiting. `harness watch` shows the live
+step list in a terminal.
 """
 
 import argparse
@@ -15,6 +18,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import progress
 from .executor import ROUNDS, Run, compact
 from .stops import Stop
 from .store import Store, repository_of
@@ -59,6 +63,7 @@ FINAL = ("approved", "needs_attention", "stopped")
 DECIDED = ("approved", "needs_attention")
 WAIT = 540  # under the 10-minute limit of an agent's shell command
 EXIT = {"approved": 0, "needs_attention": 2, "stopped": 3}
+QUIET = 60  # seconds without a progress line before `run` says the stage is still working
 
 
 def _alive(pid):
@@ -102,15 +107,60 @@ def _report(result, as_json, store):
     return EXIT[result["status"]]
 
 
-def wait_for(store, task, seconds, as_json=False):
+class _Printer:
+    """Prints the run's new progress lines, flushed, so a client that streams command output
+    shows them live; after QUIET seconds without one, says which stage is still working."""
+
+    def __init__(self, folder, offset):
+        self.folder, self.offset = folder, offset
+        self.heard, self.t, self.stage = time.time(), 0, None
+        # A later wait starts mid-log: the stage still running was printed by the one before.
+        for record in progress.read(folder)[0] if offset else []:
+            if record.get("kind") == "stage":
+                self.stage = record["text"]
+
+    def drain(self):
+        records, self.offset, restarted = progress.read(self.folder, self.offset)
+        if restarted:
+            self.stage = None
+        for record in records:
+            print(progress.line(record), flush=True)
+            self.heard, self.t = time.time(), record.get("t", self.t)
+            if record.get("kind") == "stage":
+                self.stage = record["text"]
+        if not records and self.stage and time.time() - self.heard >= QUIET:
+            self.t += time.time() - self.heard
+            self.heard = time.time()
+            print(f"{progress.clock(self.t)} … still working: {self.stage}", flush=True)
+        try:
+            (self.folder / progress.SEEN).write_text(str(self.offset))
+        except OSError:
+            pass
+
+
+def _seen(folder):
+    try:
+        return int((folder / progress.SEEN).read_text())
+    except (OSError, ValueError):
+        return 0
+
+
+def wait_for(store, task, seconds, as_json=False, offset=None):
+    """Wait for the task's result, printing its progress lines from `offset` (default: where the
+    last wait stopped) as they arrive."""
     deadline = time.time() + seconds
+    folder = store.folder(task)
+    printer = _Printer(folder, _seen(folder) if offset is None else offset)
     while True:
         row = store.get(task)
         if row["status"] in FINAL and row["result"]:
+            printer.drain()
             return _report(json.loads(row["result"]), as_json, store)
+        printer.drain()
         if not _worker(store, task):
             row = store.get(task)  # it may have finished since the status was read
             if row["status"] in FINAL and row["result"]:
+                printer.drain()
                 return _report(json.loads(row["result"]), as_json, store)
             log = store.folder(task) / "worker.log"
             print(f"task {task}: not running and no result; see {log}", file=sys.stderr)
@@ -126,11 +176,56 @@ def wait_for(store, task, seconds, as_json=False):
         time.sleep(1.0)
 
 
-def start_worker(store, task, repo, args):
-    """Start the run in its own process group, unless one is already running for the task."""
-    if _worker(store, task):
-        return
+def watch(store, task, interval=1.0):
+    """Show the run's live step list until the task is final: redrawn in a terminal, one line per
+    event otherwise. A task not started yet is waited for."""
     folder = store.folder(task)
+    tty = sys.stdout.isatty()
+    records, offset, idle = [], 0, 0
+    try:
+        while True:
+            row = store.get(task)
+            final = row["status"] in FINAL and bool(row["result"])
+            new, offset, restarted = progress.read(folder, offset)
+            if restarted:
+                records = []
+            records += new
+            if tty:
+                try:  # the time since the last line, from the log's last write
+                    quiet = time.time() - (folder / progress.LOG).stat().st_mtime
+                except OSError:
+                    quiet = 0
+                now = None if final or not records else records[-1]["t"] + quiet
+                lines = progress.render(task, records, now)
+                if not records and not final:
+                    lines.append(f"  waiting for the run to start ({row['status']})")
+                print("\x1b[H\x1b[2J" + "\n".join(lines), flush=True)
+            else:
+                for record in new:
+                    print(progress.line(record), flush=True)
+            if final:
+                status = json.loads(row["result"])["status"]
+                if not tty:
+                    print(f"task {task}: {status.upper()}", flush=True)
+                return EXIT[status]
+            running = row["status"] in ("queued", "running")
+            idle = idle + 1 if running and not _worker(store, task) else 0
+            if idle >= 3:  # three looks, so a worker that is just starting is not mistaken
+                print(f"task {task}: not running and no result; see {folder / 'worker.log'}")
+                return 3
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        return 130
+
+
+def start_worker(store, task, repo, args):
+    """Start the run in its own process group, unless one is already running for the task.
+    Whether it started one."""
+    if _worker(store, task):
+        return False
+    folder = store.folder(task)
+    for name in (progress.LOG, progress.SEEN):  # the new run's progress starts empty
+        (folder / name).unlink(missing_ok=True)
     store.set_status(task, "queued")
     argv = [sys.executable, "-m", "harness.core", "run", task, "--foreground"]
     argv += ["--repository", str(repo), "--host", args.host, "--rounds", str(args.rounds)]
@@ -156,6 +251,7 @@ def start_worker(store, task, repo, args):
     (folder / "worker.pid").write_text(str(proc.pid))
     # The parent never reaps a detached worker; a zombie would look alive to `os.kill(pid, 0)`.
     threading.Thread(target=proc.wait, daemon=True).start()
+    return True
 
 
 def main(argv=None):
@@ -188,6 +284,9 @@ def main(argv=None):
     w.add_argument("--repository", type=Path)
     w.add_argument("--wait", type=int, default=WAIT)
     w.add_argument("--json", action="store_true")
+    v = sub.add_parser("watch", help="show a task's live step list until it is final")
+    v.add_argument("task", nargs="?", help="task id (default: the latest task)")
+    v.add_argument("--repository", type=Path)
     a = sub.add_parser("amend", help="append clarified answers (stdin) to a task's request")
     a.add_argument("task", nargs="?")
     a.add_argument("--repository", type=Path)
@@ -218,6 +317,11 @@ def main(argv=None):
             if not task:
                 raise Stop("unknown_task", "no tasks yet")
             return wait_for(store, task, args.wait, args.json)
+        if args.cmd == "watch":
+            task = args.task or store.latest()
+            if not task:
+                raise Stop("unknown_task", "no tasks yet")
+            return watch(store, task)
         if args.cmd == "status":
             task = args.task or store.latest()
             if not task:
@@ -253,8 +357,8 @@ def main(argv=None):
             )
             return _report(json.loads(row["result"]), args.json, store)
         if not args.foreground:
-            start_worker(store, task, repo, args)
-            return wait_for(store, task, args.wait, args.json)
+            started = start_worker(store, task, repo, args)
+            return wait_for(store, task, args.wait, args.json, offset=0 if started else None)
         run = Run(
             store,
             task,

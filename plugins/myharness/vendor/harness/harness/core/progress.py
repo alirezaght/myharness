@@ -1,0 +1,356 @@
+"""Live progress of a run (#318): what Harness and its writer are doing, as it happens.
+
+The writer's turn streams events (Claude `stream-json`, Codex `--json`); `Turn` folds them into
+short lines: the writer's plan and current step (`Step N:`), its one-line narration, each edit and
+command, and for a test run its result with the first failing test. Harness adds its own stages.
+Every line goes to `progress.log` in the task folder (one JSON object per line); `harness run`
+prints them as they arrive and `harness watch` renders the step list. No model reads any of it,
+and a progress failure never affects the run.
+"""
+
+import json
+import re
+import threading
+import time
+from pathlib import Path
+
+LOG = "progress.log"
+SEEN = "progress.seen"  # how far the last wait printed the log, so `wait` goes on from there
+WIDTH = 100  # a printed line's text is cut here, so the run's output stays small
+
+READS = {"Read", "Glob", "Grep", "LS", "NotebookRead"}
+EDITS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+# A command that runs a test suite: a test runner, or a build tool's test target.
+TEST_RUN = re.compile(
+    r"\b(pytest|py\.test|unittest|nose2|tox|nox|jest|vitest|mocha|ava|karma|rspec|phpunit|"
+    r"ctest|bats)\b|\b(go|cargo|npm|pnpm|yarn|bun|deno|mix|swift|dotnet|make|mvn|gradle|"
+    r"gradlew|sbt|lein|rake|bundle)\b[^|;&]*\btest"
+)
+PLAN_ITEM = re.compile(r"^\s*(\d+)[.)]\s+(.+?)\s*$")
+STEP = re.compile(r"^\W*step\s+(\d+)\s*[:.)-]\s*(.*)", re.IGNORECASE)
+
+
+def short(text, width=WIDTH):
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= width else text[: width - 1].rstrip() + "…"
+
+
+def sentence(text):
+    """The first sentence of the first non-empty line, without Markdown emphasis."""
+    for line in (text or "").splitlines():
+        line = line.strip().lstrip("#>*-• ").replace("**", "").replace("`", "")
+        if line:
+            return re.split(r"(?<=[.!?])\s", line, maxsplit=1)[0]
+    return ""
+
+
+def clock(seconds):
+    seconds = int(max(seconds, 0))
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+# -- test output ---------------------------------------------------------------------------------
+_COUNT = re.compile(
+    r"(\d+)[ \t]+(failed|failing|failures?|errors?|passed|passing)\b", re.IGNORECASE
+)
+_FAILURES = (
+    # pytest: `FAILED path::test - reason`
+    re.compile(r"^(?:FAILED|ERROR)[ \t]+([^\s(]\S*?)(?:[ \t]+-[ \t]+(.+))?$", re.MULTILINE),
+    # unittest: `FAIL: test_x (module.Class)`
+    re.compile(r"^(?:FAIL|ERROR):[ \t]+(\w+)[ \t]+\([\w.]+\)", re.MULTILINE),
+    # go: `--- FAIL: TestX (0.00s)`
+    re.compile(r"^\s*--- FAIL:\s+(\S+)", re.MULTILINE),
+    # cargo: `test path::name ... FAILED`
+    re.compile(r"^test\s+(\S+)\s+\.\.\.\s+FAILED", re.MULTILINE),
+    # jest, vitest: `● Suite › name`, `✕ name`
+    re.compile(r"^[ \t]*(?:●|✕|×)[ \t]+(.+?)[ \t]*$", re.MULTILINE),
+)
+# The first line after the failure that says why: an error, an assertion, an expectation, a panic.
+_REASON = re.compile(
+    r"(\w*(?:Error|Exception)\b.*|\bassert(?:ion)?\b.*|\bexpected\s.*|\bexpect\(.*|"
+    r"\bpanicked at\b.*)$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def tests(output, failed=None, known=False):
+    """One line for a test run's output: `tests: pass (12 passed)` or `tests: 1 failed, 11 passed
+    — test_x: AssertionError: …`. `failed` is the exit status when the caller knows it; counts or a
+    failing test in the output outrank it (`pytest | tail` exits 0). With `known`, output that
+    shows no test result at all (`grep pytest`) gives None."""
+    output = output or ""
+    counts = {}
+    # The last line with counts is the run's summary (Jest prints a suites line before it).
+    for row in reversed(output.splitlines()):
+        found = _COUNT.findall(row)
+        for n, word in found:
+            key = "passed" if word.lower().startswith("pass") else "failed"
+            counts[key] = counts.get(key, 0) + int(n)
+        if found:
+            break
+    first = reason = None
+    for pattern in _FAILURES:
+        match = pattern.search(output)
+        if match:
+            first = match[1]
+            reason = match.groups()[1] if len(match.groups()) > 1 else None
+            if not reason:
+                after = _REASON.search(output, match.end())
+                reason = after and after[1]
+            break
+    if known and not counts and not first:
+        return None
+    failed = bool(failed or counts.get("failed") or first)
+    if not failed:
+        return f"tests: pass ({counts['passed']} passed)" if counts.get("passed") else "tests: pass"
+    tally = ", ".join(f"{counts[k]} {k}" for k in ("failed", "passed") if counts.get(k))
+    line = "tests: " + (tally or "failed")
+    if first:
+        name = re.sub(r"^.*\.\w+::", "", first)  # pytest's file part
+        line += f" — {name}" + (f": {reason.strip()}" if reason else "")
+    return short(line)
+
+
+# -- the log -------------------------------------------------------------------------------------
+class Progress:
+    """Appends progress lines to the task's `progress.log`. Thread-safe; never raises."""
+
+    def __init__(self, folder, clock=time.time):
+        self.path = Path(folder) / LOG
+        self.clock = clock
+        self.started = clock()
+        self.lock = threading.Lock()
+        try:
+            self.path.write_text("")  # a run starts its own log, read from its start
+            (self.path.parent / SEEN).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def emit(self, kind, text, **data):
+        record = dict(t=round(self.clock() - self.started, 1), kind=kind, text=short(text), **data)
+        try:
+            with self.lock, self.path.open("a") as out:
+                out.write(json.dumps(record) + "\n")
+        except OSError:
+            pass
+
+    def stage(self, text, **data):
+        """A Harness stage starts (`writer, round 1`, `review (fable)`)."""
+        self.emit("stage", text, **data)
+
+    def outcome(self, text, **data):
+        """A Harness stage's result (`checks: tests pass`, `review: APPROVE`)."""
+        self.emit("outcome", text, **data)
+
+    def turn(self, host, repo):
+        return Turn(self, host, repo)
+
+
+class Turn:
+    """One writer turn: feed it the host's events as they arrive; `close()` when it ends."""
+
+    def __init__(self, progress, host, repo):
+        self.progress, self.host, self.repo = progress, host, str(repo).rstrip("/") + "/"
+        self.plan = []
+        self.reads = self.searches = 0
+        self.commands = {}  # tool id -> command, for the result that follows
+        self.closed = False
+
+    def __call__(self, event):
+        if self.closed:
+            return  # a process the writer left running still writes after the turn
+        try:
+            if self.host == "claude":
+                self._claude(event)
+            else:
+                self._codex(event)
+        except Exception:  # noqa: BLE001, S110 - progress must never affect the run
+            pass
+
+    def close(self):
+        self._flush_reads()
+        self.closed = True
+
+    # -- shared ----------------------------------------------------------------------------------
+    def emit(self, kind, text, **data):
+        if kind != "read":
+            self._flush_reads()
+        self.progress.emit(kind, text, **data)
+
+    def _flush_reads(self):
+        if self.reads or self.searches:
+            parts = [f"{self.reads} file(s)" if self.reads else "", f"{self.searches} search(es)"]
+            parts = [p for p in parts if p and not p.startswith("0 ")]
+            self.progress.emit("read", "read " + ", ".join(parts))
+            self.reads = self.searches = 0
+
+    def path(self, path):
+        path = str(path or "")
+        return path[len(self.repo) :] if path.startswith(self.repo) else path
+
+    def text(self, text):
+        """The writer's words: its plan, a `Step N:` line, or one line of narration."""
+        lines = (text or "").splitlines()
+        items = [m for m in map(PLAN_ITEM.match, lines) if m]
+        numbers = [int(m[1]) for m in items]
+        if not self.plan and len(items) >= 2 and numbers[:2] == [1, 2]:
+            self.plan = [short(m[2], 70) for m in items if int(m[1]) <= len(items)]
+            self.emit("plan", f"plan: {len(self.plan)} steps", steps=self.plan)
+        for line in lines:
+            step = STEP.match(line)
+            if step:
+                n, title = int(step[1]), sentence(step[2])
+                total = f"/{len(self.plan)}" if self.plan else ""
+                self.emit("step", f"step {n}{total}: {title}", n=n, title=title)
+                return
+        if items and numbers[:2] == [1, 2]:
+            return  # the plan itself is not narration
+        if said := sentence(text):
+            if not re.match(r"^(CHANGE|TEST_COMMAND|OUT_OF_SCOPE)\b", said):
+                self.emit("say", said)
+
+    def command(self, key, command):
+        command = " ".join(str(command or "").split())
+        # Codex wraps commands as `bash -lc '…'`; show what runs.
+        inner = re.match(r"^(?:/bin/)?(?:ba|z)?sh\s+-l?c\s+(['\"])(.*)\1$", command)
+        command = inner[2] if inner else command
+        self.commands[key] = command
+        self.emit("run", f"run {command}")
+
+    def result(self, key, output, failed):
+        command = self.commands.pop(key, "")
+        if TEST_RUN.search(command) and (line := tests(output, failed, known=True)):
+            self.emit("tests", line)
+
+    # -- Claude stream-json ----------------------------------------------------------------------
+    def _claude(self, event):
+        kind = event.get("type")
+        content = (event.get("message") or {}).get("content") or []
+        if kind == "assistant":
+            for block in content:
+                if block.get("type") == "text":
+                    self.text(block.get("text"))
+                elif block.get("type") == "tool_use":
+                    self._tool(block.get("id"), block.get("name") or "", block.get("input") or {})
+        elif kind == "user":
+            for block in content:
+                if block.get("type") == "tool_result" and block.get("tool_use_id") in self.commands:
+                    output = block.get("content")
+                    if isinstance(output, list):
+                        output = "\n".join(str(p.get("text") or "") for p in output)
+                    failed = bool(block.get("is_error"))
+                    self.result(block["tool_use_id"], str(output or ""), failed)
+
+    def _tool(self, key, name, args):
+        if name in READS:
+            if name == "Read":
+                self.reads += 1
+            else:
+                self.searches += 1
+        elif name in EDITS:
+            path = args.get("file_path") or args.get("notebook_path")
+            self.emit("edit", f"edit {self.path(path)}")
+        elif name == "Bash":
+            self.command(key, args.get("command"))
+        elif name in ("Agent", "Task", "Skill"):
+            what = args.get("description") or args.get("skill") or args.get("subagent_type")
+            self.emit("agent", f"{name.lower()}: {what or ''}".strip(": "))
+
+    # -- Codex --json ----------------------------------------------------------------------------
+    def _codex(self, event):
+        item = event.get("item") or {}
+        kind, started = item.get("type"), event.get("type") == "item.started"
+        done = event.get("type") == "item.completed"
+        if kind == "command_execution":
+            if started or (done and item.get("id") not in self.commands):
+                self.command(item.get("id"), item.get("command"))
+            if done:
+                code = item.get("exit_code")
+                self.result(item.get("id"), item.get("aggregated_output"), code not in (0, None))
+        elif kind == "file_change" and done:
+            for change in item.get("changes") or []:
+                self.emit("edit", f"edit {self.path(change.get('path'))}")
+        elif kind == "agent_message" and done:
+            self.text(item.get("text"))
+
+
+# -- reading -------------------------------------------------------------------------------------
+def read(folder, offset=0):
+    """(records, offset, restarted): the complete records in `progress.log` from byte `offset`,
+    and the offset after them. A log shorter than `offset` was restarted by a new run, and is read
+    from its start."""
+    path = Path(folder) / LOG
+    restarted = False
+    try:
+        with path.open("rb") as f:
+            if offset > path.stat().st_size:
+                offset, restarted = 0, True
+            f.seek(offset)
+            data = f.read()
+    except OSError:
+        return [], offset, False
+    end = data.rfind(b"\n") + 1
+    records = []
+    for line in data[:end].splitlines():
+        try:
+            records.append(json.loads(line))
+        except ValueError:
+            pass
+    return records, offset + end, restarted
+
+
+def line(record):
+    """One printed line: elapsed time, then the text; the writer's own lines are indented."""
+    indent = "" if record.get("kind") in ("stage", "outcome", "final") else "  "
+    return f"{clock(record.get('t', 0))} {indent}{record.get('text', '')}"
+
+
+def render(task, records, now=None):
+    """The step list `harness watch` shows: Harness's stages, then the writer's plan with the
+    current step and its latest action, and the last test result. `now` is seconds since the run
+    started (None once it is final)."""
+    stages, plan, step, action, tested, final = [], [], None, None, None, None
+    for r in records:
+        kind = r.get("kind")
+        if kind == "stage":
+            stages.append([r["text"], r["t"], None])
+            if r.get("writer"):
+                plan, step, action, tested = [], None, None, None
+        elif kind == "outcome":
+            stages.append([r["text"], r["t"], r["t"]])
+        elif kind == "final":
+            final = r
+        elif kind == "plan":
+            plan = r.get("steps") or []
+        elif kind == "step":
+            step, action = r, None
+        elif kind == "tests":
+            tested = r["text"]
+        elif kind in ("say", "edit", "run", "read", "agent"):
+            action = r["text"]
+    elapsed = final["t"] if final else now
+    if elapsed is None:
+        elapsed = records[-1]["t"] if records else 0
+    head = f"harness {task} · {clock(elapsed)}"
+    if final:
+        head += f" · {final['text']}"
+    elif step:
+        total = f" of {len(plan)}" if plan else ""
+        head += f" · step {step['n']}{total}: {step.get('title', '')}"
+    out = [head]
+    current = None if final else next((s for s in reversed(stages) if s[2] is None), None)
+    for s in stages:
+        if s[2] is not None:
+            out.append(f"  ✓ {s[0]}")
+        elif s is current and s is stages[-1]:
+            out.append(f"  → {s[0]} · {clock(elapsed - s[1])}")
+    n = step["n"] if step else 0
+    for i, title in enumerate(plan, 1):
+        mark = "✓" if i < n else "→" if i == n else " "
+        tail = f" — {action}" if i == n and action else ""
+        out.append(f"    {mark} " + short(f"{i} {title}{tail}"))
+    if action and not (plan and step):
+        out.append(f"    {action}")
+    if tested:
+        out.append(f"  {tested}")
+    return out

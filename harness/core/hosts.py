@@ -23,6 +23,7 @@ import functools
 import json
 import os
 import subprocess
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -197,7 +198,8 @@ class Session:
             self.executable,
             "-p",
             "--output-format",
-            "json",
+            "stream-json",
+            "--verbose",
             "--setting-sources",
             "project,local",
             "--strict-mcp-config",
@@ -242,28 +244,42 @@ class Session:
         return argv
 
     # -- one turn ---------------------------------------------------------------------------
-    def send(self, prompt, timeout=1800):
+    def send(self, prompt, timeout=1800, listener=None):
+        """Run one turn. The host streams its events into the turn's log as they arrive, and each
+        one is passed, parsed, to `listener` (live progress); the reply is read from the log."""
         n = len(self.turns) + 1
         log = self.folder / f"{self.role}-{n}.log"
         argv = self._claude() if self.host == "claude" else self._codex()
         start = time.time()
         with log.open("w") as out, (self.folder / f"{self.role}-{n}.err").open("w") as err:
             try:
-                proc = subprocess.run(
+                proc = subprocess.Popen(
                     argv,
                     cwd=self.repo,
                     env=agent_env(),
-                    input=prompt,
-                    text=True,
-                    stdout=out,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
                     stderr=err,
-                    timeout=timeout,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
                 )
-            except subprocess.TimeoutExpired:
-                raise Stop("writer_failed", f"{self.role} timed out; see {log}") from None
             except FileNotFoundError:
                 raise Stop("host_signed_out", f"{self.executable} is not installed") from None
-        reply, usage = self._parse(log, proc.returncode)
+            pump = threading.Thread(target=_pump, args=(proc.stdout, out, listener), daemon=True)
+            pump.start()
+            threading.Thread(target=_feed, args=(proc.stdin, prompt), daemon=True).start()
+            try:
+                code = proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                pump.join(5)
+                raise Stop("writer_failed", f"{self.role} timed out; see {log}") from None
+            # The host's own output is read by now; a process the agent left running may still
+            # hold the pipe open, and is not waited for.
+            pump.join(5)
+        reply, usage = self._parse(log, code)
         self.turns.append(
             dict(n=n, seconds=round(time.time() - start, 1), tokens=usage, log=str(log))
         )
@@ -272,12 +288,15 @@ class Session:
     def _parse(self, log, code):
         text = log.read_text()
         if self.host == "claude":
-            try:
-                event = json.loads(text)
-            except ValueError:
-                event = {}
+            # stream-json: the turn's last `result` event carries the reply, usage and session.
+            event = next(
+                (e for e in reversed(_events(text)) if e.get("type") == "result"),
+                {},
+            )
             if code or event.get("is_error") or event.get("subtype") != "success":
-                detail = (event.get("result") or text[-500:] or "no output").strip()
+                # Without a result event, the host's own error output says why, never the
+                # streamed events (tool output may mention a login).
+                detail = (event.get("result") or _tail(log.with_suffix(".err"), code)).strip()
                 kind = (
                     "host_signed_out"
                     if "login" in detail.lower() or "auth" in detail.lower()
@@ -297,12 +316,7 @@ class Session:
                 )
             )
             return event.get("result") or "", tokens
-        events = []
-        for line in text.splitlines():
-            try:
-                events.append(json.loads(line))
-            except ValueError:
-                pass
+        events = _events(text)
         if code or any(e.get("type") in ("turn.failed", "error") for e in events):
             raise Stop("writer_failed", f"{self.role}: codex exited {code} (log {log})")
         for e in events:
@@ -326,3 +340,52 @@ class Session:
     @property
     def seconds(self):
         return round(sum(t["seconds"] for t in self.turns), 1)
+
+
+def _events(text):
+    events = []
+    for line in text.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    return events
+
+
+def _tail(path, code):
+    try:
+        text = path.read_text(errors="replace").strip()
+    except OSError:
+        text = ""
+    return text[-500:] or f"exited {code} with no result"
+
+
+def _feed(stdin, prompt):
+    try:
+        stdin.write(prompt)
+        stdin.close()
+    except (BrokenPipeError, OSError, ValueError):
+        pass  # the host exited before reading it all; its exit status says why
+
+
+def _pump(stream, out, listener):
+    """Copy the host's output into the turn's log line by line, passing each event on."""
+    for line in stream:  # drained to the end, so the host never blocks on a full pipe
+        if out:
+            try:
+                out.write(line)
+                out.flush()
+            except (ValueError, OSError):
+                out = None  # the turn closed its log (a leftover process still writes), or no space
+        if listener:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict):
+                try:
+                    listener(event)
+                except Exception:  # noqa: BLE001, S110 - progress never affects the turn
+                    pass
