@@ -12,6 +12,8 @@ Add `--direct-from DIR` to rerun only the harness arm against an earlier direct 
 `DIR/direct`; do not reuse a run made before arms ran in their own workspaces (#313): its direct
 arm may carry a reflog naming the task folder, and its transcripts may quote it.
 
+Add `--direct-only` to pilot a new seed: it runs and grades only the direct arm (never the harness arm or plugin), marks the run `PILOT`, and `summary` does not count it.
+
 A spec that names `{python}` gives both arms a prepared interpreter for the seed's tests: the
 task's `python`, or else `GATE_PYTHON` for every task without a `python` key (`stale-cache`,
 `double-process` and `reuse-layer`: any interpreter with Flask and pytest). Graders never use it:

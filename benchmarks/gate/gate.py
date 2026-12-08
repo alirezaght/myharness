@@ -590,6 +590,8 @@ def verdict(out):
     setup = json.loads((out / "setup.json").read_bytes()) if (out / "setup.json").exists() else {}
     task = setup.get("task") or {}
     name, role = task.get("name") or out.name, task.get("role", "compare")
+    if h is None and setup.get("pilot"):
+        return dict(task=name, role=role, direct=d, harness=None, gate="PILOT (direct arm only)")
     if h is None:
         return dict(task=name, role=role, direct=d, harness=None, gate="INCOMPLETE")
     ratio = dict(
@@ -648,7 +650,7 @@ def task_names():
 
 
 def summary(runs, tasks=None):
-    """The overall gate over one counted run per task (each run dir's `gate.json`; diagnostic and
+    """The overall gate over one counted run per task (each run dir's `gate.json`; diagnostic, pilot and
     contaminated runs are not counted). Every task in `tasks` (default: all of `tasks/`) needs one;
     the task folders a subset leaves out are listed. Harness must be clearly better on at least
     one task, worse on none, and within 2x tokens and time on every task."""
@@ -663,7 +665,7 @@ def summary(runs, tasks=None):
                 name = (json.loads(setup.read_bytes()).get("task") or {}).get("name") or name
             rows[name] = dict(run=str(run), outcome=None, within_budget=False, error=str(exc))
             continue
-        if v["gate"].startswith("DIAGNOSTIC"):
+        if v["gate"].startswith(("DIAGNOSTIC", "PILOT")):
             continue
         name = v.get("task") or run.name
         if v["gate"].startswith("CONTAMINATED"):
@@ -715,6 +717,11 @@ def main(argv=None):
         "--direct-from", type=Path, help="reuse a finished direct arm instead of running it"
     )
     r.add_argument(
+        "--direct-only",
+        action="store_true",
+        help="pilot a seed: run and grade only the direct arm (PILOT, never counted)",
+    )
+    r.add_argument(
         "--no-stop",
         action="store_true",
         help="diagnostic: let the harness arm finish past the budget (never a gate pass)",
@@ -739,12 +746,24 @@ def main(argv=None):
 
 
 def run_gate(args):
+    if args.direct_only and args.direct_from:
+        raise SystemExit(
+            "--direct-only runs the direct arm itself; it cannot combine with --direct-from"
+        )
     folder, task, spec, grader = load_task(args.task)
     preflight(folder, task)
     out = args.out.resolve()
     out.mkdir(parents=True)
     env = arm_env(os.environ)
     posture = user_posture(args.home)
+    if args.direct_only:
+        direct_argv = host_argv(args.claude, None, posture)
+        direct = run_arm("direct", out, folder, task, spec, direct_argv, env, args.home)
+        setup = dict(task=task, spec=spec, direct=direct_argv, limit=LIMIT, pilot=True)
+        (out / "setup.json").write_text(json.dumps(setup, indent=2))
+        grade_arm(out, "direct", folder, task, grader)
+        report(out)
+        return 0
     # While an arm runs, nothing it can reach names the task folder (which holds the oracle) or
     # holds a grade: the plugin runs from a copy outside this repository, the setup record is
     # written and both arms are graded only after both arms are done.

@@ -403,6 +403,39 @@ def test_a_diagnostic_run_lets_the_harness_finish_and_is_never_a_pass(setup, mon
     assert json.loads((out / "gate.json").read_text())["gate"].startswith("DIAGNOSTIC (would ")
 
 
+def test_direct_only_pilots_a_seed_without_the_harness_arm_and_is_never_counted(
+    setup, monkeypatch, capsys
+):
+    copied = []
+    real = gate.shutil.copytree
+    monkeypatch.setattr(
+        gate.shutil, "copytree", lambda src, *a, **k: copied.append(Path(src)) or real(src, *a, **k)
+    )
+    out = setup["out"]
+    argv = ["run", "--task", str(setup["task"]), "--claude", str(setup["fake"])]
+    argv += ["--home", str(setup["home"]), "--direct-only", "--out", str(out)]
+    assert gate.main(argv) == 0
+    assert not (out / "harness").exists(), "no harness workspace or record"
+    sessions = list((setup["home"] / ".claude/projects").iterdir())
+    assert len(sessions) == 1, "the fake CLI was invoked for the direct arm only"
+    assert not any("/myharness:harness" in f.read_text() for f in sessions[0].glob("*.jsonl"))
+    assert not copied, "the plugin copy is never made"
+    direct = json.loads((out / "direct/arm.json").read_text())
+    assert direct["quality"]["score"] == {"value": 1}, "the direct arm is graded"
+    v = json.loads((out / "gate.json").read_text())
+    assert v["gate"].startswith("PILOT") and v["direct"]["quality"] == direct["quality"]
+    assert gate.main(["report", str(out)]) == 1
+    result = gate.summary([out], tasks=["t"])
+    assert result["tasks"]["t"]["error"] == "no counted run" and result["gate"] == "FAIL"
+
+
+def test_direct_only_cannot_reuse_a_direct_arm(setup):
+    argv = ["run", "--task", str(setup["task"]), "--out", str(setup["out"])]
+    with pytest.raises(SystemExit, match="--direct-only.*--direct-from"):
+        gate.main(argv + ["--direct-only", "--direct-from", str(setup["out"])])
+    assert not setup["out"].exists()
+
+
 ATTRIBUTION = ROOT / "benchmarks/gate/tasks/attribution"
 
 
