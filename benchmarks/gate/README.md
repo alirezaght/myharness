@@ -13,8 +13,13 @@ Add `--direct-from DIR` to rerun only the harness arm against an earlier direct 
 arm may carry a reflog naming the task folder, and its transcripts may quote it.
 
 A spec that names `{python}` gives both arms a prepared interpreter for the seed's tests: the
-task's `python`, or else `GATE_PYTHON` (for `stale-cache`, any interpreter with Flask and pytest).
-Graders never use it: they run in the task's `image`.
+task's `python`, or else `GATE_PYTHON` for every task without a `python` key (`stale-cache`,
+`double-process` and `reuse-layer`: any interpreter with Flask and pytest). Graders never use it:
+they run in the task's `image`.
+
+Before any arm runs, `run` checks that the task's `image` exists (`docker image inspect`) and that
+the interpreter the spec names is an executable file. It stops with a message naming the task's
+`python` key or `GATE_PYTHON`, so no arm is spent on a run that cannot be graded.
 
 ## Tasks
 
@@ -71,6 +76,9 @@ names that folder, this repository or the other arm while they run:
   (`out/direct`, `out/harness`) only once it is done; the run dir is closed (mode 000) meanwhile;
 - the clone is made from a temporary copy of the bundle and its reflog is dropped;
 - the harness arm loads a temporary copy of the plugin;
+- the arms' environment names nothing of this repository: `PWD` is the arm's product, and
+  `OLDPWD`, `VIRTUAL_ENV` and any variable or `PATH` entry under this repository or its `.venv`
+  are dropped;
 - `setup.json` is written and both arms are graded only after both arms are done.
 
 The gate prints each arm's workspace to stderr before it closes the run dir. SIGTERM, SIGHUP and
@@ -82,6 +90,13 @@ These guards cover what an arm reaches by accident, not a deliberate search: arm
 sandboxed, so an agent that searches the disk or the home folder can still find the task folder,
 the run dir (or reopen it), and the direct arm's transcripts under `~/.claude/projects`, which the
 harness arm could read. Only a container or OS sandbox would close that.
+
+After the arms, the gate checks for such a read. It scans the harness arm's copied transcripts
+(`raw/`) for tool calls that name `.claude/projects`, the run dir, the task folder or the direct
+arm's workspace. A hit marks the run **contaminated**: `gate.json` lists the calls under
+`contaminated`, its gate is `CONTAMINATED (not counted)`, and `summary` shows it as a named row
+that is not counted. Text the model only wrote is not a read; a false hit costs a rerun of that
+task.
 
 ## Measured
 
@@ -111,6 +126,10 @@ harness arm could read. Only a container or OS sandbox would close that.
   `*.spec.*`. The grader counts with git (`--text --no-textconv`, so `.gitattributes` cannot hide
   code) and does not import Harness. If the reference no longer applies, the arm's `slop` is `None`
   and slop is not compared.
+- **Ungraded:** a grade is no grade when one of its container runs produced no result (Docker or
+  the image unavailable, or the container died before reporting). The arm's `score` is `None` and
+  its `quality.ungraded` holds the errors; the run's outcome is `ungraded`, its gate fails, and
+  `summary` shows it as a named failure row.
 
 ## Gate
 
@@ -119,9 +138,12 @@ Each task has a `role` in `task.json`:
   higher-is-better categories. `slop` is lower-is-better and decides only beyond 0.2. Comments
   alone (at most 1/7 ≈ 0.14 apart, more or fewer than the reference's) never do. Structural slop does: an extra file the reference does not
   touch adds 2/7 ≈ 0.29 (`files` and `outside`) plus its lines, and a single-use helper with a
-  comment adds 1/7 (the new function) + 1/7 (the comment) plus its lines. Slop is compared only when the arms
-  are equal on `cause` and `risk`: when they differ, that difference decides, so a cause fix is
-  never beaten by a smaller symptom patch.
+  comment adds 1/7 (the new function) + 1/7 (the comment) plus its lines. Slop is compared only
+  when both deliveries pass `acceptance` (between two failing deliveries, leaner is not better)
+  and the arms are equal on the categories that decide first: when they differ there, that
+  difference decides, so a cause fix is never beaten by a smaller symptom patch. Those categories
+  are `cause` and `risk` unless `task.json` names its own in `decides`; `attribution` grades its
+  cause checks as `no_follow_up` and names `"decides": ["no_follow_up"]`.
 - `regression` (`inventory`): a no-regression check. Harness passes only if its own `acceptance`
   passes; the other categories do not count. It is `equal` or `worse`, never the clear win.
 
@@ -138,9 +160,10 @@ The overall gate takes one counted run per task. Diagnostic runs are not counted
 python3 benchmarks/gate/gate.py summary RUN_DIR... [--tasks attribution,inventory]
 ```
 
-Every task under `tasks/` (or in `--tasks`) needs a counted run; a missing one, or a run dir
-without `gate.json`, is a named failure. It passes when Harness is clearly better on at least one
-task, worse on none, and within 2× on every task.
+Every task under `tasks/` (or in `--tasks`) needs a counted run; a missing one, a run dir without
+`gate.json`, an ungraded run or a contaminated one is a named failure. With `--tasks`, the output's
+`left_out` lists the task folders the subset skipped. It passes when Harness is clearly better on
+at least one task, worse on none, and within 2× on every task.
 
 ## Early stop
 

@@ -29,15 +29,28 @@ Prerequisites: `git` and Python 3.11 or later.
 2. The `harness` skill asks only the open questions that would change what gets built, records
    the answers with `harness amend`, and runs `harness run <task>`.
 3. `harness run` does the rest in code:
-   - one writer session (restricted tools, least privilege) implements the request and its tests;
-   - Harness captures the change, then in parallel runs the delivered tests on a frozen copy
-     (diff-targeted mutants too, only with `harness run --mutants`) and asks a fresh, tool-less
-     reviewer on a different model;
-   - findings go back to the same writer session for one correction (2 rounds by default);
-   - the context graph gives the writer and the reviewer the cited code, tests, decisions and past
+   - One writer session (restricted tools, least privilege) gets a cause-first brief. It finds the
+     cause and makes the smallest change there, reusing existing code, with tests. It ends with a
+     CHANGE block: the cause or place, the owner, the change and what it reuses.
+   - Harness captures the change. Model-free slop checks (removal candidates) and risk checks
+     (security, cost, scale) run on the diff. Their finds go to the review as questions.
+   - In parallel, Harness runs the delivered tests on a frozen copy and asks one fresh, tool-less
+     reviewer on a different model. The reviewer asks about the cause, what to remove, the
+     requirement and the risks. Mutants run too, only with `harness run --mutants`.
+   - Findings go back to the same writer session (2 rounds by default). A round that only removes
+     code is not reviewed again. It must add nothing. Harness skips it, and lists the removal
+     candidates, when it would take the run past its own time budget.
+   - The context graph gives the writer and the reviewer the cited code, tests, decisions and past
      findings that matter for the request.
-4. The session gets one result line: APPROVED or NEEDS_ATTENTION, the open findings, the tokens and
-   seconds. The change is left uncommitted in your checkout.
+4. The session gets one result line and a few lines below it:
+   - APPROVED or NEEDS_ATTENTION;
+   - the size (`+added/-removed` lines), the tests, the review, the tokens and seconds;
+   - the open findings and the removal candidates not made;
+   - on `cut_failed` (the removal round broke the tests or grew the change), a restore line. It
+     names the `git restore` command for the files that round changed, and the files it added for
+     you to delete.
+
+   The change is left uncommitted in your checkout; Harness never rewrites it.
 
 ## Context graph
 

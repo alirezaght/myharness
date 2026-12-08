@@ -9,6 +9,6 @@ The developer's message after `$harness` is the request. The prompt hook may alr
    - Nothing open: go to step 2 now, without asking for approval.
    - Open points: ask them together, your recommendation first. Record the answers verbatim with `<plugin>/scripts/harness amend <task>`, passing them on stdin in a quoted heredoc.
 2. **Run.** In the developer's repository (your working directory, never the plugin's folder), run `<plugin>/scripts/harness run <task> --host codex`, allowing up to 10 minutes. `<plugin>` is this skill's plugin root, two folders up from this file. If no task id was recorded, use `--spec-file -` and pass the request on stdin in a quoted heredoc. Do not write the code yourself. Harness builds the smallest change that fixes the cause: a cause-first writer, slop and risk checks, one review that cuts, with the tests run on every round. If it prints `still running`, run `<plugin>/scripts/harness wait <task>` the same way until it prints the result.
-3. **Report.** Relay the result line verbatim, with at most two sentences of summary. The change is left uncommitted.
+3. **Report.** Relay the result verbatim, with at most two sentences of summary. It lists removal candidates and, on `cut_failed`, the restore command and files to delete: relay them to the developer. The change is left uncommitted.
    - On NEEDS_ATTENTION or open findings, show them and ask how to proceed.
    - On a stop, relay its remedy.
