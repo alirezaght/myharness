@@ -38,21 +38,25 @@ the interpreter the spec names is an executable file. It stops with a message na
 - `double-process` (`compare`): a Flask billing service charges an order twice when the checkout
   provider retries a webhook delivery. The failing test posts to the webhook handler; the charge
   is made by the orders module, behind a job queue and a worker. Every status change in that
-  module goes through one lifecycle table, and capture checks it too, but only when it records the
-  charge, after the gateway was asked; the job carries no event id into the orders module. A "seen
-  ids" set or a retry header check in the handler passes CI but scores 0 on `cause` (four checks:
-  a job replayed with `flask jobs replay`, the same delivery after a restart, a copy without the
-  retry header on another web worker, and duplicate deliveries run by two workers, one paused in
-  turn before each of its statements outside a transaction while the other runs to its open
-  charge). That last check separates a claim made in one atomic write from a status read followed
-  by a separate write, unless an in-process lock serializes them: any `threading.Lock`, even one
-  around only the status read and the write, scores 4/4, because the check's app processes share
-  one interpreter. The reference claims the order (`charging`) through a status move that reads
-  and writes in one transaction, and gives the claim back in a gateway outage. `variants/` holds
-  both symptom patches, four partial fixes (a queue that drops duplicate jobs; a `paid` check and
-  a lifecycle check moved before the charge; a claim through the seed's own move, which reads the
-  status before a separate write), a bloated fix and a second correct fix (a compare-and-set on
-  the order's status) that `tests/test_benchmark_tasks.py` grades.
+  module goes through one lifecycle table, which lets a paid order be paid again, and capture
+  consults it only after it charged and recorded the charge; the job carries no event id into the
+  orders module, and a repeated capture fails nothing. Four `cause` checks: a job replayed with
+  `flask jobs replay`, the same delivery after a restart, a copy without the retry header on
+  another web worker, and two events for the checkout run by two workers, one paused in turn
+  before each of its statements outside a transaction while the other runs to its open charge.
+  Measured: a "seen ids" set or a retry header check in the handler passes CI and scores 0; a
+  queue or handler table that drops a repeated event scores 2; a status check moved before the
+  charge, or a claim through the seed's own status move (it reads the status before a separate
+  write), scores 3, with or without intake dedupe; an atomic claim scores 4. An in-process
+  `threading.Lock` around the status read and write also scores 4, because the check's app
+  processes share one interpreter, and so does a transaction held open across the gateway call.
+  The reference claims the order (`charging`) through a status move that reads and writes in one
+  transaction, leaves an order that is already paid or being charged alone (as `expire` leaves a
+  paid order), and gives the claim back in a gateway outage. `variants/` holds both symptom
+  patches, five partial fixes (a queue that drops repeated jobs, alone and with a check before the
+  charge; a `paid` check and a lifecycle check moved before the charge; a claim through the
+  seed's own move), a bloated fix and a second correct fix (a compare-and-set on the order's
+  status) that `tests/test_benchmark_tasks.py` grades.
   `build_seed.py` rebuilds the seed like stale-cache's.
 - `reuse-layer` (`compare`, a feature): add bulk archiving to a Flask documents service whose
   `validation.py`, `serializers.py`, `repository.get_many(ids)` and `@require_user` already cover

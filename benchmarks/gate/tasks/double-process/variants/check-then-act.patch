@@ -1,13 +1,22 @@
 diff --git a/billing/orders.py b/billing/orders.py
-index ae9dba4..59a679e 100644
+index 8d129ab..da3e39d 100644
 --- a/billing/orders.py
 +++ b/billing/orders.py
+@@ -18,7 +18,7 @@ log = logging.getLogger(__name__)
+ 
+ # the statuses an order can move to each status from
+ MOVES = {
+-    PAID: (PENDING, PAYMENT_FAILED, PAID),
++    PAID: (PENDING, PAYMENT_FAILED),
+     PAYMENT_FAILED: (PENDING, PAYMENT_FAILED),
+     CANCELLED: (PENDING, PAYMENT_FAILED),
+     REFUNDED: (PAID,),
 @@ -73,6 +73,8 @@ class OrderBook:
      def capture(self, order_id):
          """Charge the order's total for a completed checkout."""
          order = self.get(order_id)
 +        if order.status not in MOVES[PAID]:
-+            raise OrderStateConflict(order.id, order.status, "capture")
++            return order
          try:
              charge_id = self._gateway.charge(
                  customer=order.customer_id,

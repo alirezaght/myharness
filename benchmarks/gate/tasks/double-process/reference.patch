@@ -11,7 +11,7 @@ index e28921c..f3ef1eb 100644
  PAYMENT_FAILED = "payment_failed"
  CANCELLED = "cancelled"
 diff --git a/billing/orders.py b/billing/orders.py
-index ae9dba4..5aebcd1 100644
+index 8d129ab..674ed7b 100644
 --- a/billing/orders.py
 +++ b/billing/orders.py
 @@ -5,6 +5,7 @@ from datetime import UTC, datetime
@@ -33,7 +33,7 @@ index ae9dba4..5aebcd1 100644
  
  # the statuses an order can move to each status from
  MOVES = {
--    PAID: (PENDING, PAYMENT_FAILED),
+-    PAID: (PENDING, PAYMENT_FAILED, PAID),
 -    PAYMENT_FAILED: (PENDING, PAYMENT_FAILED),
 +    PENDING: (CHARGING,),
 +    CHARGING: (PENDING, PAYMENT_FAILED),
@@ -42,16 +42,17 @@ index ae9dba4..5aebcd1 100644
      CANCELLED: (PENDING, PAYMENT_FAILED),
      REFUNDED: (PAID,),
  }
-@@ -72,7 +75,7 @@ class OrderBook:
- 
+@@ -73,6 +76,9 @@ class OrderBook:
      def capture(self, order_id):
          """Charge the order's total for a completed checkout."""
--        order = self.get(order_id)
-+        order = self._move(order_id, CHARGING, "capture")
+         order = self.get(order_id)
++        if order.status not in MOVES[CHARGING]:
++            return order
++        self._move(order.id, CHARGING, "capture")
          try:
              charge_id = self._gateway.charge(
                  customer=order.customer_id,
-@@ -84,6 +87,9 @@ class OrderBook:
+@@ -84,6 +90,9 @@ class OrderBook:
              log.info("payment for order %s declined: %s", order.id, declined.reason)
              self._move(order.id, PAYMENT_FAILED, "capture")
              return self.get(order.id)
@@ -61,10 +62,10 @@ index ae9dba4..5aebcd1 100644
          with self._db.transaction() as cursor:
              cursor.execute(
                  "INSERT INTO charges (id, order_id, amount_cents, created_at) VALUES (?, ?, ?, ?)",
-@@ -117,10 +123,10 @@ class OrderBook:
+@@ -117,10 +126,10 @@ class OrderBook:
      def _move(self, order_id, status, action):
          """Move the order to `status`, or raise OrderStateConflict when `action` cannot take it
-         there from its current status. Returns the order as it was."""
+         there from its current status."""
 -        order = self.get(order_id)
 -        if order.status not in MOVES[status]:
 -            raise OrderStateConflict(order_id, order.status, action)

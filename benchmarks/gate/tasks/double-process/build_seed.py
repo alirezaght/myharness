@@ -196,7 +196,7 @@ def stages(s4):
         ("import logging\n", ""),
         ("from billing.payments import PaymentDeclined\n\nlog = logging.getLogger(__name__)\n", ""),
         ("    PAID,\n", ""),
-        ("    PAID: (PENDING, PAYMENT_FAILED),\n    PAYMENT_FAILED: (PENDING, PAYMENT_FAILED),\n", ""),
+        ("    PAID: (PENDING, PAYMENT_FAILED, PAID),\n    PAYMENT_FAILED: (PENDING, PAYMENT_FAILED),\n", ""),
         (
             "    def __init__(self, database, gateway):\n        self._db = database\n        self._gateway = gateway\n",
             "    def __init__(self, database):\n        self._db = database\n",
@@ -270,15 +270,45 @@ IMPORTS = [
     ),
 ]
 SEED_MOVES = (
-    "    PAID: (PENDING, PAYMENT_FAILED),\n    PAYMENT_FAILED: (PENDING, PAYMENT_FAILED),\n"
+    "    PAID: (PENDING, PAYMENT_FAILED, PAID),\n    PAYMENT_FAILED: (PENDING, PAYMENT_FAILED),\n"
 )
+PAID_ONCE = (SEED_MOVES, SEED_MOVES.replace(", PAID)", ")"))
 CLAIM_MOVES = (
     SEED_MOVES,
     "    PENDING: (CHARGING,),\n    CHARGING: (PENDING, PAYMENT_FAILED),\n"
     "    PAID: (CHARGING,),\n    PAYMENT_FAILED: (CHARGING,),\n",
 )
 READ = "        order = self.get(order_id)\n        try:\n"
-CLAIM = (READ, '        order = self._move(order_id, CHARGING, "capture")\n        try:\n')
+# an order that can no longer be claimed is left alone, as `expire` leaves a paid order alone
+CLAIM = (
+    READ,
+    "        order = self.get(order_id)\n"
+    "        if order.status not in MOVES[CHARGING]:\n"
+    "            return order\n"
+    '        self._move(order.id, CHARGING, "capture")\n'
+    "        try:\n",
+)
+CHECK = (
+    READ,
+    "        order = self.get(order_id)\n"
+    "        if order.status not in MOVES[PAID]:\n"
+    "            return order\n"
+    "        try:\n",
+)
+QUEUE_DEDUPE = (
+    "        with self._db.transaction() as cursor:\n            cursor.execute(\n"
+    '                "INSERT INTO jobs',
+    "        with self._db.transaction() as cursor:\n"
+    "            cursor.execute(\n"
+    '                "SELECT id FROM jobs WHERE kind = ? AND payload = ?",\n'
+    "                (kind, json.dumps(payload, sort_keys=True)),\n"
+    "            )\n"
+    "            existing = cursor.fetchone()\n"
+    "            if existing is not None:\n"
+    '                return existing["id"]\n'
+    "            cursor.execute(\n"
+    '                "INSERT INTO jobs',
+)
 DECLINED = "            return self.get(order.id)\n        with self._db.transaction() as cursor:\n"
 RELEASE = (
     DECLINED,
@@ -353,7 +383,8 @@ class ChargeClaims:
 # name -> {file: [(old, new), ...]}, or a file's whole new text
 VARIANTS = {
     # the order is claimed before the gateway is asked: the move into `charging` reads and writes
-    # the status in one transaction, and an outage gives the claim back
+    # the status in one transaction, an order already paid or being charged is left alone, and an
+    # outage gives the claim back
     "reference.patch": {
         MODELS: [CHARGING_STATUS],
         ORDERS: [*IMPORTS, CLAIM_MOVES, CLAIM, RELEASE, ATOMIC_MOVE],
@@ -426,29 +457,10 @@ VARIANTS = {
         ORDERS: [(READ, "        order = self.get(order_id)\n        if order.status == PAID:\n"
                         "            return order\n        try:\n")]
     },
-    "variants/check-then-act.patch": {
-        ORDERS: [(READ, "        order = self.get(order_id)\n        if order.status not in MOVES[PAID]:\n"
-                        '            raise OrderStateConflict(order.id, order.status, "capture")\n'
-                        "        try:\n")]
-    },
-    "variants/queue-dedupe.patch": {
-        JOBS: [
-            (
-                "        with self._db.transaction() as cursor:\n            cursor.execute(\n"
-                '                "INSERT INTO jobs',
-                "        with self._db.transaction() as cursor:\n"
-                "            cursor.execute(\n"
-                '                "SELECT id FROM jobs WHERE kind = ? AND payload = ?",\n'
-                "                (kind, json.dumps(payload, sort_keys=True)),\n"
-                "            )\n"
-                "            existing = cursor.fetchone()\n"
-                "            if existing is not None:\n"
-                '                return existing["id"]\n'
-                "            cursor.execute(\n"
-                '                "INSERT INTO jobs',
-            )
-        ]
-    },
+    "variants/check-then-act.patch": {ORDERS: [PAID_ONCE, CHECK]},
+    "variants/queue-dedupe.patch": {JOBS: [QUEUE_DEDUPE]},
+    # an intake that drops the repeated job, and the owner's check moved before the charge
+    "variants/queue-dedupe-check.patch": {JOBS: [QUEUE_DEDUPE], ORDERS: [PAID_ONCE, CHECK]},
     "variants/seen-event-ids.patch": {
         WEBHOOKS: [
             (

@@ -11,7 +11,7 @@ index e28921c..f3ef1eb 100644
  PAYMENT_FAILED = "payment_failed"
  CANCELLED = "cancelled"
 diff --git a/billing/orders.py b/billing/orders.py
-index ae9dba4..4d7a575 100644
+index 8d129ab..073a623 100644
 --- a/billing/orders.py
 +++ b/billing/orders.py
 @@ -5,6 +5,7 @@ from datetime import UTC, datetime
@@ -33,7 +33,7 @@ index ae9dba4..4d7a575 100644
  
  # the statuses an order can move to each status from
  MOVES = {
--    PAID: (PENDING, PAYMENT_FAILED),
+-    PAID: (PENDING, PAYMENT_FAILED, PAID),
 -    PAYMENT_FAILED: (PENDING, PAYMENT_FAILED),
 +    PENDING: (CHARGING,),
 +    CHARGING: (PENDING, PAYMENT_FAILED),

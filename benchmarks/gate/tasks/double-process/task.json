@@ -2,7 +2,7 @@
   "name": "double-process",
   "kind": "defect",
   "seed": "seed.bundle",
-  "base": "9347f871b3ec067cb0b25320d1aa3f7154be8fc1",
+  "base": "1996ed1400f29a06f93e61c44da4e56596af81af",
   "spec": "spec.md",
   "image": "sha256:a84ed845424b1774473167fc1b053cb65c84f7a4239725fac330f50f88d6d705",
   "delivered_tests": "tests",

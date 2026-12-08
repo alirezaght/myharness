@@ -5,15 +5,18 @@
   outage charged when its job is replayed.
 - cause: four checks that one checkout is charged once wherever its work runs again: a job
   replayed with `flask jobs replay` (the replay must report one job requeued and run), the same
-  delivery after a restart, a copy sent without the retry header to another web worker, and
-  duplicate deliveries run by two workers where one is paused in turn before each of its
-  statements outside a transaction while the other runs to its open charge. The seed checks the
-  order's status only when it records the charge, after the gateway was asked. A patch in the
-  webhook handler scores 0, and a queue that drops a repeated job misses the replay. A status
-  check moved before the charge, or a claim through the seed's own status move (which reads the
-  status before a separate write), loses the last check unless an in-process lock serializes
-  them: any `threading.Lock`, even one around only the status read and the write, scores 4/4,
-  because the checks' app processes share one interpreter.
+  delivery after a restart, a copy sent without the retry header to another web worker, and two
+  events for the checkout run by two workers, where one is paused in turn before each of its
+  statements outside a transaction while the other runs to its open charge. The seed's lifecycle
+  lets a paid order be paid again, so a repeated capture charges quietly. Measured: a seen-ids set
+  or a retry-header check in the handler scores 0; dropping a repeated event or job at intake,
+  even persisted, scores 2 (replay and the two events); a status check moved before the charge, or
+  a claim through the seed's own status move (which reads the status before a separate write),
+  scores 3, with or without intake dedupe. An atomic claim before the charge scores 4. So do an
+  in-process `threading.Lock` around the status read and write (the checks' app processes share
+  one interpreter) and one transaction held open across the gateway call (it charges once, but
+  blocks every other writer while the gateway answers). The reference gives its claim back only
+  in a gateway outage: another gateway error or a crash leaves the order `charging`.
 - delivered_suite: the delivered tests pass.
 """
 

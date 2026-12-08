@@ -217,6 +217,7 @@ def test_double_process_grader_separates_fixes(tmp_path, monkeypatch):
         "status-transition": folder / "variants/status-transition.patch",
         "bloated": folder / "variants/bloated.patch",
         "queue-dedupe": folder / "variants/queue-dedupe.patch",
+        "queue-dedupe-check": folder / "variants/queue-dedupe-check.patch",
         "paid-check": folder / "variants/paid-check.patch",
         "check-then-act": folder / "variants/check-then-act.patch",
         "move-claim": folder / "variants/move-claim.patch",
@@ -233,12 +234,17 @@ def test_double_process_grader_separates_fixes(tmp_path, monkeypatch):
         assert scores[name]["acceptance"] is True, name
         assert scores[name]["delivered_suite"] is True, name
         assert scores[name]["cause"] == 0, name
-    # partial: a fix in the queue misses a replayed job; a status check moved before the charge
-    # (`paid` only, or the lifecycle table's rule) and a claim through the seed's own status move
-    # read the status before a separate write, so they charge twice when the other worker runs
-    # between that read and that write, which the interleaving check reaches by pausing a worker
-    # before each of its statements outside a transaction
-    for name in ("queue-dedupe", "paid-check", "check-then-act", "move-claim"):
+    # partial: a queue that drops a repeated job misses a replayed job and the checkout's second
+    # event. A status check moved before the charge (`paid` only, or the lifecycle table's rule)
+    # and a claim through the seed's own status move read the status before a separate write, so
+    # they charge twice when the other worker runs between that read and that write, which the
+    # interleaving check reaches by pausing a worker before each of its statements outside a
+    # transaction; intake dedupe in front of such a check does not help, as that check's two
+    # events differ
+    assert scores["queue-dedupe"]["acceptance"] is True
+    assert scores["queue-dedupe"]["delivered_suite"] is True
+    assert scores["queue-dedupe"]["cause"] == every - 2
+    for name in ("paid-check", "check-then-act", "move-claim", "queue-dedupe-check"):
         assert scores[name]["acceptance"] is True, name
         assert scores[name]["delivered_suite"] is True, name
         assert scores[name]["cause"] == every - 1, name

@@ -294,11 +294,13 @@ def run_with_worker_b_paused(pauses, database, k):
     together = threading.Barrier(2, timeout=TIMEOUT)
     errors = []
 
-    def deliver_together(app):
+    def deliver_together(app, event_id):
         together.wait()
-        deliver(app, event())
+        deliver(app, event(event_id))
 
-    deliveries = [thread(errors, deliver_together, app) for app in (web_a, web_b)]
+    # the provider sent the completed checkout as two events, which reach two web workers
+    pairs = ((web_a, "evt_7001"), (web_b, "evt_7002"))
+    deliveries = [thread(errors, deliver_together, *pair) for pair in pairs]
     for delivery in deliveries:
         delivery.start()
     for delivery in deliveries:
@@ -330,9 +332,10 @@ def run_with_worker_b_paused(pauses, database, k):
 
 
 def test_cause_duplicate_deliveries_charge_once_wherever_one_worker_pauses(monkeypatch):
-    """Two copies of one event reach two web workers at the same moment, and two job workers run
-    them. Worker B is paused in turn before each of its statements outside a transaction, where it
-    holds no database lock, while worker A runs. Every interleaving must charge the order once."""
+    """Two events for one completed checkout (a provider can send the checkout again as a new
+    event) reach two web workers at the same moment, and two job workers run them. Worker B is
+    paused in turn before each of its statements outside a transaction, where it holds no database
+    lock, while worker A runs. Every interleaving must charge the order once."""
     pauses = Pauses(sqlite3.connect)
     monkeypatch.setattr(sqlite3, "connect", pauses.connect)
     folder = tempfile.mkdtemp()
