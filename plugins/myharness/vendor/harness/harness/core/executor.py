@@ -97,8 +97,9 @@ A surviving mutant that cannot change any observable behavior needs no test: ins
 line `UNOBSERVABLE: <path>:<line> <why>` (an independent reviewer checks the claim)."""
 ENDING = "the TEST_COMMAND line."
 CHANGE_ENDING = (
-    "only the CHANGE block lines that differ for the change you now deliver (always `- CHANGE:`), "
-    "then the TEST_COMMAND line last, and no other summary."
+    "only the CHANGE block lines that differ for the change you now deliver (always `- CHANGE:`, "
+    "and `- CHOICE:` when your choice changed), then the TEST_COMMAND line last, and no other "
+    "summary."
 )
 
 CLAIM = re.compile(r"^\s*UNOBSERVABLE:\s*(\S+?):(\d+)\s+(.+?)\s*$", re.MULTILINE)
@@ -413,7 +414,11 @@ class Run:
             self.note(Stop("review_partial", "the diff exceeded the review limit"))
         self.ownership = None
         # A re-review also gets what the correction changed since the reviewed capture.
-        delta = capture.review_diff(self.repo, since, commit)[0] if since else None
+        delta = None
+        if since:
+            delta, whole = capture.review_diff(self.repo, since, commit)
+            if not whole:
+                self.note(Stop("review_partial", "the correction's diff exceeded the review limit"))
         text = review.packet(
             self.spec,
             diff,
@@ -525,6 +530,7 @@ class Run:
         last_survivors = []
         cut = False  # this round answers only `remove`/`reuse` findings
         settled = False  # the last review's findings were all removals, made or listed
+        reviewed = None  # the last capture a review answered (a parsed verdict)
         for round_ in range(1, self.rounds + 1):
             started = time.time()
             self.log(f"harness: round {round_}: writer")
@@ -590,12 +596,14 @@ class Run:
                         command,
                         candidates,
                         risks,
-                        previous if to_verify else None,
+                        reviewed if to_verify else None,
                     )
                 checked = self.check(base, commit, command) if command else None
                 review_findings = []  # an unreviewed capture keeps the last review's answer
                 if review_job:
                     verdict, review_findings = review_job.result()
+                    if verdict:
+                        reviewed = commit
             last_survivors = (checked and checked["mutants"] or {}).get("survivors", [])
             if not command:
                 self.note(Stop("no_test_command"))

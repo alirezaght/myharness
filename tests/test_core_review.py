@@ -166,6 +166,7 @@ def test_a_re_review_asks_only_whether_the_findings_are_resolved_and_the_correct
     assert sorted(asked) == [1, 2]
     assert asked[1].startswith("Is each finding from the previous round resolved?")
     assert asked[2].startswith("Do the lines the correction changed break a requirement")
+    assert "move the cause into a new flag" in asked[2]
     assert "Raise nothing else" in text and "\n1. Cause" not in text
     assert text.index("## The correction") < text.index("re-review of a correction")
 

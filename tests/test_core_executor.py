@@ -702,7 +702,8 @@ def test_a_coordination_patch_goes_back_to_the_writer_until_the_owner_settles(re
         .rstrip()
         .endswith(
             "only the CHANGE block lines that differ for the change you now deliver (always "
-            "`- CHANGE:`), then the TEST_COMMAND line last, and no other summary."
+            "`- CHANGE:`, and `- CHOICE:` when your choice changed), then the TEST_COMMAND line "
+            "last, and no other summary."
         )
     )
     # the second change has no coordination left, so the reviewer is not asked again
@@ -1046,6 +1047,23 @@ def test_a_risk_finding_gets_its_correction_round_and_a_re_review(repo, monkeypa
         in reviewers[1]["prompt"]
     )
     assert "\n1. Cause" not in reviewers[1]["prompt"]
+    assert "cut_skipped" not in {n["code"] for n in result["notes"]}
+    writers = [c for c in calls(repo) if c["role"] == "writer"]
+    assert "OUT_OF_SCOPE" not in writers[1]["prompt"], "no out-of-scope line without a proposal"
+
+
+def test_a_change_whose_first_review_gave_no_answer_gets_the_full_review(repo, monkeypatch):
+    # The first review is unreadable while the mutants send findings: the next review is the first
+    # one that answers, so it asks all four questions about the whole change.
+    monkeypatch.setenv("FAKE_SCENARIO", "weak-then-strong")
+    monkeypatch.setenv("FAKE_REVIEW", "garbage")
+    store, task, run = execute(repo, use_mutants=True)
+    result = run.execute()
+    reviewers = [c["prompt"] for c in calls(repo) if c["role"] == "reviewer"]
+    assert result["rounds"] == 2 and len(reviewers) == 2
+    assert "\n1. Cause" in reviewers[1] and "re-review" not in reviewers[1]
+    assert "## The correction" not in reviewers[1]
+    assert result["status"] != "approved", "an unread review never approves"
 
 
 def test_a_re_review_gets_the_correction_diff(repo, monkeypatch):
@@ -1059,9 +1077,7 @@ def test_a_re_review_gets_the_correction_diff(repo, monkeypatch):
     delta = delta.split("\n\nThis is a re-review", 1)[0]
     # only what round 2 changed: the edge tests it added, not round 1's whole change
     assert "+    assert fee(11) == 5" in delta and "+def fee(x):" not in delta
-    assert "cut_skipped" not in {n["code"] for n in result["notes"]}
-    writers = [c for c in calls(repo) if c["role"] == "writer"]
-    assert "OUT_OF_SCOPE" not in writers[1]["prompt"], "no out-of-scope line without a proposal"
+    assert "this diff decides" in second, "unrestated CHANGE lines are marked as older"
 
 
 @pytest.mark.parametrize(
@@ -1486,4 +1502,6 @@ def test_a_correction_restates_only_the_change_block_lines_that_changed():
         "CHOICE: an atomic claim"
     )
     assert merged(first, "") == first, "a reply without a block keeps the last one"
+    # a value may itself hold ": "
+    assert "CHANGE: claim: one UPDATE" in merged(first, "CHANGE: claim: one UPDATE")
     assert merged("", "") == ""
