@@ -200,7 +200,7 @@ class Turn:
             step = STEP.match(line)
             if step:
                 n, title = int(step[1]), sentence(step[2])
-                total = f"/{len(self.plan)}" if self.plan else ""
+                total = f"/{len(self.plan)}" if n <= len(self.plan) else ""  # past the plan
                 self.emit("step", f"step {n}{total}: {title}", n=n, title=title)
                 return
         if items and numbers[:2] == [1, 2]:
@@ -335,16 +335,17 @@ def render(task, records, now=None):
     if final:
         head += f" · {final['text']}"
     elif step:
-        total = f" of {len(plan)}" if plan else ""
+        total = f" of {len(plan)}" if step["n"] <= len(plan) else ""
         head += f" · step {step['n']}{total}: {step.get('title', '')}"
-    out = [head]
+    out = [short(head, WIDTH + 30)]
     current = None if final else next((s for s in reversed(stages) if s[2] is None), None)
     for s in stages:
         if s[2] is not None:
             out.append(f"  ✓ {s[0]}")
         elif s is current and s is stages[-1]:
             out.append(f"  → {s[0]} · {clock(elapsed - s[1])}")
-    n = step["n"] if step else 0
+    n = len(plan) + 1 if final else step["n"] if step else 0  # a final run did every step
+    action = None if final else action
     for i, title in enumerate(plan, 1):
         mark = "✓" if i < n else "→" if i == n else " "
         tail = f" — {action}" if i == n and action else ""

@@ -167,6 +167,7 @@ def test_the_step_list_marks_done_current_and_remaining_steps(log):
     final = progress.render("t1", progress.read(p.path.parent)[0])
     assert final[0] == "harness t1 · 0:05 · APPROVED · 1 round(s) · 1,000 tokens"
     assert "  ✓ writer, round 1: done (0:20)" in final
+    assert [line[:7] for line in final[-3:]] == ["    ✓ 1", "    ✓ 2", "    ✓ 3"], final
 
 
 def test_a_restarted_log_is_read_from_its_start(tmp_path):
@@ -258,3 +259,12 @@ def test_a_turn_that_dies_without_a_result_is_a_failed_writer_not_a_signed_out_h
         session.send("go", listener=seen.append)
     assert stop.value.code == "writer_failed" and "Segmentation fault" in stop.value.detail
     assert seen == [event], "the event still reached progress as it arrived"
+
+
+def test_a_step_past_the_plan_is_shown_without_a_total(log):
+    p, _ = log
+    turn = p.turn("claude", "/repo")
+    for text in ("1. Read\n2. Fix", "Step 3: add a test."):
+        turn({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}})
+    assert texts(p)[-1] == "step 3: add a test."
+    assert progress.render("t1", progress.read(p.path.parent)[0])[0].endswith("step 3: add a test.")
