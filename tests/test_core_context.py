@@ -187,8 +187,8 @@ def test_memory_from_one_task_reaches_the_next_and_is_labelled_when_stale(repo):
         open_findings=["shop.py:20: the bound 9 rejects a delta of 10"],
     )
     raised = [
-        ("mutants", "shop.py:8: the delivered tests still pass when the bound becomes 6."),
-        ("reviewer", "shop.py:20: the bound 9 rejects a delta of 10"),
+        ("mutants", "shop.py:8: the delivered tests still pass when the bound becomes 6.", None),
+        ("reviewer", "shop.py:20: the bound 9 rejects a delta of 10", "requirement"),
     ]
     written = context.remember(store, repo, first, store.get(first)["spec"], result, raised)
     assert written == 4  # the change, one decision, two findings
@@ -196,8 +196,9 @@ def test_memory_from_one_task_reaches_the_next_and_is_labelled_when_stale(repo):
     later = store.create("Change the quantity adjustment limit.")
     text, stats = context.writer_packet(store, repo, commit, store.get(later)["spec"], later)
     assert f"[decision, developer, agreed, task {first}] Deltas of exactly 10 are allowed." in text
-    assert f"[finding, reviewer, open, task {first}] shop.py:20: the bound 9" in text
-    assert f"[finding, mutants, resolved, task {first}]" in text
+    # a reviewer finding keeps its kind; a mutant has none
+    assert f"[finding, reviewer, open, task {first}] requirement: shop.py:20: the bound 9" in text
+    assert f"[finding, mutants, resolved, task {first}] shop.py:8:" in text
     assert "file changed since" not in text and stats["memory"] == 4
     # a task never gets its own memory back
     own, _ = context.writer_packet(store, repo, commit, "quantity adjustment", first)

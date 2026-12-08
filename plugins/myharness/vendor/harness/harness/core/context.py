@@ -532,8 +532,9 @@ def _ensure(store):
 
 
 def remember(store, repo, task, spec, result, raised):
-    """Record what this run teaches later tasks: the change, the developer's clarifications, and
-    every finding raised (resolved or still open). Returns the number of items written."""
+    """Record what this run teaches later tasks: the change, the developer's clarifications, the
+    writer's CHANGE block, and every finding raised (resolved or still open). `raised` holds
+    (source, text, review kind or None). Returns the number of items written."""
     _ensure(store)
     commit = result.get("commit")
     files = result.get("files") or []
@@ -567,14 +568,16 @@ def remember(store, repo, task, spec, result, raised):
             add("decision", "developer", block, files, "agreed")
     if result.get("root_cause"):
         # Owner and choice come first, so the cut at 600 characters keeps them.
-        add("decision", "writer", "Root cause analysis: " + result["root_cause"], files, "proposed")
+        add("decision", "writer", "CHANGE block: " + result["root_cause"], files, "proposed")
     seen = set()
-    for source, text in raised:
+    for source, text, kind in raised:
         if text in seen:
             continue
         seen.add(text)
         mentioned = re.findall(r"([\w./-]+\.\w+)(?::\d+)?", text)
-        add("finding", source, text, mentioned, "open" if text in open_ else "resolved")
+        status = "open" if text in open_ else "resolved"
+        # A review finding keeps its kind first, so the cut at 600 characters keeps it.
+        add("finding", source, f"{kind}: {text}" if kind else text, mentioned, status)
         if len(seen) >= 12:
             break
     with store._db() as db:

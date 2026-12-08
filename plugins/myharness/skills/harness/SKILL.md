@@ -1,6 +1,6 @@
 ---
 name: harness
-description: Implement a request with independent verification (tests, mutants, a fresh review, corrections) at near-direct cost. Use when the developer runs /harness <request>.
+description: Implement a request as the smallest change that fixes the cause (a cause-first writer, slop and risk checks, one review that cuts) at near-direct cost. Use when the developer runs /harness <request>.
 argument-hint: <request>
 ---
 
@@ -8,12 +8,12 @@ Harness recorded the request below as a task; the task id is in your context ("H
 
 Request: $ARGUMENTS
 
-1. **Gap check.** Decide whether anything would change *what gets built* if answered differently: behavior, scope, data, compatibility. Inspect code only to settle such a point. Leave engineering details (names, file placement, test layout) to the writer.
+1. **Gap check.** Decide whether anything would change *what gets built* if answered differently: behavior, scope, data, compatibility, scale (how many items, how often), trust (who calls it, which input is untrusted), cost (paid APIs, quotas). Ask about a point only when it is unknown and the answer would change the outcome. Inspect code only to settle such a point. Leave engineering details (names, file placement, test layout) to the writer.
    - Nothing open: go to step 2 now. Do not ask for approval; the request is the approval.
    - Open points: ask them together with AskUserQuestion, your recommendation first. Record the answers verbatim before running:
      `"${CLAUDE_PLUGIN_ROOT}/scripts/harness" amend <task> <<'HARNESS_EOF'` … `HARNESS_EOF`
    - If the developer asks for a full interview, or the request is too vague to build, interview until the behavior is clear. Confirm a 3–5 line plan and record it the same way.
-2. **Run.** Run `"${CLAUDE_PLUGIN_ROOT}/scripts/harness" run <task>` exactly as written, without `cd`, with a 600000 ms timeout. The task already knows its repository. Do not write the code yourself. Harness runs the writer, the tests, the mutants, an independent review and the corrections, then prints one result line. If it prints `still running`, run `"${CLAUDE_PLUGIN_ROOT}/scripts/harness" wait <task>` the same way until it prints the result.
+2. **Run.** Run `"${CLAUDE_PLUGIN_ROOT}/scripts/harness" run <task>` exactly as written, without `cd`, with a 600000 ms timeout. The task already knows its repository. Do not write the code yourself. Harness builds the smallest change that fixes the cause: a cause-first writer, slop and risk checks, one review that cuts, with the tests run on every round. It prints one result line. If it prints `still running`, run `"${CLAUDE_PLUGIN_ROOT}/scripts/harness" wait <task>` the same way until it prints the result.
 3. **Report.** Relay the result line verbatim, with at most two sentences of summary. The change is left uncommitted in the checkout.
    - On NEEDS_ATTENTION or open findings, show them. Ask whether to accept, or to clarify (`amend`) and run again.
    - On a stop, relay its remedy.

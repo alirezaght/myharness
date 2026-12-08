@@ -229,13 +229,16 @@ class Run:
         self.reviewers = []
         self.use_context = use_context
         self.use_mutants = use_mutants
-        self.raised = []  # (source, finding) across rounds, written back to the context graph
+        # (source, finding, review kind or None) across rounds, written back to the context graph
+        self.raised = []
         self.analysis = ""  # the writer's CHANGE block
         self.coordination = None  # the last round's coordination report
         self.ownership = None  # the reviewer's answer to the ownership question
         self.review_partial = False
         self.removal_candidates = []  # `remove`/`reuse` findings left unmade to stay in budget
         self.restore = None  # the command that restores the last passing capture after a cut
+        self.round_one = None  # round 1's capture, which the size record compares against
+        self.scans = {}  # capture -> slop.scan() of it, or None when the check failed
         self.context_stats = dict(writer=None, reviewers=[], remembered=0)
 
     def stage(self, name, started, **extra):
@@ -314,9 +317,45 @@ class Run:
             self.note(Stop("coordination_patch", keys))
         if not reviewed:
             return None, None
-        return (
-            safely("slop", lambda: slop.candidates(self.store, self.repo, base, commit)),
-            safely("risk", lambda: risk.signals(self.repo, base, commit)),
+        scan = self.scan(base, commit)
+        return scan and scan[0], safely("risk", lambda: risk.signals(self.repo, base, commit))
+
+    def scan(self, base, commit):
+        """slop.scan() of a capture, computed once; None when the check failed."""
+        if commit not in self.scans:
+            self.scans[commit] = self.safely(
+                "slop", lambda: slop.scan(self.store, self.repo, base, commit)
+            )
+        return self.scans[commit]
+
+    def size(self, base, commit):
+        """How big the change from `base` to `commit` is: lines added and removed by `git diff
+        --numstat` (a binary file counts 0), split by test path; files touched; new non-test files
+        and symbols; and the removal candidates on round 1's capture and on this one."""
+        added = removed = test_added = files = 0
+        rows = capture.git(self.repo, "diff", "--numstat", "--no-renames", "-z", base, commit)
+        for row in filter(None, rows.split("\0")):
+            plus, minus, path = row.split("\t", 2)
+            plus, minus = (int(n) if n.isdigit() else 0 for n in (plus, minus))
+            files += 1
+            if coordination.TEST.search(path):
+                test_added += plus
+            else:
+                added, removed = added + plus, removed + minus
+
+        def scanned(at):  # no change has no candidates
+            return ([], 0) if at == base else self.scan(base, at)
+
+        before, final = scanned(self.round_one or commit), scanned(commit)
+        return dict(
+            added=added,
+            removed=removed,
+            test_added=test_added,
+            files=files,
+            new_files=final and sum(c["kind"] == "new_file" for c in final[0]),
+            new_symbols=final and final[1],
+            candidates_before=before and len(before[0]),
+            candidates_after=final and len(final[0]),
         )
 
     def added(self, base, commit):
@@ -478,6 +517,7 @@ class Run:
                 hidden_before=hidden,
                 withheld=withheld,
             )
+            self.round_one = self.round_one or commit
             if withheld:
                 self.note(Stop("hidden_edit_withheld", ", ".join(sorted(set(withheld)))[:300]))
             if not capture.changed_files(self.repo, base, commit):
@@ -562,7 +602,12 @@ class Run:
                 )
                 sources.append("coordination")
                 kinds.append("cause")
-            self.raised += list(zip(sources, findings, strict=True))
+            # Tests and mutants have no review kind; the reviewer's and the coordination check's
+            # findings keep theirs.
+            self.raised += [
+                (source, text, None if source in ("tests", "mutants") else kind)
+                for source, text, kind in zip(sources, findings, kinds, strict=True)
+            ]
             settled = cut and not findings
             if cut:
                 failed = bool(checked) and not checked["tests"]["passed"]
@@ -631,6 +676,7 @@ class Run:
     def result(self, status, base, commit, checked, verdict, findings):
         sessions = [self.writer, *self.reviewers]
         files = capture.changed_files(self.repo, base, commit) if commit != base else []
+        size = self.safely("size", lambda: self.size(base, commit))
         result = dict(
             task=self.task,
             status=status,
@@ -638,6 +684,7 @@ class Run:
             base=base,
             commit=commit,
             files=files,
+            size=size,
             rounds=len(self.writer.turns),
             tests=checked
             and {k: checked["tests"][k] for k in ("command", "exit", "passed", "seconds")},
@@ -689,6 +736,10 @@ def compact(result):
     parts = [
         f"task {result['task']}: {result['status'].upper()}",
         f"{len(result['files'])} file(s) changed (uncommitted in your checkout)",
+    ]
+    if result.get("size"):
+        parts.append(f"+{result['size']['added']}/-{result['size']['removed']} lines")
+    parts += [
         f"tests {'pass' if t.get('passed') else 'FAIL' if t else 'not run'}",
     ]
     if m:

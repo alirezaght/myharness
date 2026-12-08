@@ -680,7 +680,7 @@ def test_a_coordination_patch_goes_back_to_the_writer_until_the_owner_settles(re
     from harness.core import context
 
     text, _ = context.writer_packet(store, repo["repo"], result["commit"], "server settles", later)
-    assert "Root cause analysis: CAUSE: the server waits for a follow-up" in text
+    assert "CHANGE block: CAUSE: the server waits for a follow-up" in text
     assert "OWNER: the server holds the state" in text
     assert "CHOICE: the server settles on its own" in text  # the analysis of the final change
     assert "Harness coordination check" in text  # the resolved finding is remembered too
@@ -969,6 +969,99 @@ def test_the_last_re_review_lists_removals_but_reports_a_risk(
         assert "read once per item" in result["open_findings"][0]
 
 
+def numstat(r, base, commit):
+    """(non-test lines added, non-test lines removed, test lines added) by `git diff --numstat`."""
+    out = subprocess.check_output(
+        ["git", "diff", "--numstat", "--no-renames", base, commit], cwd=r["repo"], text=True
+    )
+    totals = [0, 0, 0]
+    for row in out.splitlines():
+        added, removed, path = row.split("\t")
+        if "test" in path:
+            totals[2] += int(added)
+        else:
+            totals[0] += int(added)
+            totals[1] += int(removed)
+    return tuple(totals)
+
+
+def test_the_result_reports_the_change_size(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "bloated")
+    monkeypatch.setenv("FAKE_REVIEW", "remove")
+    store, task, run = execute(repo)
+    clock(monkeypatch, run)
+    result = run.execute()
+    size = result["size"]
+    assert result["status"] == "approved" and result["rounds"] == 2
+    # round 1 adds a single-use helper; the cut removes it, so fewer candidates remain
+    assert size["candidates_before"] > size["candidates_after"]
+    added, removed, test_added = numstat(repo, result["base"], result["commit"])
+    assert (size["added"], size["removed"], size["test_added"]) == (added, removed, test_added)
+    assert size["added"] == 4 and size["test_added"] == 5
+    assert size["files"] == len(result["files"]) == 2
+    # calc.py is the one new non-test file; only `fee` is left of the new symbols
+    assert size["new_files"] == 1 and size["new_symbols"] == 1
+    assert f"+{added}/-{removed} lines" in compact(result)
+    assert json.loads((store.folder(task) / "result.json").read_text())["size"] == size
+
+
+def test_a_single_round_has_the_same_candidates_before_and_after(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store, task, run = execute(repo)
+    result = run.execute()
+    size = result["size"]
+    assert result["rounds"] == 1
+    assert size["candidates_before"] == size["candidates_after"] is not None
+
+
+def test_a_binary_file_counts_no_lines(repo):
+    store, task, run = execute(repo)
+    r = repo["repo"]
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=r, text=True).strip()
+    (r / "logo.png").write_bytes(b"\x89PNG\x00\x01\x02" * 50)
+    (r / "app.py").write_text("x = 1\ny = 2\n")
+    subprocess.run(["git", "add", "-A"], cwd=r, check=True)
+    subprocess.run(["git", "commit", "-qm", "binary"], cwd=r, check=True)
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=r, text=True).strip()
+    size = run.size(base, commit)
+    assert (size["added"], size["removed"], size["files"]) == (2, 0, 2)
+
+
+def test_a_size_that_cannot_be_measured_never_fails_the_run(repo, monkeypatch):
+    def broken(self, base, commit):
+        raise subprocess.CalledProcessError(128, ["git", "diff"], stderr="bad object")
+
+    monkeypatch.setattr(Run, "size", broken)
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert result["status"] == "approved" and result["size"] is None
+    notes = [n for n in result["notes"] if n["code"] == "check_unavailable"]
+    assert [n["detail"].split(":")[0] for n in notes] == ["size"]
+    assert "lines" not in compact(result).split("\n")[0]
+
+
+def test_cuts_are_remembered_for_the_next_task(repo, monkeypatch):
+    import re
+
+    from harness.core import context
+
+    monkeypatch.setenv("FAKE_SCENARIO", "bloated")
+    monkeypatch.setenv("FAKE_REVIEW", "remove")
+    store, task, run = execute(repo)
+    clock(monkeypatch, run)
+    result = run.execute()
+    assert result["status"] == "approved" and result["removal_candidates"] == []
+    later = store.create("Change fee for small values.")
+    text, _ = context.writer_packet(store, repo["repo"], result["commit"], "fee small", later)
+    # the cut was made, so the next task learns it as resolved, with the finding's kind
+    assert re.search(
+        rf"\[finding, reviewer, resolved, task {task}\] remove: calc\.py:1: "
+        r"`_is_small` is a single-use helper",
+        text,
+    ), text
+
+
 def test_a_removal_round_that_breaks_the_suite_ends_cut_failed_with_a_restore_command(
     repo, monkeypatch
 ):
@@ -1018,7 +1111,7 @@ def test_a_removal_round_that_removes_nothing_keeps_its_findings_listed(repo, mo
 
     later = store.create("Change fee for small values.")
     text, _ = context.writer_packet(store, repo["repo"], result["commit"], "fee small", later)
-    assert f"[finding, reviewer, open, task {task}] calc.py:1: `_is_small`" in text
+    assert f"[finding, reviewer, open, task {task}] remove: calc.py:1: `_is_small`" in text
 
 
 def test_a_growth_measurement_that_fails_never_blocks_the_run(repo, monkeypatch):
@@ -1058,7 +1151,7 @@ def test_a_removal_only_round_is_skipped_past_the_budget(repo, monkeypatch):
 
     later = store.create("Change fee for small values.")
     text, _ = context.writer_packet(store, repo["repo"], result["commit"], "fee small", later)
-    assert f"[finding, reviewer, open, task {task}] calc.py:1: `_is_small`" in text
+    assert f"[finding, reviewer, open, task {task}] remove: calc.py:1: `_is_small`" in text
 
 
 def test_mutants_run_only_when_asked(repo, monkeypatch):
@@ -1122,7 +1215,7 @@ def test_a_failing_model_free_check_never_blocks_the_run(repo, monkeypatch):
     def broken(*args, **kwargs):
         raise RuntimeError("check bug")
 
-    for module, name in ((slop, "candidates"), (risk, "signals"), (coordination, "detect")):
+    for module, name in ((slop, "scan"), (risk, "signals"), (coordination, "detect")):
         monkeypatch.setattr(module, name, broken)
     monkeypatch.setenv("FAKE_SCENARIO", "strong")
     store, task, run = execute(repo)

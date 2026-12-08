@@ -36,6 +36,21 @@ def test_skills_stay_small():
         assert len((PLUGIN / skill).read_text()) < 3000, skill
 
 
+def test_skills_describe_the_smallest_change_and_ask_about_scale_trust_and_cost():
+    for skill in ("skills/harness/SKILL.md", "codex-skills/harness/SKILL.md"):
+        text = (PLUGIN / skill).read_text()
+        description = next(row for row in text.splitlines() if row.startswith("description:"))
+        assert "mutants" not in description, skill
+        assert "smallest change" in description, skill
+        run = text[text.index("2. **Run.**") : text.index("3. **Report.**")]
+        assert "smallest change that fixes the cause" in run, skill
+        assert "mutants" not in run, skill
+        gap = text[text.index("1. **Gap check.**") : text.index("2. **Run.**")]
+        for point in ("scale", "trust", "cost"):
+            assert point in gap, (skill, point)
+        assert "only when" in gap, skill  # still asked only when unknown
+
+
 def test_vendored_package_is_current():
     check = subprocess.run(
         [sys.executable, str(ROOT / "scripts/build_plugin.py"), "--check"],

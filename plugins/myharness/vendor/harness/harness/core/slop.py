@@ -95,23 +95,31 @@ def _body(g, s, texts):
     return [row.strip() for row in texts[(g.commit, s.path)][s.line - 1 : s.end]]
 
 
-def _symbols(new, old, added):
-    """dead_symbol, single_use and new_layer for new Python symbols. A symbol
-    whose qualified name and body existed at base, in any file, was moved, not added."""
-    rows = {}
-    for p, n, t in added:
-        rows.setdefault(p, {})[n] = t
+def _new_symbols(new, old):
+    """New non-test Python symbols. A symbol whose qualified name and body existed at base, in
+    any file, was moved, not added."""
     before = defaultdict(list)
     for o in old.symbols:
         if not o.test:
             before[o.qual].append(o)
     texts = {}
+    return [
+        s
+        for s in new.symbols
+        if not s.test
+        and s.path.endswith(".py")
+        and s.id not in old.by_id
+        and not any(_body(old, o, texts) == _body(new, s, texts) for o in before[s.qual])
+    ]
+
+
+def _symbols(new, old, fresh, added):
+    """dead_symbol, single_use and new_layer for the `fresh` symbols."""
+    rows = {}
+    for p, n, t in added:
+        rows.setdefault(p, {})[n] = t
     out = []
-    for s in new.symbols:
-        if s.test or not s.path.endswith(".py") or s.id in old.by_id:
-            continue
-        if any(_body(old, o, texts) == _body(new, s, texts) for o in before[s.qual]):
-            continue
+    for s in fresh:
         mine = rows.get(s.path, {})
         at = _def_line(s, mine)
         cite = (s.path, at, mine.get(at, s.sig))
@@ -204,19 +212,26 @@ def _files(repo, base, commit, new, old, added):
 
 
 # -- entry points --------------------------------------------------------------------------------
-def candidates(store, repo, base, commit):
-    """Removal candidates for the change from `base` to `commit`, most telling kinds first."""
+def scan(store, repo, base, commit):
+    """(removal candidates, most telling kinds first; the number of new non-test Python symbols)
+    for the change from `base` to `commit`."""
     added = [a for a in added_lines(repo, base, commit) if SOURCE.search(a[0])]
     source = [a for a in added if not _is_test(a[0])]
     at = {(p, n): t for p, n, t in source}
     new = context.Graph(store, repo, commit)
     old = context.Graph(store, repo, base)
+    fresh = _new_symbols(new, old)
     found = (
         _files(repo, base, commit, new, old, added)
-        + _symbols(new, old, source)
+        + _symbols(new, old, fresh, source)
         + _broad(source, at)
     )
-    return sorted(found, key=lambda c: (KINDS.index(c["kind"]), c["path"], c["line"]))
+    return sorted(found, key=lambda c: (KINDS.index(c["kind"]), c["path"], c["line"])), len(fresh)
+
+
+def candidates(store, repo, base, commit):
+    """Removal candidates for the change from `base` to `commit`, most telling kinds first."""
+    return scan(store, repo, base, commit)[0]
 
 
 def evidence(cands, limit=10):
