@@ -38,8 +38,11 @@ remains to measure against these budgets.
 
 ## #299: Claude host exceeds 2× direct on the inventory benchmark
 
-To be filled with the S10 gate result: direct and /harness tokens, seconds and graded outcome from
-`benchmarks/gate`, with the stage breakdown.
+Gate run 1 of the cause-first, lean Harness (2026-12-08, one run per arm). Harness/direct:
+inventory 1.10× wall time, 0.95× tokens, quality equal (no regression); attribution 1.83×, 1.25×;
+stale-cache 1.96×, 1.16×; double-process stopped at 2.04×, 1.03×; reuse-layer 1.27×, 0.80× and
+better on slop. Stage breakdown: writer 1.0–1.3× of the direct run, review 8–16 s, the outer
+/harness session 11–24 s. (Updated with the final run at release.)
 
 ## #257: defect fixes that coordinate around the owner
 
