@@ -27,12 +27,36 @@ Add `--direct-from DIR` to rerun only the harness arm against an earlier direct 
   - eight wire probes past the decoder and conversion limits;
   - whether the delivered tests kill three lock-scope mutants (majority of three runs).
 
+- **Slop:** for a task with a `reference` fix, `slop_score.py` counts on the delivered diff's
+  non-test code, rename-aware: non-blank lines added, files touched, new files, new functions and
+  classes, broad exception handlers, comment lines, and files touched outside the reference fix.
+  Each is divided by the reference's own (at least 1) and the seven are averaged, so the reference
+  fix scores 1.0 and lower is better. The grader counts with git and does not import Harness. If
+  the reference no longer applies, the arm's `slop` is `None` and slop is not compared.
+
 ## Gate
 
-Harness passes when all of the following hold:
+Each task has a `role` in `task.json`:
+- `compare` (the default): every grading category counts. `slop` is lower-is-better and decides
+  only beyond 0.3, so one extra comment line never does. `cause` and `risk` are ordinary
+  higher-is-better categories.
+- `regression` (`inventory`): only `acceptance` counts. It must not get worse.
+
+One run's verdict (`report`) is `better`, `equal` or `worse` (any compared category worse). Harness
+passes the run when all of the following hold:
 - it was not stopped;
 - tokens are below 2× direct, and wall time is below 2× direct;
-- its graded result is clearly better: no category is worse and at least one is better.
+- for a `compare` task, it is clearly better: no category is worse and at least one is better. For
+  a `regression` task, it is not worse.
+
+The overall gate takes one run per task. Diagnostic runs are left out:
+
+```sh
+python3 benchmarks/gate/gate.py summary RUN_DIR...
+```
+
+It passes when Harness is clearly better on at least one task, worse on none, and within 2× on
+every task.
 
 ## Early stop
 

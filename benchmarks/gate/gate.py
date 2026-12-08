@@ -2,6 +2,7 @@
 
     python3 benchmarks/gate/gate.py run --task inventory --out DIR [--direct-from DIR]
     python3 benchmarks/gate/gate.py report DIR
+    python3 benchmarks/gate/gate.py summary DIR...
 
 Both arms run the host CLI with the same environment: the user's sign-in, model, effort and
 permission mode, the plugin under test, and no user instructions, user plugins or MCP servers. The
@@ -11,6 +12,11 @@ harness arm starts with `/myharness:harness <spec>` and gets one fixed developer
 The direct arm runs first. The harness arm is metered live from the host's transcripts and stopped
 as soon as it passes 2x direct tokens or 2x direct wall time; whatever it produced is kept, graded
 and broken down, so a miss can be diagnosed without running it again.
+
+A task's `role` decides what counts. A `compare` task (the default) compares every grading
+category, with the slop score against the task's reference fix lower-is-better. A `regression`
+task compares only `acceptance`: it must not get worse. The overall gate (`summary`) passes when
+Harness is clearly better on at least one task, worse on none, and within 2x on every task.
 """
 
 import argparse
@@ -29,10 +35,14 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import meter  # noqa: E402
 import oracle  # noqa: E402
+import slop_score  # noqa: E402
 
 REPO = HERE.parents[1]
 PLUGIN = REPO / "plugins/myharness"
 LIMIT = 2.0
+# One extra comment line moves the slop score by at most 2/7 (1/7 in `lines`, 1/7 in `comments`, of
+# the seven measures): a slop difference decides only above that.
+SLOP_MARGIN = 0.3
 MAX_TURNS = 4
 REPLY = (
     "Developer: the request is the complete specification and I have nothing to add. Take your "
@@ -318,19 +328,62 @@ def grade_arm(out, name, folder, task, grader):
     else:
         with oracle.frozen(arm / "product", record["commit"]) as tree:
             record["quality"] = grader.grade(tree, task, oracle)
+        score = record["quality"].get("score")
+        if task.get("reference") and isinstance(score, dict):
+            try:
+                slop = slop_score.compare(
+                    arm / "product", task["base"], record["commit"], folder / task["reference"]
+                )
+            except (subprocess.CalledProcessError, OSError, ValueError) as exc:
+                # A grading failure is no comparison, never a crash of the gate.
+                record["quality"]["slop_error"] = str(getattr(exc, "stderr", "") or exc)[-2000:]
+                score["slop"] = None
+            else:
+                record["quality"]["slop"] = slop
+                score["slop"] = slop["score"]
     (arm / "arm.json").write_text(json.dumps(record, indent=2))
     return record
 
 
-def better(h, d):
-    """The harness delivery is clearly better: no grading category worse, at least one better."""
+def _sides(h, d, lower, keys):
+    """Per compared category: (harness, direct) with higher better. A category in `lower` that
+    either side lacks or left ungraded (None) is no comparison."""
+    pairs = {}
+    for k in sorted(set(keys) if keys is not None else set(h) | set(d)):
+        if k in lower:
+            if h.get(k) is None or d.get(k) is None:
+                continue
+            margin = SLOP_MARGIN if k == "slop" else 0
+            pairs[k] = (-h[k], -d[k], margin)
+        else:
+            pairs[k] = (h.get(k) or 0, d.get(k) or 0, 0)
+    return pairs
+
+
+def better(h, d, lower=("slop",), keys=None):
+    """The harness delivery is clearly better: no grading category worse, at least one better.
+    `keys` limits the categories compared; those in `lower` are lower-is-better (`cause` and
+    `risk` are ordinary higher-is-better categories)."""
     if not h:
         return False
     if not d:  # the direct arm delivered nothing gradable
-        return any(v > 0 for v in h.values())
-    keys = set(h) | set(d)
-    worse = any(h.get(k, 0) < d.get(k, 0) for k in keys)
-    return not worse and any(h.get(k, 0) > d.get(k, 0) for k in keys)
+        wanted = set(keys) if keys is not None else set(h)
+        return any((h.get(k) or 0) > 0 for k in wanted if k not in lower)
+    pairs = _sides(h, d, lower, keys).values()
+    worse = any(a < b - m for a, b, m in pairs)
+    return not worse and any(a > b + m for a, b, m in pairs)
+
+
+def outcome(h, d, lower=("slop",), keys=None):
+    """`better`, `worse` (any compared category worse, or nothing delivered) or `equal`."""
+    if better(h, d, lower, keys):
+        return "better"
+    if not h:
+        return "equal" if not d else "worse"
+    if not d:
+        return "equal"
+    worse = any(a < b - m for a, b, m in _sides(h, d, lower, keys).values())
+    return "worse" if worse else "equal"
 
 
 def verdict(out):
@@ -340,27 +393,35 @@ def verdict(out):
         if (out / "harness/arm.json").exists()
         else None
     )
+    setup = json.loads((out / "setup.json").read_bytes()) if (out / "setup.json").exists() else {}
+    task = setup.get("task") or {}
+    name, role = task.get("name") or out.name, task.get("role", "compare")
     if h is None:
-        return dict(direct=d, harness=None, gate="INCOMPLETE")
+        return dict(task=name, role=role, direct=d, harness=None, gate="INCOMPLETE")
     ratio = dict(
         tokens=round(h["tokens"] / max(d["tokens"], 1), 2),
         seconds=round(h["seconds"] / max(d["seconds"], 1), 2),
     )
     ds, hs = (d.get("quality") or {}).get("score"), (h.get("quality") or {}).get("score")
-    passed = (
-        not h["stopped"] and ratio["tokens"] < LIMIT and ratio["seconds"] < LIMIT and better(hs, ds)
-    )
-    setup = out / "setup.json"
-    diagnostic = setup.exists() and json.loads(setup.read_bytes()).get("diagnostic")
+    keys = ("acceptance",) if role == "regression" else None
+    result = outcome(hs, ds, keys=keys)
+    within = not h["stopped"] and ratio["tokens"] < LIMIT and ratio["seconds"] < LIMIT
+    # A compare task passes on its own only when Harness is clearly better; a regression task
+    # when it is not worse.
+    passed = within and (result != "worse" if role == "regression" else result == "better")
     gate = "PASS" if passed else "FAIL"
     return dict(
+        task=name,
+        role=role,
+        outcome=result,
+        within_budget=within,
         ratio=ratio,
         direct_score=ds,
         harness_score=hs,
         stopped=h["stopped"],
-        clearly_better=better(hs, ds),
+        clearly_better=result == "better",
         # A run without the live stop measures the full cost; it is never a gate pass.
-        gate=f"DIAGNOSTIC (would {gate})" if diagnostic else gate,
+        gate=f"DIAGNOSTIC (would {gate})" if setup.get("diagnostic") else gate,
     )
 
 
@@ -369,6 +430,35 @@ def report(out):
     (out / "gate.json").write_text(json.dumps(v, indent=2))
     print(json.dumps(v, indent=2))
     return v
+
+
+def summary(runs):
+    """The overall gate over one run per task (each run dir's `gate.json`; diagnostic runs are
+    left out): Harness clearly better on at least one task, worse on none, and within 2x tokens
+    and time on every task."""
+    tasks = {}
+    for run in map(Path, runs):
+        v = json.loads((run / "gate.json").read_bytes())
+        if v["gate"].startswith("DIAGNOSTIC"):
+            continue
+        name = v.get("task") or run.name
+        if name in tasks:
+            raise SystemExit(f"two runs for task {name!r}: give one run per task")
+        tasks[name] = dict(
+            run=str(run),
+            role=v.get("role", "compare"),
+            outcome=v.get("outcome"),
+            within_budget=bool(v.get("within_budget")),
+            ratio=v.get("ratio"),
+            gate=v["gate"],
+        )
+    rows = tasks.values()
+    passed = (
+        bool(tasks)
+        and all(t["within_budget"] and t["outcome"] in ("better", "equal") for t in rows)
+        and any(t["outcome"] == "better" for t in rows)
+    )
+    return dict(tasks=tasks, gate="PASS" if passed else "FAIL")
 
 
 def main(argv=None):
@@ -392,9 +482,15 @@ def main(argv=None):
     r.add_argument("--home", type=Path, default=Path.home())
     p = sub.add_parser("report")
     p.add_argument("out", type=Path)
+    s = sub.add_parser("summary", help="the overall gate over one run dir per task")
+    s.add_argument("runs", type=Path, nargs="+")
     args = parser.parse_args(argv)
     if args.cmd == "report":
         return 0 if report(args.out)["gate"] == "PASS" else 1
+    if args.cmd == "summary":
+        result = summary(args.runs)
+        print(json.dumps(result, indent=2))
+        return 0 if result["gate"] == "PASS" else 1
     folder, task, spec, grader = load_task(args.task)
     out = args.out.resolve()
     out.mkdir(parents=True)

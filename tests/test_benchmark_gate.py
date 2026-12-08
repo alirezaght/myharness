@@ -225,3 +225,240 @@ def test_a_diagnostic_run_lets_the_harness_finish_and_is_never_a_pass(setup, mon
     harness = json.loads((out / "harness/arm.json").read_text())
     assert harness["stopped"] is None and harness["tokens"] >= 60000, "it ran to the end"
     assert json.loads((out / "gate.json").read_text())["gate"].startswith("DIAGNOSTIC (would ")
+
+
+ATTRIBUTION = ROOT / "benchmarks/gate/tasks/attribution"
+
+
+def git(repo, *args):
+    return subprocess.run(
+        ["git", *args], cwd=repo, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def delivered(repo, message):
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", message)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def attribution_product(tmp_path, name):
+    task = json.loads((ATTRIBUTION / "task.json").read_bytes())
+    repo = tmp_path / name
+    gate.seed(ATTRIBUTION, task, repo)
+    git(repo, "apply", str(ATTRIBUTION / task["reference"]))
+    return task, repo
+
+
+def test_the_slop_measures_count_new_non_test_code_rename_aware(tmp_path):
+    import slop_score
+
+    repo = tmp_path / "repo"
+    (repo / "src").mkdir(parents=True)
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.name", "t")
+    git(repo, "config", "user.email", "t@t")
+    (repo / "src/old.js").write_text(
+        "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n"
+    )
+    (repo / "src/a.py").write_text("X = 1\n")
+    base = delivered(repo, "base")
+    git(repo, "mv", "src/old.js", "src/moved.js")  # a move is not a new file
+    (repo / "src/a.py").write_text("X = 1\n\n# a restating comment\nY = 2  # trailing note\n")
+    (repo / "src/b.py").write_text(
+        "#!/usr/bin/env python3\n"
+        "import os  # noqa: F401\n"
+        "# type: ignore\n"
+        "def helper():\n"
+        "    try:\n"
+        "        return 1\n"
+        "    except Exception:\n"
+        "        return 0\n"
+        "    except ValueError:\n"
+        "        return 2\n"
+        "class Box:\n"
+        "    pass\n"
+    )
+    (repo / "web").mkdir()
+    (repo / "web/x.ts").write_text(
+        "// @ts-ignore\n"
+        "// explains the next line\n"
+        "export const twice = (n: number) => n * 2;\n"
+        "function load() {\n"
+        "  try { return 1; } catch (e) { return 0; }\n"
+        "}\n"
+        "const total = items.map(function (i) { return i; });\n"
+    )
+    (repo / "tests").mkdir()
+    (repo / "tests/test_b.py").write_text("# a test comment\ndef test_b():\n    assert True\n")
+    (repo / "web/x.test.ts").write_text("function check() {}\n")
+    commit = delivered(repo, "delivery")
+    assert slop_score.measures(repo, base, commit) == dict(
+        lines=2 + 12 + 7,  # non-blank added lines outside tests
+        files=4,  # a.py, moved.js, b.py, x.ts
+        new_files=2,  # b.py, x.ts: the moved file is not new
+        new_symbols=4,  # helper, Box, twice, load (an anonymous callback is not one)
+        broad_except=2,  # `except Exception` and a JS catch; `except ValueError` is narrow
+        comments=2,  # one per language; shebang, noqa, type: and @ts- directives are not
+    )
+
+
+def test_the_slop_score_is_relative_to_the_reference_fix(tmp_path):
+    import slop_score
+
+    task, repo = attribution_product(tmp_path, "exact")
+    reference = ATTRIBUTION / task["reference"]
+    base = task["base"]
+    exact = delivered(repo, "the reference fix")
+    assert slop_score.score(repo, base, exact, reference) == 1.0
+    # the same fix with a test of its own: test code is never slop
+    (repo / "tests/test_settle.py").write_text(
+        "# the owner settles\ndef test_settle():\n    assert True\n"
+    )
+    with_test = delivered(repo, "the reference fix and a test")
+    assert slop_score.score(repo, base, with_test, reference) == 1.0
+
+    _, repo = attribution_product(tmp_path, "bloated")
+    profile = repo / "app/profile.py"
+    text = profile.read_text()
+    loop = (
+        "            for subject, bound in self.accounts.items():\n"
+        "                if bound == account:\n"
+        "                    self._settle(subject)\n"
+    )
+    assert loop in text
+    text = text.replace(
+        loop,
+        "            for subject in _bound_subjects(self.accounts, account):\n"
+        "                self._settle(subject)\n",
+    )
+    text += (
+        "\n\ndef _bound_subjects(accounts, account):\n"
+        "    # Return the subjects bound to the account.\n"
+        "    return [s for s, a in accounts.items() if a == account]\n"
+    )
+    profile.write_text(text)
+    bloated = slop_score.score(repo, base, delivered(repo, "helper"), reference)
+    assert bloated > 1.0
+    assert gate.better({"acceptance": True, "slop": 1.0}, {"acceptance": True, "slop": bloated})
+
+    _, repo = attribution_product(tmp_path, "one-comment")
+    profile = repo / "app/profile.py"
+    profile.write_text(
+        profile.read_text().replace(
+            "    def _settle(self, subject):\n",
+            "    def _settle(self, subject):\n        # Upload once bound and consented.\n",
+        )
+    )
+    commented = slop_score.score(repo, base, delivered(repo, "one comment"), reference)
+    assert commented > 1.0
+    # one extra comment line never decides the gate, in either direction
+    assert not gate.better(
+        {"acceptance": True, "slop": 1.0}, {"acceptance": True, "slop": commented}
+    )
+    assert not gate.better(
+        {"acceptance": True, "slop": commented}, {"acceptance": True, "slop": 1.0}
+    )
+
+
+def write_run(out, name, d_score, h_score, role=None, tokens=1.0, diagnostic=False):
+    task = dict(name=name) | (dict(role=role) if role else {})
+    for arm, score, used in (("direct", d_score, 100), ("harness", h_score, 100 * tokens)):
+        (out / arm).mkdir(parents=True)
+        record = dict(tokens=used, seconds=10, stopped=None, quality=dict(score=score))
+        (out / arm / "arm.json").write_text(json.dumps(record))
+    (out / "setup.json").write_text(json.dumps(dict(task=task, diagnostic=diagnostic)))
+    return gate.report(out)
+
+
+def test_lower_slop_is_better_and_a_regression_task_compares_only_acceptance(tmp_path):
+    lean, bloated = {"acceptance": True, "slop": 0.9}, {"acceptance": True, "slop": 1.4}
+    assert gate.better(lean, bloated) is True
+    assert gate.better(bloated, lean) is False
+    # an ungraded slop (the reference no longer applies) is no comparison, not a win
+    assert not gate.better({"acceptance": True, "slop": None}, bloated)
+    assert not gate.better(bloated, {"acceptance": True, "slop": None})
+    # cause and risk count like any higher-is-better category
+    assert gate.better({"cause": 3, "risk": 1, "slop": 1.0}, {"cause": 1, "risk": 1, "slop": 1.0})
+    assert not gate.better(
+        {"cause": 3, "risk": 0, "slop": 1.0}, {"cause": 1, "risk": 1, "slop": 1.0}
+    )
+    assert (
+        gate.better({"acceptance": True, "wire": 9}, {"acceptance": True}, keys=("acceptance",))
+        is False
+    )
+
+    weaker = {"acceptance": True, "wire": 2, "lock_scope": 0}
+    stronger = {"acceptance": True, "wire": 5, "lock_scope": 3}
+    v = write_run(tmp_path / "equal", "inventory", stronger, weaker, role="regression")
+    assert (v["role"], v["outcome"], v["gate"]) == ("regression", "equal", "PASS")
+    lost = {"acceptance": False, "wire": 8, "lock_scope": 3}
+    v = write_run(tmp_path / "lost", "inventory", weaker, lost, role="regression")
+    assert (v["outcome"], v["gate"]) == ("worse", "FAIL")
+    # a task without a role keeps comparing every category
+    v = write_run(tmp_path / "plain", "inventory", stronger, weaker)
+    assert (v["role"], v["outcome"], v["gate"]) == ("compare", "worse", "FAIL")
+
+
+def test_a_reference_that_no_longer_applies_leaves_slop_ungraded(tmp_path):
+    import types
+
+    task, repo = attribution_product(tmp_path, "out/harness/product")
+    commit = delivered(repo, "the reference fix")
+    record = dict(delivered=True, commit=commit)
+    (tmp_path / "out/harness/arm.json").write_text(json.dumps(record))
+    folder = tmp_path / "task"
+    folder.mkdir()
+    (folder / "reference.patch").write_text("diff --git a/nope.py b/nope.py\n--- a/nope.py\n")
+    grader = types.SimpleNamespace(grade=lambda tree, task, oracle: {"score": {"acceptance": True}})
+    graded = gate.grade_arm(
+        tmp_path / "out", "harness", folder, task | {"reference": "reference.patch"}, grader
+    )
+    assert graded["quality"]["score"] == {"acceptance": True, "slop": None}
+    assert graded["quality"]["slop_error"]
+    assert not git(repo, "worktree", "list").count("\n"), "the temporary worktree is removed"
+    graded = gate.grade_arm(tmp_path / "out", "harness", ATTRIBUTION, task, grader)
+    assert graded["quality"]["score"] == {"acceptance": True, "slop": 1.0}
+
+
+def test_the_overall_gate_needs_one_clear_win_and_no_loss(tmp_path):
+    win = (
+        {"acceptance": True, "cause": 1, "slop": 1.4},
+        {"acceptance": True, "cause": 3, "slop": 1.0},
+    )
+    equal = ({"acceptance": True, "slop": 1.0}, {"acceptance": True, "slop": 1.1})
+    loss = ({"acceptance": True, "slop": 1.0}, {"acceptance": True, "slop": 1.9})
+    regression = ({"acceptance": True, "wire": 8}, {"acceptance": True, "wire": 3})
+
+    def runs(name, *tasks, tokens=(1.5, 1.5, 1.5)):
+        dirs = []
+        for (task, (d, h)), used in zip(tasks, tokens, strict=True):
+            out = tmp_path / name / task
+            role = "regression" if task == "inventory" else None
+            write_run(out, task, d, h, role=role, tokens=used)
+            dirs.append(out)
+        return dirs
+
+    passing = runs("pass", ("attribution", win), ("defect", equal), ("inventory", regression))
+    assert gate.summary(passing)["gate"] == "PASS"
+    # a diagnostic run is never counted, even a losing one
+    diagnostic = tmp_path / "pass/diagnostic"
+    write_run(diagnostic, "feature", *loss, diagnostic=True)
+    s = gate.summary(passing + [diagnostic])
+    assert s["gate"] == "PASS" and set(s["tasks"]) == {"attribution", "defect", "inventory"}
+    assert gate.main(["summary", *map(str, passing)]) == 0
+
+    mixed = runs("mixed", ("attribution", win), ("defect", loss), ("inventory", regression))
+    s = gate.summary(mixed)
+    assert s["gate"] == "FAIL" and s["tasks"]["defect"]["outcome"] == "worse"
+    assert gate.main(["summary", *map(str, mixed)]) == 1
+    no_win = runs("no-win", ("attribution", equal), ("defect", equal), ("inventory", regression))
+    assert gate.summary(no_win)["gate"] == "FAIL"
+    costly = runs(
+        "costly",
+        ("attribution", win),
+        ("defect", equal),
+        ("inventory", regression),
+        tokens=(1.5, 2.1, 1.5),
+    )
+    assert gate.summary(costly)["gate"] == "FAIL"

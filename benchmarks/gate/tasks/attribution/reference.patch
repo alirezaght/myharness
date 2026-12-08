@@ -1,0 +1,41 @@
+diff --git a/app/profile.py b/app/profile.py
+index 3bd71df..6eb056d 100644
+--- a/app/profile.py
++++ b/app/profile.py
+@@ -18,22 +18,30 @@ class Profile:
+     def record_consent(self, subject, granted):
+         with self.lock:
+             self.consent[subject] = bool(granted)
++            self._settle(subject)
+ 
+     def bind(self, subject, account):
+         with self.lock:
+             self.accounts[subject] = account
++            self._settle(subject)
+ 
+     def record_conversion(self, account, conversion):
+         with self.lock:
+             self.pending.setdefault(account, []).append(conversion)
++            for subject, bound in self.accounts.items():
++                if bound == account:
++                    self._settle(subject)
++
++    def _settle(self, subject):
++        account = self.accounts.get(subject)
++        if account is None or not self.consent.get(subject):
++            return 0
++        waiting = self.pending.pop(account, [])
++        self.uploaded += [(account, c) for c in waiting]
++        return len(waiting)
+ 
+     def attribute(self, subject):
+         """Upload the waiting conversions of the subject's account if the subject granted consent.
+         Returns how many were uploaded."""
+         with self.lock:
+-            account = self.accounts.get(subject)
+-            if account is None or not self.consent.get(subject):
+-                return 0
+-            waiting = self.pending.pop(account, [])
+-            self.uploaded += [(account, c) for c in waiting]
+-            return len(waiting)
++            return self._settle(subject)
