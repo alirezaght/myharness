@@ -40,6 +40,16 @@ names that folder, this repository or the other arm while they run:
 - the harness arm loads a temporary copy of the plugin;
 - `setup.json` is written and both arms are graded only after both arms are done.
 
+The gate prints each arm's workspace to stderr before it closes the run dir. SIGTERM, SIGHUP and
+Ctrl-C stop the arm, reopen the run dir and move the workspace in. If the gate was killed outright
+(SIGKILL, a crash), recover with `chmod u+rwx <run dir>`; the arm's evidence is in the printed
+`gate-arm-*` workspace under the system temp folder.
+
+These guards cover what an arm reaches by accident, not a deliberate search: arms are not
+sandboxed, so an agent that searches the disk or the home folder can still find the task folder,
+the run dir (or reopen it), and the direct arm's transcripts under `~/.claude/projects`, which the
+harness arm could read. Only a container or OS sandbox would close that.
+
 ## Measured
 
 - **Direct:** one host session given the spec, and nothing else. This is the owner's denominator.

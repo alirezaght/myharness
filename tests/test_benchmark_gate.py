@@ -6,6 +6,7 @@ import signal
 import subprocess
 import sys
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
@@ -66,6 +67,11 @@ FAKE = textwrap.dedent('''\
         Path("feature.py").write_text("VALUE = 2\\n")
         done = Path(".git/myharness/tasks/t1"); done.mkdir(parents=True)
         (done / "result.json").write_text(json.dumps({"status": "approved"}))
+    elif mode == "term":  # the gate is sent SIGTERM while this arm runs
+        call(0, 1000)
+        Path("feature.py").write_text("VALUE = 1\\n")
+        os.kill(os.getppid(), 15)
+        time.sleep(30)
     else:
         call(0, 1000)
         Path("feature.py").write_text("VALUE = 1\\n")
@@ -212,6 +218,62 @@ def test_a_run_can_reuse_an_earlier_direct_arm(setup):
     assert (again / "direct/product/feature.py").read_text() == "VALUE = 1\n"
     assert not (again / "direct/product/.git/logs").exists()
     assert json.loads((again / "gate.json").read_text())["gate"] == "PASS"
+
+
+def test_a_gate_stopped_by_sigterm_reopens_the_run_dir_and_keeps_the_arm(setup, monkeypatch, capfd):
+    monkeypatch.setenv("FAKE_MODE", "term")
+
+    def ignore(*_):  # never kills pytest, whatever happens
+        pass
+
+    before = signal.signal(signal.SIGTERM, ignore)
+    try:
+        began = time.time()
+        with pytest.raises(gate.Interrupted):
+            run(setup)
+        assert time.time() - began < 20, "the arm was stopped, not waited for"
+        # the gate's own handlers lasted only for its lifetime
+        assert signal.getsignal(signal.SIGTERM) is ignore
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    out = setup["out"]
+    assert out.stat().st_mode & 0o700 == 0o700, "the run dir is open again"
+    # the stopped arm's evidence moved into the run dir; the workspace it used was named
+    assert (out / "direct/product/feature.py").read_text() == "VALUE = 1\n"
+    assert (out / "direct/turn0.json").exists()
+    err = capfd.readouterr().err
+    workspace = err.split("the direct arm works in ")[1].split(";")[0]
+    assert not Path(workspace).exists()
+    assert not (out / "harness").exists() and not (out / "setup.json").exists()
+
+
+def test_a_failed_move_reopens_the_run_dir_names_the_workspace_and_keeps_the_arm_error(
+    tmp_path, monkeypatch, capsys
+):
+    out, workspace = tmp_path / "out", tmp_path / "workspace"
+    out.mkdir()
+    workspace.mkdir()
+
+    def full(*_):
+        raise OSError("disk full")
+
+    def arm_failed(*_):
+        raise ValueError("the arm failed")
+
+    monkeypatch.setattr(gate.shutil, "move", full)
+    monkeypatch.setattr(gate.tempfile, "mkdtemp", lambda prefix: str(workspace))
+    monkeypatch.setattr(gate, "_run_arm", arm_failed)
+    # the arm's own error goes on; the move's failure is reported, not raised over it
+    with pytest.raises(ValueError, match="the arm failed"):
+        gate.run_arm("direct", out, None, None, "", [], {}, tmp_path)
+    assert out.stat().st_mode & 0o700 == 0o700
+    assert f"it stays in {workspace}" in capsys.readouterr().err
+    # with no arm error, the failed move is the error
+    monkeypatch.setattr(gate, "_run_arm", lambda *_: {})
+    with pytest.raises(OSError, match="disk full"):
+        gate.run_arm("direct", out, None, None, "", [], {}, tmp_path)
+    assert out.stat().st_mode & 0o700 == 0o700
+    assert f"it stays in {workspace}" in capsys.readouterr().err
 
 
 def test_meter_counts_each_response_once_and_includes_subagents(tmp_path):

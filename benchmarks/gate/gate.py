@@ -31,6 +31,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -239,12 +240,51 @@ def run_arm(name, out, folder, task, first, argv, env, home, budget=None, harnes
     product and evidence move into the run dir once it is done."""
     workspace = Path(tempfile.mkdtemp(prefix="gate-arm-"))
     mode = stat.S_IMODE(out.stat().st_mode)
+    print(
+        f"gate: the {name} arm works in {workspace}; {out} is closed (mode 000) until it ends",
+        file=sys.stderr,
+    )
     out.chmod(0)
     try:
-        return _run_arm(name, workspace, folder, task, first, argv, env, home, budget, harness)
-    finally:
-        out.chmod(mode)
+        record = _run_arm(name, workspace, folder, task, first, argv, env, home, budget, harness)
+    except BaseException:
+        _land(out, mode, workspace, name, raise_error=False)  # the arm's own error goes on
+        raise
+    _land(out, mode, workspace, name, raise_error=True)
+    return record
+
+
+def _land(out, mode, workspace, name, raise_error):
+    """Reopen the run dir, then move the arm's workspace into it. A failed move names the
+    workspace, where the arm's evidence stays."""
+    out.chmod(mode)
+    try:
         shutil.move(str(workspace), str(out / name))
+    except OSError as exc:
+        print(
+            f"gate: could not move the {name} arm into {out} ({exc}); it stays in {workspace}",
+            file=sys.stderr,
+        )
+        if raise_error:
+            raise
+
+
+class Interrupted(BaseException):
+    """SIGTERM or SIGHUP reached the gate: it unwinds, so each arm is stopped, the run dir
+    reopened and the arm's workspace moved into it."""
+
+
+@contextmanager
+def interruptible():
+    def stop(signum, frame):
+        raise Interrupted(signal.Signals(signum).name)
+
+    previous = {s: signal.signal(s, stop) for s in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        yield
+    finally:
+        for s, handler in previous.items():
+            signal.signal(s, handler)
 
 
 def _run_arm(name, arm, folder, task, first, argv, env, home, budget, harness):
@@ -256,56 +296,64 @@ def _run_arm(name, arm, folder, task, first, argv, env, home, budget, harness):
     session = None
     turns = []
     prompt = first
-    for turn in range(MAX_TURNS if harness else 1):
-        args = argv + (["--resume", session] if session else [])
-        began = time.time()
-        with (
-            (arm / f"turn{turn}.json").open("w") as stdout,
-            (arm / f"turn{turn}.err").open("w") as stderr,
-        ):
-            proc = subprocess.Popen(
-                args,
-                cwd=product,
-                env=env,
-                stdin=subprocess.PIPE,
-                stdout=stdout,
-                stderr=stderr,
-                text=True,
-                start_new_session=True,
-            )
-            watch.proc = proc
+    try:
+        for turn in range(MAX_TURNS if harness else 1):
+            args = argv + (["--resume", session] if session else [])
+            began = time.time()
+            with (
+                (arm / f"turn{turn}.json").open("w") as stdout,
+                (arm / f"turn{turn}.err").open("w") as stderr,
+            ):
+                proc = subprocess.Popen(
+                    args,
+                    cwd=product,
+                    env=env,
+                    stdin=subprocess.PIPE,
+                    stdout=stdout,
+                    stderr=stderr,
+                    text=True,
+                    start_new_session=True,
+                )
+                watch.proc = proc
+                try:
+                    proc.communicate(prompt, timeout=3600)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait()
             try:
-                proc.communicate(prompt, timeout=3600)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
-                proc.wait()
-        try:
-            result = json.loads((arm / f"turn{turn}.json").read_text())
-        except ValueError:
-            result = {}
-        session = result.get("session_id") or session
-        turns.append(
-            dict(
-                turn=turn,
-                seconds=round(time.time() - began, 1),
-                rc=proc.returncode,
-                subtype=result.get("subtype"),
-                is_error=result.get("is_error"),
-                result=(result.get("result") or "")[:4000],
+                result = json.loads((arm / f"turn{turn}.json").read_text())
+            except ValueError:
+                result = {}
+            session = result.get("session_id") or session
+            turns.append(
+                dict(
+                    turn=turn,
+                    seconds=round(time.time() - began, 1),
+                    rc=proc.returncode,
+                    subtype=result.get("subtype"),
+                    is_error=result.get("is_error"),
+                    result=(result.get("result") or "")[:4000],
+                )
             )
-        )
-        if watch.over or proc.returncode or not harness or harness_results(product):
-            break
-        prompt = REPLY
-    # A detached Harness worker may outlive the session's last turn: the arm ends with it.
-    while workers(product) and not watch.over and time.time() - start < 3600:
-        time.sleep(2)
-    if workers(product):  # over budget or past the hour: nothing may edit the product now
-        pids = stop_all(None, product)
-        deadline = time.time() + 30
-        while workers(product) and time.time() < deadline:
-            time.sleep(1)
+            if watch.over or proc.returncode or not harness or harness_results(product):
+                break
+            prompt = REPLY
+        # A detached Harness worker may outlive the session's last turn: the arm ends with it.
+        while workers(product) and not watch.over and time.time() - start < 3600:
+            time.sleep(2)
+        if workers(product):  # over budget or past the hour: nothing may edit the product now
+            pids = stop_all(None, product)
+            deadline = time.time() + 30
+            while workers(product) and time.time() < deadline:
+                time.sleep(1)
+            stop_all(None, product, signal.SIGKILL, pids)
+    except BaseException:
+        # the gate is stopping: so is the arm, before its workspace moves
+        pids = stop_all(watch.proc, product)
+        time.sleep(1)
         stop_all(None, product, signal.SIGKILL, pids)
+        watch.done.set()
+        raise
     end = time.time()
     watch.done.set()
     watch.join()
@@ -549,6 +597,11 @@ def main(argv=None):
         result = summary(args.runs, args.tasks.split(",") if args.tasks else None)
         print(json.dumps(result, indent=2))
         return 0 if result["gate"] == "PASS" else 1
+    with interruptible():
+        return run_gate(args)
+
+
+def run_gate(args):
     folder, task, spec, grader = load_task(args.task)
     out = args.out.resolve()
     out.mkdir(parents=True)
