@@ -42,7 +42,7 @@ PLUGIN = REPO / "plugins/myharness"
 LIMIT = 2.0
 # Comments alone move the slop score by at most 1/7 (their excess is capped at 1, of seven
 # measures): a slop difference decides only above this margin.
-SLOP_MARGIN = 0.3
+SLOP_MARGIN = 0.2
 # A difference on these decides before slop: a cause fix is not beaten by a smaller symptom patch.
 SLOP_DEFERS_TO = ("cause", "risk")
 MAX_TURNS = 4

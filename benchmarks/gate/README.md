@@ -42,9 +42,10 @@ Add `--direct-from DIR` to rerun only the harness arm against an earlier direct 
 
 Each task has a `role` in `task.json`:
 - `compare` (the default): every grading category counts. `cause` and `risk` are ordinary
-  higher-is-better categories. `slop` is lower-is-better and decides only beyond 0.3: comments
-  alone (at most 1/7 ≈ 0.14) never do, an extra file the reference does not touch adds 2/7 ≈ 0.29
-  (`files` and `outside`) plus its lines, a new function 1/7. Slop is compared only when the arms
+  higher-is-better categories. `slop` is lower-is-better and decides only beyond 0.2. Comments
+  alone (at most 1/7 ≈ 0.14) never do. Structural slop does: an extra file the reference does not
+  touch adds 2/7 ≈ 0.29 (`files` and `outside`) plus its lines, and a single-use helper with a
+  comment adds 1/7 (the new function) + 1/7 (the comment) plus its lines. Slop is compared only when the arms
   are equal on `cause` and `risk`: when they differ, that difference decides, so a cause fix is
   never beaten by a smaller symptom patch.
 - `regression` (`inventory`): a no-regression check. Harness passes only if its own `acceptance`

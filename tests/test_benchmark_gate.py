@@ -370,6 +370,7 @@ def test_the_slop_score_is_relative_to_the_reference_fix(tmp_path):
     profile.write_text(text)
     bloated = slop_score.score(repo, base, delivered(repo, "helper"), reference)
     assert bloated > 1.0
+    assert gate.better({"acceptance": True, "slop": 1.0}, {"acceptance": True, "slop": bloated})
 
     _, repo = attribution_product(tmp_path, "one-comment")
     profile = repo / "app/profile.py"
