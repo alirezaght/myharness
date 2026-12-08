@@ -76,6 +76,8 @@ FAKE = textwrap.dedent(f'''\
                 Path("calc.py").write_text(bloated)
             elif scenario == "bloated-break":
                 Path("calc.py").write_text("def fee(x):\\n    return 0\\n")
+                if os.environ.get("FAKE_CUT_ADDS"):  # the cut also adds a file of its own
+                    Path(os.environ["FAKE_CUT_ADDS"]).write_text("EXTRA = 1\\n")
             elif scenario == "bloated-ignore":
                 pass  # round 2 ignores the removal findings and edits nothing
             elif scenario == "bloated-grow":
@@ -84,6 +86,26 @@ FAKE = textwrap.dedent(f'''\
             else:
                 Path("calc.py").write_text(
                     "def fee(x):\\n    if x <= 10:\\n        return 0\\n    return 5\\n")
+        elif scenario in ("test-cut", "equal-cut"):
+            # Round 1 delivers working code plus a test on internals (test-cut) or a roundabout
+            # condition (equal-cut); round 2 deletes that test, or rewrites the condition in as
+            # many lines.
+            tests = ["from calc import fee", "def test_fee():", "    assert fee(10) == 0",
+                     "    assert fee(11) == 5"]
+            cond = "not x > 10" if scenario == "equal-cut" and len(writes) == 1 else "x <= 10"
+            Path("calc.py").write_text(f"def fee(x):\\n    return 0 if {{cond}} else 5\\n")
+            if scenario == "test-cut" and len(writes) == 1:
+                tests += ["def test_internal():", "    assert fee.__name__ == 'fee'"]
+        elif scenario == "flag-trim":
+            # Both rounds settle through the client's flag; round 2 only trims a test line.
+            Path("client.py").write_text("def send():\\n    return {{'settle_now': True}}\\n")
+            Path("server.py").write_text(
+                "def handle(body, state):\\n    if body.get('settle_now'):\\n"
+                "        state['done'] = True\\n    return state\\n")
+            tests = ["from client import send", "from server import handle", "def test_settle():",
+                     "    assert handle(send(), {{}}) == {{'done': True}}"]
+            if len(writes) == 1:
+                tests += ["    assert handle({{}}, {{}}) == {{}}"]
         elif scenario == "nothing":
             tests = None
         elif scenario == "claim-then-new":
@@ -113,15 +135,17 @@ FAKE = textwrap.dedent(f'''\
                                   result="overloaded")))
             sys.exit(1)
         # "remove", "risk" or "risk,remove": the n-th review raises one finding of the n-th kind;
-        # later reviews approve.
-        kinds = review.split(",") if review in ("remove", "risk") or "," in review else []
+        # "risk+remove": the first review raises both. Later reviews approve. FAKE_OWNERSHIP adds
+        # that answer to every reply.
+        rounds = review.split(",") if review in ("remove", "risk") or "," in review or "+" in review else []
         nth = len([c for c in calls if c["role"] == "reviewer"])
-        if nth <= len(kinds):
-            kind = kinds[nth - 1]
-            problem = dict(remove="`_is_small` is a single-use helper and the comment restates the code.",
-                           risk="the fee is read once per item in a loop.")[kind]
+        owner = os.environ.get("FAKE_OWNERSHIP")
+        if nth <= len(rounds):
+            problems = dict(remove="`_is_small` is a single-use helper and the comment restates the code.",
+                            risk="the fee is read once per item in a loop.")
             reply = json.dumps(dict(verdict="REQUEST_CHANGES", findings=[dict(
-                kind=kind, where="calc.py:1", problem=problem, fix="Inline it.")]))
+                kind=kind, where="calc.py:1", problem=problems[kind], fix="Inline it.")
+                for kind in rounds[nth - 1].split("+")], **(dict(ownership=owner) if owner else {{}})))
         else:
             reply = "Looks fine to me." if review == "garbage" else json.dumps(
                 dict(verdict="APPROVE", findings=[], **(dict(ownership=review) if review in ("owner", "coordination") else {{}})))
@@ -803,8 +827,8 @@ def test_a_reply_without_a_change_block_still_runs(repo, monkeypatch):
     [
         (
             "CHANGE:\n- **OWNER:** the profile\n  service\n1. CHOICE: owner-side\n"
-            "- **OUTCOME**: uploaded once\nOUT_OF_SCOPE: none\nTEST_COMMAND: pytest",
-            "OWNER: the profile service\nCHOICE: owner-side\nOUTCOME: uploaded once",
+            "- **REUSE**: `upload()`\nOUT_OF_SCOPE: none\nTEST_COMMAND: pytest",
+            "OWNER: the profile service\nREUSE: `upload()`\nCHOICE: owner-side",
             None,
         ),
         (
@@ -1073,14 +1097,68 @@ def test_a_removal_round_that_breaks_the_suite_ends_cut_failed_with_a_restore_co
     assert result["status"] == "needs_attention" and result["rounds"] == 2
     assert not result["tests"]["passed"]
     assert "cut_failed" in {n["code"] for n in result["notes"]}
-    assert f"refs/myharness/{task}/round-1" in result["restore"]
+    assert result["restore"]["to"] == "the last passing change"
+    assert f"refs/myharness/{task}/round-1" in result["restore"]["command"]
     # Harness rewrote nothing: the checkout still holds round 2's files and HEAD did not move
     assert (repo["repo"] / "calc.py").read_text() == "def fee(x):\n    return 0\n"
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo["repo"], text=True)
     assert head.strip() == result["head"]
     # the command it names brings back the last passing capture
-    subprocess.run(result["restore"], shell=True, cwd=repo["repo"], check=True)
+    subprocess.run(result["restore"]["command"], shell=True, cwd=repo["repo"], check=True)
     assert "_is_small" in (repo["repo"] / "calc.py").read_text()
+
+
+def test_the_restore_command_touches_only_what_the_cut_changed(repo, monkeypatch):
+    # The developer hid a tracked file from Git and edited it locally; the cut round adds a file
+    # whose name needs quoting. Restoring must keep the developer's edit and bring back the round-1
+    # files; the added file is named for the developer to delete, never deleted by Harness.
+    r = repo["repo"]
+    (r / "settings.py").write_text("local = 'default'\n")
+    subprocess.run(["git", "add", "settings.py"], cwd=r, check=True)
+    subprocess.run(["git", "commit", "-qm", "settings"], cwd=r, check=True)
+    subprocess.run(["git", "update-index", "--assume-unchanged", "settings.py"], cwd=r, check=True)
+    (r / "settings.py").write_text("local = 'DEV_EDIT'\n")
+    added = "extra notes $(touch pwned).py"
+    monkeypatch.setenv("FAKE_SCENARIO", "bloated-break")
+    monkeypatch.setenv("FAKE_CUT_ADDS", added)
+    monkeypatch.setenv("FAKE_REVIEW", "remove")
+    store, task, run = execute(repo)
+    clock(monkeypatch, run)
+    result = run.execute()
+    assert "cut_failed" in {n["code"] for n in result["notes"]}
+    restore = result["restore"]
+    assert restore["delete"] == [added]
+    assert (r / added).exists(), "Harness deletes nothing itself"
+    subprocess.run(restore["command"], shell=True, cwd=r, check=True)
+    assert not (r / "pwned").exists(), "the printed command quotes every path"
+    assert (r / "settings.py").read_text() == "local = 'DEV_EDIT'\n", "the hidden edit survives"
+    assert "_is_small" in (r / "calc.py").read_text()
+    text = compact(result)
+    assert restore["command"] in text
+    assert "delete the files the removal round added: 'extra notes $(touch pwned).py'" in text
+    # the writer's files are round 1's capture again
+    round_1 = f"refs/myharness/{task}/round-1"
+    for name in ("calc.py", "test_calc.py"):
+        captured = subprocess.check_output(["git", "show", f"{round_1}:{name}"], cwd=r, text=True)
+        assert (r / name).read_text() == captured
+
+
+def test_a_cut_after_a_round_without_a_test_command_restores_the_previous_capture(
+    repo, monkeypatch
+):
+    from harness.core import executor
+
+    monkeypatch.setattr(executor.checks, "reported_command", lambda reply: None)
+    monkeypatch.setattr(executor.checks, "detect_command", lambda repo: None)
+    monkeypatch.setenv("FAKE_SCENARIO", "bloated-grow")
+    monkeypatch.setenv("FAKE_REVIEW", "remove")
+    store, task, run = execute(repo)
+    clock(monkeypatch, run)
+    result = run.execute()
+    assert "cut_failed" in {n["code"] for n in result["notes"]}
+    assert result["restore"]["to"] == "the previous capture"
+    assert "restore the previous capture" in compact(result)
+    assert "passing" not in compact(result)
 
 
 def test_a_removal_round_that_grows_the_change_ends_cut_failed(repo, monkeypatch):
@@ -1092,7 +1170,7 @@ def test_a_removal_round_that_grows_the_change_ends_cut_failed(repo, monkeypatch
     assert result["status"] == "needs_attention" and result["tests"]["passed"]
     notes = {n["code"]: n for n in result["notes"]}
     assert "cut_failed" in notes and "grew" in notes["cut_failed"]["detail"]
-    assert f"refs/myharness/{task}/round-1" in result["restore"]
+    assert f"refs/myharness/{task}/round-1" in result["restore"]["command"]
     assert [c["role"] for c in calls(repo)].count("reviewer") == 1
 
 
@@ -1112,6 +1190,57 @@ def test_a_removal_round_that_removes_nothing_keeps_its_findings_listed(repo, mo
     later = store.create("Change fee for small values.")
     text, _ = context.writer_packet(store, repo["repo"], result["commit"], "fee small", later)
     assert f"[finding, reviewer, open, task {task}] remove: calc.py:1: `_is_small`" in text
+
+
+@pytest.mark.parametrize("scenario", ["test-cut", "equal-cut"])
+def test_a_cut_that_removes_test_code_or_rewrites_in_as_many_lines_was_made(
+    repo, monkeypatch, scenario
+):
+    # Deleting a test on internals, or replacing code with as many lines, is a cut that was made:
+    # the findings are resolved, not listed as candidates.
+    monkeypatch.setenv("FAKE_SCENARIO", scenario)
+    monkeypatch.setenv("FAKE_REVIEW", "remove")
+    store, task, run = execute(repo)
+    clock(monkeypatch, run)
+    result = run.execute()
+    assert result["status"] == "approved" and result["rounds"] == 2
+    assert result["removal_candidates"] == [] and result["restore"] is None
+    assert "cut_failed" not in {n["code"] for n in result["notes"]}
+
+
+def test_a_mixed_removal_and_risk_round_is_a_fix_round_that_may_grow(repo, monkeypatch):
+    # One review asks for a removal and a risk fix: the round is a fix, not a cut. It is not told
+    # to add nothing, is reviewed again, and may grow.
+    monkeypatch.setenv("FAKE_SCENARIO", "bloated-grow")
+    monkeypatch.setenv("FAKE_REVIEW", "risk+remove")
+    store, task, run = execute(repo)
+    clock(monkeypatch, run)
+    result = run.execute()
+    writers = [c for c in calls(repo) if c["role"] == "writer"]
+    assert "Fix them within the original request" in writers[1]["prompt"]
+    assert "add nothing else" not in writers[1]["prompt"]
+    assert [c["role"] for c in calls(repo)].count("reviewer") == 2
+    assert added_source_lines(repo, result["base"], result["commit"]) > added_source_lines(
+        repo, result["base"], f"refs/myharness/{task}/round-1"
+    )
+    assert result["status"] == "approved" and result["restore"] is None
+    assert "cut_failed" not in {n["code"] for n in result["notes"]}
+
+
+def test_a_cut_round_keeps_the_reviewers_ownership_answer(repo, monkeypatch):
+    # Round 1 is a suspected coordination patch the reviewer judged owner-side, with one removal;
+    # the cut round is not reviewed, so the result keeps round 1's answer and notes it once.
+    monkeypatch.setenv("FAKE_SCENARIO", "flag-trim")
+    monkeypatch.setenv("FAKE_REVIEW", "remove")
+    monkeypatch.setenv("FAKE_OWNERSHIP", "owner")
+    store = Store(repo["repo"])
+    task = store.create(DEFECT)
+    run = Run(store, task, repo["repo"], executable=str(repo["fake"]), home=repo["home"])
+    clock(monkeypatch, run)
+    result = run.execute()
+    assert result["rounds"] == 2 and [c["role"] for c in calls(repo)].count("reviewer") == 1
+    assert result["coordination"] == dict(suspected=True, keys=["settle_now"], ownership="owner")
+    assert [n["code"] for n in result["notes"]].count("coordination_patch") == 1
 
 
 def test_a_growth_measurement_that_fails_never_blocks_the_run(repo, monkeypatch):
@@ -1223,3 +1352,9 @@ def test_a_failing_model_free_check_never_blocks_the_run(repo, monkeypatch):
     assert result["status"] == "approved"
     notes = [n for n in result["notes"] if n["code"] == "check_unavailable"]
     assert {n["detail"].split(":")[0] for n in notes} == {"slop", "risk", "coordination"}
+    # the developer sees which check failed, and the remedy names every check that can
+    text = compact(result)
+    for name in ("slop", "risk", "coordination"):
+        assert f"check_unavailable ({name}: RuntimeError: check bug)" in text
+    remedy = notes[0]["remedy"]
+    assert all(name in remedy for name in ("slop", "risk", "coordination", "growth", "size"))

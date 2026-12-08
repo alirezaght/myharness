@@ -177,12 +177,6 @@ def test_a_change_block_needs_two_fields(analysis, block):
     assert review.has_change_block(analysis) is block
 
 
-def test_test_evidence_is_carried_only_when_given():
-    tests = dict(command="pytest -q", exit=1, tail="FAILED test_calc.py::test_edges")
-    assert "FAILED test_calc.py::test_edges" in review.packet(REQUEST, DIFF, tests=tests)
-    assert "## Delivered tests" not in review.packet(REQUEST, DIFF)
-
-
 @pytest.mark.parametrize(
     "text, answer",
     [

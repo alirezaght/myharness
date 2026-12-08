@@ -86,12 +86,14 @@ CATALOGUE = {
     ),
     "check_unavailable": (
         ADVISORY,
-        "A model-free check (slop, risk or coordination) failed; the run went on without it.",
+        "A model-free check (slop, risk, coordination, growth, size or restore) failed; the run "
+        "went on without it.",
     ),
     "cut_failed": (
         ADVISORY,
         "The removal round failed the suite or grew the change. Your checkout keeps it; the "
-        "result's restore command brings back the last passing capture.",
+        "result's restore command brings back the files the round changed from the capture before "
+        "it, and lists the files the round added for you to delete.",
     ),
     "cut_skipped": (
         ADVISORY,

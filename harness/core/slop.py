@@ -229,11 +229,6 @@ def scan(store, repo, base, commit):
     return sorted(found, key=lambda c: (KINDS.index(c["kind"]), c["path"], c["line"])), len(fresh)
 
 
-def candidates(store, repo, base, commit):
-    """Removal candidates for the change from `base` to `commit`, most telling kinds first."""
-    return scan(store, repo, base, commit)[0]
-
-
 def evidence(cands, limit=10):
     """One cited line per candidate, up to `limit`."""
     rows = []

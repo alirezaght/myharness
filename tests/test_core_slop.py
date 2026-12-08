@@ -114,7 +114,7 @@ def change(r, files):
 
 
 def found(repo, base, commit):
-    return slop.candidates(Store(repo), repo, base, commit)
+    return slop.scan(Store(repo), repo, base, commit)[0]
 
 
 def by_symbol(cands):

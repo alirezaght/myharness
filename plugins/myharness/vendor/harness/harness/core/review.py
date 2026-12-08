@@ -71,12 +71,11 @@ def packet(
     coordination=None,
     previous=None,
     command=None,
-    tests=None,
 ):
     """The reviewer's prompt. `analysis` is the writer's CHANGE block (executor.analysis),
     `context` the context-graph packet, `candidates` and `risks` the slop and risk checks' finds,
-    `coordination` the coordination report; `tests` is the delivered tests' evidence, given only
-    when mutation testing is on."""
+    `coordination` the coordination report. The review runs while the tests run, so it never
+    gets their result."""
     asked = coordination_check.reviewer_section(coordination) if coordination else ""
     parts = [
         "You are reviewing a change made for this request.",
@@ -95,11 +94,6 @@ def packet(
             "## Test command Harness runs on the captured commit",
             f"`{command}`\nIt must run the repository's existing tests as well as the new ones; "
             "if it does not, that is a `requirement` finding.",
-        ]
-    if tests:
-        parts += [
-            "## Delivered tests on the captured commit",
-            f"command: {tests['command']}\nexit: {tests['exit']}\n{tests['tail'][-1500:]}",
         ]
     if previous:
         parts += [

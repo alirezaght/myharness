@@ -11,6 +11,7 @@ testing runs only when asked (--mutants). Only a safety stop (stops.SAFETY) ends
 """
 
 import re
+import shlex
 import subprocess
 import time
 import traceback
@@ -26,7 +27,8 @@ ROUNDS = 2  # the first write and one correction
 BUDGET = 2.0
 CUT_ESTIMATE = 0.5
 CUTS = ("remove", "reuse")  # the finding kinds a removal round answers
-RESTORE = "git restore --source={ref} --worktree -- :/"
+# Only the paths the cut modified or deleted, read literally (no glob or pathspec magic).
+RESTORE = "git --literal-pathspecs restore --source={ref} --worktree -- {paths}"
 # A different, stronger model reviews than the one that wrote (independent blind spots); token
 # counts do not depend on the model. Falls back to the user's own model when it is unavailable.
 # Each role gets the model that is best at it (owner's choice, 2026-12-07). Claude: the user's
@@ -107,8 +109,6 @@ FIELDS = (
     "CHANGE",
     "REUSE",
     "CHOICE",
-    "OUTCOME",
-    "TRIGGER",
     "ORDERS",
     "OPTIONS",
 )
@@ -171,6 +171,24 @@ def over_budget(elapsed, first):
     """Whether a removal round would likely take the run past its budget. `elapsed` is the run's
     wall time so far and `first` the writer's first round, in seconds; under 1 s counts as 1 s."""
     return elapsed + CUT_ESTIMATE * first > BUDGET * max(first, 1)
+
+
+def restore(repo, ref, previous, commit, to):
+    """How to bring the checkout back from `commit` to the capture `previous` (named by `ref`)
+    after a failed cut: a command that restores only the paths the cut modified or deleted, and the
+    paths it added, named for the developer to delete. Files the cut did not touch, such as hidden
+    files with the developer's own edits, are left alone. None when the captures are the same."""
+    out = capture.git(repo, "diff", "--name-status", "--no-renames", "-z", previous, commit)
+    rows = out.split("\0")
+    back, delete = [], []
+    for status, path in zip(rows[0:-1:2], rows[1::2], strict=True):
+        (delete if status == "A" else back).append(path)
+    if not back and not delete:
+        return None
+    command = back and RESTORE.format(
+        ref=shlex.quote(ref), paths=" ".join(shlex.quote(p) for p in back)
+    )
+    return dict(to=to, source=ref, command=command or None, delete=delete)
 
 
 def out_of_scope(reply):
@@ -236,7 +254,7 @@ class Run:
         self.ownership = None  # the reviewer's answer to the ownership question
         self.review_partial = False
         self.removal_candidates = []  # `remove`/`reuse` findings left unmade to stay in budget
-        self.restore = None  # the command that restores the last passing capture after a cut
+        self.restore = None  # how to restore the capture before a failed cut (executor.restore)
         self.round_one = None  # round 1's capture, which the size record compares against
         self.scans = {}  # capture -> slop.scan() of it, or None when the check failed
         self.context_stats = dict(writer=None, reviewers=[], remembered=0)
@@ -306,8 +324,11 @@ class Run:
             return None
 
     def signals(self, base, commit, reviewed):
-        """The model-free checks on the capture, read-only and quick: the coordination report and,
-        for a round that is `reviewed`, the slop candidates and risk signals for the reviewer."""
+        """The model-free checks on the capture, read-only and quick, for a round that is
+        `reviewed`: the coordination report and the slop candidates and risk signals for the
+        reviewer. A round that is not reviewed keeps the last report and the reviewer's answer."""
+        if not reviewed:
+            return None, None
         safely = self.safely
         self.coordination = safely(
             "coordination", lambda: coordination.detect(self.repo, base, commit, self.spec)
@@ -315,8 +336,6 @@ class Run:
         if self.coordination and self.coordination["suspected"]:
             keys = ", ".join(self.coordination["keys"]) or "side channel"
             self.note(Stop("coordination_patch", keys))
-        if not reviewed:
-            return None, None
         scan = self.scan(base, commit)
         return scan and scan[0], safely("risk", lambda: risk.signals(self.repo, base, commit))
 
@@ -508,6 +527,7 @@ class Run:
             if capture.branch(self.repo) != branch:
                 raise Stop("checkout_moved", "the writer switched branches")
             previous = commit  # the last round's capture, which a cut is measured against
+            previous_passed = bool(checked) and checked["tests"]["passed"]
             commit = capture.snapshot(
                 self.repo,
                 start_head,
@@ -528,7 +548,7 @@ class Run:
             if proposal := out_of_scope(reply):
                 outside = proposal
                 self.note(Stop("owner_fix_outside_scope", outside[:300]))
-            # A cut is not reviewed again: the slop and risk checks only feed a review.
+            # A cut is not reviewed again: the model-free checks only feed a review.
             candidates, risks = self.signals(base, commit, reviewed=not cut)
             new_claims = {}
             for p, n, why in CLAIM.findall(reply):
@@ -550,10 +570,9 @@ class Run:
                         self.review, base, commit, to_verify or None, command, candidates, risks
                     )
                 checked = self.check(base, commit, command) if command else None
+                review_findings = []  # an unreviewed capture keeps the last review's answer
                 if review_job:
                     verdict, review_findings = review_job.result()
-                else:
-                    self.ownership, review_findings = None, []  # this capture was not asked
             last_survivors = (checked and checked["mutants"] or {}).get("survivors", [])
             if not command:
                 self.note(Stop("no_test_command"))
@@ -587,9 +606,10 @@ class Run:
                 )
                 sources.append("mutants")
                 kinds.append("requirement")
-            # The detector only asks; the reviewer's answer decides.
+            # The detector only asks; the reviewer's answer on this capture decides.
             if (
-                self.coordination
+                not cut
+                and self.coordination
                 and self.coordination["suspected"]
                 and self.ownership == "coordination"
                 and not outside
@@ -613,15 +633,23 @@ class Run:
                 failed = bool(checked) and not checked["tests"]["passed"]
                 sizes = None
                 if not failed:
+                    # (non-test lines added before, after, whether the cut changed nothing)
                     sizes = self.safely(
                         "growth",
-                        lambda p=previous, c=commit: (self.added(base, p), self.added(base, c)),
+                        lambda p=previous, c=commit: (
+                            self.added(base, p),
+                            self.added(base, c),
+                            not capture.changed_files(self.repo, p, c),
+                        ),
                     )
                 if failed or (sizes and sizes[1] > sizes[0]):
                     # The checkout keeps the cut (Harness never rewrites it); the result names
-                    # the capture to go back to.
-                    self.restore = RESTORE.format(
-                        ref=f"refs/myharness/{self.task}/round-{round_ - 1}"
+                    # what to restore from the capture before it, and what the cut added.
+                    to = "the last passing change" if previous_passed else "the previous capture"
+                    ref = f"refs/myharness/{self.task}/round-{round_ - 1}"
+                    self.restore = self.safely(
+                        "restore",
+                        lambda r=ref, p=previous, c=commit, t=to: restore(self.repo, r, p, c, t),
                     )
                     why = (
                         "the suite fails"
@@ -631,8 +659,8 @@ class Run:
                     self.note(Stop("cut_failed", f"{why} after the removal round"))
                     findings = sent + findings
                     break
-                if settled and (sizes is None or sizes[1] >= sizes[0]):
-                    # Nothing was removed, or it cannot be measured: the findings stay listed.
+                if settled and (sizes is None or sizes[2]):
+                    # The cut changed nothing, or it cannot be measured: the findings stay listed.
                     self.removal_candidates = sent
             if not findings or outside:
                 break  # an owner-side fix outside the request is the developer's decision
@@ -759,8 +787,16 @@ def compact(result):
         line += "\nremoval candidates (not made):\n" + "\n".join(
             f"- {f[:400]}" for f in result["removal_candidates"]
         )
-    if result.get("restore"):
-        line += f"\nrestore the last passing change: {result['restore']}"
+    if restored := result.get("restore"):
+        line += f"\nrestore {restored['to']} ({restored['source']}):"
+        if restored["command"]:
+            line += f"\n  {restored['command']}"
+        if restored["delete"]:
+            line += "\n  then delete the files the removal round added: " + " ".join(
+                shlex.quote(p) for p in restored["delete"]
+            )
     for n in result["notes"]:
-        line += f"\nnote: {n['code']}: {n['remedy']}"
+        # which check failed is in the detail; the remedy alone does not say
+        which = f" ({n['detail'][:200]})" if n["code"] == "check_unavailable" else ""
+        line += f"\nnote: {n['code']}{which}: {n['remedy']}"
     return line
