@@ -76,6 +76,8 @@ FAKE = textwrap.dedent(f'''\
                 Path("calc.py").write_text(bloated)
             elif scenario == "bloated-break":
                 Path("calc.py").write_text("def fee(x):\\n    return 0\\n")
+            elif scenario == "bloated-ignore":
+                pass  # round 2 ignores the removal findings and edits nothing
             elif scenario == "bloated-grow":
                 Path("calc.py").write_text(
                     "def _limit():\\n    return 10\\n\\n\\n" + bloated.replace("<= 10", "<= _limit()"))
@@ -999,6 +1001,43 @@ def test_a_removal_round_that_grows_the_change_ends_cut_failed(repo, monkeypatch
     assert "cut_failed" in notes and "grew" in notes["cut_failed"]["detail"]
     assert f"refs/myharness/{task}/round-1" in result["restore"]
     assert [c["role"] for c in calls(repo)].count("reviewer") == 1
+
+
+def test_a_removal_round_that_removes_nothing_keeps_its_findings_listed(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "bloated-ignore")
+    monkeypatch.setenv("FAKE_REVIEW", "remove")
+    store, task, run = execute(repo)
+    clock(monkeypatch, run)
+    result = run.execute()
+    assert result["status"] == "approved" and result["rounds"] == 2
+    assert result["open_findings"] == [] and result["restore"] is None
+    assert len(result["removal_candidates"]) == 1
+    assert "`_is_small` is a single-use helper" in result["removal_candidates"][0]
+    # the next task learns the finding is still open, not resolved
+    from harness.core import context
+
+    later = store.create("Change fee for small values.")
+    text, _ = context.writer_packet(store, repo["repo"], result["commit"], "fee small", later)
+    assert f"[finding, reviewer, open, task {task}] calc.py:1: `_is_small`" in text
+
+
+def test_a_growth_measurement_that_fails_never_blocks_the_run(repo, monkeypatch):
+    def broken(self, base, commit):
+        raise subprocess.CalledProcessError(128, ["git", "diff"], stderr="bad object")
+
+    monkeypatch.setattr(Run, "added", broken)
+    monkeypatch.setenv("FAKE_SCENARIO", "bloated")
+    monkeypatch.setenv("FAKE_REVIEW", "remove")
+    store, task, run = execute(repo)
+    clock(monkeypatch, run)
+    result = run.execute()
+    assert result["status"] == "approved" and result["rounds"] == 2
+    codes = [n["code"] for n in result["notes"]]
+    assert "check_unavailable" in codes and "cut_failed" not in codes
+    growth = [n for n in result["notes"] if n["code"] == "check_unavailable"]
+    assert growth[0]["detail"].startswith("growth: CalledProcessError")
+    # unmeasured counts as not shrunk: the findings stay listed
+    assert len(result["removal_candidates"]) == 1 and result["restore"] is None
 
 
 def test_a_removal_only_round_is_skipped_past_the_budget(repo, monkeypatch):

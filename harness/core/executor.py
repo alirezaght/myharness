@@ -294,18 +294,18 @@ class Run:
         )
         return result
 
+    def safely(self, name, check):
+        """`check()`, or None with a note when it fails: a model-free check never stops a run."""
+        try:
+            return check()
+        except Exception as exc:  # noqa: BLE001 - an unverified check reports, never blocks
+            self.note(Stop("check_unavailable", f"{name}: {type(exc).__name__}: {exc}"[:300]))
+            return None
+
     def signals(self, base, commit, reviewed):
         """The model-free checks on the capture, read-only and quick: the coordination report and,
-        for a round that is `reviewed`, the slop candidates and risk signals for the reviewer. A
-        check that fails is noted and left out; it never stops the run."""
-
-        def safely(name, check):
-            try:
-                return check()
-            except Exception as exc:  # noqa: BLE001 - an unverified check reports, never blocks
-                self.note(Stop("check_unavailable", f"{name}: {type(exc).__name__}: {exc}"[:300]))
-                return None
-
+        for a round that is `reviewed`, the slop candidates and risk signals for the reviewer."""
+        safely = self.safely
         self.coordination = safely(
             "coordination", lambda: coordination.detect(self.repo, base, commit, self.spec)
         )
@@ -566,8 +566,13 @@ class Run:
             settled = cut and not findings
             if cut:
                 failed = bool(checked) and not checked["tests"]["passed"]
-                before, after = self.added(base, previous), self.added(base, commit)
-                if failed or after > before:
+                sizes = None
+                if not failed:
+                    sizes = self.safely(
+                        "growth",
+                        lambda p=previous, c=commit: (self.added(base, p), self.added(base, c)),
+                    )
+                if failed or (sizes and sizes[1] > sizes[0]):
                     # The checkout keeps the cut (Harness never rewrites it); the result names
                     # the capture to go back to.
                     self.restore = RESTORE.format(
@@ -576,11 +581,14 @@ class Run:
                     why = (
                         "the suite fails"
                         if failed
-                        else f"the change grew from {before} to {after} non-test lines"
+                        else f"the change grew from {sizes[0]} to {sizes[1]} non-test lines"
                     )
                     self.note(Stop("cut_failed", f"{why} after the removal round"))
                     findings = sent + findings
                     break
+                if settled and (sizes is None or sizes[1] >= sizes[0]):
+                    # Nothing was removed, or it cannot be measured: the findings stay listed.
+                    self.removal_candidates = sent
             if not findings or outside:
                 break  # an owner-side fix outside the request is the developer's decision
             cut = all(k in CUTS for k in kinds)
