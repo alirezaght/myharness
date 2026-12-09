@@ -172,6 +172,9 @@ class Turn:
         self.listed = []  # a numbered list, the plan once a `Step N:` line follows it
         self.reads = self.searches = 0
         self.commands = {}  # tool id -> command, for the result that follows
+        self._cmd_started = {}  # tool id -> (monotonic start, edit_seq)
+        self._edit_seq = 0
+        self.ran = []  # completed commands with pass/duration/edit_seq (#332)
         self._seen_tools = set()  # step keys already counted across ACTIVE -> DONE
         self._agy_text = {}  # step_index -> accumulated agent_response text_delta chunks
         self.closed = False
@@ -234,10 +237,23 @@ class Turn:
         inner = re.match(r"^(?:/bin/)?(?:ba|z)?sh\s+-l?c\s+(['\"])(.*)\1$", command)
         command = inner[2] if inner else command
         self.commands[key] = command
+        self._cmd_started[key] = (time.monotonic(), self._edit_seq)
         self.emit("run", f"run {command}")
 
     def result(self, key, output, failed):
         command = self.commands.pop(key, "")
+        started = self._cmd_started.pop(key, None)
+        if command:
+            elapsed = (time.monotonic() - started[0]) if started else 0.0
+            edit_seq = started[1] if started else self._edit_seq
+            self.ran.append(
+                dict(
+                    command=command,
+                    passed=not failed,
+                    seconds=round(elapsed, 2),
+                    edit_seq=edit_seq,
+                )
+            )
         if TEST_RUN.search(command) and (line := tests(output, failed, known=True)):
             self.emit("tests", line)
 
@@ -261,6 +277,7 @@ class Turn:
                     self.result(block["tool_use_id"], str(output or ""), failed)
 
     def _edited(self, raw_path):
+        self._edit_seq += 1
         rel = self.path(raw_path)
         self.emit("edit", f"edit {rel}")
         if self.on_edit and rel:

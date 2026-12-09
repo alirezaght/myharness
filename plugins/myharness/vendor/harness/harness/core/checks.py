@@ -1,9 +1,10 @@
 """Run the delivered tests on a frozen copy of a captured commit, never in the developer's checkout.
 
 The test command comes from the writer's report (`TEST_COMMAND: ...`), or is detected from the
-repository (scoped to the changed package in a monorepo, #316). Ignored dependency folders
-(top-level and nested `node_modules`/`.venv` along changed packages) are linked into the copy by
-reference; caches and build output are never linked, and a tracked path is always a real copy.
+repository (scoped to the changed package in a monorepo, #316). Ignored local dependency folders
+(top-level and nested, #316, #332) are linked into the copy by reference; caches, build outputs,
+editor/agent state, secrets and nested repositories are never linked, and a tracked path is always
+a real copy.
 """
 
 import json
@@ -24,9 +25,18 @@ from .capture import git, materialize
 from .hosts import agent_env
 
 TAIL = 4000
-# Ignored folders that hold state a test run writes; each copy gets its own instead of a link.
+# Ignored folders that hold mutable state, build outputs, or IDE/agent metadata; each copy gets
+# its own instead of a link (matched case-insensitively on any path component).
 NOT_LINKED = {
     ".git",
+    ".hg",
+    ".svn",
+    ".claude",
+    ".codex",
+    ".gemini",
+    ".cursor",
+    ".vscode",
+    ".idea",
     ".pytest_cache",
     ".mypy_cache",
     ".ruff_cache",
@@ -38,6 +48,8 @@ NOT_LINKED = {
     "htmlcov",
     "target",
     "build",
+    "builds",
+    "obj",
     "dist",
     "out",
     ".next",
@@ -47,8 +59,22 @@ NOT_LINKED = {
     "tmp",
     "temp",
     "logs",
+    "worktrees",
 }
 NESTED_DEP_DIRS = ("node_modules", ".venv", "venv")
+HEAVY_BUILD_SECONDS = 60
+_NO_COMMAND = re.compile(
+    r"^(?:none|n/?a|not applicable|nothing|nil|no tests?)(?:\W|$)|^-+$",
+    re.IGNORECASE,
+)
+TEST_COMMAND = re.compile(
+    r"(?i)"
+    r"\b(pytest|py\.test|unittest|nose2|tox|nox|jest|vitest|mocha|ava|karma|jasmine|rspec|"
+    r"phpunit|ctest|bats|playwright|cypress)\b"
+    r"|\b(go|cargo|npm|pnpm|yarn|bun|deno|mix|swift|dotnet|make|mvn|gradle|gradlew|sbt|lein|"
+    r"rake|bundle|flutter|xcodebuild|bazel|buck|zig|composer|poetry|uv)\b[^|;&]*\btests?\b"
+    r"|-runtests\b"
+)
 ENV_FAILURE = re.compile(
     r"(?i)"
     r"(: command not found\b"
@@ -83,8 +109,67 @@ def reported_command(reply):
     found = re.findall(r"^\s*TEST_COMMAND:\s*(.+?)\s*$", reply or "", re.MULTILINE)
     if not found:
         return None
-    command = found[-1].strip().strip("`")
-    return command if 0 < len(command) <= 500 else None
+    command = found[-1].strip().strip("`").strip()
+    if not command or len(command) > 500 or _NO_COMMAND.match(command):
+        return None
+    return command
+
+
+def is_test_command(command):
+    """Whether `command` invokes a recognized test runner or test target (#332)."""
+    return bool(TEST_COMMAND.search(command or ""))
+
+
+def normalize_command(command, repo=None):
+    """Normalize a shell command so a writer's run can be matched against `TEST_COMMAND` (#332)."""
+    text = " ".join(str(command or "").split())
+    if repo:
+        roots = sorted(
+            {str(Path(repo).resolve()).rstrip("/"), str(Path(repo)).rstrip("/")},
+            key=len,
+            reverse=True,
+        )
+        for root in roots:
+            if root and root != ".":
+                text = (
+                    text.replace(f'"{root}"', ".")
+                    .replace(f"'{root}'", ".")
+                    .replace(root + "/", "./")
+                    .replace(root, ".")
+                )
+    text = re.sub(r"^cd\s+\.\s*&&\s*", "", text)
+    while True:
+        trimmed = re.sub(
+            r"\s*(?:\|\s*(?:tee|tail|head|cat)\b[^|]*|\d?>&?\d+|\d?>\s*\S+)$",
+            "",
+            text,
+        ).strip()
+        if trimmed == text:
+            break
+        text = trimmed
+    return text
+
+
+def already_verified(ran, edit_seq, command, repo, min_seconds=None):
+    """Whether the writer already ran and passed `command` after its last edit in this round and
+    it took at least `min_seconds` (#332)."""
+    if min_seconds is None:
+        min_seconds = HEAVY_BUILD_SECONDS
+    target = normalize_command(command, repo)
+    if not target or not ran:
+        return False
+    for entry in ran:
+        if not entry.get("passed") or entry.get("edit_seq") != edit_seq:
+            continue
+        if (entry.get("seconds") or 0) < min_seconds:
+            continue
+        raw = entry.get("command") or ""
+        if normalize_command(raw, repo) == target:
+            return True
+        for part in re.split(r"\s*(?:&&|;)\s*", raw):
+            if normalize_command(part, repo) == target:
+                return True
+    return False
 
 
 def safe_test_command(command):
@@ -171,20 +256,83 @@ def detect_for_change(repo, changed):
 
 @contextmanager
 def frozen_copy(repo, commit, changed=None):
-    """A temporary directory holding exactly `commit`, plus links to ignored dependency folders
-    (top-level and nested along `changed` packages, #316)."""
+    """A temporary directory holding exactly `commit`, plus links to ignored local dependency
+    folders (top-level and nested, #316, #332)."""
     repo = Path(repo).resolve()
     with tempfile.TemporaryDirectory(prefix="harness-check-") as temp:
         dest = Path(temp) / "tree"
         dest.mkdir()
         materialize(repo, commit, dest)
-        for entry in _linkable(repo, dest):
-            (dest / entry.name).symlink_to(entry, target_is_directory=True)
-        for rel in _linkable_nested(repo, dest, changed):
-            link = dest / rel
-            link.parent.mkdir(parents=True, exist_ok=True)
-            link.symlink_to(repo / rel, target_is_directory=True)
+        linked = _linkable_ignored(repo, dest)
+        if linked is None:
+            for entry in _linkable(repo, dest):
+                (dest / entry.name).symlink_to(entry, target_is_directory=True)
+            for rel in _linkable_nested(repo, dest, changed):
+                link = dest / rel
+                if _safe_parent(dest, rel):
+                    link.parent.mkdir(parents=True, exist_ok=True)
+                    link.symlink_to(repo / rel, target_is_directory=True)
+        else:
+            for rel in linked:
+                link = dest / rel
+                if not link.exists() and not link.is_symlink() and _safe_parent(dest, rel):
+                    link.parent.mkdir(parents=True, exist_ok=True)
+                    link.symlink_to(repo / rel, target_is_directory=True)
         yield dest
+
+
+def _safe_parent(dest, rel):
+    """Whether every existing ancestor of `dest / rel` is a real directory inside `dest`."""
+    cur = dest
+    for part in PurePosixPath(rel).parent.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return False
+    return True
+
+
+def _linkable_ignored(repo, dest):
+    """All Git-ignored directories in `repo` that are safe to link into `dest` (#332).
+
+    Returns a sorted list of repo-relative paths, or None if Git cannot list ignored paths (so the
+    caller falls back to `_linkable` + `_linkable_nested`).
+    """
+    try:
+        out = git(
+            repo,
+            "status",
+            "--porcelain=v1",
+            "--ignored=matching",
+            "--no-renames",
+            "-z",
+            timeout=60,
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return None
+    found = []
+    for entry in out.split("\0"):
+        if not (entry.startswith("!! ") and entry.endswith("/")):
+            continue
+        rel = entry[3:].rstrip("/")
+        parts = PurePosixPath(rel).parts
+        if not parts:
+            continue
+        if any(p.lower() in NOT_LINKED for p in parts):
+            continue
+        if classify.is_secret(rel + "/"):
+            continue
+        src = repo / rel
+        if not src.is_dir() or src.is_symlink():
+            continue
+        if not src.resolve().is_relative_to(repo):
+            continue
+        if (src / ".git").exists():
+            continue
+        link = dest / rel
+        if link.exists() or link.is_symlink():
+            continue
+        found.append(rel)
+    return sorted(found, key=lambda r: (len(PurePosixPath(r).parts), r))
 
 
 def _linkable(repo, dest):
@@ -194,7 +342,9 @@ def _linkable(repo, dest):
         for e in repo.iterdir()
         if e.is_dir()
         and not e.is_symlink()
-        and e.name not in NOT_LINKED
+        and e.name.lower() not in NOT_LINKED
+        and not classify.is_secret(e.name + "/")
+        and not (e / ".git").exists()
         and not (dest / e.name).exists()
     ]
     if not candidates:

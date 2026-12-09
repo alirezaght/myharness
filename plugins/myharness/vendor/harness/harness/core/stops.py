@@ -122,6 +122,11 @@ CATALOGUE = {
         "The reported TEST_COMMAND looked unsafe and was skipped; run tests manually or pass a "
         "plain test command.",
     ),
+    "heavy_build_not_rerun": (
+        ADVISORY,
+        "The reported TEST_COMMAND is a long-running build command already verified by the writer "
+        "in this round; checks did not re-run it.",
+    ),
 }
 
 

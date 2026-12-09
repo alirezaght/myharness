@@ -17,7 +17,7 @@ import subprocess
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from . import (
     architecture,
@@ -110,7 +110,10 @@ ROUNDS = 2  # the first write and one correction
 CUTS = ("remove", "reuse")  # the finding kinds a removal round answers
 # Only the paths the cut modified or deleted, read literally (no glob or pathspec magic).
 RESTORE = "git --literal-pathspecs restore --source={ref} --worktree -- {paths}"
-_MENTIONED_PATH = re.compile(r"([\w./-]+\.(?:py|ts|tsx|js|jsx|go|rs|java|kt|rb|cs|php))\b")
+_MENTIONED_PATH = re.compile(
+    r"([\w./\\-]+\.(?:py|ts|tsx|js|jsx|mjs|cjs|vue|svelte|go|rs|java|kt|rb|cs|php|swift|scala|"
+    r"ex|exs|c|cc|cpp|h|hpp))\b"
+)
 
 
 def restore(repo, ref, previous, commit, to):
@@ -146,25 +149,61 @@ def _syntax_broken(repo, commit, changed):
     return False
 
 
-def _tail_touches_changed(tail, changed):
-    """Whether the failing test output mentions any changed file or its package."""
-    changed_set = set(changed)
-    changed_pkgs = {PurePosixPath(p).parts[0] for p in changed if len(PurePosixPath(p).parts) > 1}
-    mentioned = _MENTIONED_PATH.findall(tail or "")
+def _mentioned_paths(tail, repo=None):
+    """Repo-relative source/test paths mentioned in failing test output."""
+    cleaned = re.sub(r"[^\s'\"]+/harness-check-[^/\s'\"]+/tree/?", "", tail or "")
+    if repo:
+        for root in {str(Path(repo).resolve()).rstrip("/"), str(Path(repo)).rstrip("/")}:
+            if root and root != ".":
+                cleaned = cleaned.replace(root + "/", "")
+    paths = []
+    for raw in _MENTIONED_PATH.findall(cleaned):
+        norm = raw.replace("\\", "/").lstrip("./")
+        if norm:
+            paths.append(norm)
+    return paths
+
+
+def _tail_touches_changed(tail, changed, repo=None):
+    """Whether the failing test output mentions any changed file or its package (#316, #332)."""
+    mentioned = _mentioned_paths(tail, repo=repo)
     if not mentioned:
         return True  # cannot prove the failure is unrelated
+    changed_set = set(changed)
+    changed_dirs = {
+        PurePosixPath(p).parent.as_posix() for p in changed if len(PurePosixPath(p).parts) > 1
+    }
+    code_changed = [p for p in changed if classify.is_source(p) or classify.is_test(p)]
+    repo_path = Path(repo) if repo else None
+    changed_pkg_roots = set()
+    has_root_code = False
+    for p in code_changed:
+        pkg = checks._package_root(repo_path, p) if repo_path else None
+        if pkg:
+            changed_pkg_roots.add(pkg)
+        else:
+            has_root_code = True
     for m in mentioned:
-        if m in changed_set:
+        if m in changed_set or any(c.endswith("/" + m) for c in changed_set):
             return True
-        if changed_pkgs and PurePosixPath(m).parts and PurePosixPath(m).parts[0] in changed_pkgs:
+        m_dir = PurePosixPath(m).parent.as_posix()
+        if m_dir != "." and m_dir in changed_dirs:
             return True
+        if code_changed:
+            m_pkg = checks._package_root(repo_path, m) if repo_path else None
+            if m_pkg and m_pkg in changed_pkg_roots:
+                return True
+            if not m_pkg and has_root_code and classify.is_test(m):
+                return True
     return False
 
 
 def _normalize_tail(tail):
-    """Strip ephemeral temp paths and timing lines to compare failures between base and commit."""
-    cleaned = re.sub(r"/[^\s:]+/harness-check-[^/\s]+/tree/?", "", tail or "")
-    cleaned = re.sub(r"\b\d+\.\d+s\b", "0s", cleaned)
+    """Strip ephemeral temp paths, timestamps and timing lines to compare failures."""
+    cleaned = re.sub(r"[^\s'\"]+/harness-check-[^/\s'\"]+/tree/?", "", tail or "")
+    cleaned = re.sub(r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\b", "TS", cleaned)
+    cleaned = re.sub(r"\b\d{2}:\d{2}:\d{2}(?:\.\d+)?\b", "TS", cleaned)
+    cleaned = re.sub(r"\b\d+(?:\.\d+)?\s*(?:ms|s|sec|seconds)\b", "0s", cleaned)
     return "\n".join(line.strip() for line in cleaned.splitlines() if line.strip())[-600:]
 
 
@@ -299,10 +338,10 @@ class Run:
         return by_file
 
     def _is_preexisting_failure(self, base, command, tests, changed):
-        """Whether a fast failure in an untouched package reproduces on `base` (#316)."""
-        if tests.get("env_error") or tests["seconds"] > 30:
+        """Whether a fast failure in untouched files/packages reproduces on `base` (#316, #332)."""
+        if tests.get("env_error") or tests["seconds"] > 45:
             return False
-        if _tail_touches_changed(tests["tail"], changed):
+        if _tail_touches_changed(tests["tail"], changed, repo=self.repo):
             return False
         with checks.frozen_copy(self.repo, base, changed=changed) as tree:
             on_base = checks.run_tests(
@@ -750,13 +789,19 @@ class Run:
             if not changed:
                 self.note(Stop("no_changes"))
                 break
+            skipped_heavy = False
             reported = checks.reported_command(reply)
             if reported:
                 ok_cmd, bad_reason = checks.safe_test_command(reported)
-                if ok_cmd:
-                    command = reported
-                else:
+                if not ok_cmd:
                     self.note(Stop("unsafe_test_command", f"{bad_reason}: {reported[:120]}"))
+                elif not checks.is_test_command(reported) and checks.already_verified(
+                    turn.ran, turn._edit_seq, reported, self.repo
+                ):
+                    skipped_heavy = True
+                    self.note(Stop("heavy_build_not_rerun", reported[:200]))
+                else:
+                    command = reported
             if not command:
                 command = checks.detect_for_change(self.repo, changed)
             self.analysis = merged(self.analysis, analysis(reply))
@@ -843,7 +888,7 @@ class Run:
             except Exception:  # noqa: BLE001, S110 - diagram never affects the run
                 pass
             last_survivors = (checked and checked["mutants"] or {}).get("survivors", [])
-            if not command:
+            if not command and not skipped_heavy:
                 self.note(Stop("no_test_command"))
             sent, findings, sources, kinds = findings, [], [], []
             if checked and not checked["tests"]["passed"]:

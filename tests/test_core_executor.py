@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from harness.core import cli, mutants
+from harness.core import checks, cli, mutants
 from harness.core.executor import Run, compact
 from harness.core.stops import Stop
 from harness.core.store import Store
@@ -121,6 +121,26 @@ FAKE = textwrap.dedent(f'''\
                 tests += ["    assert handle({{}}, {{}}) == {{}}"]
         elif scenario == "nothing":
             tests = None
+        elif scenario in ("non-code-preexisting", "non-code-real-break"):
+            Path("ProjectSettings/ProjectSettings.asset").write_text(
+                "versionCode: broken\\n" if scenario == "non-code-real-break" and len(writes) == 1 else "versionCode: 2\\n"
+            )
+            Path("Assets/Plugins/Android/res.xml").write_text("<resources><item>2</item></resources>\\n")
+            tests = None
+            reply = "Done.\\nTEST_COMMAND: {PY} check_build.py"
+        elif scenario == "heavy-build-verified":
+            Path("ProjectSettings/ProjectSettings.asset").write_text("versionCode: 2\\n")
+            tests = None
+            reply = "Done.\\nTEST_COMMAND: {PY} build_release.py -projectPath ."
+        elif scenario == "nested-ignored-dep":
+            Path("calc.py").write_text("def fee(x):\\n    return 5 if x > 10 else 0\\n")
+            tests = [
+                "from pathlib import Path",
+                "from calc import fee",
+                "def test_fee_and_dep():",
+                "    assert Path('Assets/Feel/dep.txt').read_text().strip() == 'paid-sdk'",
+                "    assert fee(10) == 0 and fee(11) == 5",
+            ]
         elif scenario == "claim-then-new":
             cond = "x <= 10" if len(writes) == 1 else "10 >= x"
             Path("calc.py").write_text(f"def clamp(x):\\n    if {{cond}}:\\n        return x\\n    return 10\\n")
@@ -148,14 +168,21 @@ FAKE = textwrap.dedent(f'''\
                 print(json.dumps(dict(type="assistant", message=dict(content=list(blocks)))))
             text = lambda t: dict(type="text", text=t)
             tool = lambda i, name, **kw: dict(type="tool_use", id=i, name=name, input=kw)
-            say(text("1. Find the fee rule\\n2. Change calc.py\\n3. Run the tests"))
-            say(text("Step 1: find the fee rule."), tool("r1", "Read", file_path="README.md"))
-            say(text("Step 2: change calc.py."), tool("w1", "Write", file_path=os.getcwd() + "/calc.py"))
-            say(text("Step 3: run the tests."), tool("b1", "Bash", command="python3 -m pytest -q"))
-            print(json.dumps(dict(type="user", message=dict(content=[dict(
-                type="tool_result", tool_use_id="b1", is_error=True,
-                content="Exit code 1\\nFAILED test_calc.py::test_edges - assert 5 == 0\\n"
-                        "1 failed, 1 passed in 0.01s")]))))
+            if scenario == "heavy-build-verified":
+                say(tool("w1", "Write", file_path=os.getcwd() + "/ProjectSettings/ProjectSettings.asset"))
+                cmd = f"{PY} build_release.py -projectPath {{os.getcwd()}} 2>&1 | tee /tmp/b.log"
+                say(tool("b1", "Bash", command=cmd))
+                print(json.dumps(dict(type="user", message=dict(content=[dict(
+                    type="tool_result", tool_use_id="b1", is_error=False, content="Build succeeded")]))))
+            else:
+                say(text("1. Find the fee rule\\n2. Change calc.py\\n3. Run the tests"))
+                say(text("Step 1: find the fee rule."), tool("r1", "Read", file_path="README.md"))
+                say(text("Step 2: change calc.py."), tool("w1", "Write", file_path=os.getcwd() + "/calc.py"))
+                say(text("Step 3: run the tests."), tool("b1", "Bash", command="python3 -m pytest -q"))
+                print(json.dumps(dict(type="user", message=dict(content=[dict(
+                    type="tool_result", tool_use_id="b1", is_error=True,
+                    content="Exit code 1\\nFAILED test_calc.py::test_edges - assert 5 == 0\\n"
+                            "1 failed, 1 passed in 0.01s")]))))
     else:
         review = os.environ.get("FAKE_REVIEW", "approve")
         if review == "fail":
@@ -1724,3 +1751,109 @@ def test_short_waits_each_print_only_the_new_progress_lines_then_the_result(
     assert last[0].endswith("APPROVED · 1 round(s) · 2,220 tokens")
     assert not any("edit calc.py" in row or "tests:" in row for row in last)
     assert any(row.startswith(f"task {task}: APPROVED") for row in last)
+
+
+def _seed_asset_project(r):
+    (r / ".gitignore").write_text("local.cfg\n/Assets/Feel/\n")
+    (r / "ProjectSettings").mkdir(exist_ok=True)
+    (r / "ProjectSettings/ProjectSettings.asset").write_text("versionCode: 1\n")
+    (r / "Assets/Plugins/Android").mkdir(parents=True, exist_ok=True)
+    (r / "Assets/Plugins/Android/res.xml").write_text("<resources><item>1</item></resources>\n")
+    (r / "Assets/Scripts").mkdir(parents=True, exist_ok=True)
+    (r / "Assets/Scripts/Haptics.cs").write_text("class Haptics {}\n")
+    (r / "check_build.py").write_text(
+        textwrap.dedent("""\
+            import sys, time
+            from pathlib import Path
+            if not Path("local.cfg").exists():
+                print(
+                    f"{time.strftime('%Y-%m-%dT%H:%M:%SZ')} "
+                    f"{Path.cwd()}/Assets/Scripts/Haptics.cs(12,7): "
+                    "error CS0246: missing local dependency (123ms)"
+                )
+                sys.exit(1)
+            if "broken" in Path("ProjectSettings/ProjectSettings.asset").read_text():
+                print("Assets/Scripts/Haptics.cs(1,1): error: invalid versionCode")
+                sys.exit(1)
+        """)
+    )
+    subprocess.run(["git", "add", "-A"], cwd=r, check=True)
+    subprocess.run(["git", "commit", "-qm", "asset project"], cwd=r, check=True)
+
+
+def test_untouched_frozen_copy_failure_is_advisory_and_starts_no_correction(repo, monkeypatch):
+    r = repo["repo"]
+    _seed_asset_project(r)
+    (r / "local.cfg").write_text("present-in-checkout-only\n")
+    monkeypatch.setenv("FAKE_SCENARIO", "non-code-preexisting")
+    store = Store(r)
+    task = store.create("Bump versionCode in ProjectSettings and update Android XML.")
+    result = Run(store, task, r, executable=str(repo["fake"]), home=repo["home"]).execute()
+    assert result["rounds"] == 1, "untouched frozen-copy failure must not start a correction round"
+    assert result["open_findings"] == []
+    assert "preexisting_test_failure" in {n["code"] for n in result["notes"]}
+    assert "tests_failed" not in {n["code"] for n in result["notes"]}
+
+
+def test_real_config_regression_still_fails_checks_and_triggers_correction(repo, monkeypatch):
+    r = repo["repo"]
+    _seed_asset_project(r)
+    # Track local.cfg so base passes and only the broken config change fails.
+    (r / ".gitignore").write_text("/Assets/Feel/\n")
+    (r / "local.cfg").write_text("tracked\n")
+    subprocess.run(["git", "add", "-A"], cwd=r, check=True)
+    subprocess.run(["git", "commit", "-qm", "track local cfg"], cwd=r, check=True)
+    monkeypatch.setenv("FAKE_SCENARIO", "non-code-real-break")
+    store = Store(r)
+    task = store.create("Bump versionCode in ProjectSettings.")
+    result = Run(store, task, r, executable=str(repo["fake"]), home=repo["home"]).execute()
+    assert result["rounds"] == 2, "a failure that passes on base must still go back to the writer"
+    assert result["status"] == "approved"
+    assert "tests_failed" in {n["code"] for n in result["notes"]}
+
+
+def test_heavy_build_already_verified_by_writer_is_not_rerun_or_sent_to_reviewer(
+    repo, tmp_path, monkeypatch
+):
+    r = repo["repo"]
+    _seed_asset_project(r)
+    sentinel = tmp_path / "build_was_rerun"
+    (r / "build_release.py").write_text(
+        f"from pathlib import Path\nPath({str(sentinel)!r}).write_text('ran')\nraise SystemExit(1)\n"
+    )
+    subprocess.run(["git", "add", "build_release.py"], cwd=r, check=True)
+    subprocess.run(["git", "commit", "-qm", "build script"], cwd=r, check=True)
+    monkeypatch.setenv("FAKE_SCENARIO", "heavy-build-verified")
+    monkeypatch.setattr(checks, "HEAVY_BUILD_SECONDS", 0)
+    store = Store(r)
+    task = store.create("Bump versionCode and build release artifact.")
+    result = Run(store, task, r, executable=str(repo["fake"]), home=repo["home"]).execute()
+    assert not sentinel.exists(), "checks must not re-run a heavy build the writer already verified"
+    assert result["rounds"] == 1
+    assert result["tests"] is None
+    assert result["open_findings"] == []
+    codes = {n["code"] for n in result["notes"]}
+    assert "heavy_build_not_rerun" in codes
+    assert "no_test_command" not in codes
+    calls = json.loads(repo["calls"].read_text())
+    reviewer_prompts = [c["prompt"] for c in calls if c["role"] == "reviewer"]
+    assert len(reviewer_prompts) == 1
+    assert "## Test command Harness runs" not in reviewer_prompts[0]
+
+
+def test_nested_ignored_dependency_folder_allows_frozen_copy_checks_to_pass(repo, monkeypatch):
+    r = repo["repo"]
+    (r / ".gitignore").write_text("/Assets/Feel/\n")
+    (r / "Assets/Scripts").mkdir(parents=True)
+    (r / "Assets/Scripts/A.cs").write_text("class A {}\n")
+    subprocess.run(["git", "add", "-A"], cwd=r, check=True)
+    subprocess.run(["git", "commit", "-qm", "add ignored feel rule"], cwd=r, check=True)
+    (r / "Assets/Feel").mkdir(parents=True)
+    (r / "Assets/Feel/dep.txt").write_text("paid-sdk\n")
+    monkeypatch.setenv("FAKE_SCENARIO", "nested-ignored-dep")
+    store = Store(r)
+    task = store.create("Implement fee rule using paid SDK.")
+    result = Run(store, task, r, executable=str(repo["fake"]), home=repo["home"]).execute()
+    assert result["status"] == "approved"
+    assert result["rounds"] == 1
+    assert result["tests"]["passed"] is True

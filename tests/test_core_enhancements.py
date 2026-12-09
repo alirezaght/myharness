@@ -9,6 +9,7 @@ from harness.core import (
     capture,
     checks,
     context,
+    executor,
     mutants,
     review,
     risk,
@@ -487,3 +488,164 @@ def test_static_test_quality_detects_weak_and_untested_concurrency(tmp_path, mon
     kinds = [s["kind"] for s in sigs]
     assert kinds.count("weak_or_mocked_test") == 3
     assert "untested_concurrency" in kinds
+
+
+# -- #332: nested ignored deps, untouched failure scoping, TEST_COMMAND: none & heavy builds -----
+def test_frozen_copy_links_nested_ignored_dependencies_and_skips_outputs_secrets_and_clones(
+    tmp_path,
+):
+    r = tmp_path / "r"
+    head = init_repo(
+        r,
+        {
+            ".gitignore": (
+                "/Assets/Feel/\n"
+                "ios/Pods/\n"
+                "packages/*/node_modules/\n"
+                "Builds/\n"
+                "obj/\n"
+                ".claude/\n"
+                "Assets/secrets/\n"
+                "vendor/subrepo/\n"
+                "Assets/TrackedIgnored/keep.txt\n"
+            ),
+            "Assets/Scripts/App.cs": "class App {}\n",
+            "Assets/Plugins/Android/res.xml": "<resources/>\n",
+            "ios/App.swift": "struct App {}\n",
+            "packages/shared/index.ts": "export const x = 1;\n",
+            "packages/app/index.ts": "export const y = 2;\n",
+        },
+    )
+    # Force-tracked file inside an ignored dir stays a real copy, while ignored subdir is linked.
+    (r / "Assets/Feel/Plugins").mkdir(parents=True)
+    (r / "Assets/Feel/Plugins/Haptics.cs").write_text("namespace MoreMountains {}\n")
+    (r / "ios/Pods/SDK").mkdir(parents=True)
+    (r / "ios/Pods/SDK/a.swift").write_text("// sdk\n")
+    (r / "packages/shared/node_modules/pkg").mkdir(parents=True)
+    (r / "packages/shared/node_modules/pkg/i.js").write_text("module.exports = 1;\n")
+    # Mutable outputs, IDE/agent dirs, secrets, and nested git clones must NOT be linked.
+    (r / "Builds/Android").mkdir(parents=True)
+    (r / "Builds/Android/app.aab").write_text("bin")
+    (r / "obj/Debug").mkdir(parents=True)
+    (r / "obj/Debug/x.dll").write_text("bin")
+    (r / ".claude/worktrees/w1").mkdir(parents=True)
+    (r / ".claude/worktrees/w1/test_stale.py").write_text("assert False\n")
+    (r / "Assets/secrets").mkdir(parents=True)
+    (r / "Assets/secrets/key.pem").write_text("SECRET")
+    (r / "vendor/subrepo/.git").mkdir(parents=True)
+    (r / "vendor/subrepo/a.py").write_text("x = 1\n")
+
+    with checks.frozen_copy(r, head, changed=["Assets/Plugins/Android/res.xml"]) as tree:
+        assert (tree / "Assets/Feel").is_symlink()
+        assert (tree / "Assets/Feel/Plugins/Haptics.cs").read_text() == "namespace MoreMountains {}\n"
+        assert (tree / "ios/Pods").is_symlink()
+        assert (tree / "packages/shared/node_modules").is_symlink()
+        assert not (tree / "Builds").exists()
+        assert not (tree / "obj").exists()
+        assert not (tree / ".claude").exists()
+        assert not (tree / "Assets/secrets").exists()
+        assert not (tree / "vendor/subrepo").exists()
+        assert checks.inside(tree, "Assets/Scripts/App.cs")
+        assert not checks.inside(tree, "Assets/Feel/Plugins/Haptics.cs")
+
+
+def test_reported_command_ignores_none_and_classifies_heavy_builds(tmp_path):
+    for sentinel in ("none", "N/A", "Not applicable", "none (build-only task)", "-", "no tests"):
+        assert checks.reported_command(f"Done.\nTEST_COMMAND: {sentinel}") is None
+    assert checks.reported_command("TEST_COMMAND: `python3 -m pytest -q`") == "python3 -m pytest -q"
+
+    assert checks.is_test_command("python3 -m pytest -q")
+    assert checks.is_test_command("pnpm --dir apps/web test")
+    assert checks.is_test_command("Unity -batchmode -quit -projectPath . -runTests")
+    assert not checks.is_test_command(
+        "/Applications/Unity/Unity -batchmode -quit -projectPath . -buildTarget Android "
+        "-executeMethod Build.AndroidBundle -logFile -"
+    )
+    assert not checks.is_test_command("./gradlew bundleRelease")
+
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    unity_reported = (
+        "/Applications/Unity/Unity -batchmode -quit -projectPath . -buildTarget Android "
+        "-executeMethod Build.AndroidBundle -logFile -"
+    )
+    ran = [
+        dict(
+            command=(
+                f"cd {repo} && /Applications/Unity/Unity -batchmode -quit "
+                f"-projectPath {repo} -buildTarget Android "
+                "-executeMethod Build.AndroidBundle -logFile - 2>&1 | tee /tmp/build.log"
+            ),
+            passed=True,
+            seconds=175.0,
+            edit_seq=2,
+        )
+    ]
+    assert checks.already_verified(ran, 2, unity_reported, repo)
+    # An edit after the build invalidates it; a fast or failed or different-target run does not match.
+    assert not checks.already_verified(ran, 3, unity_reported, repo)
+    assert not checks.already_verified(
+        [{**ran[0], "seconds": 12.0}], 2, unity_reported, repo
+    )
+    assert not checks.already_verified(
+        [{**ran[0], "passed": False}], 2, unity_reported, repo
+    )
+    assert not checks.already_verified(
+        ran, 2, unity_reported.replace("AndroidBundle", "IOSBuild"), repo
+    )
+
+
+def test_tail_touches_changed_and_normalize_tail_handle_shared_roots_and_timestamps(tmp_path):
+    r = tmp_path / "r"
+    init_repo(
+        r,
+        {
+            "ProjectSettings/ProjectSettings.asset": "versionCode: 1\n",
+            "Assets/Plugins/Android/Foo.androidlib/res/values/x.xml": "<resources/>\n",
+            "Assets/Scripts/Haptics.cs": "class Haptics {}\n",
+            "services/billing/pyproject.toml": "[tool.pytest.ini_options]\n",
+            "services/billing/app.py": "def charge(): return 1\n",
+            "services/auth/pyproject.toml": "[tool.pytest.ini_options]\n",
+            "services/auth/tests/test_login.py": "def test_x(): assert True\n",
+            "calc.py": "def fee(x): return 0\n",
+            "tests/test_calc.py": "def test_fee(): assert True\n",
+        },
+    )
+    # Non-code diff under Assets/ must NOT treat untouched Assets/Scripts/Haptics.cs as touched.
+    unity_tail = (
+        "/var/folders/ab/harness-check-xyz/tree/Assets/Scripts/Haptics.cs(12,7): "
+        "error CS0246: The type or namespace name 'MoreMountains' could not be found"
+    )
+    assert not executor._tail_touches_changed(
+        unity_tail,
+        ["ProjectSettings/ProjectSettings.asset", "Assets/Plugins/Android/Foo.androidlib/res/values/x.xml"],
+        repo=r,
+    )
+    # Monorepo: sibling package under the same top-level `services/` is NOT touched.
+    assert not executor._tail_touches_changed(
+        "FAILED services/auth/tests/test_login.py::test_x - AssertionError",
+        ["services/billing/app.py"],
+        repo=r,
+    )
+    assert executor._tail_touches_changed(
+        "FAILED services/billing/tests/test_app.py::test_charge - AssertionError",
+        ["services/billing/app.py"],
+        repo=r,
+    )
+    # Root-level source change MUST treat root-level test failure as touched (protects defect fixes).
+    assert executor._tail_touches_changed(
+        "FAILED tests/test_calc.py::test_fee - AssertionError",
+        ["calc.py"],
+        repo=r,
+    )
+    # _normalize_tail strips ephemeral temp paths, timestamps, and ms/s timings.
+    a = (
+        "2026-12-09T23:54:01.123Z /tmp/harness-check-111/tree/Assets/Scripts/Haptics.cs(12,7): "
+        "error CS0246\nFailed in 1042ms (10.1s)"
+    )
+    b = (
+        "2026-12-09T23:55:19.888Z /tmp/harness-check-222/tree/Assets/Scripts/Haptics.cs(12,7): "
+        "error CS0246\nFailed in 987ms (9.8s)"
+    )
+    assert executor._normalize_tail(a) == executor._normalize_tail(b)
+    assert executor._normalize_tail(a) != executor._normalize_tail(a.replace("CS0246", "CS0103"))

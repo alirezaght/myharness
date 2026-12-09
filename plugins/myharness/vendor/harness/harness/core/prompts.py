@@ -23,7 +23,8 @@ CHANGE:
 - OWNER: {owner}{fields}
 - CHANGE: the smallest change, in one or two lines
 - REUSE: the existing code it uses instead of adding
-TEST_COMMAND: <the shell command from the repo root that runs tests for the changed package>"""
+TEST_COMMAND: <the shell command from the repo root that runs automated tests for the changed
+package, or none if none apply (never a release or full artifact build)>"""
 
 FEATURE_BRIEF = dict(
     target="the place this behavior belongs",
