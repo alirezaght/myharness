@@ -26,9 +26,12 @@ def test_plugin_carries_only_the_request_path():
         "README.md",
         "codex-mcp.json",  # the Codex progress widget's server (#318)
         "codex-skills/harness/SKILL.md",
+        "gemini-extension.json",  # Gemini CLI extension manifest (#320)
+        "hooks.json",  # Antigravity native PreInvocation intake hook (#320)
         "hooks/codex-hooks.json",
         "hooks/hooks.json",
         "hooks/progress.tsx",  # the live progress card (#318)
+        "plugin.json",  # Antigravity native plugin manifest (#320)
         "scripts/harness",
         "scripts/intake.py",
         "skills/harness/SKILL.md",

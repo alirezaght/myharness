@@ -27,7 +27,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins/myharness"
 GENERATED_DIRS = ("vendor",)
-MANIFESTS = (".claude-plugin/plugin.json", ".codex-plugin/plugin.json")
+MANIFESTS = (
+    ".claude-plugin/plugin.json",
+    ".codex-plugin/plugin.json",
+    "plugin.json",
+    "gemini-extension.json",
+)
 VERSION = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 MANIFEST_VERSION = re.compile(r'("version"\s*:\s*")([^"]*)(")')
 
@@ -141,7 +146,9 @@ def write(version):
         target.write_bytes(data)
         target.chmod(mode)
     for name, text in manifests.items():
-        (PLUGIN / name).write_text(text)
+        target = PLUGIN / name
+        if target.read_text() != text:
+            target.write_text(text)
     return len(expected)
 
 

@@ -13,19 +13,21 @@ condition, and delete a side-effecting statement. Other languages get line-level
 
 import ast
 import os
+import queue
 import re
+import shlex
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import files as classify
 from .capture import git
 from .checks import frozen_copy, inside, run_tests
 
 LIMIT = 24
-TEST_PATH = re.compile(
-    r"(^|/)(tests?|spec|__tests__)(/|$)|(^|/)test_[^/]*$|_test\.\w+$|\.(test|spec)\.\w+$|(^|/)conftest\.py$"
-)
+TEST_PATH = classify.TEST
 LINE_LANGS = {
     ".js",
     ".jsx",
@@ -318,41 +320,132 @@ def generate(repo, base, commit, limit=LIMIT):
     return unique[:limit]
 
 
-def run(repo, commit, command, mutants, workers=None, confirm=2, baseline_seconds=None):
-    """Run the tests against each mutant in its own frozen copy.
+def _targeted_command(command, test_paths, tree):
+    """Narrow a pytest command to covering `test_paths` when present in `tree` (#327)."""
+    if not test_paths or "pytest" not in command:
+        return None
+    if any(op in command for op in ("&&", "||", ";", "|")):
+        return None
+    present = sorted({p for p in test_paths if (tree / p).is_file()})
+    if not present:
+        return None
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return None
+    # Strip trailing positional test path arguments while keeping pytest flags.
+    kept = []
+    i = 0
+    seen_pytest = False
+    while i < len(tokens):
+        tok = tokens[i]
+        if "pytest" in tok:
+            seen_pytest = True
+            kept.append(tok)
+            i += 1
+            continue
+        if not seen_pytest:
+            kept.append(tok)
+            i += 1
+            continue
+        if tok.startswith("-"):
+            kept.append(tok)
+            if tok in ("-k", "-m", "-p", "-c", "-o", "--rootdir", "--confcutdir") and i + 1 < len(
+                tokens
+            ):
+                kept.append(tokens[i + 1])
+                i += 2
+            else:
+                i += 1
+            continue
+        i += 1
+    return " ".join(shlex.quote(t) for t in [*kept, *present])
 
-    A mutant survives only if the tests pass on it in 1 + `confirm` runs (concurrency tests are
-    probabilistic). A mutant that makes the suite run past its limit counts as killed, as in
-    mutation testing generally, so the limit is generous: five times the unmutated run plus a
-    minute. Python mutants rewrite the whole file, so each such file first gets an unmutated
-    control rewritten the same way; when the tests fail on the control (a formatter or a type
-    check in the test command), that file's mutants prove nothing and are left out."""
+
+def run(
+    repo,
+    commit,
+    command,
+    mutants,
+    workers=None,
+    confirm=2,
+    baseline_seconds=None,
+    targeted=None,
+    changed=None,
+):
+    """Run the tests against each mutant, reusing one frozen copy per worker (#327).
+
+    Only concurrency/`scope` mutants repeat `1 + confirm` times (deterministic operators run once).
+    When `targeted` maps a mutated path to covering test files (from `Graph.tests_for()`), those
+    tests run first before falling back to the full `command`. Python mutants rewrite the whole
+    file, so each such file first gets an unmutated control rewritten the same way.
+    """
     workers = workers or max(1, min(8, (os.cpu_count() or 2) // 2))
     limit = int(5 * (baseline_seconds or 60) + 60)
+    targeted = targeted or {}
 
-    def passes(path, source, repeats):
-        with frozen_copy(repo, commit) as tree:
-            if not inside(tree, path):
-                return None  # the file sits behind a link to the checkout: never write it
-            (tree / path).write_text(source)
-            for _ in range(repeats):
-                if not run_tests(command, tree, repo, timeout=limit)["passed"]:
-                    return False
-        return True
+    with ExitStack() as stack:
+        pool_copies = queue.Queue()
+        for _ in range(workers):
+            pool_copies.put(stack.enter_context(frozen_copy(repo, commit, changed=changed)))
 
-    controls = {m.path: m.control for m in mutants if m.control is not None}
-    with ThreadPoolExecutor(workers) as pool:
-        checked = dict(
-            zip(controls, pool.map(lambda p: passes(p, controls[p], 1), controls), strict=True)
-        )
-        # A control can fail by chance (a flaky suite): it must fail twice to drop the file.
-        again = [p for p, ok in checked.items() if ok is False]
-        checked.update(
-            zip(again, pool.map(lambda p: passes(p, controls[p], 1), again), strict=True)
-        )
-        unreliable = sorted(p for p, ok in checked.items() if ok is False)
-        usable = [m for m in mutants if m.path not in unreliable]
-        outcomes = list(pool.map(lambda m: (m, passes(m.path, m.source, 1 + confirm)), usable))
+        def passes(path, source, repeats, use_targeted=False):
+            tree = pool_copies.get()
+            try:
+                if not inside(tree, path):
+                    return None  # the file sits behind a link to the checkout: never write it
+                target_file = tree / path
+                orig = target_file.read_bytes() if target_file.exists() else None
+                cmd = (
+                    _targeted_command(command, targeted.get(path), tree) if use_targeted else None
+                ) or command
+                try:
+                    target_file.write_text(source)
+                    for _ in range(repeats):
+                        res = run_tests(cmd, tree, repo, timeout=limit)
+                        if not res["passed"]:
+                            # Exit 5 in pytest means no tests collected; fall back to full command.
+                            if cmd != command and res["exit"] == 5:
+                                res = run_tests(command, tree, repo, timeout=limit)
+                                if not res["passed"]:
+                                    return False
+                            else:
+                                return False
+                finally:
+                    if orig is not None:
+                        target_file.write_bytes(orig)
+                    elif target_file.exists():
+                        target_file.unlink()
+                return True
+            finally:
+                pool_copies.put(tree)
+
+        controls = {m.path: m.control for m in mutants if m.control is not None}
+        with ThreadPoolExecutor(workers) as pool:
+            checked = dict(
+                zip(controls, pool.map(lambda p: passes(p, controls[p], 1), controls), strict=True)
+            )
+            # A control can fail by chance (a flaky suite): it must fail twice to drop the file.
+            again = [p for p, ok in checked.items() if ok is False]
+            checked.update(
+                zip(again, pool.map(lambda p: passes(p, controls[p], 1), again), strict=True)
+            )
+            unreliable = sorted(p for p, ok in checked.items() if ok is False)
+            usable = [m for m in mutants if m.path not in unreliable]
+            outcomes = list(
+                pool.map(
+                    lambda m: (
+                        m,
+                        passes(
+                            m.path,
+                            m.source,
+                            (1 + confirm) if m.kind == "scope" else 1,
+                            use_targeted=True,
+                        ),
+                    ),
+                    usable,
+                )
+            )
     skipped = [m for m, survived in outcomes if survived is None]
     survivors = [m for m, survived in outcomes if survived]
     tested = len(outcomes) - len(skipped)

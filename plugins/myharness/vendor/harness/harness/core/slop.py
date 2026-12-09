@@ -5,6 +5,9 @@ Each candidate is a question for the reviewer, cited at path:line in the commit:
 - `dead_symbol`: a new function with no caller outside tests;
 - `single_use`: a short new function with exactly one caller (inline it?);
 - `new_layer`: a new class, or a new function that only forwards to an existing one;
+- `duplicated_logic`: a new function whose normalized AST matches an existing function (#326);
+- `speculative_complexity`: unrequested synchronization or retry loops when the request is not
+  about concurrency/ordering (#326);
 - `broad_except`: an added `except Exception`, bare `except`, `catch (Exception …)` or a catch
   that ignores the error;
 - `format_only`: a changed file whose code is the same once whitespace and comments are ignored.
@@ -20,16 +23,20 @@ line checks apply to every source language.
 import ast
 import re
 from collections import defaultdict
+from pathlib import PurePosixPath
 
-from . import context
+from . import context, coordination
+from . import files as classify
 from .capture import git
-from .coordination import SOURCE, TEST, added_lines
+from .coordination import added_lines
 
 KINDS = (
     "new_file",
     "dead_symbol",
     "single_use",
     "new_layer",
+    "duplicated_logic",
+    "speculative_complexity",
     "broad_except",
     "format_only",
 )
@@ -38,10 +45,16 @@ QUESTIONS = {
     "dead_symbol": "no caller outside tests: is it needed?",
     "single_use": "one caller: inline it?",
     "new_layer": "new class or pass-through: would the existing code do?",
+    "duplicated_logic": "near-duplicate of existing code: reuse the existing symbol?",
+    "speculative_complexity": (
+        "adds synchronization/retries the request did not ask for: remove it?"
+    ),
     "broad_except": "broad or silent catch: which error is expected here?",
     "format_only": "formatting or comments only: revert this file?",
 }
 SINGLE_USE_LINES = 15  # a longer helper with one caller is a fair extraction, not slop
+DUP_MIN_LINES = 5
+DUP_THRESHOLD = 0.80
 SECTION_LIMIT = 20
 TEXT_CHARS = 160
 
@@ -62,6 +75,14 @@ DIRECTIVE = re.compile(
     r"istanbul|nolint|go:)|//\s*#)",
     re.IGNORECASE,
 )
+SPECULATIVE_SYNC = re.compile(
+    r"\b(?:threading\.)?(?:R?Lock|Semaphore|BoundedSemaphore|Condition)\(\)"
+    r"|\basyncio\.Lock\(\)"
+)
+SYNC_REQUESTED = re.compile(
+    r"\b(lock|rlock|mutex|semaphore|thread|concurren\w*|parallel|race|atomic|sync\w*)\b",
+    re.IGNORECASE,
+)
 
 
 def _cand(kind, path, line, text, symbol=None):
@@ -72,7 +93,7 @@ def _cand(kind, path, line, text, symbol=None):
 
 
 def _is_test(path):
-    return bool(TEST.search(path) or context.TEST_PATH.search(path))
+    return classify.is_test(path)
 
 
 # -- symbols (Python, graph-backed) --------------------------------------------------------------
@@ -113,8 +134,88 @@ def _new_symbols(new, old):
     ]
 
 
+def _ast_shingles(code_lines):
+    """Normalized AST node-type + operator shingles for near-duplicate detection (#326)."""
+    try:
+        # Dedent class methods so ast.parse succeeds
+        indent = min((len(r) - len(r.lstrip()) for r in code_lines if r.strip()), default=0)
+        dedented = "\n".join(r[indent:] if len(r) >= indent else r for r in code_lines)
+        tree = ast.parse(dedented)
+    except (SyntaxError, ValueError, RecursionError):
+        return set()
+    tokens = []
+    for n in ast.walk(tree):
+        t = type(n).__name__
+        if isinstance(n, ast.Constant) and isinstance(n.value, (str, int, float, bool)):
+            tokens.append(f"{t}:{type(n.value).__name__}")
+        elif isinstance(n, ast.Attribute):
+            tokens.append(f"Attr:{n.attr}")
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name):
+            tokens.append(f"Call:{n.func.id}")
+        elif t not in ("Load", "Store", "Del", "Name", "arg", "arguments"):
+            tokens.append(t)
+    if len(tokens) < 8:
+        return set()
+    return {tuple(tokens[i : i + 3]) for i in range(len(tokens) - 2)}
+
+
+def _duplicates(new, old, fresh, rows):
+    """Flag newly added functions whose normalized AST matches an existing function (#326)."""
+    texts = {}
+
+    def raw_lines(g, s):
+        if (g.commit, s.path) not in texts:
+            texts[(g.commit, s.path)] = g.text(s.path).splitlines()
+        return texts[(g.commit, s.path)][s.line - 1 : s.end]
+
+    by_pkg = defaultdict(list)
+    for o in old.symbols:
+        if (
+            not o.test
+            and o.kind == "function"
+            and o.path.endswith(".py")
+            and (o.end - o.line + 1) >= DUP_MIN_LINES
+        ):
+            sh = _ast_shingles(raw_lines(old, o))
+            if sh:
+                by_pkg[PurePosixPath(o.path).parent.as_posix()].append((o, sh))
+
+    out = []
+    for s in fresh:
+        if s.kind != "function" or (s.end - s.line + 1) < DUP_MIN_LINES:
+            continue
+        pkg = PurePosixPath(s.path).parent.as_posix()
+        pool = by_pkg.get(pkg)
+        if not pool:
+            continue
+        sh = _ast_shingles(raw_lines(new, s))
+        if not sh:
+            continue
+        best_sim, best_other = 0.0, None
+        for o, osh in pool:
+            if o.qual == s.qual and o.path == s.path:
+                continue
+            union = len(sh | osh)
+            sim = len(sh & osh) / union if union else 0.0
+            if sim > best_sim:
+                best_sim, best_other = sim, o
+        if best_other is not None and best_sim >= DUP_THRESHOLD:
+            mine = rows.get(s.path, {})
+            at = _def_line(s, mine)
+            out.append(
+                _cand(
+                    "duplicated_logic",
+                    s.path,
+                    at,
+                    f"{s.sig} (similar to {best_other.cite()} `{best_other.qual}`)",
+                    s.qual,
+                )
+            )
+    return out
+
+
 def _symbols(new, old, fresh, added):
-    """dead_symbol, single_use and new_layer for the `fresh` symbols."""
+    """dead_symbol, single_use, new_layer and duplicated_logic for the `fresh` symbols."""
     rows = {}
     for p, n, t in added:
         rows.setdefault(p, {})[n] = t
@@ -138,6 +239,7 @@ def _symbols(new, old, fresh, added):
                 out.append(_cand("new_layer", *cite, s.qual))
             elif len(callers) == 1 and len(uses) == 1 and s.end - s.line < SINGLE_USE_LINES:
                 out.append(_cand("single_use", *cite, s.qual))
+    out.extend(_duplicates(new, old, fresh, rows))
     return out
 
 
@@ -159,6 +261,19 @@ def _broad(source, at):
         ):
             out.append(_cand("broad_except", path, n, text))
     return out
+
+
+def _speculative(source, request):
+    """speculative_complexity: unrequested synchronization when request is not about concurrency."""
+    if not request:
+        return []
+    if coordination.ORDERING.search(request) or SYNC_REQUESTED.search(request):
+        return []
+    return [
+        _cand("speculative_complexity", path, n, text)
+        for path, n, text in source
+        if SPECULATIVE_SYNC.search(text)
+    ]
 
 
 # -- files ---------------------------------------------------------------------------------------
@@ -187,7 +302,7 @@ def _files(repo, base, commit, new, old, added):
     out = []
     modified = []
     for flag, path in changed:
-        if not SOURCE.search(path) or _is_test(path):
+        if not classify.is_source(path) or _is_test(path):
             continue
         if flag == "A":
             n, t = first.get(path, (1, path))
@@ -212,18 +327,19 @@ def _files(repo, base, commit, new, old, added):
 
 
 # -- entry points --------------------------------------------------------------------------------
-def scan(store, repo, base, commit):
+def scan(store, repo, base, commit, new=None, old=None, request=""):
     """(removal candidates, most telling kinds first; the number of new non-test Python symbols)
     for the change from `base` to `commit`."""
-    added = [a for a in added_lines(repo, base, commit) if SOURCE.search(a[0])]
+    added = [a for a in added_lines(repo, base, commit) if classify.is_source(a[0])]
     source = [a for a in added if not _is_test(a[0])]
     at = {(p, n): t for p, n, t in source}
-    new = context.Graph(store, repo, commit)
-    old = context.Graph(store, repo, base)
+    new = new or context.Graph(store, repo, commit)
+    old = old or context.Graph(store, repo, base)
     fresh = _new_symbols(new, old)
     found = (
         _files(repo, base, commit, new, old, added)
         + _symbols(new, old, fresh, source)
+        + _speculative(source, request)
         + _broad(source, at)
     )
     return sorted(found, key=lambda c: (KINDS.index(c["kind"]), c["path"], c["line"])), len(fresh)

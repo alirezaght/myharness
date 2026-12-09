@@ -18,30 +18,46 @@ import threading
 import time
 from pathlib import Path
 
-from . import progress
+from . import hosts, progress
 from .executor import ROUNDS, Run, compact
 from .stops import Stop
 from .store import Store, repository_of, task_index
 
-# `/harness`, `/myharness:harness` (Claude) and `$harness`, `$myharness:harness` (Codex).
+# `/harness`, `/myharness:harness` (Claude/Gemini/Antigravity) and `$harness` (Codex).
 ENTRY = re.compile(r"^\s*[/$](?:myharness:)?harness(?:\s+|$)(.*)\Z", re.DOTALL)
 
 
-def intake(stdin, plain=False):
-    """UserPromptSubmit hook: record a `/harness <request>` prompt as a task, byte for byte.
+def intake(stdin, plain=False, antigravity=False):
+    """Prompt hook: record a `/harness <request>` prompt as a task, byte for byte.
 
-    The request never passes through a shell or the model's output; the conversation is told the
-    task id. Any other prompt is ignored. A failure here never blocks the developer's prompt.
+    Supports Claude Code (`UserPromptSubmit`), Codex (`--plain`), and Antigravity (`--antigravity`
+    or auto-detected `PreInvocation` camelCase payloads with `lastUserInput`, #320).
     """
     try:
         event = json.loads(stdin)
-        match = ENTRY.match(event.get("prompt") or "")
+        is_agy = antigravity or ("lastUserInput" in event and "prompt" not in event)
+        raw_prompt = (event.get("lastUserInput") if is_agy else event.get("prompt")) or ""
+        match = ENTRY.match(raw_prompt)
         if not match or not match[1].strip():
+            if is_agy:
+                print(json.dumps({}))
             return 0
-        store = Store(event.get("cwd") or ".")
-        task = store.create(match[1].strip(), session=event.get("session_id"))
+        cwd = event.get("cwd") or (event.get("workspacePaths") or ["."])[0]
+        session = event.get("conversationId") if is_agy else event.get("session_id")
+        store = Store(cwd)
+        task = store.create(match[1].strip(), session=session)
         note = f"Harness recorded this request as task {task}."
-        if plain:  # Codex adds a hook's plain standard output to the context
+        if is_agy:
+            print(
+                json.dumps(
+                    {
+                        "injectSteps": [
+                            {"systemMessage": {"systemMessage": note}},
+                        ]
+                    }
+                )
+            )
+        elif plain:  # Codex adds a hook's plain standard output to the context
             print(note)
         else:
             print(
@@ -275,13 +291,18 @@ def start_worker(store, task, repo, args):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="harness", description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    i = sub.add_parser("intake", help="UserPromptSubmit hook (reads the hook event on stdin)")
+    i = sub.add_parser("intake", help="Prompt hook (reads the hook event on stdin)")
     i.add_argument("--plain", action="store_true", help="print the note as plain text (Codex)")
+    i.add_argument(
+        "--antigravity",
+        action="store_true",
+        help="emit Antigravity PreInvocation injectSteps JSON",
+    )
     r = sub.add_parser("run", help="execute a recorded task and print one compact result")
     r.add_argument("task", nargs="?", help="task id (default: the latest task)")
     r.add_argument("--spec-file", type=Path, help="record this request as a new task first")
     r.add_argument("--repository", type=Path, help="default: the task's own repository, else here")
-    r.add_argument("--host", choices=("claude", "codex"), default="claude")
+    r.add_argument("--host", choices=hosts.SUPPORTED_HOSTS, default="claude")
     r.add_argument("--executable")
     r.add_argument("--writer-model")
     r.add_argument("--reviewer-model")
@@ -316,7 +337,7 @@ def main(argv=None):
     c.add_argument("--repository", type=Path)
     args = parser.parse_args(argv)
     if args.cmd == "intake":
-        return intake(sys.stdin.read(), args.plain)
+        return intake(sys.stdin.read(), args.plain, args.antigravity)
     try:
         # A recorded task runs in the repository it was recorded in, wherever this was started.
         task_id = getattr(args, "task", None)

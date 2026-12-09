@@ -39,9 +39,11 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -680,13 +682,42 @@ def task_names():
     return sorted(p.parent.name for p in (HERE / "tasks").glob("*/task.json"))
 
 
-def summary(runs, tasks=None):
-    """The overall gate over one counted run per task (each run dir's `gate.json`; pilot, legacy diagnostic
-    and contaminated runs are not counted). Every task in `tasks` (default: all of `tasks/`) needs one;
-    the task folders a subset leaves out are listed. Harness must be clearly better on at least
-    one task, worse on none, and within the target (TOKEN_LIMIT tokens, TIME_LIMIT time, without
-    the interview) on every task."""
-    rows, uncounted = {}, {}
+def _aggregate_rows(group):
+    """Aggregate multiple counted runs of the same task using majority outcome and median ratios."""
+    if len(group) == 1:
+        return group[0]
+    outcomes = Counter(r.get("outcome") for r in group)
+    order = {"worse": 0, "equal": 1, "better": 2}
+    outcome = sorted(outcomes, key=lambda o: (-outcomes[o], order.get(o, -1)))[0]
+    toks = [r["ratio"]["tokens"] for r in group if (r.get("ratio") or {}).get("tokens") is not None]
+    secs = [
+        r["ratio"]["seconds"] for r in group if (r.get("ratio") or {}).get("seconds") is not None
+    ]
+    med_ratio = dict(
+        tokens=round(median(toks), 3) if toks else None,
+        seconds=round(median(secs), 3) if secs else None,
+    )
+    within = (
+        med_ratio["tokens"] is not None
+        and med_ratio["seconds"] is not None
+        and med_ratio["tokens"] < TOKEN_LIMIT
+        and med_ratio["seconds"] < TIME_LIMIT
+    )
+    return dict(
+        runs=[r["run"] for r in group],
+        count=len(group),
+        role=group[0].get("role", "compare"),
+        outcome=outcome,
+        within_budget=within,
+        ratio=med_ratio,
+        gate="PASS" if within and outcome in ("better", "equal") else "FAIL",
+    )
+
+
+def summary(runs, tasks=None, aggregate=False):
+    """The overall gate over one counted run per task (or aggregated multi-run majority/median
+    when `aggregate=True`, #329). Pilot, legacy diagnostic and contaminated runs are not counted."""
+    rows, grouped, uncounted = {}, {}, {}
     for run in map(Path, runs):
         try:
             v = json.loads((run / "gate.json").read_bytes())
@@ -697,8 +728,6 @@ def summary(runs, tasks=None):
                 name = (json.loads(setup.read_bytes()).get("task") or {}).get("name") or name
             rows[name] = dict(run=str(run), outcome=None, within_budget=False, error=str(exc))
             continue
-        # A legacy `DIAGNOSTIC (would ...)` record is a rerun of the harness arm from before every
-        # arm ran to its end: never counted, so it cannot double a task's counted run.
         if v["gate"].startswith(("PILOT", "DIAGNOSTIC")):
             continue
         name = v.get("task") or run.name
@@ -711,9 +740,7 @@ def summary(runs, tasks=None):
                 error=f"contaminated run, not counted: the harness arm read {', '.join(read)}",
             )
             continue
-        if name in rows:
-            raise SystemExit(f"two runs for task {name!r}: give one run per task")
-        rows[name] = dict(
+        row = dict(
             run=str(run),
             role=v.get("role", "compare"),
             outcome=v.get("outcome"),
@@ -725,7 +752,16 @@ def summary(runs, tasks=None):
         )
         if v.get("ungraded"):
             arms = " and ".join(sorted(v["ungraded"]))
-            rows[name]["error"] = f"ungraded: grading produced no result for the {arms} arm"
+            row["error"] = f"ungraded: grading produced no result for the {arms} arm"
+        if aggregate:
+            grouped.setdefault(name, []).append(row)
+        else:
+            if name in rows:
+                raise SystemExit(f"two runs for task {name!r}: give one run per task")
+            rows[name] = row
+    if aggregate:
+        for name, group in grouped.items():
+            rows[name] = _aggregate_rows(group)
     for name, row in uncounted.items():
         rows.setdefault(name, row)
     for name in task_names() if tasks is None else tasks:
@@ -765,11 +801,20 @@ def main(argv=None):
     s = sub.add_parser("summary", help="the overall gate over one run dir per task")
     s.add_argument("runs", type=Path, nargs="+")
     s.add_argument("--tasks", help="comma-separated task names (default: every task in tasks/)")
+    s.add_argument(
+        "--aggregate",
+        action="store_true",
+        help="aggregate multiple runs per task via majority outcome and median ratios (#329)",
+    )
     args = parser.parse_args(argv)
     if args.cmd == "report":
         return 0 if report(args.out)["gate"] == "PASS" else 1
     if args.cmd == "summary":
-        result = summary(args.runs, args.tasks.split(",") if args.tasks else None)
+        result = summary(
+            args.runs,
+            args.tasks.split(",") if args.tasks else None,
+            aggregate=args.aggregate,
+        )
         print(json.dumps(result, indent=2))
         return 0 if result["gate"] == "PASS" else 1
     with interruptible():

@@ -6,12 +6,12 @@ what is verified is exactly what was captured.
 """
 
 import os
-import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
+from . import files as classify
 from .stops import Stop
 
 
@@ -129,7 +129,8 @@ def snapshot(repo, start_head, parent, ref, message, hidden_before=None, withhel
         # `add -A` from the top level then makes it match the whole working tree.
         real = _index_path(repo)
         if real.exists():
-            shutil.copyfile(real, index)
+            # Preserve index mtime so Git's racy-git check still hashes same-second same-size edits.
+            shutil.copy2(real, index)
         else:
             git(repo, "read-tree", parent, env=env)
         if hidden_before is not None:
@@ -153,33 +154,132 @@ def snapshot(repo, start_head, parent, ref, message, hidden_before=None, withhel
     return commit
 
 
+def existing_start(repo, ref, start_head):
+    """The task's recorded start snapshot if it still sits on `start_head`, else None (#319)."""
+    try:
+        commit = git(repo, "rev-parse", "--verify", "--quiet", ref).strip()
+        if not commit:
+            return None
+        parent = git(repo, "rev-parse", "--verify", "--quiet", f"{commit}^").strip()
+    except subprocess.CalledProcessError:
+        return None
+    return commit if parent == start_head else None
+
+
 def changed_files(repo, base, commit):
     out = git(repo, "diff", "--name-only", "--no-renames", "-z", base, commit)
     return [p for p in out.split("\0") if p]
 
 
-LOCKFILE = re.compile(
-    r"(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|"
-    r"poetry\.lock|uv\.lock|Pipfile\.lock|Cargo\.lock|go\.sum|Gemfile\.lock|composer\.lock|"
-    r"Package\.resolved|packages\.lock\.json|gradle\.lockfile)$"
-)
+def stat_summary(repo, base, commit):
+    """Compact `--stat` overview of all files changed from `base` to `commit`."""
+    return git(repo, "diff", "--stat", "--no-color", "--no-renames", base, commit).strip()
+
+
+LOCKFILE = classify.LOCKFILE
+
+
+def _partition_review_files(files):
+    """Split changed paths into (ordered_review_files, lockfiles, generated_files).
+
+    Production source files come first, then other non-test files, then tests, so production code
+    is never crowded out by tests, lockfiles, or generated snapshots (#317, #323).
+    """
+    locks, generated, prod, other, tests = [], [], [], [], []
+    for f in files:
+        if classify.is_lockfile(f):
+            locks.append(f)
+        elif classify.is_generated(f):
+            generated.append(f)
+        elif classify.is_test(f):
+            tests.append(f)
+        elif classify.is_source(f) and not classify.is_fixture(f):
+            prod.append(f)
+        else:
+            other.append(f)
+    return prod + other + tests, locks, generated
+
+
+def _summary_tail(repo, base, commit, locks, generated):
+    parts = []
+    if locks:
+        stat = git(repo, "diff", "--numstat", "--no-renames", base, commit, "--", *locks).strip()
+        if stat:
+            parts.append("Lockfiles changed (not shown; added/removed lines):\n" + stat)
+    if generated:
+        stat = git(
+            repo, "diff", "--numstat", "--no-renames", base, commit, "--", *generated
+        ).strip()
+        if stat:
+            parts.append(
+                "Generated/snapshot files changed (not shown; added/removed lines):\n" + stat
+            )
+    return ("\n" + "\n\n".join(parts) + "\n") if parts else ""
+
+
+def _file_diff(repo, base, commit, path):
+    return git(
+        repo, "diff", "--no-color", "--no-ext-diff", "--no-renames", base, commit, "--", path
+    )
 
 
 def review_diff(repo, base, commit, limit=60000):
-    """(text, complete): the diff a reviewer reads. Lockfiles are summarized, not shown, so they
-    cannot crowd the code out; `complete` is False when the rest still exceeds `limit`."""
+    """(text, complete): the diff a reviewer reads, prioritized production-first. Lockfiles and
+    generated/snapshot files are summarized, not shown, so they cannot crowd the code out;
+    `complete` is False when the rest still exceeds `limit`."""
     files = changed_files(repo, base, commit)
-    locks = [f for f in files if LOCKFILE.search(f)]
-    code = [f for f in files if f not in locks]
-    text = (
-        git(repo, "diff", "--no-color", "--no-ext-diff", base, commit, "--", *code) if code else ""
-    )
-    if locks:
-        stat = git(repo, "diff", "--numstat", base, commit, "--", *locks).strip()
-        text += "\nLockfiles changed (not shown; added/removed lines):\n" + stat + "\n"
+    ordered, locks, generated = _partition_review_files(files)
+    chunks = [_file_diff(repo, base, commit, f) for f in ordered]
+    text = "".join(chunks) + _summary_tail(repo, base, commit, locks, generated)
     if len(text) <= limit:
         return text, True
     return text[:limit] + "\n[diff truncated: the rest was not shown]\n", False
+
+
+def review_diff_batches(repo, base, commit, limit=60000, max_batches=4):
+    """Split a large diff into prioritized bounded batches so every file is reviewed (#317).
+
+    Returns `(batches, complete)` where each batch is `(paths, diff_text)`. For diffs that fit in
+    one batch (`<= limit`), returns a single batch with zero extra overhead.
+    """
+    files = changed_files(repo, base, commit)
+    ordered, locks, generated = _partition_review_files(files)
+    tail = _summary_tail(repo, base, commit, locks, generated)
+    per_file = [(f, _file_diff(repo, base, commit, f)) for f in ordered]
+    full = "".join(chunk for _, chunk in per_file) + tail
+    if len(full) <= limit:
+        return [(ordered, full)], True
+    overview = stat_summary(repo, base, commit)
+    header = f"Whole change summary:\n{overview}\n\n" if overview else ""
+    batches, complete = [], True
+    cur_paths, cur_chunks, cur_len = [], [], len(header)
+    for idx, (path, chunk) in enumerate(per_file):
+        extra_tail = tail if idx == len(per_file) - 1 else ""
+        if cur_paths and cur_len + len(chunk) + len(extra_tail) > limit:
+            batches.append((cur_paths, header + "".join(cur_chunks)))
+            if len(batches) >= max_batches:
+                complete = False
+                break
+            cur_paths, cur_chunks, cur_len = [], [], len(header)
+        room = max(1, limit - cur_len - len(extra_tail))
+        if len(chunk) > room:
+            cur_paths.append(path)
+            cur_chunks.append(chunk[:room] + "\n[diff truncated: the rest was not shown]\n")
+            cur_len += room + 42
+            complete = False
+        else:
+            cur_paths.append(path)
+            cur_chunks.append(chunk)
+            cur_len += len(chunk)
+    if cur_paths and len(batches) < max_batches:
+        text = header + "".join(cur_chunks) + tail
+        if len(text) > limit:
+            text = text[:limit] + "\n[diff truncated: the rest was not shown]\n"
+            complete = False
+        batches.append((cur_paths, text))
+    elif cur_paths:
+        complete = False
+    return batches or [([], tail)], complete
 
 
 def diff(repo, base, commit, limit=60000):

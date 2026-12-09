@@ -20,7 +20,10 @@ CATALOGUE = {
         SAFETY,
         "The writer session did not finish; read its log under the task folder and rerun.",
     ),
-    "host_signed_out": (SAFETY, "Sign in to the host CLI (claude or codex) and rerun."),
+    "host_signed_out": (
+        SAFETY,
+        "Sign in to the host CLI (claude, codex, gemini or agy) and rerun.",
+    ),
     "unknown_task": (SAFETY, "Start the task with /harness <request>, or pass --spec-file."),
     "no_commits": (SAFETY, "Commit at least once, so the change has a base, and rerun."),
     "git_failed": (
@@ -99,6 +102,21 @@ CATALOGUE = {
         ADVISORY,
         "No correction round was left for the removal findings; the change is approved and the "
         "removal candidates are listed for you.",
+    ),
+    "checks_environment_failed": (
+        ADVISORY,
+        "The test command failed because test tooling or dependencies are missing in the frozen "
+        "check copy, not because of a code defect; run the suite locally to verify.",
+    ),
+    "preexisting_test_failure": (
+        ADVISORY,
+        "The test failure reproduced identically on the base commit in an untouched package; "
+        "it was not sent back to the writer.",
+    ),
+    "unsafe_test_command": (
+        ADVISORY,
+        "The reported TEST_COMMAND looked unsafe and was skipped; run tests manually or pass a "
+        "plain test command.",
     ),
 }
 

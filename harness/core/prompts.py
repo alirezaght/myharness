@@ -1,0 +1,116 @@
+"""Writer and correction prompt templates extracted from executor.py (#329, #316, #322)."""
+
+from . import coordination
+
+# The writer's brief (#313, #316, #322): cause first, then the smallest change that reuses
+# existing code, respects existing module boundaries and pragmatic SOLID cohesion without
+# speculative abstractions, and reports a scoped TEST_COMMAND.
+BRIEF = """{request}
+{context}
+Before your first edit, find {target} and the component that owns it.
+Make the smallest change there, reusing existing code. Keep responsibilities cohesive and respect
+existing module boundaries without introducing single-use interfaces or wrappers. Add none of this:
+code that does nothing; a new helper or layer where an existing one would do; checks for cases
+that cannot happen; comments or docs that restate the code; tests that mirror the implementation;
+edits to files the change does not need.
+Follow the code's existing patterns and names. Validate untrusted input at the boundary and keep
+the existing auth, secret and injection guards. Make no query, network or paid call per item where
+a batch or an existing cache would do, and no unbounded read on a request path.
+Test {tested} once, through public behavior, and run the tests.{defect}
+End your reply with only this block, then the test command, and no other summary:
+CHANGE:
+- {first}
+- OWNER: {owner}{fields}
+- CHANGE: the smallest change, in one or two lines
+- REUSE: the existing code it uses instead of adding
+TEST_COMMAND: <the shell command from the repo root that runs tests for the changed package>"""
+
+FEATURE_BRIEF = dict(
+    target="the place this behavior belongs",
+    tested="each stated behavior",
+    defect="",
+    first="PLACE: where the behavior belongs",
+    owner="the component that owns it",
+    fields="",
+)
+OWNER_SIDE = """
+Prefer the owner-side fix{race}. If the request rules that fix out (another service or
+repository, an API or interface it says to keep, files it may not change), do not coordinate around
+it: add the line `OUT_OF_SCOPE: <the owner-side fix>` after the block. A risk you can name in code
+you may change is yours to fix in this change, not OUT_OF_SCOPE."""
+DEFECT_BRIEF = dict(
+    target="the cause of the defect",
+    tested="each stated behavior and the regression",
+    defect=OWNER_SIDE.format(race=""),
+    first="CAUSE: the outcome that must hold, and why it fails today",
+    owner="the component that holds the facts that outcome depends on",
+    fields="",
+)
+ORDERING_BRIEF = dict(
+    DEFECT_BRIEF,
+    defect=OWNER_SIDE.format(
+        race=", and test a follow-up message that never arrives: coordination added\n"
+        "between components only moves the race"
+    ),
+    fields="""
+- ORDERS: what happens when the messages involved arrive in either order, twice (one after the
+  other or at the same time), or never
+- OPTIONS: the owner-side fix (the owner settles the outcome when its own facts change) and the
+  local patch (a new flag, cookie, header, retry or follow-up message), and what each leaves broken
+- CHOICE: the one you implement, and why; fix what it would still leave of this defect in code
+  you may change, so it leaves nothing""",
+)
+PACKET = "Existing code related to this request. Use these before adding anything:"
+
+CORRECT = """Independent checks of your last change found the problems below. {task} Run the
+tests again. Never install toolchains or dependencies or modify unrelated lockfiles.{outside}{claim}
+
+{findings}
+
+End your reply with {ending}"""
+FIX = "Fix only what they name, within the original request, and keep every test passing."
+CUT = "Make these deletions or replacements, add nothing else, and keep the suite passing."
+OUTSIDE_LINE = """
+For a finding that needs the change you named OUT_OF_SCOPE: if the request allows it, make it and
+drop that line; if not, repeat the line and do not coordinate around it."""
+CLAIM_LINE = """
+A surviving mutant that cannot change any observable behavior needs no test: instead write one
+line `UNOBSERVABLE: <path>:<line> <why>` (an independent reviewer checks the claim)."""
+ENDING = "the TEST_COMMAND line."
+CHANGE_ENDING = (
+    "only the CHANGE block lines that differ for the change you now deliver (always `- CHANGE:`, "
+    "and `- CHOICE:` when your choice changed), then the TEST_COMMAND line last, and no other "
+    "summary."
+)
+COORDINATION_FINDING = (
+    "Harness coordination check: the reviewer found that this defect fix coordinates components "
+    "({keys}) instead of repairing the component that owns the facts:\n{evidence}\nMake the owner "
+    "settle the outcome itself when its facts change, with no follow-up message, and add a test "
+    "where the follow-up never arrives. If the request rules that fix out, end with "
+    "OUT_OF_SCOPE: <the owner-side fix>."
+)
+UNRELIABLE_FINDING = (
+    "Mutation testing could not check {files}: the test command `{command}` fails on that code "
+    "once it is reformatted (a format or lint check), so it cannot tell a mutant from formatting. "
+    "Report a TEST_COMMAND that runs only the tests."
+)
+
+
+def brief(spec, packet, defect):
+    """The writer's first prompt for `spec`, with the context packet framed as code to reuse."""
+    context = f"\n{PACKET}\n{packet}\n" if packet else ""
+    variant = FEATURE_BRIEF
+    if defect:
+        variant = ORDERING_BRIEF if coordination.ORDERING.search(spec) else DEFECT_BRIEF
+    return BRIEF.format(request=spec.strip(), context=context, **variant)
+
+
+def correction(findings, cut, change_block, claims, outside=None):
+    """The writer's correction prompt."""
+    return CORRECT.format(
+        task=CUT if cut else FIX,
+        outside=OUTSIDE_LINE if outside else "",
+        claim=CLAIM_LINE if claims else "",
+        findings="\n".join(f"{i}. {f}" for i, f in enumerate(findings, 1)),
+        ending=CHANGE_ENDING if change_block else ENDING,
+    )

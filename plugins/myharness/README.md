@@ -1,4 +1,4 @@
-# myharness plugin (Claude Code and Codex)
+# myharness plugin (Claude Code, Codex, Antigravity and Gemini CLI)
 
 `/harness <request>` implements a request with independent verification at near-direct cost.
 
@@ -20,7 +20,21 @@ codex plugin add myharness@myharness
 
 In Codex, review and trust the plugin's UserPromptSubmit hook once (`/hooks`).
 
-Prerequisites: `git` and Python 3.11 or later.
+Antigravity (`agy`):
+
+```sh
+# Copy or link plugins/myharness into ~/.gemini/config/plugins/myharness
+# (uses plugin.json, hooks.json PreInvocation intake, and --host agy)
+```
+
+Gemini CLI (`gemini`):
+
+```sh
+# Install plugins/myharness as a Gemini CLI extension (gemini-extension.json)
+# and run with --host gemini
+```
+
+Prerequisites: `git` and Python 3.13 or later.
 
 ## What happens on `/harness <request>`
 

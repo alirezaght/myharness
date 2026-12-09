@@ -27,18 +27,20 @@ import re
 import subprocess
 import time
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 
+from . import files as classify
 from .capture import git
-from .mutants import TEST_PATH
 
-FACTS_VERSION = 1
+FACTS_VERSION = 2
 MAX_BYTES = 256_000
 MAX_FILES = 20_000
 WRITER_BUDGET = 6_000  # characters, about 1.5k tokens
 REVIEWER_BUDGET = 12_000  # about 3k tokens
 EXCERPT_LINES = 14
 AMBIGUOUS = 4  # a call name with more definitions than this is not linked
+TEST_PATH = classify.TEST
 
 SCHEMA = """
 create table if not exists context_facts (key text primary key, facts text not null);
@@ -46,19 +48,14 @@ create table if not exists context_memory (
   id integer primary key, task text not null, kind text not null, source text not null,
   text text not null, paths text not null, blobs text not null, commit_sha text,
   status text not null, created real not null);
+create table if not exists context_memory_paths (
+  memory_id integer not null, path text not null, scope text not null);
+create index if not exists idx_context_memory_paths on context_memory_paths(scope, path);
 """
 
 # Never read: a secret-like file name, or anything under a secret-like directory.
-SECRET = re.compile(
-    r"(^|/)(\.env(\.[^/]*)?|[^/]*\.(pem|key|p12|pfx|jks|keystore|kdbx|tfstate)|"
-    r"id_(rsa|dsa|ecdsa|ed25519)[^/]*|[^/]*(secret|credential|password|passwd)[^/]*)$"
-    r"|(^|/)(\.ssh|\.aws|\.gnupg|\.docker|[^/]*secrets?|[^/]*credentials?|private[-_]?keys?)/",
-    re.IGNORECASE,
-)
-SKIP = re.compile(
-    r"(^|/)(vendor|vendors|node_modules|bower_components|jspm_packages|third[-_]party|external|"
-    r"Pods|Carthage|dist|build|\.venv|venv|site-packages|__pycache__|\.yarn)/"
-)
+SECRET = classify.SECRET
+SKIP = classify.SKIP
 CODE = {
     ".py",
     ".js",
@@ -180,6 +177,15 @@ def _own(node):
             stack.extend(ast.iter_child_nodes(n))
 
 
+def _decorator_name(node):
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        base = _decorator_name(node.value)
+        return f"{base}.{node.attr}" if base else node.attr
+    return None
+
+
 def _fstring(node):
     return "".join(
         v.value if isinstance(v, ast.Constant) and isinstance(v.value, str) else "1"
@@ -226,8 +232,12 @@ def python_facts(text):
                         for t in targets:
                             if isinstance(t, ast.Name):
                                 local.setdefault(t.id, sub.lineno)
-                keys = []
+                keys, decorators = [], []
                 for d in child.decorator_list:
+                    target = d.func if isinstance(d, ast.Call) else d
+                    dec_name = _decorator_name(target)
+                    if dec_name:
+                        decorators.append(dec_name)
                     if isinstance(d, ast.Call):
                         f = d.func
                         verb = getattr(f, "attr", None) or getattr(f, "id", None) or ""
@@ -251,6 +261,7 @@ def python_facts(text):
                         loads=sorted(loads - calls)[:80],
                         strings=sorted(strings)[:60],
                         keys=keys,
+                        decorators=decorators,
                         assigns=local,
                     )
                 )
@@ -400,6 +411,7 @@ class Symbol:
     keys: list
     assigns: dict
     test: bool
+    decorators: list = field(default_factory=list)
 
     @property
     def id(self):
@@ -407,6 +419,90 @@ class Symbol:
 
     def cite(self):
         return f"{self.path}:{self.line}"
+
+
+_ROUTE_VERBS = {"get", "post", "put", "patch", "delete", "route", "all", "head", "options"}
+
+
+def resolve_imports(path, raw_imports, blobs):
+    """Resolve raw import strings from `path` to tracked file paths in `blobs` (#321)."""
+    targets = set()
+    parent = PurePosixPath(path).parent
+    if path.endswith(".py"):
+        for imp in raw_imports:
+            if not imp:
+                continue
+            dots = len(imp) - len(imp.lstrip("."))
+            rest = imp[dots:]
+            parts = [p for p in rest.split(".") if p]
+            if dots:
+                base = parent
+                for _ in range(dots - 1):
+                    if str(base) in ("", "."):
+                        base = None
+                        break
+                    base = base.parent
+                if base is None:
+                    continue
+                for n in (len(parts), max(0, len(parts) - 1)):
+                    sub = parts[:n]
+                    prefix = base.joinpath(*sub) if sub else base
+                    if str(prefix) in ("", "."):
+                        continue
+                    hits = [
+                        c
+                        for c in (f"{prefix.as_posix()}.py", f"{prefix.as_posix()}/__init__.py")
+                        if c in blobs and c != path
+                    ]
+                    if hits:
+                        targets.update(hits)
+                        break
+            elif parts:
+                for n in (len(parts), max(1, len(parts) - 1)):
+                    rel = "/".join(parts[:n])
+                    hits = [
+                        c
+                        for root in ("", "src/", "lib/")
+                        for c in (f"{root}{rel}.py", f"{root}{rel}/__init__.py")
+                        if c in blobs and c != path
+                    ]
+                    if hits:
+                        targets.update(hits)
+                        break
+        return targets
+    for imp in raw_imports:
+        if not imp.startswith("."):
+            continue
+        joined = PurePosixPath(parent, imp)
+        parts = []
+        for part in joined.parts:
+            if part == ".":
+                continue
+            if part == "..":
+                if parts:
+                    parts.pop()
+            else:
+                parts.append(part)
+        if not parts:
+            continue
+        stem = "/".join(parts)
+        for suffix in (
+            "",
+            ".ts",
+            ".tsx",
+            ".js",
+            ".jsx",
+            ".mjs",
+            ".cjs",
+            "/index.ts",
+            "/index.tsx",
+            "/index.js",
+        ):
+            cand = stem + suffix
+            if cand in blobs and cand != path:
+                targets.add(cand)
+                break
+    return targets
 
 
 def _route_pattern(key):
@@ -426,11 +522,13 @@ class Graph:
         started = time.time()
         self.blobs = _tree(repo, commit)
         facts = self._facts(store)
-        self.symbols, self.module_assigns, self.imports = [], {}, {}
+        self.symbols, self.module_assigns, self.imports, self.import_edges = [], {}, {}, {}
         for path, data in facts.items():
             test = bool(TEST_PATH.search(path))
             self.module_assigns[path] = data.get("assigns", {})
-            self.imports[path] = data.get("imports", [])
+            raw_imports = data.get("imports", [])
+            self.imports[path] = raw_imports
+            self.import_edges[path] = resolve_imports(path, raw_imports, self.blobs)
             for s in data["symbols"]:
                 is_test = s["kind"] == "test" or (test and s["name"].lower().startswith("test"))
                 if test and not is_test:
@@ -465,8 +563,14 @@ class Graph:
                         self.covers[s.id].add(target.id)
                         self.covered_by[target.id].add(s.id)
         self.by_id = {s.id: s for s in self.symbols}
-        self.cochange = _cochange(repo, commit, set(self.blobs))
+        self._cochange = None
         self.seconds = round(time.time() - started, 2)
+
+    @property
+    def cochange(self):
+        if self._cochange is None:
+            self._cochange = _cochange(self.repo, self.commit, set(self.blobs))
+        return self._cochange
 
     def _facts(self, store):
         keys = {
@@ -508,6 +612,11 @@ class Graph:
         same = [c for c in candidates if c.path == path]
         if same:
             return same
+        imported = self.import_edges.get(path)
+        if imported:
+            matched = [c for c in candidates if c.path in imported]
+            if matched:
+                return matched
         return candidates if len(candidates) <= AMBIGUOUS else []
 
     def text(self, path):
@@ -526,9 +635,34 @@ class Graph:
 
 
 # -- memory (written back after a run) ----------------------------------------------------------
+def _parent_dirs(paths):
+    """Non-root parent directories of `paths` (for package-level memory recall, #321)."""
+    dirs = set()
+    for path in paths:
+        cur = PurePosixPath(path).parent
+        while str(cur) not in ("", "."):
+            dirs.add(cur.as_posix())
+            cur = cur.parent
+    return dirs
+
+
 def _ensure(store):
     with store._db() as db:
         db.executescript(SCHEMA)
+        missing = db.execute(
+            "select m.id, m.paths from context_memory m "
+            "where not exists (select 1 from context_memory_paths p where p.memory_id = m.id)"
+        ).fetchall()
+        if missing:
+            index_rows = []
+            for mid, raw_paths in missing:
+                paths = json.loads(raw_paths)
+                index_rows.extend((mid, p, "file") for p in paths)
+                index_rows.extend((mid, d, "dir") for d in sorted(_parent_dirs(paths)))
+            db.executemany(
+                "insert into context_memory_paths (memory_id, path, scope) values (?,?,?)",
+                index_rows,
+            )
 
 
 def remember(store, repo, task, spec, result, raised):
@@ -549,15 +683,18 @@ def remember(store, repo, task, spec, result, raised):
         paths = sorted(set(paths) & known) or files
         rows.append(
             (
-                task,
-                kind,
-                source,
-                text.strip()[:600],
-                json.dumps(paths),
-                json.dumps({p: blobs.get(p) for p in paths}),
-                commit,
-                status,
-                time.time(),
+                (
+                    task,
+                    kind,
+                    source,
+                    text.strip()[:600],
+                    json.dumps(paths),
+                    json.dumps({p: blobs.get(p) for p in paths}),
+                    commit,
+                    status,
+                    time.time(),
+                ),
+                paths,
             )
         )
 
@@ -581,40 +718,78 @@ def remember(store, repo, task, spec, result, raised):
         if len(seen) >= 12:
             break
     with store._db() as db:
-        db.executemany(
-            "insert into context_memory (task, kind, source, text, paths, blobs, commit_sha, "
-            "status, created) values (?,?,?,?,?,?,?,?,?)",
-            rows,
-        )
+        for record, paths in rows:
+            cur = db.execute(
+                "insert into context_memory (task, kind, source, text, paths, blobs, commit_sha, "
+                "status, created) values (?,?,?,?,?,?,?,?,?)",
+                record,
+            )
+            mid = cur.lastrowid
+            index_rows = [(mid, p, "file") for p in paths] + [
+                (mid, d, "dir") for d in sorted(_parent_dirs(paths))
+            ]
+            db.executemany(
+                "insert into context_memory_paths (memory_id, path, scope) values (?,?,?)",
+                index_rows,
+            )
     return len(rows)
 
 
 def recall(store, paths, blobs, exclude_task=None, limit=8):
     _ensure(store)
     paths = set(paths)
+    if not paths:
+        return []
+    dirs = _parent_dirs(paths)
+    clauses, params = [], []
+    if paths:
+        marks = ",".join("?" * len(paths))
+        clauses.append(f"(p.scope = 'file' and p.path in ({marks}))")
+        params.extend(sorted(paths))
+    if dirs:
+        marks = ",".join("?" * len(dirs))
+        clauses.append(f"(p.scope = 'dir' and p.path in ({marks}))")
+        params.extend(sorted(dirs))
+    where = " or ".join(clauses)
     with store._db() as db:
         rows = db.execute(
-            "select task, kind, source, text, paths, blobs, status from context_memory "
-            "order by created desc limit 2000"
+            "select distinct m.id, m.task, m.kind, m.source, m.text, m.paths, m.blobs, "
+            f"m.status, m.created from context_memory m "
+            f"join context_memory_paths p on p.memory_id = m.id where {where} "
+            "order by m.created desc limit 500",
+            params,
         ).fetchall()
     found = []
-    for task, kind, source, text, p, b, status in rows:
+    for _, task, kind, source, text, p, b, status, created in rows:
         if task == exclude_task:
             continue
         p, b = json.loads(p), json.loads(b)
-        if not paths & set(p):
-            continue
-        stale = any(blobs.get(x) != b.get(x) for x in set(p) & paths)
+        overlap = paths & set(p)
+        scope_rank = 0 if overlap else 1
+        check_paths = overlap if overlap else (set(p) & set(blobs))
+        stale = any(blobs.get(x) != b.get(x) for x in check_paths)
         found.append(
-            dict(task=task, kind=kind, source=source, text=text, status=status, stale=stale)
+            dict(
+                task=task,
+                kind=kind,
+                source=source,
+                text=text,
+                status=status,
+                stale=stale,
+                scope="file" if scope_rank == 0 else "package",
+                _rank=scope_rank,
+                _created=created,
+            )
         )
     order = {"decision": 0, "finding": 1, "change": 2}
-    found.sort(key=lambda m: (m["stale"], order.get(m["kind"], 3)))
-    return found[:limit]
+    found.sort(key=lambda m: (m["_rank"], m["stale"], order.get(m["kind"], 3), -m["_created"]))
+    return [{k: v for k, v in m.items() if not k.startswith("_")} for m in found[:limit]]
 
 
 def _memory_line(m):
     label = f"{m['kind']}, {m['source']}, {m['status']}, task {m['task']}"
+    if m.get("scope") == "package":
+        label += ", package"
     if m["stale"]:
         label += ", file changed since"
     return f"- [{label}] {' '.join(m['text'].split())[:400]}"
@@ -653,6 +828,38 @@ HEADER = (
     "Chosen in code from the repository and earlier tasks; every line is cited. Read the files "
     "before relying on a line: the code wins where they disagree."
 )
+
+
+def sibling_conventions(g, paths):
+    """Observed decorators and repo-owned helpers shared across sibling handlers (#322)."""
+    lines = []
+    for path in sorted(paths)[:6]:
+        handlers = [s for s in g.by_path.get(path, []) if not s.test and s.keys]
+        if len(handlers) < 2:
+            continue
+        decs, helpers = Counter(), Counter()
+        for h in handlers:
+            for d in set(h.decorators):
+                leaf = d.rsplit(".", 1)[-1].lower()
+                if leaf not in _ROUTE_VERBS:
+                    decs[d] += 1
+            for c in {c.name for c in g.callees.get(h.id, []) if not c.test and c.kind != "class"}:
+                helpers[c] += 1
+        threshold = max(2, (len(handlers) + 1) // 2)
+        notes = []
+        shared_decs = [
+            f"@{d} ({n}/{len(handlers)})" for d, n in decs.most_common(4) if n >= threshold
+        ]
+        if shared_decs:
+            notes.append("decorators " + ", ".join(shared_decs))
+        shared_helpers = [
+            f"`{h}` ({n}/{len(handlers)})" for h, n in helpers.most_common(5) if n >= threshold
+        ]
+        if shared_helpers:
+            notes.append("helpers " + ", ".join(shared_helpers))
+        if notes:
+            lines.append(f"- {path}: {len(handlers)} sibling handlers share {'; '.join(notes)}")
+    return lines
 
 
 def _symbol_line(g, s):
@@ -709,7 +916,8 @@ def writer_packet(store, repo, commit, request, task=None, budget=WRITER_BUDGET,
         )
     b = _Budget(budget)
     b.add(HEADER.format(commit=commit[:10]))
-    b.section("Most related code:", [_symbol_line(g, g.by_id[i]) for i in code], budget * 0.5)
+    b.section("Most related code:", [_symbol_line(g, g.by_id[i]) for i in code], budget * 0.45)
+    b.section("Sibling conventions:", sibling_conventions(g, files), budget * 0.1)
     b.section("Tests that exercise it:", [f"- {t.cite()} {t.qual}" for t in tests], budget * 0.2)
     b.section(
         "Decisions and findings from earlier tasks:",
@@ -839,7 +1047,8 @@ def reviewer_packet(store, repo, base, commit, task=None, budget=REVIEWER_BUDGET
     new_tests = {t.id for t in touched if t.test}
     files = set(changed)
     memory = recall(store, files, g.blobs, exclude_task=task)
-    if not (relied or shared or callers or tests or memory):
+    conventions = sibling_conventions(g, files)
+    if not (relied or shared or callers or tests or memory or conventions):
         return "", dict(
             chars=0,
             relied=0,
@@ -851,6 +1060,7 @@ def reviewer_packet(store, repo, base, commit, task=None, budget=REVIEWER_BUDGET
         )
     b = _Budget(budget)
     b.add(HEADER.format(commit=commit[:10]))
+    b.section("Sibling conventions in changed files:", conventions, budget * 0.1)
     b.section(
         "Shared state the changed code uses (defined outside the diff):", shared[:10], budget * 0.15
     )

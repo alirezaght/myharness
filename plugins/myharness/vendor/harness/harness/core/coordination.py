@@ -27,6 +27,8 @@ patch that reuses an existing word is left to the reviewer's checklist.
 import re
 import subprocess
 
+from . import files as classify
+
 # A defect report, not a feature spec: "returns 400 when validation fails" is not one, while
 # "CI fails on …", "a bug", "flaky", "broken", "crashes" and "regressed" are.
 DEFECT = re.compile(
@@ -62,10 +64,8 @@ OBJECT_KEY = re.compile(r"(?:^\s*|[{,(]\s*)([A-Za-z_][A-Za-z0-9_]{3,})\s*\??:(?!
 PROPERTY = re.compile(r"\.([A-Za-z_][A-Za-z0-9_]{3,})\b(?!\s*\()")
 NOT_KEYS = {"default", "case", "else", "finally", "return", "lambda", "self", "this", "true"}
 SCRIPT = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte")
-TEST = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.\w+$|\.(test|spec)\.\w+$")
-SOURCE = re.compile(
-    r"\.(py|js|jsx|ts|tsx|mjs|cjs|vue|svelte|go|rb|java|kt|cs|php|rs|swift|scala|ex|exs)$"
-)
+TEST = classify.TEST
+SOURCE = classify.SOURCE
 
 
 def _git(repo, *args):

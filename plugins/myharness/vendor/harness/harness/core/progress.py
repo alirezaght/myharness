@@ -172,10 +172,8 @@ class Turn:
         if self.closed:
             return  # a process the writer left running still writes after the turn
         try:
-            if self.host == "claude":
-                self._claude(event)
-            else:
-                self._codex(event)
+            handler = getattr(self, f"_{self.host}", self._codex)
+            handler(event)
         except Exception:  # noqa: BLE001, S110 - progress must never affect the run
             pass
 
@@ -285,6 +283,73 @@ class Turn:
                 self.emit("edit", f"edit {self.path(change.get('path'))}")
         elif kind == "agent_message" and done:
             self.text(item.get("text"))
+
+    # -- Gemini CLI / Antigravity stream-json (#320) ---------------------------------------------
+    def _gemini(self, event):
+        kind = event.get("type")
+        if kind == "message" and event.get("role") == "assistant":
+            self.text(event.get("content"))
+        elif kind == "tool_use":
+            name = event.get("tool_name") or event.get("name") or ""
+            args = event.get("parameters") or event.get("input") or {}
+            key = event.get("tool_id") or event.get("id") or name
+            self._generic_tool(key, name, args)
+        elif kind == "tool_result":
+            key = event.get("tool_id") or event.get("id")
+            if key in self.commands:
+                failed = event.get("status") == "error" or bool(event.get("is_error"))
+                self.result(key, str(event.get("output") or ""), failed)
+
+    def _agy(self, event):
+        kind = event.get("type")
+        if kind in ("message", "assistant"):
+            if event.get("message"):
+                self._claude(event)
+            else:
+                self.text(event.get("content") or event.get("text"))
+        elif kind == "tool_use":
+            self._generic_tool(
+                event.get("id") or event.get("tool_id") or "t",
+                event.get("name") or event.get("tool_name") or "",
+                event.get("input") or event.get("args") or {},
+            )
+        elif kind == "tool_result":
+            key = event.get("tool_use_id") or event.get("tool_id") or event.get("id")
+            if key in self.commands:
+                failed = bool(event.get("is_error")) or event.get("status") == "error"
+                self.result(key, str(event.get("output") or event.get("content") or ""), failed)
+
+    def _generic_tool(self, key, name, args):
+        lower = name.lower()
+        if lower in ("read_file", "read", "view_file"):
+            self.reads += 1
+        elif lower in (
+            "glob",
+            "grep",
+            "search_file_content",
+            "grep_search",
+            "find_by_name",
+            "list_dir",
+        ):
+            self.searches += 1
+        elif lower in (
+            "write_file",
+            "edit_file",
+            "replace",
+            "edit",
+            "write",
+            "multi_replace_file_content",
+        ):
+            path = (
+                args.get("file_path")
+                or args.get("path")
+                or args.get("Path")
+                or args.get("TargetFile")
+            )
+            self.emit("edit", f"edit {self.path(path)}")
+        elif lower in ("run_shell_command", "run_command", "shell", "bash"):
+            cmd = args.get("command") or args.get("CommandLine")
+            self.command(key, cmd)
 
 
 # -- reading -------------------------------------------------------------------------------------

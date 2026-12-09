@@ -1,6 +1,7 @@
-"""`harness run`: the whole change in code, one compact result (#304, #313).
+"""`harness run`: the whole change in code, one compact result (#304, #313, #316–#329).
 
-    writer → capture → slop, risk, coordination → tests ∥ review → findings? → same writer → result
+    writer → capture → slop, risk, architecture, test_quality, coordination → tests ∥ review →
+    findings? → same writer → result
 
 The run ends APPROVED when the captured commit's delivered tests pass and the reviewer approves.
 Findings go back to the same writer for one correction round. A round that answers only `remove`
@@ -9,195 +10,111 @@ remain, the run ends NEEDS_ATTENTION with them: Harness reports instead of block
 testing runs only when asked (--mutants). Only a safety stop (stops.SAFETY) ends a run early.
 """
 
+import ast
 import re
 import shlex
 import subprocess
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import PurePosixPath
 
-from . import capture, checks, context, coordination, mutants, progress, review, risk, slop
-from .hosts import Session
+from . import (
+    architecture,
+    capture,
+    checks,
+    context,
+    coordination,
+    hosts,
+    mutants,
+    progress,
+    review,
+    risk,
+    slop,
+    test_quality,
+)
+from . import files as classify
+from .hosts import REVIEWER_MODEL, WRITER_MODEL, Session
+from .parsing import (
+    ANALYSIS,
+    CLAIM,
+    FIELDS,
+    NOT_A_PROPOSAL,
+    OUT_OF_SCOPE,
+    analysis,
+    merged,
+    out_of_scope,
+)
+from .prompts import (
+    BRIEF,
+    CHANGE_ENDING,
+    CLAIM_LINE,
+    COORDINATION_FINDING,
+    CORRECT,
+    CUT,
+    DEFECT_BRIEF,
+    ENDING,
+    FEATURE_BRIEF,
+    FIX,
+    ORDERING_BRIEF,
+    OUTSIDE_LINE,
+    OWNER_SIDE,
+    PACKET,
+    UNRELIABLE_FINDING,
+    brief,
+    correction,
+)
+from .report import compact, killed_of
 from .stops import ADVISORY, Stop
+
+__all__ = [
+    "ANALYSIS",
+    "BRIEF",
+    "CHANGE_ENDING",
+    "CLAIM",
+    "CLAIM_LINE",
+    "COORDINATION_FINDING",
+    "CORRECT",
+    "CUT",
+    "CUTS",
+    "DEFECT_BRIEF",
+    "ENDING",
+    "FEATURE_BRIEF",
+    "FIELDS",
+    "FIX",
+    "NOT_A_PROPOSAL",
+    "ORDERING_BRIEF",
+    "OUTSIDE_LINE",
+    "OUT_OF_SCOPE",
+    "OWNER_SIDE",
+    "PACKET",
+    "RESTORE",
+    "REVIEWER_MODEL",
+    "ROUNDS",
+    "Run",
+    "UNRELIABLE_FINDING",
+    "WRITER_MODEL",
+    "analysis",
+    "brief",
+    "compact",
+    "correction",
+    "killed_of",
+    "merged",
+    "out_of_scope",
+    "restore",
+]
 
 ROUNDS = 2  # the first write and one correction
 CUTS = ("remove", "reuse")  # the finding kinds a removal round answers
 # Only the paths the cut modified or deleted, read literally (no glob or pathspec magic).
 RESTORE = "git --literal-pathspecs restore --source={ref} --worktree -- {paths}"
-# A different, stronger model reviews than the one that wrote (independent blind spots); token
-# counts do not depend on the model. Falls back to the user's own model when it is unavailable.
-# Each role gets the model that is best at it (owner's choice, 2026-12-07). Claude: the user's
-# default (Opus) writes, Fable reviews. Codex: Sol writes, Astra reviews. (model, effort); None
-# keeps the user's own setting.
-WRITER_MODEL = {"claude": (None, None), "codex": ("gpt-6.2-sol", "medium")}
-REVIEWER_MODEL = {"claude": "fable", "codex": "gpt-6.2-astra"}
-
-# The writer's brief (#313): cause first, then the smallest change that reuses existing code and
-# adds nothing on the slop list, keeping the four engineering qualities. Its final CHANGE block is
-# one analysis; a defect (#257) adds the owner-side preference, and the ordering analysis when
-# its request names order, timing, retries or duplicates.
-BRIEF = """{request}
-{context}
-Before your first edit, find {target} and the component that owns it.
-Make the smallest change there, reusing existing code. Add none of this: code that does nothing;
-a new helper or layer where an existing one would do; checks for cases that cannot happen;
-comments or docs that restate the code; tests that mirror the implementation; edits to files the
-change does not need.
-Follow the code's existing patterns and names. Validate untrusted input at the boundary and keep
-the existing auth, secret and injection guards. Make no query, network or paid call per item where
-a batch or an existing cache would do, and no unbounded read on a request path.
-Test {tested} once, through public behavior, and run the tests.{defect}
-End your reply with only this block, then the test command, and no other summary:
-CHANGE:
-- {first}
-- OWNER: {owner}{fields}
-- CHANGE: the smallest change, in one or two lines
-- REUSE: the existing code it uses instead of adding
-TEST_COMMAND: <the shell command, run from the repository root, that runs the whole test suite>"""
-FEATURE_BRIEF = dict(
-    target="the place this behavior belongs",
-    tested="each stated behavior",
-    defect="",
-    first="PLACE: where the behavior belongs",
-    owner="the component that owns it",
-    fields="",
-)
-OWNER_SIDE = """
-Prefer the owner-side fix{race}. If the request rules that fix out (another service or
-repository, an API or interface it says to keep, files it may not change), do not coordinate around
-it: add the line `OUT_OF_SCOPE: <the owner-side fix>` after the block. A risk you can name in code
-you may change is yours to fix in this change, not OUT_OF_SCOPE."""
-DEFECT_BRIEF = dict(
-    target="the cause of the defect",
-    tested="each stated behavior and the regression",
-    defect=OWNER_SIDE.format(race=""),
-    first="CAUSE: the outcome that must hold, and why it fails today",
-    owner="the component that holds the facts that outcome depends on",
-    fields="",
-)
-# Only a defect whose request names order, timing, retries or duplicates gets the ordering
-# analysis: asked of any other defect, it invents races and adds locks the defect does not need.
-ORDERING_BRIEF = dict(
-    DEFECT_BRIEF,
-    defect=OWNER_SIDE.format(
-        race=", and test a follow-up message that never arrives: coordination added\n"
-        "between components only moves the race"
-    ),
-    fields="""
-- ORDERS: what happens when the messages involved arrive in either order, twice (one after the
-  other or at the same time), or never
-- OPTIONS: the owner-side fix (the owner settles the outcome when its own facts change) and the
-  local patch (a new flag, cookie, header, retry or follow-up message), and what each leaves broken
-- CHOICE: the one you implement, and why; fix what it would still leave of this defect in code
-  you may change, so it leaves nothing""",
-)
-PACKET = "Existing code related to this request. Use these before adding anything:"
-
-CORRECT = """Independent checks of your last change found the problems below. {task} Run the
-tests again.{outside}{claim}
-
-{findings}
-
-End your reply with {ending}"""
-FIX = "Fix only what they name, within the original request, and keep every test passing."
-CUT = "Make these deletions or replacements, add nothing else, and keep the suite passing."
-OUTSIDE_LINE = """
-For a finding that needs the change you named OUT_OF_SCOPE: if the request allows it, make it and
-drop that line; if not, repeat the line and do not coordinate around it."""
-CLAIM_LINE = """
-A surviving mutant that cannot change any observable behavior needs no test: instead write one
-line `UNOBSERVABLE: <path>:<line> <why>` (an independent reviewer checks the claim)."""
-ENDING = "the TEST_COMMAND line."
-CHANGE_ENDING = (
-    "only the CHANGE block lines that differ for the change you now deliver (always `- CHANGE:`, "
-    "and `- CHOICE:` when your choice changed), then the TEST_COMMAND line last, and no other "
-    "summary."
-)
-
-CLAIM = re.compile(r"^\s*UNOBSERVABLE:\s*(\S+?):(\d+)\s+(.+?)\s*$", re.MULTILINE)
-FIELDS = (
-    "CAUSE",
-    "PLACE",
-    "OWNER",
-    "CHANGE",
-    "REUSE",
-    "CHOICE",
-    "ORDERS",
-    "OPTIONS",
-)
-# `- OWNER: …`, `1. OWNER: …`, `**OWNER:** …` and `- **OWNER**: …` all count.
-_LABEL = r"^[ \t]*(?:[-*+]|\d+[.)])?[ \t]*(?:\*\*|__)?(%s)(?:\*\*|__)?[ \t]*:(?:\*\*|__)?[ \t]*"
-ANALYSIS = re.compile(
-    _LABEL % "|".join(FIELDS)
-    + r"(.+(?:\n(?!"
-    + _LABEL.replace("(%s)", "(?:%s)") % ("|".join(FIELDS) + "|OUT_OF_SCOPE|TEST_COMMAND")
-    + r"|[ \t]*$).+)*)",
-    re.MULTILINE,
-)
-OUT_OF_SCOPE = re.compile(_LABEL % "OUT_OF_SCOPE" + r"(.+?)[ \t]*$", re.MULTILINE)
-# "OUT_OF_SCOPE: none", "n/a (the fix is in scope)" or "done: made in this change" is not a
-# proposal.
-NOT_A_PROPOSAL = re.compile(
-    r"^(none|n/?a|not applicable|nothing|nil|in scope|done|fixed|resolved|-+)(\W|$)|^no\W*$",
-    re.IGNORECASE,
-)
-COORDINATION_FINDING = (
-    "Harness coordination check: the reviewer found that this defect fix coordinates components "
-    "({keys}) instead of repairing the component that owns the facts:\n{evidence}\nMake the owner "
-    "settle the outcome itself when its facts change, with no follow-up message, and add a test "
-    "where the follow-up never arrives. If the request rules that fix out, end with "
-    "OUT_OF_SCOPE: <the owner-side fix>."
-)
-UNRELIABLE_FINDING = (
-    "Mutation testing could not check {files}: the test command `{command}` fails on that code "
-    "once it is reformatted (a format or lint check), so it cannot tell a mutant from formatting. "
-    "Report a TEST_COMMAND that runs only the tests."
-)
-
-
-def brief(spec, packet, defect):
-    """The writer's first prompt for `spec`, with the context packet framed as code to reuse."""
-    context = f"\n{PACKET}\n{packet}\n" if packet else ""
-    variant = FEATURE_BRIEF
-    if defect:
-        variant = ORDERING_BRIEF if coordination.ORDERING.search(spec) else DEFECT_BRIEF
-    return BRIEF.format(request=spec.strip(), context=context, **variant)
-
-
-def analysis(reply):
-    """The writer's CHANGE block, in FIELDS order, one `KEY: value` per line; '' when none."""
-    fields = {}
-    for key, value in ANALYSIS.findall(reply or ""):
-        if value := " ".join(value.replace("**", "").split()):
-            fields[key] = value  # a bare `CHANGE:` header is not a value
-    return "\n".join(f"{k}: {fields[k]}" for k in FIELDS if k in fields)
-
-
-def merged(previous, restated):
-    """The CHANGE block after a correction: the fields the writer restated replace the earlier
-    ones, and the rest stay (a correction restates only what changed)."""
-    fields = dict(line.split(": ", 1) for line in f"{previous}\n{restated}".splitlines() if line)
-    return "\n".join(f"{k}: {fields[k]}" for k in FIELDS if k in fields)
-
-
-def correction(findings, cut, change_block, claims, outside=None):
-    """The writer's correction prompt: a cut (only `remove`/`reuse` findings) adds nothing; when
-    the writer named an `outside` fix, a finding that needs it is made (and the line dropped) if
-    the request allows it, and otherwise the line is repeated."""
-    return CORRECT.format(
-        task=CUT if cut else FIX,
-        outside=OUTSIDE_LINE if outside else "",
-        claim=CLAIM_LINE if claims else "",
-        findings="\n".join(f"{i}. {f}" for i, f in enumerate(findings, 1)),
-        ending=CHANGE_ENDING if change_block else ENDING,
-    )
+_MENTIONED_PATH = re.compile(r"([\w./-]+\.(?:py|ts|tsx|js|jsx|go|rs|java|kt|rb|cs|php))\b")
 
 
 def restore(repo, ref, previous, commit, to):
     """How to bring the checkout back from `commit` to the capture `previous` (named by `ref`)
     after a failed cut: a command that restores only the paths the cut modified or deleted, and the
-    paths it added, named for the developer to delete. Files the cut did not touch, such as hidden
-    files with the developer's own edits, are left alone. None when the captures are the same."""
+    paths it added, named for the developer to delete. None when the captures are the same."""
     out = capture.git(repo, "diff", "--name-status", "--no-renames", "-z", previous, commit)
     rows = out.split("\0")
     back, delete = [], []
@@ -211,11 +128,42 @@ def restore(repo, ref, previous, commit, to):
     return dict(to=to, source=ref, command=command or None, delete=delete)
 
 
-def out_of_scope(reply):
-    """The owner-side fix the writer says lies outside the request, or None."""
-    match = OUT_OF_SCOPE.search(reply or "")
-    value = match and match[2].replace("**", "").strip().strip("`'\"").strip()
-    return value if value and not NOT_A_PROPOSAL.match(value) else None
+def _syntax_broken(repo, commit, changed):
+    """Whether any changed Python file has a syntax error (fast-fail gate before review, #323)."""
+    for path in changed:
+        if not path.endswith(".py"):
+            continue
+        try:
+            text = capture.git(repo, "show", f"{commit}:{path}")
+        except subprocess.CalledProcessError:
+            continue
+        try:
+            ast.parse(text)
+        except SyntaxError:
+            return True
+    return False
+
+
+def _tail_touches_changed(tail, changed):
+    """Whether the failing test output mentions any changed file or its package."""
+    changed_set = set(changed)
+    changed_pkgs = {PurePosixPath(p).parts[0] for p in changed if len(PurePosixPath(p).parts) > 1}
+    mentioned = _MENTIONED_PATH.findall(tail or "")
+    if not mentioned:
+        return True  # cannot prove the failure is unrelated
+    for m in mentioned:
+        if m in changed_set:
+            return True
+        if changed_pkgs and PurePosixPath(m).parts and PurePosixPath(m).parts[0] in changed_pkgs:
+            return True
+    return False
+
+
+def _normalize_tail(tail):
+    """Strip ephemeral temp paths and timing lines to compare failures between base and commit."""
+    cleaned = re.sub(r"/[^\s:]+/harness-check-[^/\s]+/tree/?", "", tail or "")
+    cleaned = re.sub(r"\b\d+\.\d+s\b", "0s", cleaned)
+    return "\n".join(line.strip() for line in cleaned.splitlines() if line.strip())[-600:]
 
 
 class Run:
@@ -238,7 +186,8 @@ class Run:
         self.store, self.task, self.repo = store, task, repo
         self.spec = store.get(task)["spec"]
         self.folder = store.folder(task)
-        default_model, default_effort = WRITER_MODEL.get(host, (None, None))
+        adapter = hosts.get_adapter(host)
+        default_model, default_effort = adapter.writer_model
         self.writer = Session(
             host,
             "writer",
@@ -249,7 +198,7 @@ class Run:
             None if writer_model else default_effort,
             home=home,
         )
-        reviewer_model = reviewer_model or REVIEWER_MODEL.get(host)
+        reviewer_model = reviewer_model or adapter.reviewer_model
         self.reviewer_model = reviewer_model or "your model"
         self.make_reviewer = lambda n: Session(
             host,
@@ -268,19 +217,25 @@ class Run:
         self.reviewers = []
         self.use_context = use_context
         self.use_mutants = use_mutants
-        # (source, finding, review kind or None) across rounds, written back to the context graph
         self.raised = []
-        self.analysis = ""  # the writer's CHANGE block
-        self.outside = None  # the writer's latest OUT_OF_SCOPE line, shown to the reviewer
-        self.coordination = None  # the last round's coordination report
-        self.ownership = None  # the reviewer's answer to the ownership question
+        self.analysis = ""
+        self.outside = None
+        self.coordination = None
+        self.ownership = None
         self.review_partial = False
-        self.removal_candidates = []  # `remove`/`reuse` findings left unmade to stay in budget
-        self.restore = None  # how to restore the capture before a failed cut (executor.restore)
-        self.round_one = None  # round 1's capture, which the size record compares against
-        self.scans = {}  # capture -> slop.scan() of it, or None when the check failed
+        self.removal_candidates = []
+        self.restore = None
+        self.round_one = None
+        self.scans = {}
+        self._graphs = {}  # commit -> Graph, cached per run (#321)
         self.context_stats = dict(writer=None, reviewers=[], remembered=0)
-        self.progress = progress.Progress(self.folder)  # live progress (#318)
+        self.progress = progress.Progress(self.folder)
+
+    def graph(self, commit):
+        """Cached `context.Graph` for `commit` within this run (#321)."""
+        if commit not in self._graphs:
+            self._graphs[commit] = context.Graph(self.store, self.repo, commit)
+        return self._graphs[commit]
 
     def stage(self, name, started, **extra):
         self.stages.append(dict(stage=name, seconds=round(time.time() - started, 1), **extra))
@@ -304,25 +259,64 @@ class Run:
         self.stage("context", started, role=role, chars=stats["chars"])
         return text, stats
 
-    def check(self, base, commit, command):
+    def _targeted_tests(self, commit, generated):
+        """Map mutated source paths to covering test paths using the cached Graph (#327)."""
+        g = self.safely("graph", lambda: self.graph(commit))
+        if not g:
+            return {}
+        by_file = {}
+        for m in generated:
+            if m.path in by_file:
+                continue
+            sids = [s.id for s in g.by_path.get(m.path, []) if not s.test]
+            tests = g.tests_for(sids)
+            if tests:
+                by_file[m.path] = sorted({t.path for t in tests})
+        return by_file
+
+    def _is_preexisting_failure(self, base, command, tests, changed):
+        """Whether a fast failure in an untouched package reproduces on `base` (#316)."""
+        if tests.get("env_error") or tests["seconds"] > 30:
+            return False
+        if _tail_touches_changed(tests["tail"], changed):
+            return False
+        with checks.frozen_copy(self.repo, base, changed=changed) as tree:
+            on_base = checks.run_tests(
+                command, tree, self.repo, timeout=max(60, int(tests["seconds"] * 4))
+            )
+        if on_base["passed"]:
+            return False
+        return _normalize_tail(on_base["tail"]) == _normalize_tail(tests["tail"])
+
+    def check(self, base, commit, command, changed=None):
         started = time.time()
-        with checks.frozen_copy(self.repo, commit) as tree:
+        with checks.frozen_copy(self.repo, commit, changed=changed) as tree:
             tests = checks.run_tests(command, tree, self.repo)
-        result = dict(tests=tests, mutants=None, unverified=[])
+        result = dict(tests=tests, mutants=None, unverified=[], preexisting=False)
+        if not tests["passed"] and not tests.get("env_error") and commit != base and changed:
+            if self.safely(
+                "preexisting",
+                lambda: self._is_preexisting_failure(base, command, tests, changed),
+            ):
+                result["preexisting"] = True
         if self.use_mutants and tests["passed"]:
             generated = mutants.generate(self.repo, base, commit)
             if generated:
+                targeted = self._targeted_tests(commit, generated)
                 try:
                     result["mutants"] = mutants.run(
-                        self.repo, commit, command, generated, baseline_seconds=tests["seconds"]
+                        self.repo,
+                        commit,
+                        command,
+                        generated,
+                        baseline_seconds=tests["seconds"],
+                        targeted=targeted,
+                        changed=changed,
                     )
                 except (OSError, subprocess.SubprocessError) as exc:
-                    # Mutants were due and never ran: the tests' strength is unknown.
                     self.note(Stop("mutants_failed", f"{type(exc).__name__}: {exc}"[:300]))
                     result["unverified"].append("mutants_failed")
                 if result["mutants"] and result["mutants"]["unreliable"]:
-                    # The test command fails on the reformatted file itself, so its mutants were
-                    # dropped: the tests' strength on that file is unknown.
                     self.note(
                         Stop("mutants_unreliable", ", ".join(result["mutants"]["unreliable"]))
                     )
@@ -352,11 +346,9 @@ class Run:
             return None
 
     def signals(self, base, commit, reviewed):
-        """The model-free checks on the capture, read-only and quick, for a round that is
-        `reviewed`: the coordination report and the slop candidates and risk signals for the
-        reviewer. A round that is not reviewed keeps the last report and the reviewer's answer."""
+        """Model-free checks on the capture, reusing cached graphs (#321–#327)."""
         if not reviewed:
-            return None, None
+            return None, None, None, None
         safely = self.safely
         self.coordination = safely(
             "coordination", lambda: coordination.detect(self.repo, base, commit, self.spec)
@@ -364,14 +356,36 @@ class Run:
         if self.coordination and self.coordination["suspected"]:
             keys = ", ".join(self.coordination["keys"]) or "side channel"
             self.note(Stop("coordination_patch", keys))
-        scan = self.scan(base, commit)
-        return scan and scan[0], safely("risk", lambda: risk.signals(self.repo, base, commit))
+        new_g = safely("graph", lambda: self.graph(commit))
+        old_g = safely("graph", lambda: self.graph(base))
+        scan = self.scan(base, commit, new_g=new_g, old_g=old_g)
+        risks = safely("risk", lambda: risk.signals(self.repo, base, commit, graph=new_g))
+        arch = safely(
+            "architecture",
+            lambda: architecture.scan(self.store, self.repo, base, commit, new=new_g, old=old_g),
+        )
+        tq = safely(
+            "test_quality",
+            lambda: test_quality.scan(
+                self.store, self.repo, base, commit, request=self.spec, new=new_g, old=old_g
+            ),
+        )
+        return scan and scan[0], risks, arch, tq
 
-    def scan(self, base, commit):
+    def scan(self, base, commit, new_g=None, old_g=None):
         """slop.scan() of a capture, computed once; None when the check failed."""
         if commit not in self.scans:
             self.scans[commit] = self.safely(
-                "slop", lambda: slop.scan(self.store, self.repo, base, commit)
+                "slop",
+                lambda: slop.scan(
+                    self.store,
+                    self.repo,
+                    base,
+                    commit,
+                    new=new_g or self.graph(commit),
+                    old=old_g or self.graph(base),
+                    request=self.spec,
+                ),
             )
         return self.scans[commit]
 
@@ -384,16 +398,14 @@ class Run:
             plus, minus, path = row.split("\t", 2)
             plus, minus = (int(n) if n.isdigit() else 0 for n in (plus, minus))
             files += 1
-            if coordination.TEST.search(path):
+            if classify.is_test(path):
                 test_added += plus
             else:
                 added, removed = added + plus, removed + minus
         return added, removed, test_added, files
 
     def size(self, base, commit):
-        """How big the change from `base` to `commit` is: its lines() split by test path; new
-        non-test files and symbols; and the removal candidates on round 1's capture and on this
-        one."""
+        """How big the change from `base` to `commit` is."""
         added, removed, test_added, files = self.lines(base, commit)
 
         def scanned(at):  # no change has no candidates
@@ -412,82 +424,154 @@ class Run:
         )
 
     def net(self, base, commit):
-        """Non-test lines the change adds minus those it removes: a line edited or moved in place
-        is not growth."""
+        """Non-test lines the change adds minus those it removes."""
         added, removed, _, _ = self.lines(base, commit)
         return added - removed
 
-    def review(self, base, commit, previous, command=None, candidates=None, risks=None, since=None):
+    def _send_review(self, session, text):
+        try:
+            return session.send(text)
+        except Stop as stop:
+            if (
+                stop.code != "writer_failed"
+                or not session.model
+                or "model" not in stop.detail.lower()
+            ):
+                raise
+            self.note(
+                Stop("reviewer_fallback", f"{session.model} unavailable: {stop.detail[:200]}")
+            )
+            session.model, session.thread = None, None
+            return session.send(text)
+
+    def review(
+        self,
+        base,
+        commit,
+        previous,
+        command=None,
+        candidates=None,
+        risks=None,
+        since=None,
+        arch=None,
+        tq=None,
+    ):
         started = time.time()
-        session = self.make_reviewer(len(self.reviewers) + 1)
-        self.reviewers.append(session)
+        slim_recheck = bool(since) and not self.review_partial
         packet = self._context(
-            session.role,
-            lambda: context.reviewer_packet(self.store, self.repo, base, commit, self.task),
+            f"reviewer{len(self.reviewers) + 1}",
+            lambda: context.reviewer_packet(
+                self.store, self.repo, base, commit, self.task, graph=self.graph(commit)
+            ),
         )
         if packet:
             packet, stats = packet
             self.context_stats["reviewers"].append(stats)
-        diff, complete = capture.review_diff(self.repo, base, commit)
-        self.review_partial = not complete
-        if not complete:
-            self.note(Stop("review_partial", "the diff exceeded the review limit"))
+
         self.ownership = None
-        # A re-review also gets what the correction changed since the reviewed capture.
-        delta = None
-        if since:
+        if slim_recheck:
             delta, whole = capture.review_diff(self.repo, since, commit)
+            self.review_partial = not whole
             if not whole:
-                self.review_partial = True
                 self.note(Stop("review_partial", "the correction's diff exceeded the review limit"))
-        text = review.packet(
-            self.spec,
-            diff,
-            analysis=self.analysis,
-            context=packet or None,
-            candidates=candidates,
-            risks=risks,
-            coordination=self.coordination,
-            outside=self.outside,
-            previous=previous,
-            command=command,
-            correction=delta,
-        )
-        try:
-            try:
-                reply = session.send(text)
-            except Stop as stop:
-                if (
-                    stop.code != "writer_failed"
-                    or not session.model
-                    or "model" not in stop.detail.lower()
-                ):
-                    raise
-                self.note(
-                    Stop("reviewer_fallback", f"{session.model} unavailable: {stop.detail[:200]}")
+            batches = [(None, "")]
+            summary = capture.stat_summary(self.repo, base, commit)
+        else:
+            batches, complete = capture.review_diff_batches(self.repo, base, commit)
+            self.review_partial = not complete
+            if not complete:
+                self.note(Stop("review_partial", "the diff exceeded the review limit"))
+            delta = None
+            summary = None
+            if since:
+                delta, whole = capture.review_diff(self.repo, since, commit)
+                if not whole:
+                    self.review_partial = True
+                    self.note(
+                        Stop("review_partial", "the correction's diff exceeded the review limit")
+                    )
+
+        prompts = []
+        for idx, (paths, diff_text) in enumerate(batches, 1):
+            label = (
+                f"batch {idx}/{len(batches)}: {', '.join(paths[:5])}"
+                if len(batches) > 1 and paths
+                else None
+            )
+            prompts.append(
+                review.packet(
+                    self.spec,
+                    diff_text,
+                    analysis=self.analysis,
+                    context=packet or None,
+                    candidates=candidates,
+                    risks=risks,
+                    coordination=self.coordination,
+                    outside=self.outside,
+                    previous=previous,
+                    command=command,
+                    correction=delta,
+                    architecture=arch,
+                    test_quality=tq,
+                    diff_summary=summary,
+                    batch_label=label,
                 )
-                session.model, session.thread = None, None
-                reply = session.send(text)
+            )
+
+        sessions = []
+        for _ in prompts:
+            s = self.make_reviewer(len(self.reviewers) + 1)
+            self.reviewers.append(s)
+            sessions.append(s)
+
+        try:
+            if len(sessions) == 1:
+                replies = [self._send_review(sessions[0], prompts[0])]
+            else:
+                with ThreadPoolExecutor(len(sessions)) as pool:
+                    replies = list(pool.map(self._send_review, sessions, prompts))
         except Stop as stop:
             if stop.code != "writer_failed":
                 raise  # a signed-out host stops the run
-            # An unreviewed change is reported, never approved, and never sent back as a finding.
             self.note(Stop("reviewer_failed", stop.detail[:300]))
             self.stage("review", started, verdict=None, findings=0)
             self.progress.outcome(f"review: the reviewer failed ({stop.detail[:60]})")
             return None, []
-        verdict, findings = review.parse(reply)
-        self.ownership = review.ownership(reply)
-        if verdict is None:
-            self.note(Stop("reviewer_unparsed", reply[:300]))
-            findings = []
-        self.stage("review", started, verdict=verdict, findings=len(findings))
+
+        verdicts, findings, seen_text, ownerships = [], [], set(), []
+        for reply in replies:
+            v, fs = review.parse(reply)
+            if v is None:
+                self.note(Stop("reviewer_unparsed", reply[:300]))
+            verdicts.append(v)
+            for f in fs:
+                if f["text"] not in seen_text:
+                    seen_text.add(f["text"])
+                    findings.append(f)
+            if own := review.ownership(reply):
+                ownerships.append(own)
+
+        if "coordination" in ownerships:
+            self.ownership = "coordination"
+        elif "owner" in ownerships:
+            self.ownership = "owner"
+
+        if any(v is None for v in verdicts):
+            verdict = None
+            findings = [] if len(verdicts) == 1 else findings
+        elif any(v == "REQUEST_CHANGES" for v in verdicts):
+            verdict = "REQUEST_CHANGES"
+        else:
+            verdict = "APPROVE"
+
+        self.stage("review", started, verdict=verdict, findings=len(findings), batches=len(batches))
         kinds = {}
         for f in findings:
             kinds[f["kind"]] = kinds.get(f["kind"], 0) + 1
         by_kind = ", ".join(f"{n} {k}" for k, n in kinds.items())
+        model_label = sessions[0].model or "your model"
         self.progress.outcome(
-            f"review ({session.model or 'your model'}): {verdict or 'no verdict'}, "
+            f"review ({model_label}): {verdict or 'no verdict'}, "
             f"{len(findings)} finding(s){f' ({by_kind})' if by_kind else ''}"
             f" ({progress.clock(time.time() - started)})"
         )
@@ -533,37 +617,38 @@ class Run:
         except subprocess.CalledProcessError:
             raise Stop("no_commits", str(self.repo)) from None
         branch = capture.branch(self.repo)
-        # Files the developer hid from Git (skip-worktree, assume-unchanged) as they are now:
-        # only the writer's changes to them are captured.
         hidden = capture.hidden_state(self.repo)
-        withheld = []  # hidden files with the developer's local edits that the writer changed
-        # What was already uncommitted is the starting point, not part of the change.
-        base = capture.snapshot(
-            self.repo,
-            start_head,
-            start_head,
-            f"refs/myharness/{self.task}/start",
-            f"Harness {self.task} start",
-        )
+        withheld = []
+        # Reuse the task's original start snapshot on an amended/retried run on the same HEAD,
+        # so the reviewer and result see the whole task diff instead of just the delta (#319).
+        start_ref = f"refs/myharness/{self.task}/start"
+        base = capture.existing_start(self.repo, start_ref, start_head)
+        if not base:
+            base = capture.snapshot(
+                self.repo,
+                start_head,
+                start_head,
+                start_ref,
+                f"Harness {self.task} start",
+            )
         self.store.set_status(self.task, "running")
         self.progress.stage("preparing the writer's context")
         packet = self._context(
             "writer",
-            lambda: context.writer_packet(self.store, self.repo, base, self.spec, self.task),
+            lambda: context.writer_packet(
+                self.store, self.repo, base, self.spec, self.task, graph=self.graph(base)
+            ),
         )
         if packet:
             packet, self.context_stats["writer"] = packet
         prompt = brief(self.spec, packet, bool(coordination.DEFECT.search(self.spec)))
-        outside = None  # an owner-side fix the writer says lies outside the request
+        outside = None
         findings, command, commit, checked, verdict = [], None, base, None, None
-        # (path, line, mutant description) -> the writer's reason that surviving mutant is
-        # unobservable. A claim covers only the survivors it answered; a new mutant on the same
-        # line is a new finding.
         claims = {}
         last_survivors = []
-        cut = False  # this round answers only `remove`/`reuse` findings
-        settled = False  # the last review's findings were all removals, made or listed
-        reviewed = None  # the last capture a review answered (a parsed verdict)
+        cut = False
+        settled = False
+        reviewed = None
         for round_ in range(1, self.rounds + 1):
             started = time.time()
             self.log(f"harness: round {round_}: writer")
@@ -577,8 +662,6 @@ class Run:
             except Stop as stop:
                 if round_ == 1 or stop.code != "writer_failed":
                     raise
-                # A correction that did not finish leaves the last checked change and its open
-                # findings: reported, not thrown away.
                 self.note(Stop("correction_failed", stop.detail[:300]))
                 break
             finally:
@@ -589,7 +672,7 @@ class Run:
             )
             if capture.branch(self.repo) != branch:
                 raise Stop("checkout_moved", "the writer switched branches")
-            previous = commit  # the last round's capture, which a cut is measured against
+            previous = commit
             previous_passed = bool(checked) and checked["tests"]["passed"]
             commit = capture.snapshot(
                 self.repo,
@@ -603,18 +686,25 @@ class Run:
             self.round_one = self.round_one or commit
             if withheld:
                 self.note(Stop("hidden_edit_withheld", ", ".join(sorted(set(withheld)))[:300]))
-            if not capture.changed_files(self.repo, base, commit):
+            changed = capture.changed_files(self.repo, base, commit)
+            if not changed:
                 self.note(Stop("no_changes"))
                 break
-            command = checks.reported_command(reply) or command or checks.detect_command(self.repo)
+            reported = checks.reported_command(reply)
+            if reported:
+                ok_cmd, bad_reason = checks.safe_test_command(reported)
+                if ok_cmd:
+                    command = reported
+                else:
+                    self.note(Stop("unsafe_test_command", f"{bad_reason}: {reported[:120]}"))
+            if not command:
+                command = checks.detect_for_change(self.repo, changed)
             self.analysis = merged(self.analysis, analysis(reply))
-            # The writer's latest reply decides: a correction that no longer names one clears it.
             outside = self.outside = out_of_scope(reply)
             self.notes = [n for n in self.notes if n["code"] != "owner_fix_outside_scope"]
             if outside:
                 self.note(Stop("owner_fix_outside_scope", outside[:300]))
-            # A cut is not reviewed again: the model-free checks only feed a review.
-            candidates, risks = self.signals(base, commit, reviewed=not cut)
+            candidates, risks, arch, tq = self.signals(base, commit, reviewed=not cut)
             new_claims = {}
             for p, n, why in CLAIM.findall(reply):
                 for m in last_survivors:
@@ -627,14 +717,22 @@ class Run:
                 f"{why} Raise a finding if that is wrong."
                 for (p, n, desc), why in new_claims.items()
             ]
-            self.log(f"harness: round {round_}: checks" + ("" if cut else " and review"))
+            # Fast-fail gate (#323): skip review when changed Python has a SyntaxError.
+            skip_review = cut or (
+                round_ < self.rounds and _syntax_broken(self.repo, commit, changed)
+            )
+            self.log(f"harness: round {round_}: checks" + ("" if skip_review else " and review"))
             self.progress.stage(
                 ("checks" if command else "no test command")
-                + ("" if cut else f"{' and ' if command else '; '}review ({self.reviewer_model})")
+                + (
+                    ""
+                    if skip_review
+                    else f"{' and ' if command else '; '}review ({self.reviewer_model})"
+                )
             )
             with ThreadPoolExecutor(2) as pool:
                 review_job = None
-                if not cut:
+                if not skip_review:
                     review_job = pool.submit(
                         self.review,
                         base,
@@ -644,9 +742,11 @@ class Run:
                         candidates,
                         risks,
                         reviewed if to_verify else None,
+                        arch,
+                        tq,
                     )
-                checked = self.check(base, commit, command) if command else None
-                review_findings = []  # an unreviewed capture keeps the last review's answer
+                checked = self.check(base, commit, command, changed=changed) if command else None
+                review_findings = []
                 if review_job:
                     verdict, review_findings = review_job.result()
                     if verdict:
@@ -656,13 +756,18 @@ class Run:
                 self.note(Stop("no_test_command"))
             sent, findings, sources, kinds = findings, [], [], []
             if checked and not checked["tests"]["passed"]:
-                self.note(Stop("tests_failed", checked["tests"]["tail"][-300:]))
-                findings.append(
-                    "The test suite fails on your change (`{}`):\n{}".format(
-                        checked["tests"]["command"], checked["tests"]["tail"][-2000:]
+                if checked["tests"].get("env_error"):
+                    self.note(Stop("checks_environment_failed", checked["tests"]["tail"][-300:]))
+                elif checked.get("preexisting"):
+                    self.note(Stop("preexisting_test_failure", checked["tests"]["tail"][-300:]))
+                else:
+                    self.note(Stop("tests_failed", checked["tests"]["tail"][-300:]))
+                    findings.append(
+                        "The test suite fails on your change (`{}`):\n{}".format(
+                            checked["tests"]["command"], checked["tests"]["tail"][-2000:]
+                        )
                     )
-                )
-                sources.append("tests")
+                    sources.append("tests")
             if checked and checked["mutants"]:
                 findings += [
                     f
@@ -684,7 +789,6 @@ class Run:
                 )
                 sources.append("mutants")
                 kinds.append("requirement")
-            # The detector only asks; the reviewer's answer on this capture decides.
             if (
                 not cut
                 and self.coordination
@@ -700,18 +804,20 @@ class Run:
                 )
                 sources.append("coordination")
                 kinds.append("cause")
-            # Tests and mutants have no review kind; the reviewer's and the coordination check's
-            # findings keep theirs.
             self.raised += [
                 (source, text, None if source in ("tests", "mutants") else kind)
                 for source, text, kind in zip(sources, findings, kinds, strict=True)
             ]
             settled = cut and not findings
             if cut:
-                failed = bool(checked) and not checked["tests"]["passed"]
+                failed = (
+                    bool(checked)
+                    and not checked["tests"]["passed"]
+                    and not checked["tests"].get("env_error")
+                    and not checked.get("preexisting")
+                )
                 sizes = None
                 if not failed:
-                    # (net non-test lines before, after, whether the cut changed nothing)
                     sizes = self.safely(
                         "growth",
                         lambda p=previous, c=commit: (
@@ -721,8 +827,6 @@ class Run:
                         ),
                     )
                 if failed or (sizes and sizes[1] > sizes[0]):
-                    # The checkout keeps the cut (Harness never rewrites it); the result names
-                    # what to restore from the capture before it, and what the cut added.
                     to = "the last passing change" if previous_passed else "the previous capture"
                     ref = f"refs/myharness/{self.task}/round-{round_ - 1}"
                     self.restore = self.safely(
@@ -739,18 +843,13 @@ class Run:
                     findings = sent + findings
                     break
                 if settled and (sizes is None or sizes[2]):
-                    # The cut changed nothing, or it cannot be measured: the findings stay listed.
                     self.removal_candidates = sent
             if not findings:
                 break
             cut = all(k in CUTS for k in kinds)
             if outside and cut:
-                # Nothing but removals to send: the owner-side fix outside the request is the
-                # developer's decision. Cause, risk and requirement findings are still sent.
                 break
             last = round_ == self.rounds
-            # Removals alone never need attention: with no round left, they are listed and the
-            # change is approved.
             if cut and last:
                 self.note(
                     Stop("cut_skipped", f"{len(findings)} removal candidate(s), no round left")
@@ -790,6 +889,10 @@ class Run:
         sessions = [self.writer, *self.reviewers]
         files = capture.changed_files(self.repo, base, commit) if commit != base else []
         size = self.safely("size", lambda: self.size(base, commit))
+        total_bd = hosts._empty_breakdown()
+        for s in sessions:
+            for k, v in s.breakdown.items():
+                total_bd[k] += v
         result = dict(
             task=self.task,
             status=status,
@@ -819,9 +922,14 @@ class Run:
             notes=[n for n in self.notes if n["kind"] == ADVISORY],
             usage=dict(
                 tokens=sum(s.tokens for s in sessions),
+                breakdown=total_bd,
                 sessions={
                     s.role: dict(
-                        tokens=s.tokens, seconds=s.seconds, turns=len(s.turns), thread=s.thread
+                        tokens=s.tokens,
+                        breakdown=s.breakdown,
+                        seconds=s.seconds,
+                        turns=len(s.turns),
+                        thread=s.thread,
                     )
                     for s in sessions
                 },
@@ -845,52 +953,3 @@ class Run:
         )
         self.store.finish(self.task, result)
         return result
-
-
-def killed_of(m):
-    return f"{m['killed']}/{m['total']}"
-
-
-def compact(result):
-    """The one line the conversation sees."""
-    m = result.get("mutants") or {}
-    t = result.get("tests") or {}
-    parts = [
-        f"task {result['task']}: {result['status'].upper()}",
-        f"{len(result['files'])} file(s) changed (uncommitted in your checkout)",
-    ]
-    if result.get("size"):
-        parts.append(f"+{result['size']['added']}/-{result['size']['removed']} lines")
-    parts += [
-        f"tests {'pass' if t.get('passed') else 'FAIL' if t else 'not run'}",
-    ]
-    if m:
-        parts.append(f"mutants killed {m['killed']}/{m['total']}")
-    review = result["review"] or "none"
-    if result["status"] == "approved" and review != "APPROVE":
-        review += " (removals only)"  # made in a cut round, or listed below
-    parts.append(f"review {review}")
-    parts.append(
-        f"{result['rounds']} writer round(s), {result['usage']['tokens']:,} tokens, "
-        f"{result['seconds']:.0f} s"
-    )
-    line = "; ".join(parts)
-    if result["open_findings"]:
-        line += "\nopen findings:\n" + "\n".join(f"- {f[:400]}" for f in result["open_findings"])
-    if result.get("removal_candidates"):
-        line += "\nremoval candidates (not made):\n" + "\n".join(
-            f"- {f[:400]}" for f in result["removal_candidates"]
-        )
-    if restored := result.get("restore"):
-        line += f"\nrestore {restored['to']} ({restored['source']}):"
-        if restored["command"]:
-            line += f"\n  {restored['command']}"
-        if restored["delete"]:
-            line += "\n  then delete the files the removal round added: " + " ".join(
-                shlex.quote(p) for p in restored["delete"]
-            )
-    for n in result["notes"]:
-        # which check failed is in the detail; the remedy alone does not say
-        which = f" ({n['detail'][:200]})" if n["code"] == "check_unavailable" else ""
-        line += f"\nnote: {n['code']}{which}: {n['remedy']}"
-    return line

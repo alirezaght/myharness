@@ -1,0 +1,11 @@
+{
+  "myharness-intake": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ./scripts/intake.py --antigravity",
+        "timeout": 30
+      }
+    ]
+  }
+}

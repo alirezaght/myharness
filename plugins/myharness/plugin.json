@@ -1,0 +1,16 @@
+{
+  "name": "myharness",
+  "displayName": "myharness",
+  "version": "0.2.2",
+  "description": "Harness: /harness <request> implements it as the smallest change that fixes the cause: one cause-first writer, then tests, slop and risk checks and one review by a different model that cuts, at near-direct cost.",
+  "author": {
+    "name": "alirezaght"
+  },
+  "homepage": "https://github.com/alirezaght/myharness",
+  "repository": "https://github.com/alirezaght/myharness",
+  "suggestedPrompts": [
+    "/harness Fix the failing edge case at the owning component",
+    "/harness Add the new endpoint reusing existing validation and auth guards",
+    "/harness Investigate why this defect keeps regressing and implement the smallest fix"
+  ]
+}

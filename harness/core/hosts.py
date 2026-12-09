@@ -1,20 +1,19 @@
-"""Least-privilege host sessions for the writer and the reviewer (#310).
+"""Least-privilege host sessions and pluggable HostAdapter registry (#310, #320, #325, #329).
 
 Every agent Harness starts gets only what its role needs:
-- the task and the repository's own instructions (its CLAUDE.md, AGENTS.md and .claude/rules,
-  which Claude loads from the project); never the user's global instructions, user plugins, user
-  hooks or MCP servers. `--setting-sources project,local` keeps user settings out, but the user's
-  own ~/.claude/CLAUDE.md and ~/.claude/rules still load unless excluded (`claudeMdExcludes`);
+- the task and the repository's own instructions (its CLAUDE.md, AGENTS.md, GEMINI.md and
+  .claude/rules); never the user's global instructions, user plugins, user hooks or MCP servers;
 - the user's sign-in, model, effort and permission mode, so it behaves like the user's session;
 - a role tool allowlist: the writer edits, runs commands and uses the repository's own skills and
-  agents, like the developer's session there; the reviewer has no tools at all (everything it
-  needs is in its packet, and the repository's instructions are in its context);
-- an environment without API keys, GitHub or cloud tokens; stored logins (gh, cloud CLIs, Docker,
-  npm, kube) are redirected away, and Git has no credential helper, no SSH keys and cannot push;
+  agents; the reviewer has no tools at all (everything it needs is in its packet);
+- an environment without API keys, GitHub or cloud tokens (exact list plus generic secret-name
+  patterns, #325); stored logins (gh, cloud CLIs, Docker, npm, kube) are redirected away, and Git
+  has no credential helper, no SSH keys and cannot push;
 - for a Claude writer, deny rules on the user's key and login files and on push-like commands.
 
 Known gaps: Codex has no tool-less mode (its reviewer runs read-only, with a shell), and Codex
-still loads the user's ~/.codex/AGENTS.md; files the shell can read are not sandboxed.
+still loads the user's ~/.codex/AGENTS.md; shell file reads rely on optional OS sandboxing
+(`MYHARNESS_TEST_SANDBOX=1` in checks.py).
 
 Outward actions (issues, pushes, releases) are left to the developer's own session.
 """
@@ -22,10 +21,13 @@ Outward actions (issues, pushes, releases) are left to the developer's own sessi
 import functools
 import json
 import os
+import re
+import signal
 import subprocess
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
 from .stops import Stop
@@ -39,7 +41,10 @@ _DROP_EXACT = {
     "CLAUDE_CODE_OAUTH_TOKEN",
     "OPENAI_API_KEY",
     "OPENAI_BASE_URL",
+    "OPENAI_ADMIN_KEY",
     "CODEX_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
     "GH_TOKEN",
     "GITHUB_TOKEN",
     "GH_ENTERPRISE_TOKEN",
@@ -47,6 +52,11 @@ _DROP_EXACT = {
     "GITLAB_TOKEN",
     "GLAB_TOKEN",
     "NPM_TOKEN",
+    "PYPI_TOKEN",
+    "HF_TOKEN",
+    "SLACK_TOKEN",
+    "STRIPE_API_KEY",
+    "DATABASE_URL",
     "AWS_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY",
     "AWS_SESSION_TOKEN",
@@ -55,6 +65,12 @@ _DROP_EXACT = {
     "SSH_AUTH_SOCK",
 }
 _DROP_PREFIX = ("CLAUDE_CODE_USE_", "MYHARNESS_", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")
+_DROP_SECRET_NAME = re.compile(
+    r"(?i)(?:^|_)(?:API_?KEY|SECRET(?:_KEY)?|ACCESS_?TOKEN|AUTH_?TOKEN|PRIVATE_?KEY|"
+    r"PASSWORD|PASSWD|CREDENTIALS?)$|_TOKEN$"
+)
+_SAFE_ENV = {"XDG_SESSION_TOKEN", "SSH_ASKPASS"}
+
 # The writer works like the developer's own session in this repository: its skills and agents
 # included. The reviewer stays tool-less (everything it judges is in its packet).
 _MISSING = "/nonexistent/myharness-no-credentials"
@@ -88,8 +104,7 @@ WRITER_DENY = [
 WRITER_TOOLS = "Read,Glob,Grep,Edit,Write,Bash,Skill,Agent"
 # Push URL rewrites, longest prefix wins: every remote is sent to an address that cannot be
 # reached, except local paths and file:// URLs, which map to themselves (tests of git tooling
-# push to local bare repositories). An explicit `pushurl` is not rewritten by git; the writer's
-# deny rules and the missing credentials cover it.
+# push to local bare repositories).
 _PUSH_REWRITES = (
     ("url.harness-push-blocked:/.pushInsteadOf", ""),
     ("url./.pushInsteadOf", "/"),
@@ -98,6 +113,10 @@ _PUSH_REWRITES = (
     ("url.file://.pushInsteadOf", "file://"),
 )
 DOCKER_OPT_IN = "MYHARNESS_AGENT_DOCKER"
+
+
+def _empty_breakdown():
+    return dict(input=0, cache_write=0, cache_read=0, output=0)
 
 
 @functools.cache
@@ -121,14 +140,15 @@ def agent_env(base=None):
     env = dict(os.environ if base is None else base)
     docker = env.get(DOCKER_OPT_IN) == "1"  # read before the MYHARNESS_ keys are dropped
     for key in list(env):
-        if key in _DROP_EXACT or key.startswith(_DROP_PREFIX):
+        if key in _SAFE_ENV:
+            continue
+        if key in _DROP_EXACT or key.startswith(_DROP_PREFIX) or _DROP_SECRET_NAME.search(key):
             del env[key]
     # Stored logins stay out of reach of the agent's shell: GitHub CLI, cloud CLIs, registries.
     for key, value in _CONFIG_REDIRECTS.items():
         env[key] = value
     # Docker access lets an agent mount any of the user's files, so the agents get the active
     # context's socket only when the developer opts in (tests that need containers).
-    # Without the opt-in, no daemon either: Docker Desktop's default socket would otherwise answer.
     if not docker:
         env["DOCKER_HOST"] = "unix://" + _MISSING
     elif "DOCKER_HOST" not in env and (endpoint := _docker_endpoint()):
@@ -173,75 +193,289 @@ def claude_posture(home=None):
     return posture
 
 
+# -- HostAdapter registry (#329, #320) -----------------------------------------------------------
+@dataclass(frozen=True)
+class HostAdapter:
+    name: str
+    writer_model: tuple[str | None, str | None]
+    reviewer_model: str | None
+    build_argv: object  # callable(session) -> list[str]
+    parse_log: object  # callable(session, text, log, code) -> (reply, tokens, breakdown)
+
+
+def _claude_argv(session):
+    posture = claude_posture(session.home)
+    if session.model:
+        posture["model"] = session.model
+    if session.effort:
+        posture["effortLevel"] = session.effort
+    if session.role == "writer":
+        posture["permissions"] = {**posture["permissions"], "deny": WRITER_DENY}
+    argv = [
+        session.executable,
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--setting-sources",
+        "project,local",
+        "--strict-mcp-config",
+        "--mcp-config",
+        '{"mcpServers":{}}',
+        "--settings",
+        json.dumps(posture),
+        "--tools",
+        WRITER_TOOLS if session.role == "writer" else "",
+    ]
+    if session.thread:
+        argv += ["--resume", session.thread]
+    else:
+        session.thread = str(uuid.uuid4())
+        argv += ["--session-id", session.thread]
+    return argv
+
+
+def _claude_parse(session, text, log, code):
+    # stream-json: the turn's last `result` event carries the reply, usage and session.
+    event = next(
+        (e for e in reversed(_events(text)) if e.get("type") == "result"),
+        {},
+    )
+    if code or event.get("is_error") or event.get("subtype") != "success":
+        detail = (event.get("result") or _tail(log.with_suffix(".err"), code)).strip()
+        kind = (
+            "host_signed_out"
+            if "login" in detail.lower() or "auth" in detail.lower()
+            else "writer_failed"
+        )
+        raise Stop(kind, f"{session.role}: {detail[:300]} (log {log})")
+    if event.get("session_id"):
+        session.thread = event["session_id"]
+    u = event.get("usage") or {}
+    bd = dict(
+        input=int(u.get("input_tokens") or 0),
+        cache_write=int(u.get("cache_creation_input_tokens") or 0),
+        cache_read=int(u.get("cache_read_input_tokens") or 0),
+        output=int(u.get("output_tokens") or 0),
+    )
+    return event.get("result") or "", sum(bd.values()), bd
+
+
+def _codex_argv(session):
+    argv = [
+        session.executable,
+        "-a",
+        "never",
+        "exec",
+        "--ignore-user-config",
+        "--json",
+        "-s",
+        "workspace-write" if session.role == "writer" else "read-only",
+        "-c",
+        'web_search="disabled"',
+        "-c",
+        'forced_login_method="chatgpt"',
+    ]
+    if session.model:
+        argv += ["-m", session.model]
+    if session.effort:
+        argv += ["-c", f'model_reasoning_effort="{session.effort}"']
+    for feature in ("plugins", "apps", "multi_agent", "multi_agent_v2"):
+        argv += ["--disable", feature]
+    if session.thread:
+        argv += ["resume", session.thread]
+    argv.append("-")
+    return argv
+
+
+def _codex_parse(session, text, log, code):
+    events = _events(text)
+    if code or any(e.get("type") in ("turn.failed", "error") for e in events):
+        detail = _tail(log.with_suffix(".err"), code)
+        kind = (
+            "host_signed_out"
+            if "login" in detail.lower() or "auth" in detail.lower()
+            else "writer_failed"
+        )
+        raise Stop(kind, f"{session.role}: codex exited {code} (log {log})")
+    for e in events:
+        if e.get("type") == "thread.started":
+            session.thread = e.get("thread_id") or session.thread
+    reply = ""
+    bd = _empty_breakdown()
+    for e in events:
+        item = e.get("item") or {}
+        if e.get("type") == "item.completed" and item.get("type") == "agent_message":
+            reply = item.get("text") or reply
+        if e.get("type") == "turn.completed":
+            u = e.get("usage") or {}
+            bd["input"] += int(u.get("input_tokens") or 0)
+            bd["cache_read"] += int(u.get("cached_input_tokens") or 0)
+            bd["output"] += int(u.get("output_tokens") or 0)
+    return reply, sum(bd.values()), bd
+
+
+def _gemini_argv(session):
+    """Gemini CLI (`gemini`) headless stream-json invocation with least privilege (#320)."""
+    argv = [
+        session.executable,
+        "-p",
+        "",
+        "--output-format",
+        "stream-json",
+        "--extensions",
+        "",
+    ]
+    if session.role == "writer":
+        argv += ["--approval-mode", "auto_edit"]
+    else:
+        argv += ["--allowed-tools", ""]
+    if session.model:
+        argv += ["--model", session.model]
+    if session.thread:
+        argv += ["--resume", session.thread]
+    return argv
+
+
+def _gemini_parse(session, text, log, code):
+    events = _events(text)
+    result_event = next((e for e in reversed(events) if e.get("type") == "result"), {})
+    failed = (
+        code
+        or result_event.get("status") == "error"
+        or result_event.get("is_error")
+        or any(e.get("type") == "error" for e in events)
+    )
+    if failed:
+        err_event = next((e for e in reversed(events) if e.get("type") == "error"), {})
+        detail = str(
+            result_event.get("error")
+            or err_event.get("message")
+            or err_event.get("error")
+            or _tail(log.with_suffix(".err"), code)
+        ).strip()
+        kind = (
+            "host_signed_out"
+            if any(w in detail.lower() for w in ("login", "auth", "sign in", "credential"))
+            else "writer_failed"
+        )
+        raise Stop(kind, f"{session.role}: {detail[:300]} (log {log})")
+    for e in events:
+        if e.get("session_id"):
+            session.thread = e["session_id"]
+    chunks = []
+    for e in events:
+        if e.get("type") == "message" and e.get("role") == "assistant" and e.get("content"):
+            chunks.append(str(e["content"]))
+    reply = result_event.get("response") or result_event.get("result") or "".join(chunks)
+    stats = result_event.get("stats") or result_event.get("usage") or {}
+    toks = stats.get("tokens") if isinstance(stats.get("tokens"), dict) else stats
+    bd = dict(
+        input=int(toks.get("input") or toks.get("input_tokens") or 0),
+        cache_write=int(toks.get("cache_write") or toks.get("cache_creation_input_tokens") or 0),
+        cache_read=int(toks.get("cached") or toks.get("cache_read_input_tokens") or 0),
+        output=int(toks.get("output") or toks.get("output_tokens") or 0),
+    )
+    return reply, sum(bd.values()), bd
+
+
+def _agy_argv(session):
+    """Antigravity CLI (`agy`) headless stream-json invocation with least privilege (#320)."""
+    argv = [
+        session.executable,
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--no-user-config",
+    ]
+    if session.role != "writer":
+        argv += ["--tools", ""]
+    if session.model:
+        argv += ["--model", session.model]
+    if session.thread:
+        argv += ["--resume", session.thread]
+    return argv
+
+
+def _agy_parse(session, text, log, code):
+    events = _events(text)
+    result_event = next((e for e in reversed(events) if e.get("type") == "result"), {})
+    failed = (
+        code
+        or result_event.get("is_error")
+        or result_event.get("status") == "error"
+        or any(e.get("type") == "error" for e in events)
+    )
+    if failed:
+        err_event = next((e for e in reversed(events) if e.get("type") == "error"), {})
+        detail = str(
+            result_event.get("result")
+            or result_event.get("error")
+            or err_event.get("message")
+            or _tail(log.with_suffix(".err"), code)
+        ).strip()
+        kind = (
+            "host_signed_out"
+            if any(w in detail.lower() for w in ("login", "auth", "sign in", "credential"))
+            else "writer_failed"
+        )
+        raise Stop(kind, f"{session.role}: {detail[:300]} (log {log})")
+    for e in events:
+        if e.get("session_id") or e.get("conversation_id"):
+            session.thread = e.get("session_id") or e.get("conversation_id")
+    chunks = [
+        str(e.get("content") or e.get("text") or "")
+        for e in events
+        if e.get("type") in ("message", "assistant") and (e.get("role") in (None, "assistant"))
+    ]
+    reply = result_event.get("result") or result_event.get("response") or "".join(chunks)
+    u = result_event.get("usage") or {}
+    bd = dict(
+        input=int(u.get("input_tokens") or u.get("input") or 0),
+        cache_write=int(u.get("cache_creation_input_tokens") or u.get("cache_write") or 0),
+        cache_read=int(u.get("cache_read_input_tokens") or u.get("cached") or 0),
+        output=int(u.get("output_tokens") or u.get("output") or 0),
+    )
+    return reply, sum(bd.values()), bd
+
+
+ADAPTERS = {
+    "claude": HostAdapter("claude", (None, None), "fable", _claude_argv, _claude_parse),
+    "codex": HostAdapter(
+        "codex", ("gpt-6.2-sol", "medium"), "gpt-6.2-astra", _codex_argv, _codex_parse
+    ),
+    "gemini": HostAdapter("gemini", (None, None), None, _gemini_argv, _gemini_parse),
+    "agy": HostAdapter("agy", (None, None), None, _agy_argv, _agy_parse),
+}
+SUPPORTED_HOSTS = tuple(ADAPTERS)
+WRITER_MODEL = {name: a.writer_model for name, a in ADAPTERS.items()}
+REVIEWER_MODEL = {name: a.reviewer_model for name, a in ADAPTERS.items()}
+
+
+def get_adapter(host):
+    if host not in ADAPTERS:
+        raise ValueError(f"unsupported host {host!r}; expected one of {SUPPORTED_HOSTS}")
+    return ADAPTERS[host]
+
+
 class Session:
     """One agent conversation. `send` runs one turn and returns its reply; usage accumulates."""
 
     def __init__(
         self, host, role, repo, folder, executable=None, model=None, effort=None, home=None
     ):
+        self.adapter = get_adapter(host)
         self.host, self.role, self.repo, self.folder = host, role, Path(repo), Path(folder)
         self.executable = executable or host
         self.model, self.effort, self.home = model, effort, home
         self.thread = None
         self.turns = []
 
-    # -- argv -----------------------------------------------------------------------------
     def _claude(self):
-        posture = claude_posture(self.home)
-        if self.model:
-            posture["model"] = self.model
-        if self.effort:
-            posture["effortLevel"] = self.effort
-        if self.role == "writer":
-            posture["permissions"] = {**posture["permissions"], "deny": WRITER_DENY}
-        argv = [
-            self.executable,
-            "-p",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--setting-sources",
-            "project,local",
-            "--strict-mcp-config",
-            "--mcp-config",
-            '{"mcpServers":{}}',
-            "--settings",
-            json.dumps(posture),
-            "--tools",
-            WRITER_TOOLS if self.role == "writer" else "",
-        ]
-        if self.thread:
-            argv += ["--resume", self.thread]
-        else:
-            self.thread = str(uuid.uuid4())
-            argv += ["--session-id", self.thread]
-        return argv
+        return _claude_argv(self)
 
     def _codex(self):
-        argv = [
-            self.executable,
-            "-a",
-            "never",
-            "exec",
-            "--ignore-user-config",
-            "--json",
-            "-s",
-            "workspace-write" if self.role == "writer" else "read-only",
-            "-c",
-            'web_search="disabled"',
-            "-c",
-            'forced_login_method="chatgpt"',
-        ]
-        if self.model:
-            argv += ["-m", self.model]
-        if self.effort:
-            argv += ["-c", f'model_reasoning_effort="{self.effort}"']
-        for feature in ("plugins", "apps", "multi_agent", "multi_agent_v2"):
-            argv += ["--disable", feature]
-        if self.thread:
-            argv += ["resume", self.thread]
-        argv.append("-")
-        return argv
+        return _codex_argv(self)
 
     # -- one turn ---------------------------------------------------------------------------
     def send(self, prompt, timeout=1800, listener=None):
@@ -249,7 +483,7 @@ class Session:
         one is passed, parsed, to `listener` (live progress); the reply is read from the log."""
         n = len(self.turns) + 1
         log = self.folder / f"{self.role}-{n}.log"
-        argv = self._claude() if self.host == "claude" else self._codex()
+        argv = self.adapter.build_argv(self)
         start = time.time()
         with log.open("w") as out, (self.folder / f"{self.role}-{n}.err").open("w") as err:
             try:
@@ -263,6 +497,7 @@ class Session:
                     text=True,
                     encoding="utf-8",
                     errors="replace",
+                    start_new_session=True,
                 )
             except FileNotFoundError:
                 raise Stop("host_signed_out", f"{self.executable} is not installed") from None
@@ -272,70 +507,42 @@ class Session:
             try:
                 code = proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    proc.kill()
                 proc.wait()
                 pump.join(5)
                 raise Stop("writer_failed", f"{self.role} timed out; see {log}") from None
-            # The host's own output is read by now; a process the agent left running may still
-            # hold the pipe open, and is not waited for.
             pump.join(5)
-        reply, usage = self._parse(log, code)
+        reply, usage, breakdown = self._parse(log, code)
         self.turns.append(
-            dict(n=n, seconds=round(time.time() - start, 1), tokens=usage, log=str(log))
+            dict(
+                n=n,
+                seconds=round(time.time() - start, 1),
+                tokens=usage,
+                breakdown=breakdown,
+                log=str(log),
+            )
         )
         return reply
 
     def _parse(self, log, code):
         text = log.read_text()
-        if self.host == "claude":
-            # stream-json: the turn's last `result` event carries the reply, usage and session.
-            event = next(
-                (e for e in reversed(_events(text)) if e.get("type") == "result"),
-                {},
-            )
-            if code or event.get("is_error") or event.get("subtype") != "success":
-                # Without a result event, the host's own error output says why, never the
-                # streamed events (tool output may mention a login).
-                detail = (event.get("result") or _tail(log.with_suffix(".err"), code)).strip()
-                kind = (
-                    "host_signed_out"
-                    if "login" in detail.lower() or "auth" in detail.lower()
-                    else "writer_failed"
-                )
-                raise Stop(kind, f"{self.role}: {detail[:300]} (log {log})")
-            if event.get("session_id"):
-                self.thread = event["session_id"]
-            u = event.get("usage") or {}
-            tokens = sum(
-                int(u.get(k) or 0)
-                for k in (
-                    "input_tokens",
-                    "cache_creation_input_tokens",
-                    "cache_read_input_tokens",
-                    "output_tokens",
-                )
-            )
-            return event.get("result") or "", tokens
-        events = _events(text)
-        if code or any(e.get("type") in ("turn.failed", "error") for e in events):
-            raise Stop("writer_failed", f"{self.role}: codex exited {code} (log {log})")
-        for e in events:
-            if e.get("type") == "thread.started":
-                self.thread = e.get("thread_id") or self.thread
-        reply = ""
-        tokens = 0
-        for e in events:
-            item = e.get("item") or {}
-            if e.get("type") == "item.completed" and item.get("type") == "agent_message":
-                reply = item.get("text") or reply
-            if e.get("type") == "turn.completed":
-                u = e.get("usage") or {}
-                tokens += int(u.get("input_tokens") or 0) + int(u.get("output_tokens") or 0)
-        return reply, tokens
+        return self.adapter.parse_log(self, text, log, code)
 
     @property
     def tokens(self):
         return sum(t["tokens"] for t in self.turns)
+
+    @property
+    def breakdown(self):
+        total = _empty_breakdown()
+        for t in self.turns:
+            for k, v in (t.get("breakdown") or {}).items():
+                if k in total:
+                    total[k] += int(v or 0)
+        return total
 
     @property
     def seconds(self):
