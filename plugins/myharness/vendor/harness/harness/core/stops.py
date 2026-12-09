@@ -56,6 +56,10 @@ CATALOGUE = {
         ADVISORY,
         "The reviewer model was unavailable; the user's model reviewed.",
     ),
+    "writer_fallback": (
+        ADVISORY,
+        "The default writer model was unavailable; the user's model wrote.",
+    ),
     "context_unavailable": (
         ADVISORY,
         "The context graph could not be built; the run went on without it.",

@@ -119,9 +119,10 @@ under macOS `sandbox-exec` or Linux `bwrap` (denying credential directories and 
 network).
 
 Models: in Claude your default model writes and Fable reviews; in Codex Sol writes and Astra
-reviews; in Gemini CLI (`--host gemini`) and Antigravity (`--host agy`) your configured model is
-used unless overridden via `--writer-model` / `--reviewer-model`. A reviewer model that is
-unavailable falls back to your own.
+reviews; in Antigravity (`--host agy`) and Gemini CLI (`--host gemini`) `gemini-4-neon-medium`
+writes and `gemini-4-neon-xhigh` reviews. Pass `--reviewer-host` to review on a different host,
+or `--writer-model` / `--reviewer-model` to override. Any unavailable default falls back to your
+own model.
 
 ## Commands
 
@@ -130,7 +131,7 @@ the Codex skill's launcher:
 
 | Command | What it does |
 |---|---|
-| `harness run [task] [--host claude\|codex\|gemini\|agy] [--spec-file F\|-]` | implement and verify a task |
+| `harness run [task] [--host claude\|codex\|gemini\|agy] [--reviewer-host ...] [--spec-file F\|-]` | implement and verify a task |
 | `harness amend <task>` | append clarifications (stdin) to a task's request |
 | `harness wait [task]` / `harness watch [task]` | wait for or watch a running task's live progress |
 | `harness status [task]` | the stored result of a task |

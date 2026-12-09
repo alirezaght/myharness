@@ -266,6 +266,8 @@ def start_worker(store, task, repo, args):
     argv += ["--reviewer-effort", args.reviewer_effort]
     for flag, value in (
         ("--executable", args.executable),
+        ("--reviewer-host", getattr(args, "reviewer_host", None)),
+        ("--reviewer-executable", getattr(args, "reviewer_executable", None)),
         ("--writer-model", args.writer_model),
         ("--reviewer-model", args.reviewer_model),
     ):
@@ -303,7 +305,13 @@ def main(argv=None):
     r.add_argument("--spec-file", type=Path, help="record this request as a new task first")
     r.add_argument("--repository", type=Path, help="default: the task's own repository, else here")
     r.add_argument("--host", choices=hosts.SUPPORTED_HOSTS, default="claude")
+    r.add_argument(
+        "--reviewer-host",
+        choices=hosts.SUPPORTED_HOSTS,
+        help="host CLI for the reviewer (default: same as --host)",
+    )
     r.add_argument("--executable")
+    r.add_argument("--reviewer-executable")
     r.add_argument("--writer-model")
     r.add_argument("--reviewer-model")
     r.add_argument("--reviewer-effort", default="medium")
@@ -411,6 +419,8 @@ def main(argv=None):
             log=(lambda m: print(m, file=sys.stderr)) if args.verbose else (lambda m: None),
             use_context=not args.no_context,
             use_mutants=args.mutants,
+            reviewer_host=args.reviewer_host,
+            reviewer_executable=args.reviewer_executable,
         )
         try:
             result = run.execute()  # records a stopped result itself before raising

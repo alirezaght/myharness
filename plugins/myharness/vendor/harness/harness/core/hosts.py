@@ -444,8 +444,12 @@ ADAPTERS = {
     "codex": HostAdapter(
         "codex", ("gpt-6.2-sol", "medium"), "gpt-6.2-astra", _codex_argv, _codex_parse
     ),
-    "gemini": HostAdapter("gemini", (None, None), None, _gemini_argv, _gemini_parse),
-    "agy": HostAdapter("agy", (None, None), None, _agy_argv, _agy_parse),
+    "gemini": HostAdapter(
+        "gemini", ("gemini-4-neon-medium", None), "gemini-4-neon-xhigh", _gemini_argv, _gemini_parse
+    ),
+    "agy": HostAdapter(
+        "agy", ("gemini-4-neon-medium", None), "gemini-4-neon-xhigh", _agy_argv, _agy_parse
+    ),
 }
 SUPPORTED_HOSTS = tuple(ADAPTERS)
 WRITER_MODEL = {name: a.writer_model for name, a in ADAPTERS.items()}

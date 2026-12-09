@@ -182,12 +182,17 @@ class Run:
         log=print,
         use_context=True,
         use_mutants=False,
+        reviewer_host=None,
+        reviewer_executable=None,
     ):
         self.store, self.task, self.repo = store, task, repo
         self.spec = store.get(task)["spec"]
         self.folder = store.folder(task)
-        adapter = hosts.get_adapter(host)
-        default_model, default_effort = adapter.writer_model
+        writer_adapter = hosts.get_adapter(host)
+        rev_host = reviewer_host or host
+        reviewer_adapter = hosts.get_adapter(rev_host)
+        default_model, default_effort = writer_adapter.writer_model
+        self._explicit_writer_model = bool(writer_model)
         self.writer = Session(
             host,
             "writer",
@@ -198,14 +203,15 @@ class Run:
             None if writer_model else default_effort,
             home=home,
         )
-        reviewer_model = reviewer_model or adapter.reviewer_model
+        reviewer_model = reviewer_model or reviewer_adapter.reviewer_model
         self.reviewer_model = reviewer_model or "your model"
+        rev_exec = reviewer_executable or (executable if rev_host == host else None)
         self.make_reviewer = lambda n: Session(
-            host,
+            rev_host,
             f"reviewer{n}",
             repo,
             self.folder,
-            executable,
+            rev_exec,
             reviewer_model,
             reviewer_effort,
             home=home,
@@ -658,7 +664,26 @@ class Run:
             self.progress.stage(f"writer, round {round_}{why}", writer=True)
             turn = self.progress.turn(self.writer.host, self.repo)
             try:
-                reply = self.writer.send(prompt, listener=turn)
+                try:
+                    reply = self.writer.send(prompt, listener=turn)
+                except Stop as stop:
+                    if (
+                        round_ == 1
+                        and stop.code == "writer_failed"
+                        and not self._explicit_writer_model
+                        and self.writer.model
+                        and "model" in stop.detail.lower()
+                    ):
+                        self.note(
+                            Stop(
+                                "writer_fallback",
+                                f"{self.writer.model} unavailable: {stop.detail[:200]}",
+                            )
+                        )
+                        self.writer.model, self.writer.effort, self.writer.thread = None, None, None
+                        reply = self.writer.send(prompt, listener=turn)
+                    else:
+                        raise
             except Stop as stop:
                 if round_ == 1 or stop.code != "writer_failed":
                     raise

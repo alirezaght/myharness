@@ -126,6 +126,9 @@ def test_gemini_and_antigravity_hosts_run_end_to_end(tmp_path, monkeypatch, host
     assert result["usage"]["breakdown"]["output"] > 0
     calls = json.loads(calls_file.read_text())
     assert [c["role"] for c in calls] == ["writer", "reviewer"]
+    # Verify default writer/reviewer models for gemini & agy (#331)
+    assert "--model" in calls[0]["argv"] and "gemini-4-neon-medium" in calls[0]["argv"]
+    assert "--model" in calls[1]["argv"] and "gemini-4-neon-xhigh" in calls[1]["argv"]
     # Live progress parsed the edit event from the new host adapter
     records, _, _ = progress.read(store.folder(task))
     assert any(rec.get("kind") == "edit" and "calc.py" in rec.get("text", "") for rec in records)
@@ -305,3 +308,143 @@ def test_gate_summary_aggregate_and_offline_eval(tmp_path):
     rows = eval_detectors.evaluate_task(ROOT / "benchmarks/gate/tasks/stale-cache")
     assert rows and all("slop" in row and "risk" in row for row in rows)
     assert cli.main  # sanity import
+
+
+def test_cross_host_reviewer_and_default_writer_fallback(tmp_path, monkeypatch):
+    """#331: --reviewer-host routes review to a different host; unavailable default writer falls back."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    calls_file = tmp_path / "calls.json"
+    monkeypatch.setenv("FAKE_CALLS", str(calls_file))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.name", "t")
+    git(repo, "config", "user.email", "t@t")
+    (repo / "calc.py").write_text("def clamp(x):\n    return x\n")
+    (repo / "test_calc.py").write_text(
+        "from calc import clamp\n\ndef test_clamp():\n    assert clamp(5) == 5\n"
+    )
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "seed")
+
+    # Fake agy writer rejects `gemini-4-neon-medium` once to prove writer_fallback -> user default
+    fake_agy = tmp_path / "fake-agy"
+    fake_agy.write_text(
+        textwrap.dedent(f"""\
+            #!{sys.executable}
+            import json, os, sys
+            from pathlib import Path
+            sys.stdin.read()
+            argv = sys.argv[1:]
+            calls_file = Path(os.environ["FAKE_CALLS"])
+            calls = json.loads(calls_file.read_text()) if calls_file.exists() else []
+            calls.append(dict(host="agy", argv=argv))
+            calls_file.write_text(json.dumps(calls))
+            if "--model" in argv:
+                print(json.dumps(dict(type="error", message="model gemini-4-neon-medium not found")))
+                raise SystemExit(1)
+            Path("calc.py").write_text("def clamp(x):\\n    return 10 if x > 10 else x\\n")
+            Path("test_calc.py").write_text("from calc import clamp\\n\\ndef test_clamp():\\n    assert clamp(15) == 10\\n")
+            print(json.dumps(dict(
+                type="result",
+                session_id="agy-fb",
+                result="TEST_COMMAND: {sys.executable} -m pytest -q -p no:cacheprovider",
+                usage=dict(input_tokens=50, output_tokens=10),
+            )))
+        """)
+    )
+    fake_agy.chmod(fake_agy.stat().st_mode | stat.S_IXUSR)
+
+    # Fake claude reviewer checks `--tools ""` and `fable` in --settings
+    fake_claude = tmp_path / "fake-claude"
+    fake_claude.write_text(
+        textwrap.dedent(f"""\
+            #!{sys.executable}
+            import json, os, sys
+            from pathlib import Path
+            sys.stdin.read()
+            argv = sys.argv[1:]
+            calls_file = Path(os.environ["FAKE_CALLS"])
+            calls = json.loads(calls_file.read_text()) if calls_file.exists() else []
+            calls.append(dict(host="claude", argv=argv))
+            calls_file.write_text(json.dumps(calls))
+            reply = json.dumps(dict(verdict="APPROVE", findings=[]))
+            print(json.dumps(dict(
+                type="result",
+                subtype="success",
+                is_error=False,
+                session_id="cl-rev",
+                result=reply,
+                usage=dict(input_tokens=40, output_tokens=15),
+            )))
+        """)
+    )
+    fake_claude.chmod(fake_claude.stat().st_mode | stat.S_IXUSR)
+
+    store = Store(repo)
+    task = store.create("Clamp values above 10.")
+    rc = cli.main(
+        [
+            "run",
+            task,
+            "--foreground",
+            "--repository",
+            str(repo),
+            "--host",
+            "agy",
+            "--executable",
+            str(fake_agy),
+            "--reviewer-host",
+            "claude",
+            "--reviewer-executable",
+            str(fake_claude),
+        ]
+    )
+    assert rc == 0
+    result = json.loads((store.folder(task) / "result.json").read_text())
+    assert result["status"] == "approved"
+    assert "writer_fallback" in {n["code"] for n in result["notes"]}
+    recorded = json.loads(calls_file.read_text())
+    assert [c["host"] for c in recorded] == ["agy", "agy", "claude"]
+    assert "gemini-4-neon-medium" in recorded[0]["argv"]
+    assert "--model" not in recorded[1]["argv"]
+    settings_idx = recorded[2]["argv"].index("--settings") + 1
+    assert json.loads(recorded[2]["argv"][settings_idx])["model"] == "fable"
+    tools_idx = recorded[2]["argv"].index("--tools") + 1
+    assert recorded[2]["argv"][tools_idx] == ""
+
+    # Background worker forwarding preserves --reviewer-host / --reviewer-executable
+    from types import SimpleNamespace
+
+    started = []
+    monkeypatch.setattr(
+        cli,
+        "subprocess",
+        SimpleNamespace(
+            Popen=lambda argv, **kw: started.append(argv) or SimpleNamespace(pid=1, wait=lambda: None),
+            DEVNULL=None,
+        ),
+    )
+    monkeypatch.setattr(cli, "_worker", lambda _store, _task: None)
+    args = SimpleNamespace(
+        host="agy",
+        reviewer_host="claude",
+        reviewer_executable=str(fake_claude),
+        rounds=2,
+        reviewer_effort="medium",
+        executable=str(fake_agy),
+        writer_model=None,
+        reviewer_model=None,
+        no_context=False,
+        verbose=False,
+        mutants=False,
+    )
+    assert cli.start_worker(store, task, repo, args) is True
+    assert ["--reviewer-host", "claude"] == started[0][
+        started[0].index("--reviewer-host") : started[0].index("--reviewer-host") + 2
+    ]
+    assert ["--reviewer-executable", str(fake_claude)] == started[0][
+        started[0].index("--reviewer-executable") : started[0].index("--reviewer-executable") + 2
+    ]
+
+
