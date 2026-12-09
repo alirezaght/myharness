@@ -26,6 +26,7 @@ from . import (
     context,
     coordination,
     diagram,
+    evolve,
     hosts,
     mutants,
     progress,
@@ -810,6 +811,19 @@ class Run:
                     verdict, review_findings = review_job.result()
                     if verdict:
                         reviewed = commit
+                    try:
+                        evolve.record_signals(
+                            self.store,
+                            self.task,
+                            round_,
+                            slop_cands=candidates,
+                            risks=risks,
+                            arch=arch,
+                            tq=tq,
+                            findings=review_findings,
+                        )
+                    except Exception:  # noqa: BLE001, S110 - telemetry never affects the run
+                        pass
             try:
                 diagram.write(
                     self.folder,

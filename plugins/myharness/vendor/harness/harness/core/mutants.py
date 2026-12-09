@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import files as classify
+from . import polyglot
 from .capture import git
 from .checks import frozen_copy, inside, run_tests
 
@@ -311,7 +312,11 @@ def generate(repo, base, commit, limit=LIMIT):
                 m.control = control
             mutants += found
         elif Path(path).suffix in LINE_LANGS:
-            mutants += _line_mutants(path, text, lines)
+            ts_found = polyglot.ast_mutants(path, text, lines)
+            if ts_found is not None:
+                mutants += [Mutant(**item) for item in ts_found]
+            else:
+                mutants += _line_mutants(path, text, lines)
     unique, seen = [], set()
     for m in sorted(mutants, key=lambda m: (PRIORITY[m.kind], m.path, m.line)):
         if m.source not in seen:

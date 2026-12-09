@@ -18,7 +18,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import diagram, hosts, progress
+from . import diagram, evolve, hosts, progress
 from .executor import ROUNDS, Run, compact
 from .stops import Stop
 from .store import Store, repository_of, task_index
@@ -360,6 +360,22 @@ def main(argv=None):
     d.add_argument("--repository", type=Path)
     d.add_argument("--mermaid", action="store_true", help="output Mermaid flowchart syntax")
     d.add_argument("--json", action="store_true", help="output structured diagram JSON")
+    ev = sub.add_parser(
+        "evolve", help="mine recurring findings & noisy checks and propose verified rules (#314)"
+    )
+    ev.add_argument("--repository", type=Path)
+    ev.add_argument("--report", action="store_true", help="show outcomes and candidates (default)")
+    ev.add_argument("--propose", action="store_true", help="validate via replay & record proposals")
+    ev.add_argument(
+        "--branch", action="store_true", help="also create review branch(es) for repo proposals"
+    )
+    ev.add_argument("--reject", metavar="ID", help="permanently reject a proposal id")
+    ev.add_argument("--scope", choices=("all", "repo", "core"), default="all")
+    ev.add_argument("--cross-repo", action="store_true", help="aggregate across all indexed repos")
+    ev.add_argument("--min-promote", type=int, default=evolve.DEFAULT_MIN_PROMOTE)
+    ev.add_argument("--min-demote", type=int, default=evolve.DEFAULT_MIN_DEMOTE)
+    ev.add_argument("--max-agreement", type=float, default=evolve.DEFAULT_MAX_AGREEMENT)
+    ev.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     if args.cmd == "intake":
         return intake(sys.stdin.read(), args.plain, args.antigravity)
@@ -427,6 +443,33 @@ def main(argv=None):
                 print(data.get("mermaid") or "")
             else:
                 print("\n".join(data.get("ascii") or ["(no modified files yet)"]))
+            return 0
+        if args.cmd == "evolve":
+            if args.reject:
+                rec = evolve.reject(store, args.reject)
+                print(json.dumps(rec, indent=2) if args.json else f"rejected {rec['id']}")
+                return 0
+            report = evolve.mine(
+                store,
+                repo,
+                cross_repo=args.cross_repo,
+                min_promote=args.min_promote,
+                min_demote=args.min_demote,
+                max_agreement=args.max_agreement,
+                scope=args.scope,
+            )
+            proposals = None
+            if args.propose:
+                proposals = evolve.propose(store, repo, report, create_branch=args.branch)
+            if args.json:
+                payload = dict(report, proposals=proposals) if proposals is not None else report
+                print(json.dumps(payload, indent=2))
+            else:
+                print(evolve.format_report(report))
+                if proposals is not None:
+                    for item in proposals:
+                        br = f" (branch {item['branch']})" if item.get("branch") else ""
+                        print(f"proposal {item['id']}: {item['status']} → {item['target']}{br}")
             return 0
         spec_text = None
         if args.spec_file:

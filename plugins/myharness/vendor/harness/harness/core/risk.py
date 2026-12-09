@@ -20,10 +20,14 @@ Only added source lines are read, never tests or fixtures, and a line that only 
 """
 
 import ast
+import fnmatch
+import json
 import re
 import subprocess
+from pathlib import Path
 
 from . import files as classify
+from . import polyglot
 from .capture import git
 from .coordination import added_lines
 
@@ -39,6 +43,7 @@ KINDS = (
     "n_plus_one",
     "unbounded_read",
     "io_in_critical_section",
+    "repo_rule",
 )
 QUESTIONS = {
     "injection": "builds a query or command from a value, or runs code: can input reach it?",
@@ -62,6 +67,7 @@ QUESTIONS = {
     "io_in_critical_section": (
         "performs network I/O or sleep inside a lock/transaction: move it outside?"
     ),
+    "repo_rule": "matched a repository-local Harness rule: is this intended?",
 }
 SECTION_LIMIT = 20
 TEXT_CHARS = 160
@@ -422,6 +428,51 @@ def _missing_auth_signals(graph, added_by_path, add):
                 )
 
 
+REPO_RULES_PATH = ".myharness/rules.json"
+MAX_RULE_PATTERN = 240
+
+
+def load_repo_rules(repo):
+    """Load validated repo-local pattern rules from `<repo>/.myharness/rules.json` (#314)."""
+    path = Path(repo) / REPO_RULES_PATH
+    try:
+        if path.is_symlink() or not path.is_file():
+            return []
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    raw_rules = data.get("rules") if isinstance(data, dict) else None
+    if not isinstance(raw_rules, list):
+        return []
+    loaded = []
+    for item in raw_rules[:50]:
+        if not isinstance(item, dict) or item.get("enabled", True) is False:
+            continue
+        pat = item.get("pattern")
+        rid = str(item.get("id") or "").strip()
+        if not rid or not isinstance(pat, str) or not pat or len(pat) > MAX_RULE_PATTERN:
+            continue
+        try:
+            compiled = re.compile(pat)
+        except re.error:
+            continue
+        loaded.append(
+            dict(
+                id=rid,
+                regex=compiled,
+                paths=item.get("paths") if isinstance(item.get("paths"), list) else None,
+                question=str(item.get("question") or QUESTIONS["repo_rule"])[:160],
+            )
+        )
+    return loaded
+
+
+def _path_matches(path, globs):
+    if not globs:
+        return True
+    return any(fnmatch.fnmatch(path, g) for g in globs if isinstance(g, str))
+
+
 # -- entry points --------------------------------------------------------------------------------
 def signals(repo, base, commit, graph=None):
     """Risk signals for the change from `base` to `commit`, kinds in a fixed order. A diff
@@ -438,10 +489,15 @@ def signals(repo, base, commit, graph=None):
     at = {(p, n): t for p, n, t in source}
     found, built = {}, {}
 
-    def add(kind, path, n, text):
-        found.setdefault((kind, path, n), _signal(kind, path, n, text))
+    def add(kind, path, n, text, **extra):
+        key = (kind, extra.get("rule") or "", path, n)
+        if key not in found:
+            sig = _signal(kind, path, n, text)
+            sig.update({k: v for k, v in extra.items() if v})
+            found[key] = sig
 
     added_by_path = {}
+    repo_rules = load_repo_rules(repo)
     for path, n, text in source:
         added_by_path.setdefault(path, set()).add(n)
         if _injection(path, n, text, built, at):
@@ -456,13 +512,18 @@ def signals(repo, base, commit, graph=None):
             add("xss_or_raw_html", path, n, text)
         if WEAK_HASH.search(text) or WILDCARD_CORS.search(text):
             add("weak_auth_crypto", path, n, text)
+        for rule in repo_rules:
+            if _path_matches(path, rule["paths"]) and rule["regex"].search(text):
+                add("repo_rule", path, n, text, rule=rule["id"], question=rule["question"])
     for path, _, text in source:
         for line, row in _executed(built, path, text):
             add("injection", path, line, row)
 
-    # Python AST checks (n_plus_one, io_in_critical_section, unbounded_read, path_traversal)
+    # AST checks: Python stdlib `ast` + optional tree-sitter (`polyglot`) for JS/TS/Go (#328)
     for path, nums in added_by_path.items():
-        if not path.endswith(".py"):
+        is_py = path.endswith(".py")
+        is_ts = not is_py and polyglot.supports(path)
+        if not is_py and not is_ts:
             continue
         try:
             file_text = (
@@ -470,8 +531,13 @@ def signals(repo, base, commit, graph=None):
             )
         except (subprocess.CalledProcessError, OSError):
             continue
-        if file_text:
+        if not file_text:
+            continue
+        if is_py:
             _python_ast_signals(path, file_text, nums, add)
+        else:
+            for kind, line, row in polyglot.ast_risk_signals(path, file_text, nums) or ():
+                add(kind, path, line, row)
 
     _missing_auth_signals(graph, added_by_path, add)
     return sorted(found.values(), key=lambda s: (KINDS.index(s["kind"]), s["path"], s["line"]))
@@ -480,7 +546,8 @@ def signals(repo, base, commit, graph=None):
 def evidence(sigs, limit=10):
     """One cited line per signal, up to `limit`."""
     rows = [
-        f"- {s['path']}:{s['line']} {s['kind']} — {QUESTIONS[s['kind']]} `{s['text']}`"
+        f"- {s['path']}:{s['line']} {s.get('rule') or s['kind']} — "
+        f"{s.get('question') or QUESTIONS[s['kind']]} `{s['text']}`"
         for s in sigs[:limit]
     ]
     if len(sigs) > limit:

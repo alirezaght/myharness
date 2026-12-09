@@ -142,6 +142,7 @@ the Codex skill's launcher:
 | `harness amend <task>` | append clarifications (stdin) to a task's request |
 | `harness wait [task]` / `harness watch [task]` | wait for or watch a running task's live card & diagram |
 | `harness diagram [task] [--mermaid]` | print a task's zero-token logical architecture diagram |
+| `harness evolve [--report\|--propose [--branch]\|--reject ID]` | mine recurring findings & noisy checks; propose verified repo-local or core rules |
 | `harness status [task]` | the stored result of a task |
 | `harness context [task]` | the context packet a writer would get (request on stdin without a task) |
 | `harness run --mutants` | also run fast worker-reused, test-targeted diff mutants |

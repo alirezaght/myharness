@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from . import files as classify
+from . import polyglot
 from .capture import git
 
 FACTS_VERSION = 2
@@ -317,7 +318,10 @@ def generic_facts(text):
 
 def facts_for(path, text):
     try:
-        return python_facts(text) if path.endswith(".py") else generic_facts(text)
+        if path.endswith(".py"):
+            return python_facts(text)
+        ts_facts = polyglot.extract_facts(path, text)
+        return ts_facts if ts_facts is not None else generic_facts(text)
     except (SyntaxError, ValueError, RecursionError):
         return dict(symbols=[], imports=[], assigns={})
 
@@ -574,7 +578,10 @@ class Graph:
 
     def _facts(self, store):
         keys = {
-            path: f"{FACTS_VERSION}:{sha}:{'py' if path.endswith('.py') else 'x'}"
+            path: (
+                f"{FACTS_VERSION}:{sha}:"
+                f"{'py' if path.endswith('.py') else 'ts' if polyglot.supports(path) else 'x'}"
+            )
             for path, sha in self.blobs.items()
         }
         found = {}

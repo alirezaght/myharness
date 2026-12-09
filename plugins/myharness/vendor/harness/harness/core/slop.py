@@ -25,7 +25,7 @@ import re
 from collections import defaultdict
 from pathlib import PurePosixPath
 
-from . import context, coordination
+from . import context, coordination, polyglot
 from . import files as classify
 from .capture import git
 from .coordination import added_lines
@@ -128,7 +128,7 @@ def _new_symbols(new, old):
         s
         for s in new.symbols
         if not s.test
-        and s.path.endswith(".py")
+        and (s.path.endswith(".py") or polyglot.supports(s.path))
         and s.id not in old.by_id
         and not any(_body(old, o, texts) == _body(new, s, texts) for o in before[s.qual])
     ]

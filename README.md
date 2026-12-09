@@ -38,7 +38,11 @@ records the request, asks only what would change what gets built, and then runs 
 
 A governed, import-aware **context graph** gives the writer and reviewer cited code, sibling
 conventions, tests, decisions, and file/package-level memory from earlier tasks—all built in code
-with zero model calls.
+with zero model calls (with an optional `tree-sitter` AST backend for TypeScript/JavaScript/Go
+when installed, cleanly falling back to stdlib Python `ast` + regexes). `harness evolve` mines
+recurring findings, rule agreement rates, and developer keep/edit/revert outcomes offline, replays
+candidate rules against captured diffs, and proposes repo-local (`.myharness/rules.json` /
+`AGENTS.md`) or core rules for human approval.
 
 ## Links
 
