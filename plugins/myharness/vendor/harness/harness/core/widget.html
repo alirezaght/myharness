@@ -5,50 +5,323 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Harness progress</title>
 <style>
-  :root { color-scheme: light dark; --fg:#1a1a1a; --muted:#666; --bg:transparent; --err:#b3261e; }
-  @media (prefers-color-scheme: dark) { :root { --fg:#e8e8e8; --muted:#a0a0a0; --err:#ff8a80; } }
-  body { margin:0; padding:10px 12px; color:var(--fg); background:var(--bg);
-         font:13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
-  #head { font-weight:600; white-space:pre-wrap; }
-  #lines { margin:4px 0 0; white-space:pre-wrap; color:var(--muted); }
-  #err { color:var(--err); font-size:12px; white-space:pre-wrap; }
+  :root {
+    color-scheme: light dark;
+    --bg: transparent; --card: #ffffff; --surface: rgba(0,0,0,0.035);
+    --fg: #1d1f21; --muted: #5d676f; --border: rgba(0,0,0,0.12);
+    --primary: #007acc; --ok: #2e7d32; --warn: #b26a00; --err: #b3261e;
+    --font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --card: #1b1d20; --surface: rgba(255,255,255,0.05);
+      --fg: #e8eaed; --muted: #9aa0a6; --border: rgba(255,255,255,0.14);
+      --primary: #66b2ff; --ok: #7aae66; --warn: #e0b34c; --err: #ff8a80;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:10px 12px; color:var(--fg); background:var(--bg); font:13px/1.45 var(--font); }
+  .hdr { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .title { font:600 13px/1.3 var(--mono); }
+  .models { font:12px/1.3 var(--mono); color:var(--muted); }
+  .spacer { flex:1 1 auto; }
+  .pill { display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:999px;
+          font:600 11px/1.4 var(--font); border:1px solid var(--border); background:var(--surface); }
+  .pill.running { color:var(--primary); border-color:color-mix(in srgb, var(--primary) 40%, transparent); }
+  .pill.approved { color:var(--ok); border-color:color-mix(in srgb, var(--ok) 40%, transparent); }
+  .pill.needs_attention { color:var(--warn); border-color:color-mix(in srgb, var(--warn) 40%, transparent); }
+  .pill.stopped { color:var(--err); border-color:color-mix(in srgb, var(--err) 40%, transparent); }
+  .dot { width:7px; height:7px; border-radius:50%; background:currentColor; }
+  .pill.running .dot { animation:pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.35; } }
+  .clock { font:600 12px/1.3 var(--mono); color:var(--muted); }
+  .tabs { display:flex; gap:14px; margin:8px 0 6px; border-bottom:1px solid var(--border); }
+  .tab { background:none; border:0; border-bottom:2px solid transparent; padding:4px 2px 6px; cursor:pointer;
+         color:var(--muted); font:600 12px/1.2 var(--font); }
+  .tab.active { color:var(--fg); border-bottom-color:var(--primary); }
+  .tab:disabled { opacity:0.4; cursor:default; }
+  .pane { display:none; }
+  .pane.active { display:block; }
+  .stepper { display:flex; align-items:center; gap:6px; margin:4px 0 8px; font:11px/1.2 var(--font); color:var(--muted); }
+  .step-dot { padding:2px 7px; border-radius:4px; background:var(--surface); border:1px solid var(--border); }
+  .step-dot.done { color:var(--ok); border-color:color-mix(in srgb, var(--ok) 35%, transparent); }
+  .step-dot.now { color:var(--primary); border-color:color-mix(in srgb, var(--primary) 45%, transparent); font-weight:600; }
+  .rows { font:12.5px/1.5 var(--mono); white-space:pre-wrap; }
+  .row-done { color:var(--ok); }
+  .row-done.fail { color:var(--err); }
+  .row-stage { color:var(--primary); font-weight:600; }
+  .row-test-pass { color:var(--ok); font-weight:600; }
+  .row-test-fail { color:var(--err); font-weight:600; }
+  .row-muted { color:var(--muted); }
+  .mini-flow { margin-top:8px; padding:6px 8px; border-radius:6px; background:var(--surface);
+               border:1px solid var(--border); font:11.5px/1.45 var(--mono); color:var(--muted); cursor:pointer; }
+  .mini-flow strong { color:var(--fg); }
+  .diag-toolbar { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+  .btn { border:1px solid var(--border); background:var(--surface); color:var(--fg); border-radius:5px;
+         padding:3px 8px; font:11.5px/1.3 var(--font); cursor:pointer; }
+  .btn:hover { border-color:var(--primary); }
+  .svg-wrap { overflow-x:auto; border:1px solid var(--border); border-radius:6px; background:var(--surface); padding:6px; }
+  .inspector { margin-top:6px; padding:7px 9px; border:1px solid var(--border); border-radius:6px;
+               background:var(--surface); font:12px/1.45 var(--font); }
+  .inspector code { font-family:var(--mono); font-size:11.5px; }
+  .why { margin-top:6px; display:grid; grid-template-columns:auto 1fr; gap:3px 8px; font:12px/1.4 var(--font); }
+  .why dt { font-weight:600; color:var(--muted); }
+  .why dd { margin:0; }
+  .kv { display:flex; gap:12px; flex-wrap:wrap; margin:4px 0 8px; font:12px/1.4 var(--mono); }
+  .list { margin:4px 0 0; padding-left:16px; font:12px/1.45 var(--font); }
+  .restore { margin-top:8px; padding:6px 8px; border-radius:6px; border:1px solid color-mix(in srgb, var(--err) 40%, transparent);
+             font:12px/1.4 var(--mono); }
+  #err { color:var(--err); font:12px/1.4 var(--mono); white-space:pre-wrap; margin-top:4px; }
 </style>
 </head>
 <body>
-<div id="head">harness · waiting for the run to start…</div>
-<pre id="lines"></pre>
+<div class="hdr">
+  <span id="head" class="title">harness · waiting for the run to start…</span>
+  <span id="models" class="models"></span>
+  <span class="spacer"></span>
+  <span id="pill" class="pill"><span class="dot"></span><span id="pill-text">Waiting</span></span>
+  <span id="clock" class="clock">0:00</span>
+</div>
+<div class="tabs" role="tablist">
+  <button class="tab active" data-tab="progress" role="tab">Progress</button>
+  <button class="tab" data-tab="diagram" role="tab">Diagram</button>
+  <button class="tab" data-tab="summary" role="tab">Summary</button>
+</div>
+<div id="tab-progress" class="pane active">
+  <div id="stepper" class="stepper"></div>
+  <div id="lines" class="rows"></div>
+  <div id="mini-flow" class="mini-flow" style="display:none" title="Open Diagram tab"></div>
+</div>
+<div id="tab-diagram" class="pane">
+  <div class="diag-toolbar">
+    <span id="diag-meta" class="models">Logical architecture diagram (0 model tokens)</span>
+    <span class="spacer"></span>
+    <button id="copy-mmd" class="btn" type="button">Copy Mermaid</button>
+  </div>
+  <div id="svg-wrap" class="svg-wrap"><span class="row-muted">Waiting for file edits…</span></div>
+  <div id="inspector" class="inspector" style="display:none"></div>
+  <dl id="why" class="why"></dl>
+</div>
+<div id="tab-summary" class="pane">
+  <div id="summary-body" class="row-muted">Summary appears once the run finishes.</div>
+</div>
 <div id="err"></div>
 <script>
-// Harness's live step list (#318). The host shows it for `harness_progress`; it then calls the
-// app-only `harness_progress_view` every 2 s (MCP Apps bridge, or window.openai) and stops once
-// the run is final. It reads nothing else and sends nothing else.
+// Harness's live step list + logical diagram (#318, #330). Zero model tokens on every refresh
+// and interaction: polls `harness_progress_view` every 2 s (MCP Apps or window.openai) and
+// ticks the local clock smoothly every 1 s until the run is final.
 (() => {
   const $ = (id) => document.getElementById(id);
   const POLL_MS = 2000;
-  const WAIT_MS = 10 * 60 * 1000;   // no run started in this long: stop looking
-  const QUIET_MS = 30 * 60 * 1000;  // a run that shows nothing new this long has stopped (killed)
+  const WAIT_MS = 10 * 60 * 1000;
+  const QUIET_MS = 30 * 60 * 1000;
   const pending = new Map();
-  let nextId = 1, bridge = "none", timer = null, over = false, busy = false;
+  let nextId = 1, bridge = "none", pollTimer = null, clockTimer = null, over = false, busy = false;
   let task = null, since = Date.now() / 1000, seen = "", changed = Date.now(), opened = Date.now();
+  let latest = null, activeTab = "progress", selectedNode = null;
+
+  const fmtClock = (sec) => {
+    const s = Math.max(0, Math.floor(sec || 0));
+    return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  };
+  const esc = (s) => String(s || "").replace(/[&<>"]/g, (c) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
 
   let shownHeight = -1;
   function size() {
     const height = document.documentElement.scrollHeight;
-    if (height === shownHeight) return;  // tell the host only when it changes
+    if (height === shownHeight) return;
     shownHeight = height;
     if (bridge === "mcp-apps") notify("ui/notifications/size-changed", { width: document.documentElement.scrollWidth, height });
     if (window.openai && window.openai.notifyIntrinsicHeight) { try { window.openai.notifyIntrinsicHeight(height); } catch (_) {} }
   }
+
+  function switchTab(name) {
+    activeTab = name;
+    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+    document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("active", p.id === "tab-" + name));
+    size();
+  }
+  document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+  $("mini-flow").addEventListener("click", () => switchTab("diagram"));
+  $("copy-mmd").addEventListener("click", async () => {
+    const text = latest && latest.diagram && latest.diagram.mermaid;
+    if (!text) return;
+    try { await navigator.clipboard.writeText(text); $("copy-mmd").textContent = "Copied!"; }
+    catch (_) { $("copy-mmd").textContent = "Mermaid ready"; }
+    setTimeout(() => { $("copy-mmd").textContent = "Copy Mermaid"; }, 1400);
+  });
+
+  function renderStepper(shot) {
+    const steps = [
+      { id: "ctx", label: "Context" },
+      { id: "write", label: "Write" },
+      { id: "verify", label: "Checks & Review" },
+      { id: "done", label: "Done" },
+    ];
+    const stText = (shot.stage && shot.stage.text || "").toLowerCase();
+    const doneJoined = (shot.done || []).join(" ").toLowerCase();
+    let cur = 0;
+    if (shot.final) cur = 4;
+    else if (stText.includes("check") || stText.includes("review")) cur = 2;
+    else if (stText.includes("writer") || doneJoined.includes("writer")) cur = 1;
+    $("stepper").innerHTML = steps.map((s, i) => {
+      const cls = i < cur ? "done" : i === cur ? "now" : "";
+      return '<span class="step-dot ' + cls + '">' + esc(s.label) + "</span>" + (i < 3 ? "<span>→</span>" : "");
+    }).join("");
+  }
+
+  function renderProgress(shot, elapsed) {
+    renderStepper(shot);
+    const rows = [];
+    const done = shot.done || [];
+    const rest = shot.rest || [];
+    if (!done.length && !shot.stage && !rest.length && Array.isArray(shot.lines)) {
+      for (const l of shot.lines.slice(1)) rows.push('<div class="row-muted">' + esc(l) + "</div>");
+    } else {
+      for (const l of done) {
+        const fail = l.toLowerCase().includes("failed");
+        rows.push('<div class="row-done' + (fail ? " fail" : "") + '">' + esc(l) + "</div>");
+      }
+      if (shot.stage) {
+        const stEl = Math.max(0, elapsed - (shot.stage.t || 0));
+        rows.push('<div class="row-stage">  → ' + esc(shot.stage.text) + " · " + fmtClock(stEl) + "</div>");
+      }
+      for (const l of rest) {
+        const t = l.trimStart();
+        const cls = t.startsWith("tests: pass") ? "row-test-pass" : t.startsWith("tests:") ? "row-test-fail" : t.startsWith("→") ? "row-stage" : t.startsWith("✓") ? "row-done" : "row-muted";
+        rows.push('<div class="' + cls + '">' + esc(l) + "</div>");
+      }
+    }
+    $("lines").innerHTML = rows.join("");
+    const ascii = shot.diagram && shot.diagram.ascii;
+    if (Array.isArray(ascii) && ascii.length) {
+      $("mini-flow").style.display = "block";
+      $("mini-flow").innerHTML = "<strong>Logical flow</strong> (click for diagram)\n" + esc(ascii.slice(0, 2).join("\n"));
+    } else {
+      $("mini-flow").style.display = "none";
+    }
+  }
+
+  function renderDiagram(diag) {
+    if (!diag || !Array.isArray(diag.nodes) || !diag.nodes.length) {
+      $("svg-wrap").innerHTML = '<span class="row-muted">Waiting for file edits…</span>';
+      $("inspector").style.display = "none";
+      $("why").innerHTML = "";
+      return;
+    }
+    $("diag-meta").textContent = (diag.stage === "verified" ? "Verified" : "Live") + " logical diagram · " + diag.nodes.length + " nodes · 0 tokens";
+    const cols = ["callers", "changed", "dependencies", "tests"];
+    const titles = { callers: "Callers", changed: "Changed / Owner", dependencies: "Reused / Deps", tests: "Tests" };
+    const grouped = cols.map((c) => ({ key: c, items: diag.nodes.filter((n) => n.layer === c) })).filter((g) => g.items.length);
+    const colW = 165, gapX = 36, padX = 14, padY = 26, nodeH = 38, gapY = 10;
+    const maxRows = Math.max(...grouped.map((g) => g.items.length), 1);
+    const width = padX * 2 + grouped.length * colW + Math.max(0, grouped.length - 1) * gapX;
+    const height = padY + maxRows * (nodeH + gapY) + 12;
+    const pos = {};
+    grouped.forEach((g, ci) => {
+      const x = padX + ci * (colW + gapX);
+      g.items.forEach((n, ri) => { pos[n.id] = { x, y: padY + ri * (nodeH + gapY), w: colW, h: nodeH, node: n }; });
+    });
+    let svg = '<svg width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + " " + height + '" xmlns="http://www.w3.org/2000/svg">';
+    svg += '<defs><marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="currentColor" opacity="0.55"/></marker></defs>';
+    grouped.forEach((g, ci) => {
+      const x = padX + ci * (colW + gapX);
+      svg += '<text x="' + x + '" y="16" font-size="10.5" font-weight="600" fill="var(--muted)">' + esc(titles[g.key]) + "</text>";
+    });
+    for (const e of diag.edges || []) {
+      const a = pos[e.from], b = pos[e.to];
+      if (!a || !b) continue;
+      const hi = selectedNode && (selectedNode === e.from || selectedNode === e.to);
+      const x1 = a.x < b.x ? a.x + a.w : a.x, y1 = a.y + a.h / 2;
+      const x2 = a.x < b.x ? b.x : b.x + b.w, y2 = b.y + b.h / 2;
+      const mx = (x1 + x2) / 2;
+      const stroke = e.kind === "warning" ? "var(--err)" : hi ? "var(--primary)" : "var(--muted)";
+      const dash = e.kind === "covers" || e.kind === "warning" ? ' stroke-dasharray="4 3"' : "";
+      svg += '<path d="M' + x1 + "," + y1 + " C" + mx + "," + y1 + " " + mx + "," + y2 + " " + x2 + "," + y2 + '" fill="none" stroke="' + stroke + '" stroke-width="' + (hi ? 2 : 1.2) + '" opacity="' + (hi ? 0.95 : 0.45) + '"' + dash + ' marker-end="url(#arr)"/>';
+    }
+    for (const id of Object.keys(pos)) {
+      const p = pos[id], n = p.node;
+      const sel = selectedNode === id;
+      const stroke = sel ? "var(--primary)" : n.layer === "changed" ? "var(--primary)" : n.status === "fail" ? "var(--err)" : n.status === "pass" ? "var(--ok)" : "var(--border)";
+      const delta = (n.added || n.removed) ? ("+" + n.added + "/-" + n.removed) : n.layer === "tests" && n.status !== "unknown" ? (n.status === "pass" ? "pass" : "fail") : n.reused ? "reused" : n.layer;
+      const label = (n.owner ? "★ " : "") + n.label;
+      svg += '<g data-node="' + esc(id) + '" style="cursor:pointer">';
+      svg += '<rect x="' + p.x + '" y="' + p.y + '" width="' + p.w + '" height="' + p.h + '" rx="6" fill="var(--card)" stroke="' + stroke + '" stroke-width="' + (sel ? 2 : 1.2) + '"/>';
+      svg += '<text x="' + (p.x + 8) + '" y="' + (p.y + 16) + '" font-size="11.5" font-weight="600" font-family="var(--mono)" fill="var(--fg)">' + esc(label.slice(0, 21)) + "</text>";
+      svg += '<text x="' + (p.x + 8) + '" y="' + (p.y + 30) + '" font-size="10" font-family="var(--mono)" fill="var(--muted)">' + esc(delta) + "</text>";
+      svg += "</g>";
+    }
+    svg += "</svg>";
+    $("svg-wrap").innerHTML = svg;
+    $("svg-wrap").querySelectorAll("[data-node]").forEach((g) => {
+      g.addEventListener("click", () => {
+        selectedNode = selectedNode === g.dataset.node ? null : g.dataset.node;
+        renderDiagram(diag);
+        size();
+      });
+    });
+    const picked = selectedNode && pos[selectedNode] && pos[selectedNode].node;
+    if (picked) {
+      let html = "<strong>" + esc(picked.path) + "</strong>";
+      if (picked.added || picked.removed) html += " <code>+" + picked.added + "/-" + picked.removed + "</code>";
+      if (picked.symbols && picked.symbols.length) html += "<br>Symbols: <code>" + esc(picked.symbols.join(", ")) + "</code>";
+      if (picked.findings && picked.findings.length) html += "<br>Findings: " + esc(picked.findings.join(" · "));
+      $("inspector").innerHTML = html;
+      $("inspector").style.display = "block";
+    } else {
+      $("inspector").style.display = "none";
+    }
+    const ch = diag.change || {};
+    $("why").innerHTML = ["CAUSE", "OWNER", "CHANGE", "REUSE"].filter((k) => ch[k]).map((k) => "<dt>" + k + "</dt><dd>" + esc(ch[k]) + "</dd>").join("");
+  }
+
+  function renderSummary(shot) {
+    const sum = shot.summary;
+    if (!sum) {
+      $("summary-body").innerHTML = '<span class="row-muted">Summary appears once the run finishes.</span>';
+      return;
+    }
+    const bd = sum.breakdown || {};
+    let html = '<div class="kv">';
+    if (sum.added !== undefined) html += "<span><strong>+" + sum.added + "/-" + sum.removed + "</strong> lines</span>";
+    if (sum.rounds !== undefined) html += "<span><strong>" + sum.rounds + "</strong> round(s)</span>";
+    if (sum.tokens !== undefined) html += "<span><strong>" + Number(sum.tokens).toLocaleString() + "</strong> tokens</span>";
+    if (bd.input || bd.output) html += "<span>in " + (bd.input || 0) + " · cache " + (bd.cache_read || 0) + " · out " + (bd.output || 0) + "</span>";
+    html += "</div>";
+    if (sum.stop) html += '<div class="restore"><strong>Stopped (' + esc(sum.stop.code) + "):</strong> " + esc(sum.stop.detail) + "<br>" + esc(sum.stop.remedy) + "</div>";
+    if (sum.findings && sum.findings.length) html += "<div><strong>Open findings</strong><ul class=\"list\">" + sum.findings.map((f) => "<li>" + esc(typeof f === "string" ? f : f.text) + "</li>").join("") + "</ul></div>";
+    if (sum.removal_candidates && sum.removal_candidates.length) html += "<div><strong>Removal candidates</strong><ul class=\"list\">" + sum.removal_candidates.map((c) => "<li>" + esc(c.path + ":" + c.line + " — " + c.reason) + "</li>").join("") + "</ul></div>";
+    if (sum.restore && sum.restore.command) html += '<div class="restore">Restore: <code>' + esc(sum.restore.command) + "</code></div>";
+    $("summary-body").innerHTML = html;
+  }
+
+  function currentElapsed(shot) {
+    if (!shot || shot.waiting) return 0;
+    if (shot.final) return shot.elapsed || 0;
+    return shot.started ? Math.max(0, Date.now() / 1000 - shot.started) : (shot.elapsed || 0);
+  }
+
   function draw(shot) {
     if (!shot || typeof shot !== "object") return;
     if (typeof shot.since === "number") since = shot.since;
-    if (shot.task && !task) task = shot.task;  // keep following the run first seen
+    if (shot.task && !task) task = shot.task;
     if (shot.error) { $("err").textContent = shot.error; stop(); }
     if (!shot.waiting && Array.isArray(shot.lines) && shot.lines.length) {
-      $("head").textContent = shot.lines[0];
-      $("lines").textContent = shot.lines.slice(1).join("\n");
+      latest = shot;
+      const elapsed = currentElapsed(shot);
+      const st = shot.status || (shot.final ? "approved" : "running");
+      $("head").textContent = "harness " + (shot.task || "");
+      const m = shot.meta || {};
+      $("models").textContent = m.writer_model && m.reviewer_model ? (m.writer_model + " → " + m.reviewer_model) : "";
+      $("pill").className = "pill " + st;
+      $("pill-text").textContent = st.replace("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
+      $("clock").textContent = fmtClock(elapsed);
       $("err").textContent = "";
-      const body = shot.lines.slice(1).join("\n");  // the head's clock changes every time
+      renderProgress(shot, elapsed);
+      renderDiagram(shot.diagram);
+      renderSummary(shot);
+      const body = shot.lines.slice(1).join("\n") + JSON.stringify(shot.diagram || {});
       if (body !== seen) { seen = body; changed = Date.now(); }
     }
     if (shot.final) stop();
@@ -59,13 +332,16 @@
     }
     size();
   }
-  function stop() { over = true; if (timer) clearInterval(timer); }
+  function stop() {
+    over = true;
+    if (pollTimer) clearInterval(pollTimer);
+    if (clockTimer) clearInterval(clockTimer);
+  }
   function shotOf(res) {
     if (!res) return null;
     return res.structuredContent || (res.result && res.result.structuredContent) || null;
   }
 
-  // MCP Apps bridge: JSON-RPC 2.0 over postMessage with the host.
   function send(msg) { window.parent.postMessage(msg, "*"); }
   function notify(method, params) { send({ jsonrpc: "2.0", method, params: params || {} }); }
   function rpc(method, params, ms = 5000) {
@@ -113,7 +389,7 @@
     catch (e) {
       $("err").textContent = "progress not refreshed: " + (e && e.message ? e.message : e);
       size();
-      if (!greeted && !retried) { retried = true; await greet(); }  // a host that answered late
+      if (!greeted && !retried) { retried = true; await greet(); }
     }
     finally { busy = false; }
   }
@@ -139,7 +415,16 @@
     await greet();
     size();
     await tick();
-    if (!over) timer = setInterval(tick, POLL_MS);
+    if (!over) {
+      pollTimer = setInterval(tick, POLL_MS);
+      clockTimer = setInterval(() => {
+        if (latest && !latest.final && !latest.waiting) {
+          const el = currentElapsed(latest);
+          $("clock").textContent = fmtClock(el);
+          renderProgress(latest, el);
+        }
+      }, 1000);
+    }
   }
   start();
 })();

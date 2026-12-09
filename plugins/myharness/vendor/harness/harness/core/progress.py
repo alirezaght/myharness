@@ -17,6 +17,7 @@ from pathlib import Path
 
 LOG = "progress.log"
 VIEW = "progress.view.json"  # the step list as of the last line, for a client that draws it
+DIAGRAM = "progress.diagram.json"  # live logical architecture diagram (#330)
 SEEN = "progress.seen"  # how far the last wait printed the log, so `wait` goes on from there
 WIDTH = 100  # a printed line's text is cut here, so the run's output stays small
 
@@ -117,16 +118,18 @@ def tests(output, failed=None, known=False):
 class Progress:
     """Appends progress lines to the task's `progress.log`. Thread-safe; never raises."""
 
-    def __init__(self, folder, clock=time.time):
+    def __init__(self, folder, clock=time.time, meta=None):
         self.path = Path(folder) / LOG
         self.clock = clock
         self.started = clock()
+        self.meta = dict(meta) if meta else None
         self.lock = threading.Lock()
         self.records = []
         try:
             self.path.write_text("")  # a run starts its own log, read from its start
             (self.path.parent / SEEN).unlink(missing_ok=True)
             (self.path.parent / VIEW).unlink(missing_ok=True)
+            (self.path.parent / DIAGRAM).unlink(missing_ok=True)
         except OSError:
             pass
 
@@ -139,6 +142,8 @@ class Progress:
                     out.write(json.dumps(record) + "\n")
                 self.records.append(record)
                 shown = dict(view(self.records), task=self.path.parent.name, started=self.started)
+                if self.meta:
+                    shown["meta"] = self.meta
                 tmp = self.path.parent / (VIEW + ".tmp")
                 tmp.write_text(json.dumps(shown))
                 tmp.replace(self.path.parent / VIEW)
@@ -153,15 +158,16 @@ class Progress:
         """A Harness stage's result (`checks: tests pass`, `review: APPROVE`)."""
         self.emit("outcome", text, **data)
 
-    def turn(self, host, repo):
-        return Turn(self, host, repo)
+    def turn(self, host, repo, on_edit=None):
+        return Turn(self, host, repo, on_edit=on_edit)
 
 
 class Turn:
     """One writer turn: feed it the host's events as they arrive; `close()` when it ends."""
 
-    def __init__(self, progress, host, repo):
+    def __init__(self, progress, host, repo, on_edit=None):
         self.progress, self.host, self.repo = progress, host, str(repo).rstrip("/") + "/"
+        self.on_edit = on_edit
         self.plan = []
         self.listed = []  # a numbered list, the plan once a `Step N:` line follows it
         self.reads = self.searches = 0
@@ -252,6 +258,15 @@ class Turn:
                     failed = bool(block.get("is_error"))
                     self.result(block["tool_use_id"], str(output or ""), failed)
 
+    def _edited(self, raw_path):
+        rel = self.path(raw_path)
+        self.emit("edit", f"edit {rel}")
+        if self.on_edit and rel:
+            try:
+                self.on_edit(rel)
+            except Exception:  # noqa: BLE001, S110 - diagram callback never stops progress
+                pass
+
     def _tool(self, key, name, args):
         if name in READS:
             if name == "Read":
@@ -260,7 +275,7 @@ class Turn:
                 self.searches += 1
         elif name in EDITS:
             path = args.get("file_path") or args.get("notebook_path")
-            self.emit("edit", f"edit {self.path(path)}")
+            self._edited(path)
         elif name == "Bash":
             self.command(key, args.get("command"))
         elif name in ("Agent", "Task", "Skill"):
@@ -280,7 +295,7 @@ class Turn:
                 self.result(item.get("id"), item.get("aggregated_output"), code not in (0, None))
         elif kind == "file_change" and done:
             for change in item.get("changes") or []:
-                self.emit("edit", f"edit {self.path(change.get('path'))}")
+                self._edited(change.get("path"))
         elif kind == "agent_message" and done:
             self.text(item.get("text"))
 
@@ -321,7 +336,7 @@ class Turn:
 
     def _generic_tool(self, key, name, args):
         lower = name.lower()
-        if lower in ("read_file", "read", "view_file"):
+        if lower in ("read_file", "read", "view_file", "view_file_outline", "view_code_item"):
             self.reads += 1
         elif lower in (
             "glob",
@@ -330,12 +345,15 @@ class Turn:
             "grep_search",
             "find_by_name",
             "list_dir",
+            "search_web",
         ):
             self.searches += 1
         elif lower in (
             "write_file",
+            "write_to_file",
             "edit_file",
             "replace",
+            "replace_file_content",
             "edit",
             "write",
             "multi_replace_file_content",
@@ -346,10 +364,19 @@ class Turn:
                 or args.get("Path")
                 or args.get("TargetFile")
             )
-            self.emit("edit", f"edit {self.path(path)}")
+            self._edited(path)
         elif lower in ("run_shell_command", "run_command", "shell", "bash"):
             cmd = args.get("command") or args.get("CommandLine")
             self.command(key, cmd)
+        elif lower in ("invoke_subagent", "swarm", "agent", "task", "skill"):
+            what = (
+                args.get("Role")
+                or args.get("description")
+                or args.get("name")
+                or args.get("action")
+                or args.get("skill")
+            )
+            self.emit("agent", f"{lower}: {what or ''}".strip(": "))
 
 
 # -- reading -------------------------------------------------------------------------------------
@@ -446,3 +473,98 @@ def render(task, records, now=None):
     if v["stage"]:
         out.append(f"  → {v['stage']['text']} · {clock(elapsed - v['stage']['t'])}")
     return out + v["rest"]
+
+
+def status_of(v):
+    """Derive a clean status string (`running` | `approved` | `needs_attention` | `stopped`) from a
+    `view()` dict."""
+    if not v or not v.get("final"):
+        return "running"
+    head = str(v.get("head") or "").upper()
+    if head.startswith("APPROVED"):
+        return "approved"
+    if head.startswith("NEEDS_ATTENTION"):
+        return "needs_attention"
+    if head.startswith("STOPPED"):
+        return "stopped"
+    return "approved"
+
+
+def render_box(task, records, now=None, diagram_data=None, meta=None, color=True, waiting=None):
+    """Native terminal rounded-box card for `harness watch` (#330), matching Claude Code's Ink card
+    look & feel with semantic ANSI colors and an inline logical flow block."""
+    c_reset = "\x1b[0m" if color else ""
+    c_bold = "\x1b[1m" if color else ""
+    c_dim = "\x1b[2m" if color else ""
+    c_green = "\x1b[32m" if color else ""
+    c_cyan = "\x1b[36m" if color else ""
+    c_yellow = "\x1b[33m" if color else ""
+    c_red = "\x1b[31m" if color else ""
+
+    v = view(records)
+    elapsed = v["t"] if v["final"] or now is None else now
+    st = status_of(v)
+    badge_color = {
+        "running": c_cyan,
+        "approved": c_green,
+        "needs_attention": c_yellow,
+        "stopped": c_red,
+    }[st]
+    badge_label = st.replace("_", " ").upper()
+
+    models = ""
+    if isinstance(meta, dict) and (meta.get("writer_model") or meta.get("reviewer_model")):
+        w = meta.get("writer_model") or meta.get("host") or ""
+        r = meta.get("reviewer_model") or ""
+        models = f" · {w} → {r}" if w and r else f" · {w or r}"
+
+    head_plain = short(
+        f"harness {task}{models} · {clock(elapsed)}"
+        + (f" · {v['head']}" if v["head"] else f" · {badge_label}"),
+        WIDTH + 20,
+    )
+    body = []  # list of (plain_text, colored_text)
+    colored_badge = f"{badge_color}{badge_label}{c_reset}{c_bold}"
+    body.append((head_plain, f"{c_bold}{head_plain.replace(badge_label, colored_badge)}{c_reset}"))
+
+    if waiting and not records and not v["final"]:
+        msg = f"  waiting for the run to start ({waiting})"
+        body.append((msg, f"{c_dim}{msg}{c_reset}"))
+
+    for item in v["done"]:
+        col = c_red if "failed" in item.lower() else c_green
+        body.append((item, f"{col}{item}{c_reset}"))
+
+    if v["stage"]:
+        line_txt = f"  → {v['stage']['text']} · {clock(elapsed - v['stage']['t'])}"
+        body.append((line_txt, f"{c_cyan}{line_txt}{c_reset}"))
+
+    for item in v["rest"]:
+        if item.lstrip().startswith("tests:"):
+            col = c_green if "tests: pass" in item else c_red
+            body.append((item, f"{col}{item}{c_reset}"))
+        elif "→" in item[:8]:
+            body.append((item, f"{c_cyan}{item}{c_reset}"))
+        elif "✓" in item[:8]:
+            body.append((item, f"{c_green}{item}{c_reset}"))
+        else:
+            body.append((item, f"{c_dim}{item}{c_reset}"))
+
+    flow = (diagram_data or {}).get("ascii") or []
+    if flow:
+        body.append(("  diagram:", f"{c_bold}  diagram:{c_reset}"))
+        for fl in flow:
+            fl_s = short(f"    {fl}", WIDTH + 16)
+            col = c_yellow if "⚠" in fl_s else c_dim
+            body.append((fl_s, f"{col}{fl_s}{c_reset}"))
+
+    width = max((len(p) for p, _ in body), default=40)
+    width = max(44, min(width, WIDTH + 24))
+    top = f"{c_dim}╭{'─' * (width + 2)}╮{c_reset}"
+    bot = f"{c_dim}╰{'─' * (width + 2)}╯{c_reset}"
+    rows = [top]
+    for plain, styled in body:
+        pad = " " * max(0, width - len(plain))
+        rows.append(f"{c_dim}│{c_reset} {styled}{pad} {c_dim}│{c_reset}")
+    rows.append(bot)
+    return rows

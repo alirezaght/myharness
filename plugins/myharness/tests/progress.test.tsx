@@ -201,3 +201,22 @@ test('a stale note from an earlier run is not shown for a run with no task id', 
   await w.clock.advance(5000)
   await call
 })
+
+test('the card shows the live logical diagram and model pair when present', async ($, on) => {
+  const DIAGRAM = '/repo/.git/myharness/tasks/t20261208-110821-1761c2/progress.diagram.json'
+  const w = world(on, {
+    [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 999 },
+    [VIEW]: { ...running, meta: { writer_model: 'opus', reviewer_model: 'fable' } },
+    [DIAGRAM]: {
+      ascii: ['callers(cli.py) ──▶ [★hosts.py (+12/-3)]', 'tests: test_hosts.py ✓'],
+    },
+  })
+  const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
+  await w.clock.advance(1000)
+  const ui = await $.ui.mount({ ...ROW, surface: 'terminal', props: { ...ROW.props, tool_use_id: w.id() } })
+  expect((await ui.find({ type: 'Text', text: /models:/ }))?.text).toBe('  models: opus → fable')
+  expect((await ui.find({ type: 'Text', text: /callers\(cli\.py\)/ }))?.text).toContain('★hosts.py')
+  await ui.unmount()
+  await w.clock.advance(5000)
+  await call
+})

@@ -1,0 +1,10 @@
+description = "Implement a request as the smallest change that fixes the cause via Harness (zero-token progress & logical diagram)."
+prompt = """
+Implement the following request using Harness (`--host gemini`):
+
+Request: {{args}}
+
+1. **Gap check.** Decide whether anything would change *what gets built* if answered differently: behavior, scope, data, compatibility, scale, trust, cost. Ask only when unknown and the answer changes the outcome (recommendation first). Record any answers via `harness amend <task>` on stdin.
+2. **Run.** Run `harness run --host gemini --spec-file -` (passing the request on stdin in a quoted heredoc, or `<task>` if already recorded). Append `--reviewer-host`, `--writer-model`, `--writer-effort`, `--reviewer-model`, or `--reviewer-effort` only if the developer asked to override defaults or cross-review for this session. Do not write the code yourself. In another terminal, the developer can watch the styled live card and logical diagram with `harness watch` or inspect the diagram with `harness diagram [--mermaid]`. If it prints `still running`, run `harness wait <task>` until it prints the result.
+3. **Report.** The printed result is complete (starts at `task <task>:`). Relay it verbatim with at most two sentences of summary; read no files or diffs and run no commands.
+"""

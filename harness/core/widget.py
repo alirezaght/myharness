@@ -16,7 +16,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import progress
+from . import diagram, progress
 from .store import task_index
 
 URI = "ui://myharness/progress.html"
@@ -24,19 +24,15 @@ MIME = "text/html;profile=mcp-app"
 TASK = re.compile(r"t\d{8}-\d{6}-[0-9a-f]{6}")
 STALE = 5.0  # seconds: a note or a result older than the widget is an earlier run's
 UI = {"csp": {"connectDomains": [], "resourceDomains": []}, "prefersBorder": True}
-TASK_ARG = {
-    "type": "string",
-    "description": "The task id (t…), as `harness run` prints it; omit for the run started next "
-    "or just now.",
-}
+TASK_ARG = {"type": "string", "description": "Task id (t…), or omit for the next/current run."}
 
 TOOLS = [
     {
         "name": "harness_progress",
         "title": "Harness progress",
-        "description": "Show a Harness run's live progress (stages, current step, tests, review, "
-        "elapsed time) in a widget that updates itself until the run ends. Call it once, just "
-        "before `harness run`.",
+        "description": (
+            "Show live Harness progress and logical diagram widget. Call once before `harness run`."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {"task": TASK_ARG},
@@ -54,13 +50,12 @@ TOOLS = [
     {
         "name": "harness_progress_view",
         "title": "Harness progress (widget refresh)",
-        "description": "The step list the Harness progress widget draws. The widget calls it; "
-        "there is no need to call it yourself.",
+        "description": "Widget refresh endpoint (called by widget UI).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "task": TASK_ARG,
-                "since": {"type": "number", "description": "When the widget opened (epoch s)."},
+                "since": {"type": "number", "description": "Widget open epoch s."},
             },
             "additionalProperties": False,
         },
@@ -97,6 +92,32 @@ def _folder(note, task):
     return None
 
 
+def _safe_json(folder, name):
+    path = Path(folder) / name
+    if path.is_symlink():
+        return None
+    return _json(path)
+
+
+def _result_summary(folder):
+    res = _safe_json(folder, "result.json")
+    if not isinstance(res, dict):
+        return None
+    usage = res.get("usage") or {}
+    return dict(
+        status=res.get("status"),
+        rounds=res.get("rounds"),
+        added=res.get("added"),
+        removed=res.get("removed"),
+        tokens=usage.get("tokens"),
+        breakdown=usage.get("breakdown"),
+        findings=res.get("findings") or [],
+        removal_candidates=res.get("removal_candidates") or [],
+        restore=res.get("restore"),
+        stop=res.get("stop"),
+    )
+
+
 def snapshot(task=None, since=None, now=None):
     """The step list for `task`, or for the run a fresh `latest` note names (one at most STALE
     seconds older than `since`). `waiting` while no run has written one yet."""
@@ -121,8 +142,24 @@ def snapshot(task=None, since=None, now=None):
     if view.get("final") and started + float(view.get("t") or 0) < since - STALE:
         return dict(waiting, task=task)  # the task's earlier run, until this one starts
     records = progress.read(folder)[0]
+    elapsed = float(view.get("t") or 0) if view.get("final") else max(0.0, now - started)
     lines = progress.render(task, records, now - started)
-    return dict(task=task, lines=lines, final=bool(view.get("final")), waiting=False)
+    diag = _safe_json(folder, diagram.FILE)
+    return dict(
+        task=task,
+        lines=lines,
+        final=bool(view.get("final")),
+        waiting=False,
+        status=progress.status_of(view),
+        started=started,
+        elapsed=round(elapsed, 1),
+        meta=view.get("meta"),
+        done=view.get("done") or [],
+        stage=view.get("stage"),
+        rest=view.get("rest") or [],
+        diagram=diag,
+        summary=_result_summary(folder) if view.get("final") else None,
+    )
 
 
 def _summary(shot):

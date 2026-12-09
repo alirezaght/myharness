@@ -25,12 +25,48 @@ type View = {
   rest: string[]
   final: boolean
   t: number
+  meta?: {
+    host?: string
+    writer_model?: string
+    reviewer_model?: string
+  }
 }
+type Diagram = { ascii?: string[] }
 type Note = { task: string; view: string; at: number }
 
 const clock = (seconds: number) => {
   const s = Math.max(0, Math.floor(seconds))
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
+const headColor = (card: Card): string | undefined => {
+  if (!card.final) {
+    return undefined
+  }
+  if (card.head.includes('APPROVED')) {
+    return 'green'
+  }
+  if (card.head.includes('NEEDS_ATTENTION')) {
+    return 'yellow'
+  }
+  if (card.head.includes('STOPPED')) {
+    return 'red'
+  }
+  return undefined
+}
+
+const lineColor = (line: string): string | undefined => {
+  const trimmed = line.trimStart()
+  if (trimmed.startsWith('tests:')) {
+    return trimmed.startsWith('tests: pass') ? 'green' : 'red'
+  }
+  if (trimmed.startsWith('✓')) {
+    return trimmed.toLowerCase().includes('failed') ? 'red' : 'green'
+  }
+  if (trimmed.startsWith('→')) {
+    return 'cyan'
+  }
+  return undefined
 }
 
 export const register: Register = on => {
@@ -69,11 +105,29 @@ export const register: Register = on => {
         }
         lines.push(...v.rest)
         const now = v.stage?.text ?? v.head
+        let diagram: string[] = []
+        try {
+          const diagramPath = found.view.replace(/progress\.view\.json$/, 'progress.diagram.json')
+          if (diagramPath !== found.view) {
+            const parsed: Diagram = JSON.parse(await $.fs.read(diagramPath))
+            if (Array.isArray(parsed.ascii)) {
+              diagram = parsed.ascii
+            }
+          }
+        } catch {
+          diagram = []
+        }
+        const models =
+          v.meta?.writer_model && v.meta?.reviewer_model
+            ? `${v.meta.writer_model} → ${v.meta.reviewer_model}`
+            : undefined
         return {
           head: `harness ${v.task} · ${clock(elapsed)}${v.head ? ` · ${v.head}` : ''}`,
           lines,
           status: `harness · ${now ? `${now} · ` : ''}${clock(elapsed)}`,
           final: v.final,
+          models,
+          diagram,
         }
       } catch {
         return null // not started yet, or no step list: nothing to draw
@@ -129,14 +183,38 @@ export const register: Register = on => {
     }
     const { Box, Text } = $.ui.resolve(e)
 
+    const hColor = headColor(value)
+
     return (
       <Box flexDirection="column">
         {await next(e)}
         <Box flexDirection="column" borderStyle="round" paddingLeft={1} paddingRight={1}>
-          <Text bold>{value.head}</Text>
-          {value.lines.map(line => (
-            <Text dimColor>{line}</Text>
-          ))}
+          <Text bold color={hColor}>
+            {value.head}
+          </Text>
+          {value.models ? <Text dimColor>{`  models: ${value.models}`}</Text> : null}
+          {value.lines.map((line, index) => {
+            const color = lineColor(line)
+            return color ? (
+              <Text key={`l-${index}`} color={color}>
+                {line}
+              </Text>
+            ) : (
+              <Text key={`l-${index}`} dimColor>
+                {line}
+              </Text>
+            )
+          })}
+          {value.diagram && value.diagram.length > 0 ? (
+            <>
+              <Text bold>{'  diagram:'}</Text>
+              {value.diagram.map((line, index) => (
+                <Text key={`d-${index}`} color={line.includes('⚠') ? 'yellow' : undefined} dimColor={!line.includes('⚠')}>
+                  {`    ${line}`}
+                </Text>
+              ))}
+            </>
+          ) : null}
         </Box>
       </Box>
     )

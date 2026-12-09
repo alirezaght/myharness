@@ -18,7 +18,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import hosts, progress
+from . import diagram, hosts, progress
 from .executor import ROUNDS, Run, compact
 from .stops import Stop
 from .store import Store, repository_of, task_index
@@ -230,9 +230,19 @@ def watch(store, task, interval=1.0):
                 except OSError:
                     quiet = 0
                 now = None if final or not records else records[-1]["t"] + quiet
-                lines = progress.render(task, records, now)
-                if not records and not final:
-                    lines.append(f"  waiting for the run to start ({row['status']})")
+                try:
+                    view_meta = json.loads((folder / progress.VIEW).read_text()).get("meta")
+                except (OSError, ValueError):
+                    view_meta = None
+                lines = progress.render_box(
+                    task,
+                    records,
+                    now,
+                    diagram_data=diagram.read(folder),
+                    meta=view_meta,
+                    color=True,
+                    waiting=row["status"] if not records and not final else None,
+                )
                 print("\x1b[H\x1b[2J" + "\n".join(lines), flush=True)
             else:
                 for record in new:
@@ -345,6 +355,11 @@ def main(argv=None):
     c = sub.add_parser("context", help="print the context packet a writer would get")
     c.add_argument("task", nargs="?", help="task id (default: the request on stdin)")
     c.add_argument("--repository", type=Path)
+    d = sub.add_parser("diagram", help="print a task's zero-token logical architecture diagram")
+    d.add_argument("task", nargs="?", help="task id (default: the latest task)")
+    d.add_argument("--repository", type=Path)
+    d.add_argument("--mermaid", action="store_true", help="output Mermaid flowchart syntax")
+    d.add_argument("--json", action="store_true", help="output structured diagram JSON")
     args = parser.parse_args(argv)
     if args.cmd == "intake":
         return intake(sys.stdin.read(), args.plain, args.antigravity)
@@ -387,6 +402,32 @@ def main(argv=None):
             print(text or "(no related context found)")
             print(json.dumps(stats), file=sys.stderr)
             return 0
+        if args.cmd == "diagram":
+            task = args.task or store.latest()
+            if not task:
+                raise Stop("unknown_task", "no tasks yet")
+            folder = store.folder(task)
+            data = diagram.read(folder)
+            if data is None:
+                row = store.get(task)
+                res = json.loads(row["result"]) if row.get("result") else {}
+                data = diagram.build(
+                    repo,
+                    base=res.get("base"),
+                    commit=res.get("commit"),
+                    changed=res.get("files"),
+                    analysis=res.get("analysis") or "",
+                    tests=res.get("tests"),
+                    findings=res.get("findings"),
+                    stage="verified" if res else "live",
+                )
+            if args.json:
+                print(json.dumps(data, indent=2))
+            elif args.mermaid:
+                print(data.get("mermaid") or "")
+            else:
+                print("\n".join(data.get("ascii") or ["(no modified files yet)"]))
+            return 0
         spec_text = None
         if args.spec_file:
             spec_text = (
@@ -408,6 +449,7 @@ def main(argv=None):
         if not args.foreground:
             started = start_worker(store, task, repo, args)
             return wait_for(store, task, args.wait, args.json, offset=0 if started else None)
+        announce(task, store.folder(task))
         run = Run(
             store,
             task,

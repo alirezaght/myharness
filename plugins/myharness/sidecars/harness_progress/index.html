@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Harness</title>
+  <script src="/preload.js"></script>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="header">
+      <div class="header-row">
+        <span id="title" class="title">Harness</span>
+        <span id="models" class="models"></span>
+        <span class="spacer"></span>
+        <span id="pill" class="pill"><span class="dot"></span><span id="pill-text">Idle</span></span>
+        <span id="clock" class="clock">0:00</span>
+      </div>
+      <div class="controls">
+        <select id="task-select" class="select" aria-label="Select Harness task"></select>
+        <span class="spacer"></span>
+        <span class="zero-tok" title="All live updates and logical diagrams run locally in code with zero LLM calls">0 tokens</span>
+      </div>
+      <nav class="tabs" role="tablist" aria-label="Harness views">
+        <button type="button" role="tab" class="tab active" data-tab="progress" aria-selected="true">Progress</button>
+        <button type="button" role="tab" class="tab" data-tab="diagram" aria-selected="false">Diagram</button>
+        <button type="button" role="tab" class="tab" data-tab="summary" aria-selected="false">Summary</button>
+      </nav>
+    </header>
+
+    <main class="main">
+      <section id="empty" class="empty">
+        <p class="empty-title">No Harness run active</p>
+        <p class="empty-body">Run <code>/harness &lt;request&gt;</code> in chat — live progress and the logical architecture diagram will appear here automatically.</p>
+      </section>
+
+      <section id="tab-progress" class="pane active hidden" role="tabpanel">
+        <div id="stepper" class="stepper"></div>
+        <div id="lines" class="rows"></div>
+        <div id="mini-flow" class="mini-flow hidden" title="Open Diagram tab"></div>
+      </section>
+
+      <section id="tab-diagram" class="pane hidden" role="tabpanel">
+        <div class="diag-bar">
+          <span id="diag-meta" class="meta">Logical architecture diagram</span>
+          <span class="spacer"></span>
+          <button id="copy-mmd" type="button" class="btn">Copy Mermaid</button>
+        </div>
+        <div id="svg-wrap" class="svg-wrap"><span class="muted">Waiting for file edits…</span></div>
+        <div id="inspector" class="inspector hidden"></div>
+        <dl id="why" class="why"></dl>
+      </section>
+
+      <section id="tab-summary" class="pane hidden" role="tabpanel">
+        <div id="summary-body" class="muted">Summary appears once the run finishes.</div>
+      </section>
+    </main>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

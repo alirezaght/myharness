@@ -76,20 +76,26 @@ Prerequisites: `git` and Python 3.13 or later.
 
    The change is left uncommitted in your checkout; Harness never rewrites it.
 
-## Watching a run
+## Watching a run & live logical diagram (0 model tokens)
 
 While `harness run` or `harness wait` works it prints short progress lines: Harness's stages,
 the writer's current action, each edit and command, test results with the first failing test, the
-review's verdict and the elapsed time. In Claude Code a hooks module (`hooks/progress.tsx`) draws
-the same step list live under the running command's row and in the status line, reading the
-task's `progress.view.json`; it costs no model tokens and draws nothing where there is no step
-list. In any terminal, `harness watch [task]` shows the live step list until the task is final.
+review's verdict and the elapsed time. Harness also builds a zero-token **logical architecture
+diagram** (`progress.diagram.json`) from the context graph, diff stats, `CHANGE` block, and test
+results (`Callers → Changed / Owner → Reused / Dependencies ← Tests`)—live during the run and
+verified after each round.
 
-In Codex the plugin bundles a small MCP server (`codex-mcp.json`, `harness.core.widget`, standard
-library only) whose `harness_progress` tool shows the same step list as a widget that refreshes
-itself every 2 s until the run is final. It reads only Harness's live notes and the progress files
-of the task folders they name: no shell, no network, no writes. The Codex skill calls it once just
-before `harness run`.
+- **Claude Code:** native Ink/React card (`hooks/progress.tsx`) under the running command's row and
+  in the status line, with semantic colors and an inline logical flow block (0 tokens, no HTML).
+- **Antigravity (`agy`):** native `sidecar_sdk` Auxiliary Side Pane (`sidecars/harness_progress/`,
+  themed via host `preload.js` tokens) with Progress, interactive Diagram (clickable node inspector
+  and Copy Mermaid), Summary, and recent-runs switcher, toggled via `[Harness](sidecar://myharness/harness_progress/)`
+  (0 tokens, no MCP server added).
+- **Codex:** native MCP Apps widget (`codex-mcp.json`, `harness.core.widget`) with the same
+  Progress / interactive Diagram / Summary views and 1 s local clock (0 tokens per refresh).
+- **Gemini CLI / any terminal:** native `/harness` slash command (`commands/harness.toml`), styled
+  ANSI rounded-box card in `harness watch [task]`, and `harness diagram [task] [--mermaid]`
+  (0 tokens, no MCP server added).
 
 ## Context graph
 
@@ -134,7 +140,8 @@ the Codex skill's launcher:
 |---|---|
 | `harness run [task] [--host claude\|codex\|gemini\|agy] [--reviewer-host ...] [--spec-file F\|-]` | implement and verify a task |
 | `harness amend <task>` | append clarifications (stdin) to a task's request |
-| `harness wait [task]` / `harness watch [task]` | wait for or watch a running task's live progress |
+| `harness wait [task]` / `harness watch [task]` | wait for or watch a running task's live card & diagram |
+| `harness diagram [task] [--mermaid]` | print a task's zero-token logical architecture diagram |
 | `harness status [task]` | the stored result of a task |
 | `harness context [task]` | the context packet a writer would get (request on stdin without a task) |
 | `harness run --mutants` | also run fast worker-reused, test-targeted diff mutants |

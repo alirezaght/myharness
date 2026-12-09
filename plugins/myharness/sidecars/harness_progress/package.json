@@ -1,0 +1,6 @@
+{
+  "name": "harness_progress",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Harness live progress and logical diagram sidecar"
+}

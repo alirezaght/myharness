@@ -26,6 +26,7 @@ def test_plugin_carries_only_the_request_path():
         "README.md",
         "codex-mcp.json",  # the Codex progress widget's server (#318)
         "codex-skills/harness/SKILL.md",
+        "commands/harness.toml",  # Gemini CLI native /harness slash command (#330)
         "gemini-extension.json",  # Gemini CLI extension manifest (#320)
         "hooks.json",  # Antigravity native PreInvocation intake hook (#320)
         "hooks/codex-hooks.json",
@@ -34,11 +35,34 @@ def test_plugin_carries_only_the_request_path():
         "plugin.json",  # Antigravity native plugin manifest (#320)
         "scripts/harness",
         "scripts/intake.py",
+        "sidecars/harness_progress/app.js",  # Antigravity native sidecar_sdk UI (#330)
+        "sidecars/harness_progress/index.html",
+        "sidecars/harness_progress/main.mjs",
+        "sidecars/harness_progress/package.json",
+        "sidecars/harness_progress/sidecar.json",
+        "sidecars/harness_progress/styles.css",
         "skills/harness/SKILL.md",
         "tests/progress.test.tsx",
         "types/index.d.ts",
     ]
     assert "mcpServers" not in json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())
+    assert "mcpServers" not in json.loads((PLUGIN / "gemini-extension.json").read_text())
+    assert not (PLUGIN / "mcp_config.json").exists()
+
+
+def test_antigravity_sidecar_and_gemini_command_manifests():
+    import tomllib
+
+    sidecar = json.loads((PLUGIN / "sidecars/harness_progress/sidecar.json").read_text())
+    assert sidecar["command"] == "node"
+    assert sidecar["args"] == ["main.mjs"]
+    assert sidecar["has_web_ui"] is True
+    assert sidecar["ui_config"]["views"][0]["entrypoint"] == "SIDECAR_UI_ENTRYPOINT_AUX_PANE"
+    main_js = (PLUGIN / "sidecars/harness_progress/main.mjs").read_text()
+    assert "from 'sidecar_sdk'" in main_js and "isSymbolicLink" in main_js
+
+    cmd = tomllib.loads((PLUGIN / "commands/harness.toml").read_text())
+    assert "--host gemini" in cmd["prompt"] and "harness watch" in cmd["prompt"]
 
 
 def test_codex_starts_the_progress_widget_server_through_the_plugin_launcher():

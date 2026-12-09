@@ -25,6 +25,7 @@ from . import (
     checks,
     context,
     coordination,
+    diagram,
     hosts,
     mutants,
     progress,
@@ -241,7 +242,17 @@ class Run:
         self.scans = {}
         self._graphs = {}  # commit -> Graph, cached per run (#321)
         self.context_stats = dict(writer=None, reviewers=[], remembered=0)
-        self.progress = progress.Progress(self.folder)
+        self.progress = progress.Progress(
+            self.folder,
+            meta=dict(
+                host=host,
+                writer_model=self.writer.model or host,
+                writer_effort=self.writer.effort,
+                reviewer_host=rev_host,
+                reviewer_model=self.reviewer_model,
+                reviewer_effort=reviewer_effort,
+            ),
+        )
 
     def graph(self, commit):
         """Cached `context.Graph` for `commit` within this run (#321)."""
@@ -661,6 +672,23 @@ class Run:
         cut = False
         settled = False
         reviewed = None
+        live_edited = []
+        base_graph = self._graphs.get(base)
+
+        def on_live_edit(rel_path):
+            if rel_path and rel_path not in live_edited:
+                live_edited.append(rel_path)
+                diagram.write(
+                    self.folder,
+                    diagram.build(
+                        self.repo,
+                        edited_paths=live_edited,
+                        graph=base_graph,
+                        analysis=self.analysis,
+                        stage="live",
+                    ),
+                )
+
         for round_ in range(1, self.rounds + 1):
             started = time.time()
             self.log(f"harness: round {round_}: writer")
@@ -668,7 +696,7 @@ class Run:
             if round_ > 1:
                 why = f" ({'cut' if cut else 'correction'}: {len(findings)} finding(s))"
             self.progress.stage(f"writer, round {round_}{why}", writer=True)
-            turn = self.progress.turn(self.writer.host, self.repo)
+            turn = self.progress.turn(self.writer.host, self.repo, on_edit=on_live_edit)
             try:
                 try:
                     reply = self.writer.send(prompt, listener=turn)
@@ -782,6 +810,24 @@ class Run:
                     verdict, review_findings = review_job.result()
                     if verdict:
                         reviewed = commit
+            try:
+                diagram.write(
+                    self.folder,
+                    diagram.build(
+                        self.repo,
+                        base=base,
+                        commit=commit,
+                        changed=changed,
+                        graph=self.graph(commit),
+                        analysis=self.analysis,
+                        arch=arch,
+                        tests=checked and checked.get("tests"),
+                        findings=review_findings,
+                        stage="verified",
+                    ),
+                )
+            except Exception:  # noqa: BLE001, S110 - diagram never affects the run
+                pass
             last_survivors = (checked and checked["mutants"] or {}).get("survivors", [])
             if not command:
                 self.note(Stop("no_test_command"))

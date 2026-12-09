@@ -1,5 +1,12 @@
 /** The step list drawn under one `harness run` or `harness wait` call. */
-export type Card = { head: string; lines: string[]; status: string; final: boolean }
+export type Card = {
+  head: string
+  lines: string[]
+  status: string
+  final: boolean
+  models?: string
+  diagram?: string[]
+}
 
 declare module 'claude-code' {
   interface PluginState {
