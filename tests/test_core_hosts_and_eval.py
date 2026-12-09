@@ -448,3 +448,66 @@ def test_cross_host_reviewer_and_default_writer_fallback(tmp_path, monkeypatch):
     ]
 
 
+def test_explicit_host_model_and_effort_defaults_ignore_user_settings_and_allow_overrides(tmp_path):
+    """Explicit defaults across all hosts; Claude never inherits model/effort from settings.json."""
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    (home / ".claude/settings.json").write_text(
+        json.dumps(
+            {
+                "model": "sonnet",
+                "effortLevel": "low",
+                "permissions": {"defaultMode": "acceptEdits"},
+            }
+        )
+    )
+    posture = hosts.claude_posture(home)
+    assert "model" not in posture and "effortLevel" not in posture
+
+    assert hosts.WRITER_MODEL == {
+        "claude": ("opus", "high"),
+        "codex": ("gpt-6.2-sol", "high"),
+        "gemini": ("gemini-4-neon-medium", None),
+        "agy": ("gemini-4-neon-medium", None),
+    }
+    assert hosts.REVIEWER_MODEL == {
+        "claude": "fable",
+        "codex": "gpt-6.2-astra",
+        "gemini": "gemini-4-neon-xhigh",
+        "agy": "gemini-4-neon-xhigh",
+    }
+
+    # Claude writer argv uses explicit opus/high even when settings.json says sonnet/low
+    cw = hosts.Session("claude", "writer", tmp_path, tmp_path, model="opus", effort="high", home=home)
+    c_argv = cw.adapter.build_argv(cw)
+    c_settings = json.loads(c_argv[c_argv.index("--settings") + 1])
+    assert (c_settings["model"], c_settings["effortLevel"]) == ("opus", "high")
+
+    # Codex writer argv uses explicit gpt-6.2-sol + high
+    xw = hosts.Session(
+        "codex", "writer", tmp_path, tmp_path, model="gpt-6.2-sol", effort="high", home=home
+    )
+    x_argv = xw.adapter.build_argv(xw)
+    assert x_argv[x_argv.index("-m") + 1] == "gpt-6.2-sol"
+    assert 'model_reasoning_effort="high"' in x_argv
+
+    # --writer-effort overrides default effort in Run while keeping default model
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.name", "t")
+    git(repo, "config", "user.email", "t@t")
+    (repo / "a.py").write_text("x = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "seed")
+    store = Store(repo)
+    task = store.create("Test effort override")
+    run = executor.Run(
+        store, task, repo, host="claude", writer_effort="low", reviewer_effort="high", home=home
+    )
+    assert (run.writer.model, run.writer.effort) == ("opus", "low")
+    rev = run.make_reviewer(1)
+    assert (rev.model, rev.effort) == ("fable", "high")
+
+
+

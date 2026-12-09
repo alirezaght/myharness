@@ -118,11 +118,12 @@ they belong to your own session. Set `MYHARNESS_TEST_SANDBOX=1` to additionally 
 under macOS `sandbox-exec` or Linux `bwrap` (denying credential directories and non-loopback
 network).
 
-Models: in Claude your default model writes and Fable reviews; in Codex Sol writes and Astra
-reviews; in Antigravity (`--host agy`) and Gemini CLI (`--host gemini`) `gemini-4-neon-medium`
-writes and `gemini-4-neon-xhigh` reviews. Pass `--reviewer-host` to review on a different host,
-or `--writer-model` / `--reviewer-model` to override. Any unavailable default falls back to your
-own model.
+Models (explicit defaults—not inherited from user settings):
+- **Claude (`--host claude`)**: `opus` (`high`) writes, `fable` (`medium`) reviews.
+- **Codex (`--host codex`)**: `gpt-6.2-sol` (`high`) writes, `gpt-6.2-astra` (`medium`) reviews.
+- **Antigravity (`--host agy`) & Gemini CLI (`--host gemini`)**: `gemini-4-neon-medium` writes, `gemini-4-neon-xhigh` reviews.
+
+Override for any session via CLI flags or chat (`--host`, `--reviewer-host`, `--writer-model`, `--writer-effort`, `--reviewer-model`, `--reviewer-effort`). Any unavailable default falls back cleanly to the host CLI's default model.
 
 ## Commands
 

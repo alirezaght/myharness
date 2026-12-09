@@ -3,7 +3,8 @@
 Every agent Harness starts gets only what its role needs:
 - the task and the repository's own instructions (its CLAUDE.md, AGENTS.md, GEMINI.md and
   .claude/rules); never the user's global instructions, user plugins, user hooks or MCP servers;
-- the user's sign-in, model, effort and permission mode, so it behaves like the user's session;
+- the user's sign-in and permission mode, while model and effort come from Harness's host defaults
+  or explicit session flags (never inherited from user settings);
 - a role tool allowlist: the writer edits, runs commands and uses the repository's own skills and
   agents; the reviewer has no tools at all (everything it needs is in its packet);
 - an environment without API keys, GitHub or cloud tokens (exact list plus generic secret-name
@@ -172,18 +173,15 @@ def agent_env(base=None):
 
 
 def claude_posture(home=None):
-    """The user's model, effort and permission mode, and nothing else from their settings; their
-    global instruction files are excluded (they address the user's own session, not an agent)."""
+    """The user's permission mode, and nothing else from their settings; their global instruction
+    files are excluded (they address the user's own session, not an agent). Model and effort come
+    from Harness's host defaults or explicit CLI flags, never inherited from user settings."""
     home = Path(home or Path.home())
     try:
         settings = json.loads((home / ".claude/settings.json").read_bytes())
     except (OSError, ValueError):
         settings = {}
-    posture = {
-        k: settings[k]
-        for k in ("model", "effortLevel", "skipAutoPermissionPrompt")
-        if k in settings
-    }
+    posture = {k: settings[k] for k in ("skipAutoPermissionPrompt",) if k in settings}
     mode = (settings.get("permissions") or {}).get("defaultMode")
     posture["permissions"] = {"defaultMode": mode or "acceptEdits"}
     posture["claudeMdExcludes"] = [
@@ -440,9 +438,9 @@ def _agy_parse(session, text, log, code):
 
 
 ADAPTERS = {
-    "claude": HostAdapter("claude", (None, None), "fable", _claude_argv, _claude_parse),
+    "claude": HostAdapter("claude", ("opus", "high"), "fable", _claude_argv, _claude_parse),
     "codex": HostAdapter(
-        "codex", ("gpt-6.2-sol", "medium"), "gpt-6.2-astra", _codex_argv, _codex_parse
+        "codex", ("gpt-6.2-sol", "high"), "gpt-6.2-astra", _codex_argv, _codex_parse
     ),
     "gemini": HostAdapter(
         "gemini", ("gemini-4-neon-medium", None), "gemini-4-neon-xhigh", _gemini_argv, _gemini_parse

@@ -184,6 +184,7 @@ class Run:
         use_mutants=False,
         reviewer_host=None,
         reviewer_executable=None,
+        writer_effort=None,
     ):
         self.store, self.task, self.repo = store, task, repo
         self.spec = store.get(task)["spec"]
@@ -193,6 +194,11 @@ class Run:
         reviewer_adapter = hosts.get_adapter(rev_host)
         default_model, default_effort = writer_adapter.writer_model
         self._explicit_writer_model = bool(writer_model)
+        resolved_writer_effort = (
+            writer_effort
+            if writer_effort is not None
+            else (None if writer_model else default_effort)
+        )
         self.writer = Session(
             host,
             "writer",
@@ -200,7 +206,7 @@ class Run:
             self.folder,
             executable,
             writer_model or default_model,
-            None if writer_model else default_effort,
+            resolved_writer_effort,
             home=home,
         )
         reviewer_model = reviewer_model or reviewer_adapter.reviewer_model

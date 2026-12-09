@@ -269,6 +269,7 @@ def start_worker(store, task, repo, args):
         ("--reviewer-host", getattr(args, "reviewer_host", None)),
         ("--reviewer-executable", getattr(args, "reviewer_executable", None)),
         ("--writer-model", args.writer_model),
+        ("--writer-effort", getattr(args, "writer_effort", None)),
         ("--reviewer-model", args.reviewer_model),
     ):
         if value:
@@ -313,6 +314,7 @@ def main(argv=None):
     r.add_argument("--executable")
     r.add_argument("--reviewer-executable")
     r.add_argument("--writer-model")
+    r.add_argument("--writer-effort")
     r.add_argument("--reviewer-model")
     r.add_argument("--reviewer-effort", default="medium")
     r.add_argument("--rounds", type=int, default=ROUNDS)
@@ -421,6 +423,7 @@ def main(argv=None):
             use_mutants=args.mutants,
             reviewer_host=args.reviewer_host,
             reviewer_executable=args.reviewer_executable,
+            writer_effort=args.writer_effort,
         )
         try:
             result = run.execute()  # records a stopped result itself before raising
