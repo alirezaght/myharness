@@ -3,31 +3,56 @@
 Harness implements a request with independent verification, at under twice the cost of using the
 model directly, and with a clearly better result.
 
-`/harness <request>` in Claude Code or Codex records the request, asks only what would change what
-gets built, and then runs the whole change in code:
+`/harness <request>` in **Claude Code**, **Codex**, **Antigravity (`agy`)**, or **Gemini CLI (`gemini`)**
+records the request, asks only what would change what gets built, and then runs the whole change in code:
 
-- One writer finds the cause first and makes the smallest change there. It ends with a CHANGE
-  block: the cause (or place), the owner, the change and the code it reuses.
-- Harness runs the tests on a frozen copy. Model-free slop and risk checks hand their finds to the
-  review as questions, not findings.
-- One review on a different model asks about the cause, what to remove, the requirement and the
-  risks.
-- Findings go back to the same writer (2 rounds by default). A round of removals only is not
-  reviewed again. With no round left, its candidates are listed and the change approved. If it
-  breaks the tests or grows the change, the result gives a restore line.
-- The result gives the size as `+added/-removed` lines. Mutants run only with `--mutants`.
+- **Cause-first writer:** One least-privilege writer finds the cause first and makes the smallest
+  change there, reusing existing code and keeping responsibilities cohesive within existing module
+  boundaries (pragmatic SOLID, no speculative abstractions; repo-specific methodologies stay in
+  the repository's own `AGENTS.md` / `CLAUDE.md`). It ends with a `CHANGE` block: the cause (or
+  place), the owner, the change and the code it reuses.
+- **Scoped checks & model-free signals:** Harness captures the change on a private Git ref (never
+  rewriting your checkout) and runs scoped tests on a frozen copy (linking top-level and nested
+  `node_modules`/`.venv`, classifying missing test tooling or untouched pre-existing base failures
+  as advisory). Model-free checks hand cited questions—not hard blocks—to the reviewer:
+  - **Slop:** unused/single-use helpers, new layers, near-duplicate logic, speculative locks,
+    broad catches, and format-only edits.
+  - **Security & scalability:** injection, TLS off, secret literals, missing sibling auth guards,
+    unsafe deserialization, path traversal, XSS, weak auth crypto, loop-nested I/O (N+1),
+    unbounded reads, and I/O held inside locks or transactions.
+  - **Module boundaries & coordination:** new import cycles, reversed package dependency
+    directions, cross-module private imports, mixed I/O in pure modules, and coordination patches.
+  - **Static test quality:** assertion-less, mock-only, or self-mocking tests, and untested
+    concurrency primitives.
+- **Independent tool-less review:** One fresh reviewer on a different model asks about the cause,
+  what to remove, requirements (including invented restrictions), and risks. Large diffs are
+  prioritized production-first and split into parallel batches; round-2 re-reviews send only the
+  correction delta and whole-change summary; broken Python syntax fast-fails before spending a
+  review call.
+- **Bounded corrections & cuts:** Findings return to the same writer (2 rounds by default; amended
+  re-runs preserve the task's original base snapshot). A removal-only round is not reviewed again
+  and must not grow the change or break tests (on `cut_failed`, the result gives a restore line).
+- **Results & opt-in mutants:** The result reports `+added/-removed` lines, test status, review
+  verdict, and per-category token usage (`input`, `cache_write`, `cache_read`, `output`). Fast
+  worker-reused, test-targeted mutation testing runs when asked (`--mutants`).
 
-A governed context graph gives the writer and the reviewer the cited code, tests, decisions and
-past findings that matter.
+A governed, import-aware **context graph** gives the writer and reviewer cited code, sibling
+conventions, tests, decisions, and file/package-level memory from earlier tasks—all built in code
+with zero model calls.
 
-- Plugin and usage: [plugins/myharness/README.md](plugins/myharness/README.md)
-- The 2× gate: [benchmarks/gate/README.md](benchmarks/gate/README.md)
-- Plan and status: [docs/refactor/PLAN.md](docs/refactor/PLAN.md)
+## Links
+
+- Plugin install & usage: [plugins/myharness/README.md](plugins/myharness/README.md)
+- The 2× benchmark gate: [benchmarks/gate/README.md](benchmarks/gate/README.md)
+- Plan and status log: [docs/refactor/PLAN.md](docs/refactor/PLAN.md)
 
 ## Development
 
 ```sh
 uv sync
 uv run pytest -q tests
-python3 scripts/build_plugin.py   # refresh the vendored copy after changing harness/
+uv run ruff check harness tests scripts benchmarks/gate
+python3 scripts/build_plugin.py            # refresh vendored plugin after changing harness/
+python3 scripts/build_plugin.py --check    # verify vendored plugin & manifests match
+python3 benchmarks/gate/eval_detectors.py  # fast offline check across benchmark variants
 ```

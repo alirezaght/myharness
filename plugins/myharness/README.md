@@ -38,24 +38,34 @@ Prerequisites: `git` and Python 3.13 or later.
 
 ## What happens on `/harness <request>`
 
-1. The UserPromptSubmit hook (`scripts/intake.py`) records the request verbatim as a task in
-   `<git dir>/myharness/state.db` and tells the session the task id. It never blocks a prompt.
+1. The prompt intake hook (`scripts/intake.py`, via `hooks/hooks.json` in Claude Code,
+   `hooks/codex-hooks.json` in Codex, or `hooks.json` `PreInvocation` in Antigravity) records the
+   request verbatim as a task in `<git dir>/myharness/state.db` and tells the session the task id.
+   It never blocks a prompt.
 2. The `harness` skill asks only the open questions that would change what gets built, records
    the answers with `harness amend`, and runs `harness run <task>`.
 3. `harness run` does the rest in code:
    - One writer session (restricted tools, least privilege) gets a cause-first brief. It finds the
      cause and makes the smallest change there, reusing existing code, with tests. It ends with a
      CHANGE block: the cause or place, the owner, the change and what it reuses.
-   - Harness captures the change. Model-free slop checks (removal candidates) and risk checks
-     (security, cost, scale) run on the diff. Their finds go to the review as questions.
-   - In parallel, Harness runs the delivered tests on a frozen copy and asks one fresh, tool-less
-     reviewer on a different model. The reviewer asks about the cause, what to remove, the
-     requirement and the risks. Mutants run too, only with `harness run --mutants`.
+   - Harness captures the change on a private ref (amended re-runs preserve the task's original
+     start snapshot on the same `HEAD`). Model-free checks—slop (including near-duplicate logic
+     and speculative locks), security & scalability risks (including missing sibling auth guards,
+     N+1 loop I/O, unbounded reads, and I/O in locks/transactions), repo-agnostic module boundary
+     checks (cycles, reversed dependencies, cross-module private access, mixed I/O in pure
+     modules), coordination checks, and static test-quality checks—hand their finds to the review
+     as cited questions.
+   - In parallel, Harness runs the scoped delivered tests on a frozen copy (linking top-level and
+     nested `node_modules`/`.venv`, classifying missing test tooling or untouched pre-existing
+     base failures as advisory) and asks one fresh, tool-less reviewer on a different model. Large
+     diffs are prioritized production-first and split into parallel review batches; round-2
+     re-reviews send only the correction diff plus a whole-change summary. Mutants run too, only
+     with `harness run --mutants` (reusing one frozen copy per worker and targeting covering tests).
    - Findings go back to the same writer session (2 rounds by default). A round that only removes
      code is not reviewed again. It must add nothing. With no round left, Harness lists the removal
      candidates and approves the change.
-   - The context graph gives the writer and the reviewer the cited code, tests, decisions and past
-     findings that matter for the request.
+   - The import-aware context graph gives the writer and the reviewer cited code, sibling
+     conventions, tests, decisions and file/package-level findings from earlier tasks.
 4. The session gets one result line and a few lines below it:
    - APPROVED or NEEDS_ATTENTION;
    - the size (`+added/-removed` lines), the tests, the review, the tokens and seconds;
@@ -100,24 +110,32 @@ store, so only changed files are read again.
 
 ## What spawned agents see
 
-The writer and the reviewer run in your repository with its own instructions: CLAUDE.md,
-AGENTS.md and .claude/rules. The writer can also use the repository's skills and agents. Your
-global `~/.claude/CLAUDE.md` and `~/.claude/rules`, user plugins, hooks, MCP servers and
-credentials are left out: they belong to your own session.
+The writer and the reviewer run in your repository with its own instructions: `CLAUDE.md`,
+`AGENTS.md`, `GEMINI.md` and `.claude/rules`. The writer can also use the repository's skills and
+agents. Your global user instructions, user plugins, hooks, MCP servers and credentials (including
+pattern-matched `*_API_KEY`, `*_SECRET`, `*_TOKEN`, `*_PASSWORD`, `DATABASE_URL`) are left out:
+they belong to your own session. Set `MYHARNESS_TEST_SANDBOX=1` to additionally run `run_tests`
+under macOS `sandbox-exec` or Linux `bwrap` (denying credential directories and non-loopback
+network).
 
 Models: in Claude your default model writes and Fable reviews; in Codex Sol writes and Astra
-reviews. A reviewer model that is unavailable falls back to your own.
+reviews; in Gemini CLI (`--host gemini`) and Antigravity (`--host agy`) your configured model is
+used unless overridden via `--writer-model` / `--reviewer-model`. A reviewer model that is
+unavailable falls back to your own.
 
 ## Commands
 
-`${CLAUDE_PLUGIN_ROOT}/scripts/harness` (Claude) or the Codex skill's launcher:
+`${CLAUDE_PLUGIN_ROOT}/scripts/harness` (Claude), `./scripts/harness` (Antigravity / Gemini), or
+the Codex skill's launcher:
 
 | Command | What it does |
 |---|---|
-| `harness run [task] [--spec-file F\|-]` | implement and verify a task |
+| `harness run [task] [--host claude\|codex\|gemini\|agy] [--spec-file F\|-]` | implement and verify a task |
 | `harness amend <task>` | append clarifications (stdin) to a task's request |
+| `harness wait [task]` / `harness watch [task]` | wait for or watch a running task's live progress |
 | `harness status [task]` | the stored result of a task |
 | `harness context [task]` | the context packet a writer would get (request on stdin without a task) |
+| `harness run --mutants` | also run fast worker-reused, test-targeted diff mutants |
 | `harness run --no-context` | run without the context graph (for comparison) |
 
 Exit codes: 0 approved, 2 needs attention, 3 stop (safety or setup; the message names the remedy).
