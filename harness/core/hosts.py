@@ -13,7 +13,9 @@ Every agent Harness starts gets only what its role needs:
 - for a Claude writer, deny rules on the user's key and login files and on push-like commands.
 
 Known gaps: Codex has no tool-less mode (its reviewer runs read-only, with a shell), and Codex
-still loads the user's ~/.codex/AGENTS.md; shell file reads rely on optional OS sandboxing
+still loads the user's ~/.codex/AGENTS.md; Antigravity (`agy`) has no `--tools ""` flag, so its
+reviewer enforces least privilege via `--settings` `permissions.deny` and
+`--disable-slash-commands`; shell file reads rely on optional OS sandboxing
 (`MYHARNESS_TEST_SANDBOX=1` in checks.py).
 
 Outward actions (issues, pushes, releases) are left to the developer's own session.
@@ -377,19 +379,60 @@ def _gemini_parse(session, text, log, code):
     return reply, sum(bd.values()), bd
 
 
+# Antigravity CLI (`agy`) session-only permission rules (--settings); deny overrides allow.
+AGY_WRITER_ALLOW = [
+    "read_file(*)",
+    "write_file(*)",
+    "command(*)",
+]
+AGY_WRITER_DENY = [
+    "read_file(~/.ssh/**)",
+    "read_file(~/.aws/**)",
+    "read_file(~/.config/gh/**)",
+    "read_file(~/.codex/**)",
+    "read_file(~/.claude/**)",
+    "read_file(~/.netrc)",
+    "read_file(~/.docker/**)",
+    "read_file(~/.kube/**)",
+    "command(git push*)",
+    "command(gh *)",
+    "command(ssh *)",
+    "command(scp *)",
+    "mcp(*)",
+]
+AGY_REVIEWER_DENY = [
+    "command(*)",
+    "write_file(*)",
+    "read_file(*)",
+    "mcp(*)",
+]
+
+
 def _agy_argv(session):
-    """Antigravity CLI (`agy`) headless stream-json invocation with least privilege (#320)."""
+    """Antigravity CLI (`agy`) headless stream-json invocation with least privilege (#320).
+
+    Uses `--input-format text` so the prompt is read from stdin (avoiding `-p` taking a subsequent
+    flag as the prompt and avoiding argv length limits on large review packets), disables slash
+    command/skill expansion, and applies session-only `--settings` permission rules.
+    """
+    if session.role == "writer":
+        perms = {"allow": AGY_WRITER_ALLOW, "deny": AGY_WRITER_DENY}
+    else:
+        perms = {"deny": AGY_REVIEWER_DENY}
     argv = [
         session.executable,
-        "-p",
+        "--input-format",
+        "text",
         "--output-format",
         "stream-json",
-        "--no-user-config",
+        "--disable-slash-commands",
+        "--settings",
+        json.dumps({"permissions": perms}),
     ]
-    if session.role != "writer":
-        argv += ["--tools", ""]
     if session.model:
         argv += ["--model", session.model]
+    if session.effort:
+        argv += ["--effort", session.effort]
     if session.thread:
         argv += ["--resume", session.thread]
     return argv
@@ -397,19 +440,46 @@ def _agy_argv(session):
 
 def _agy_parse(session, text, log, code):
     events = _events(text)
-    result_event = next((e for e in reversed(events) if e.get("type") == "result"), {})
+    result_event = next(
+        (e for e in reversed(events) if e.get("event") == "result" or e.get("type") == "result"),
+        {},
+    )
+    # Real `agy` nests fields under `{"event": "result", "result": {...}}`; also accept flat form.
+    payload = (
+        result_event["result"] if isinstance(result_event.get("result"), dict) else result_event
+    )
+    status = str(payload.get("status") or "").lower()
+    denied = payload.get("denied_actions") or []
+    reply_text = (
+        payload.get("response")
+        or (payload.get("result") if isinstance(payload.get("result"), str) else "")
+        or ""
+    )
     failed = (
         code
-        or result_event.get("is_error")
-        or result_event.get("status") == "error"
-        or any(e.get("type") == "error" for e in events)
+        or payload.get("is_error")
+        or status == "error"
+        or bool(payload.get("error"))
+        or (bool(denied) and not reply_text.strip())
+        or any(e.get("type") == "error" or e.get("event") == "error" for e in events)
     )
     if failed:
-        err_event = next((e for e in reversed(events) if e.get("type") == "error"), {})
+        err_event = next(
+            (e for e in reversed(events) if e.get("type") == "error" or e.get("event") == "error"),
+            {},
+        )
+        denied_msg = (
+            "denied actions: "
+            + ", ".join(str(a.get("action") if isinstance(a, dict) else a) for a in denied)
+            if denied
+            else ""
+        )
         detail = str(
-            result_event.get("result")
-            or result_event.get("error")
+            payload.get("error")
+            or (payload.get("result") if isinstance(payload.get("result"), str) else "")
             or err_event.get("message")
+            or err_event.get("error")
+            or denied_msg
             or _tail(log.with_suffix(".err"), code)
         ).strip()
         kind = (
@@ -419,19 +489,35 @@ def _agy_parse(session, text, log, code):
         )
         raise Stop(kind, f"{session.role}: {detail[:300]} (log {log})")
     for e in events:
-        if e.get("session_id") or e.get("conversation_id"):
-            session.thread = e.get("session_id") or e.get("conversation_id")
-    chunks = [
-        str(e.get("content") or e.get("text") or "")
-        for e in events
-        if e.get("type") in ("message", "assistant") and (e.get("role") in (None, "assistant"))
-    ]
-    reply = result_event.get("result") or result_event.get("response") or "".join(chunks)
-    u = result_event.get("usage") or {}
+        sub = e.get("result") if isinstance(e.get("result"), dict) else {}
+        upd = e.get("step_update") if isinstance(e.get("step_update"), dict) else {}
+        cid = (
+            e.get("conversation_id")
+            or e.get("session_id")
+            or sub.get("conversation_id")
+            or upd.get("conversation_id")
+        )
+        if cid:
+            session.thread = cid
+    chunks = []
+    for e in events:
+        if e.get("event") == "step_update":
+            upd = e.get("step_update") or {}
+            if upd.get("step_type") == "agent_response" and upd.get("text_delta"):
+                chunks.append(str(upd["text_delta"]))
+        elif e.get("type") in ("message", "assistant") and e.get("role") in (None, "assistant"):
+            chunks.append(str(e.get("content") or e.get("text") or ""))
+    reply = reply_text or "".join(chunks)
+    u = payload.get("usage") or {}
     bd = dict(
         input=int(u.get("input_tokens") or u.get("input") or 0),
         cache_write=int(u.get("cache_creation_input_tokens") or u.get("cache_write") or 0),
-        cache_read=int(u.get("cache_read_input_tokens") or u.get("cached") or 0),
+        cache_read=int(
+            u.get("cache_read_tokens")
+            or u.get("cache_read_input_tokens")
+            or u.get("cached")
+            or 0
+        ),
         output=int(u.get("output_tokens") or u.get("output") or 0),
     )
     return reply, sum(bd.values()), bd

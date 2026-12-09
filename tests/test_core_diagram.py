@@ -136,11 +136,12 @@ def test_foreground_run_announces_live_writes_diagram_and_cli_diagram_works(tmp_
             from pathlib import Path
             sys.stdin.read()
             argv = sys.argv[1:]
-            if "--tools" in argv:
+            perms = json.loads(argv[argv.index("--settings") + 1])["permissions"]
+            if "allow" not in perms:
                 reply = json.dumps(dict(verdict="APPROVE", findings=[]))
-                print(json.dumps(dict(type="result", session_id="rev", result=reply, usage=dict(input_tokens=10, output_tokens=5))))
+                print(json.dumps(dict(event="result", result=dict(conversation_id="rev", status="SUCCESS", response=reply, usage=dict(input_tokens=10, output_tokens=5)))))
                 raise SystemExit(0)
-            print(json.dumps(dict(type="tool_use", id="e1", name="replace_file_content", input=dict(TargetFile="billing.py"))), flush=True)
+            print(json.dumps(dict(event="step_update", step_update=dict(step_index=1, state="ACTIVE", step_type="tool", tool_name="replace_file_content", tool_info=dict(name="replace_file_content", parameters=dict(TargetFile="billing.py"))))), flush=True)
             Path("billing.py").write_text("from util import normalize\\n\\ndef charge(amount):\\n    return min(100, normalize(amount))\\n")
             Path("test_billing.py").write_text("from billing import charge\\n\\ndef test_charge():\\n    assert charge(150) == 100\\n")
             reply = (
@@ -151,7 +152,7 @@ def test_foreground_run_announces_live_writes_diagram_and_cli_diagram_works(tmp_
                 "REUSE: util.normalize\\n"
                 "TEST_COMMAND: {sys.executable} -m pytest -q -p no:cacheprovider"
             )
-            print(json.dumps(dict(type="result", session_id="wr", result=reply, usage=dict(input_tokens=40, output_tokens=15))))
+            print(json.dumps(dict(event="result", result=dict(conversation_id="wr", status="SUCCESS", response=reply, usage=dict(input_tokens=40, output_tokens=15)))))
         """)
     )
     fake_agy.chmod(fake_agy.stat().st_mode | stat.S_IXUSR)

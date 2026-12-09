@@ -22,7 +22,7 @@ def git(repo, *argv):
 
 
 def make_fake_host(path, host_kind):
-    """Create a fake `gemini` or `agy` CLI executable that speaks stream-json."""
+    """Create a fake `gemini` or `agy` CLI executable that speaks real stream-json."""
     script = textwrap.dedent(f"""\
         #!{sys.executable}
         import json, os, sys
@@ -30,14 +30,31 @@ def make_fake_host(path, host_kind):
 
         prompt = sys.stdin.read()
         argv = sys.argv[1:]
+        if {host_kind!r} == "agy":
+            # Enforce real `agy` CLI flags: no `-p` ordering trap, no `--no-user-config` / `--tools`.
+            for bad in ("-p", "--no-user-config", "--tools"):
+                if bad in argv:
+                    sys.stderr.write(f"flags provided but not defined: {{bad}}\\n")
+                    raise SystemExit(2)
+            assert argv[argv.index("--input-format") + 1] == "text"
+            assert argv[argv.index("--output-format") + 1] == "stream-json"
+            perms = json.loads(argv[argv.index("--settings") + 1])["permissions"]
+            is_reviewer = "allow" not in perms
+        else:
+            is_reviewer = "--allowed-tools" in argv
         calls_file = Path(os.environ["FAKE_CALLS"])
         calls = json.loads(calls_file.read_text()) if calls_file.exists() else []
-        is_reviewer = ("--allowed-tools" in argv) or ("--tools" in argv)
         calls.append(dict(argv=argv, role="reviewer" if is_reviewer else "writer", prompt=prompt))
         calls_file.write_text(json.dumps(calls))
 
         if os.environ.get("FAKE_AUTH_ERR") == "1":
-            print(json.dumps(dict(type="error", message="Please login to authenticate")))
+            if {host_kind!r} == "gemini":
+                print(json.dumps(dict(type="error", message="Please login to authenticate")))
+            else:
+                print(json.dumps(dict(
+                    event="result",
+                    result=dict(status="ERROR", error="Please login to authenticate"),
+                )))
             raise SystemExit(1)
 
         if is_reviewer:
@@ -51,11 +68,15 @@ def make_fake_host(path, host_kind):
                     stats=dict(tokens=dict(input=100, cached=20, output=30)),
                 )))
             else:
+                print(json.dumps(dict(event="init", conversation_id="agy-rev-1")))
                 print(json.dumps(dict(
-                    type="result",
-                    session_id="agy-rev-1",
-                    result=reply,
-                    usage=dict(input_tokens=110, cache_read_input_tokens=15, output_tokens=25),
+                    event="result",
+                    result=dict(
+                        conversation_id="agy-rev-1",
+                        status="SUCCESS",
+                        response=reply,
+                        usage=dict(input_tokens=110, cache_read_tokens=15, output_tokens=25),
+                    ),
                 )))
             raise SystemExit(0)
 
@@ -82,12 +103,37 @@ def make_fake_host(path, host_kind):
                 stats=dict(tokens=dict(input=200, cached=50, output=40)),
             )))
         else:
-            print(json.dumps(dict(type="tool_use", id="t1", name="write_file", input=dict(path="calc.py"))))
+            print(json.dumps(dict(event="init", conversation_id="agy-w-1")))
             print(json.dumps(dict(
-                type="result",
-                session_id="agy-w-1",
-                result=reply,
-                usage=dict(input_tokens=210, cache_read_input_tokens=40, output_tokens=35),
+                event="step_update",
+                step_update=dict(
+                    conversation_id="agy-w-1",
+                    step_index=2,
+                    state="ACTIVE",
+                    step_type="tool",
+                    tool_name="write_file",
+                    tool_info=dict(name="write_file", parameters=dict(Path="calc.py")),
+                ),
+            )))
+            print(json.dumps(dict(
+                event="step_update",
+                step_update=dict(
+                    conversation_id="agy-w-1",
+                    step_index=2,
+                    state="DONE",
+                    step_type="tool",
+                    tool_name="write_file",
+                    tool_info=dict(name="write_file", parameters=dict(Path="calc.py")),
+                ),
+            )))
+            print(json.dumps(dict(
+                event="result",
+                result=dict(
+                    conversation_id="agy-w-1",
+                    status="SUCCESS",
+                    response=reply,
+                    usage=dict(input_tokens=210, cache_read_tokens=40, output_tokens=35),
+                ),
             )))
     """)
     path.write_text(script)
@@ -236,13 +282,17 @@ def test_rerun_after_amend_reviews_whole_task_diff_against_original_base(tmp_pat
             argv = sys.argv[1:]
             calls_file = Path(os.environ["FAKE_CALLS"])
             calls = json.loads(calls_file.read_text()) if calls_file.exists() else []
-            is_rev = "--tools" in argv
+            perms = json.loads(argv[argv.index("--settings") + 1])["permissions"]
+            is_rev = "allow" not in perms
             calls.append(dict(role="reviewer" if is_rev else "writer", prompt=prompt))
             calls_file.write_text(json.dumps(calls))
             if is_rev:
                 verdict = "REQUEST_CHANGES" if len([c for c in calls if c["role"] == "reviewer"]) == 1 else "APPROVE"
                 findings = [dict(kind="requirement", where="a.py:1", problem="check a")] if verdict != "APPROVE" else []
-                print(json.dumps(dict(type="result", session_id="r", result=json.dumps(dict(verdict=verdict, findings=findings)))))
+                print(json.dumps(dict(
+                    event="result",
+                    result=dict(conversation_id="r", status="SUCCESS", response=json.dumps(dict(verdict=verdict, findings=findings))),
+                )))
                 raise SystemExit(0)
             turn = len([c for c in calls if c["role"] == "writer"])
             if turn == 1:
@@ -250,7 +300,10 @@ def test_rerun_after_amend_reviews_whole_task_diff_against_original_base(tmp_pat
                 Path("b.py").write_text("B = 2\\n")
             else:
                 Path("b.py").write_text("B = 3\\n")
-            print(json.dumps(dict(type="result", session_id="w", result="TEST_COMMAND: {sys.executable} -m pytest -q -p no:cacheprovider")))
+            print(json.dumps(dict(
+                event="result",
+                result=dict(conversation_id="w", status="SUCCESS", response="TEST_COMMAND: {sys.executable} -m pytest -q -p no:cacheprovider"),
+            )))
         """)
     )
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
@@ -341,15 +394,21 @@ def test_cross_host_reviewer_and_default_writer_fallback(tmp_path, monkeypatch):
             calls.append(dict(host="agy", argv=argv))
             calls_file.write_text(json.dumps(calls))
             if "--model" in argv:
-                print(json.dumps(dict(type="error", message="model gemini-4-neon-medium not found")))
+                print(json.dumps(dict(
+                    event="result",
+                    result=dict(status="ERROR", error="model gemini-4-neon-medium not found"),
+                )))
                 raise SystemExit(1)
             Path("calc.py").write_text("def clamp(x):\\n    return 10 if x > 10 else x\\n")
             Path("test_calc.py").write_text("from calc import clamp\\n\\ndef test_clamp():\\n    assert clamp(15) == 10\\n")
             print(json.dumps(dict(
-                type="result",
-                session_id="agy-fb",
-                result="TEST_COMMAND: {sys.executable} -m pytest -q -p no:cacheprovider",
-                usage=dict(input_tokens=50, output_tokens=10),
+                event="result",
+                result=dict(
+                    conversation_id="agy-fb",
+                    status="SUCCESS",
+                    response="TEST_COMMAND: {sys.executable} -m pytest -q -p no:cacheprovider",
+                    usage=dict(input_tokens=50, output_tokens=10),
+                ),
             )))
         """)
     )
@@ -508,6 +567,185 @@ def test_explicit_host_model_and_effort_defaults_ignore_user_settings_and_allow_
     assert (run.writer.model, run.writer.effort) == ("opus", "low")
     rev = run.make_reviewer(1)
     assert (rev.model, rev.effort) == ("fable", "high")
+
+
+def test_agy_cli_flags_permissions_and_real_stream_json_parsing(tmp_path):
+    """`agy` uses stdin (`--input-format text`), valid flags, least-privilege `--settings`, and real NDJSON."""
+    writer = hosts.Session(
+        "agy", "writer", tmp_path, tmp_path, model="gemini-4-neon-medium", effort="high"
+    )
+    writer.thread = "conv-123"
+    w_argv = writer.adapter.build_argv(writer)
+    for bad in ("-p", "--print", "--no-user-config", "--tools"):
+        assert bad not in w_argv
+    assert w_argv[w_argv.index("--input-format") + 1] == "text"
+    assert w_argv[w_argv.index("--output-format") + 1] == "stream-json"
+    assert "--disable-slash-commands" in w_argv
+    assert w_argv[w_argv.index("--model") + 1] == "gemini-4-neon-medium"
+    assert w_argv[w_argv.index("--effort") + 1] == "high"
+    assert w_argv[w_argv.index("--resume") + 1] == "conv-123"
+    w_perms = json.loads(w_argv[w_argv.index("--settings") + 1])["permissions"]
+    assert "write_file(*)" in w_perms["allow"] and "command(*)" in w_perms["allow"]
+    assert "command(git push*)" in w_perms["deny"] and "mcp(*)" in w_perms["deny"]
+
+    reviewer = hosts.Session("agy", "reviewer", tmp_path, tmp_path, model="gemini-4-neon-xhigh")
+    r_argv = reviewer.adapter.build_argv(reviewer)
+    r_perms = json.loads(r_argv[r_argv.index("--settings") + 1])["permissions"]
+    assert "allow" not in r_perms
+    assert {"command(*)", "write_file(*)", "read_file(*)", "mcp(*)"}.issubset(set(r_perms["deny"]))
+
+    # Real `agy` NDJSON parsing: init + streamed step_update + nested result with cache_read_tokens
+    log = tmp_path / "writer-1.log"
+    stream = "\n".join(
+        [
+            json.dumps({"event": "init", "conversation_id": "conv-real-1"}),
+            json.dumps(
+                {
+                    "event": "step_update",
+                    "step_update": {
+                        "conversation_id": "conv-real-1",
+                        "step_index": 1,
+                        "state": "ACTIVE",
+                        "step_type": "agent_response",
+                        "text_delta": "Hello ",
+                    },
+                }
+            ),
+            json.dumps(
+                {
+                    "event": "step_update",
+                    "step_update": {
+                        "conversation_id": "conv-real-1",
+                        "step_index": 1,
+                        "state": "DONE",
+                        "step_type": "agent_response",
+                        "text_delta": "world",
+                    },
+                }
+            ),
+            json.dumps(
+                {
+                    "event": "result",
+                    "result": {
+                        "conversation_id": "conv-real-1",
+                        "status": "SUCCESS",
+                        "response": "Hello world\n",
+                        "usage": {
+                            "input_tokens": 1000,
+                            "output_tokens": 50,
+                            "thinking_tokens": 20,
+                            "cache_read_tokens": 800,
+                            "total_tokens": 1050,
+                        },
+                    },
+                }
+            ),
+        ]
+    )
+    sess = hosts.Session("agy", "writer", tmp_path, tmp_path)
+    reply, total, bd = hosts._agy_parse(sess, stream, log, 0)
+    assert reply == "Hello world\n"
+    assert sess.thread == "conv-real-1"
+    assert bd == {"input": 1000, "cache_write": 0, "cache_read": 800, "output": 50}
+    assert total == 1850
+
+    # Denied action with empty response raises writer_failed rather than silent empty success
+    denied_stream = json.dumps(
+        {
+            "event": "result",
+            "result": {
+                "conversation_id": "conv-denied",
+                "status": "SUCCESS",
+                "response": "",
+                "denied_actions": [{"action": "write_file", "display_name": "Edit"}],
+            },
+        }
+    )
+    with pytest.raises(hosts.Stop) as exc:
+        hosts._agy_parse(sess, denied_stream, log, 0)
+    assert exc.value.code == "writer_failed" and "write_file" in exc.value.detail
+
+    # Real `agy` step_update live progress deduplicates ACTIVE->DONE tool steps and buffers text
+    edited = []
+    prog = progress.Progress(tmp_path)
+    turn = prog.turn("agy", "/repo", on_edit=edited.append)
+    turn(
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 1,
+                "state": "ACTIVE",
+                "step_type": "tool",
+                "tool_name": "read_file",
+                "tool_info": {"name": "read_file", "parameters": {"Path": "/repo/a.py"}},
+            },
+        }
+    )
+    turn(
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 1,
+                "state": "DONE",
+                "step_type": "tool",
+                "tool_name": "read_file",
+                "tool_info": {"name": "read_file", "parameters": {"Path": "/repo/a.py"}},
+            },
+        }
+    )
+    turn(
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 2,
+                "state": "ACTIVE",
+                "step_type": "tool",
+                "tool_name": "write_file",
+                "tool_info": {"name": "write_file", "parameters": {"Path": "/repo/a.py"}},
+            },
+        }
+    )
+    turn(
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 2,
+                "state": "DONE",
+                "step_type": "tool",
+                "tool_name": "write_file",
+                "tool_info": {"name": "write_file", "parameters": {"Path": "/repo/a.py"}},
+            },
+        }
+    )
+    turn(
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 3,
+                "state": "ACTIVE",
+                "step_type": "agent_response",
+                "text_delta": "Updated ",
+            },
+        }
+    )
+    turn(
+        {
+            "event": "step_update",
+            "step_update": {
+                "step_index": 3,
+                "state": "DONE",
+                "step_type": "agent_response",
+                "text_delta": "a.py cleanly.",
+            },
+        }
+    )
+    turn.close()
+    assert edited == ["a.py"]
+    texts = [r["text"] for r in progress.read(tmp_path)[0]]
+    assert "read 1 file(s)" in texts
+    assert texts.count("edit a.py") == 1
+    assert "Updated a.py cleanly." in texts
+
 
 
 

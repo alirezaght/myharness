@@ -172,6 +172,8 @@ class Turn:
         self.listed = []  # a numbered list, the plan once a `Step N:` line follows it
         self.reads = self.searches = 0
         self.commands = {}  # tool id -> command, for the result that follows
+        self._seen_tools = set()  # step keys already counted across ACTIVE -> DONE
+        self._agy_text = {}  # step_index -> accumulated agent_response text_delta chunks
         self.closed = False
 
     def __call__(self, event):
@@ -316,6 +318,35 @@ class Turn:
                 self.result(key, str(event.get("output") or ""), failed)
 
     def _agy(self, event):
+        if event.get("event") == "step_update":
+            upd = event.get("step_update") or {}
+            step_type = upd.get("step_type")
+            state = upd.get("state")
+            step_idx = upd.get("step_index")
+            if step_type == "agent_response":
+                delta = upd.get("text_delta") or ""
+                if delta:
+                    self._agy_text[step_idx] = self._agy_text.get(step_idx, "") + str(delta)
+                if state == "DONE":
+                    text = self._agy_text.pop(step_idx, "")
+                    if text:
+                        self.text(text)
+            elif step_type == "tool":
+                info = upd.get("tool_info") or {}
+                name = upd.get("tool_name") or info.get("name") or ""
+                args = info.get("parameters") or {}
+                key = f"step-{step_idx}"
+                if key not in self._seen_tools:
+                    self._seen_tools.add(key)
+                    self._generic_tool(key, name, args)
+                if state in ("DONE", "ERROR") and key in self.commands:
+                    err = info.get("error") or {}
+                    output = info.get("output") or (
+                        err.get("message") if isinstance(err, dict) else err
+                    )
+                    failed = state == "ERROR" or bool(err)
+                    self.result(key, str(output or ""), failed)
+            return
         kind = event.get("type")
         if kind in ("message", "assistant"):
             if event.get("message"):
