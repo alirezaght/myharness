@@ -87,6 +87,8 @@ verified after each round.
 
 - **Claude Code:** native Ink/React card (`hooks/progress.tsx`) under the running command's row and
   in the status line, with semantic colors and an inline logical flow block (0 tokens, no HTML).
+  Where the host renders MCP Apps (the Claude desktop app), the skill also opens the same widget
+  Codex shows (`claude-mcp.json`, `harness.core.widget`): one tool call, 0 tokens per refresh.
 - **Antigravity (`agy`):** native `sidecar_sdk` Auxiliary Side Pane (`sidecars/harness_progress/`,
   themed via host `preload.js` tokens) with Progress, interactive Diagram (clickable node inspector
   and Copy Mermaid), Summary, and recent-runs switcher, toggled via `[Harness](sidecar://myharness/harness_progress/)`

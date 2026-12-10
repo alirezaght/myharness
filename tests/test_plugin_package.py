@@ -24,6 +24,7 @@ def test_plugin_carries_only_the_request_path():
         ".claude-plugin/plugin.json",
         ".codex-plugin/plugin.json",
         "README.md",
+        "claude-mcp.json",  # the Claude Code progress widget's server
         "codex-mcp.json",  # the Codex progress widget's server (#318)
         "codex-skills/harness/SKILL.md",
         "commands/harness.toml",  # Gemini CLI native /harness slash command (#330)
@@ -45,7 +46,6 @@ def test_plugin_carries_only_the_request_path():
         "tests/progress.test.tsx",
         "types/index.d.ts",
     ]
-    assert "mcpServers" not in json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())
     assert "mcpServers" not in json.loads((PLUGIN / "gemini-extension.json").read_text())
     assert not (PLUGIN / "mcp_config.json").exists()
 
@@ -67,8 +67,7 @@ def test_antigravity_sidecar_and_gemini_command_manifests():
 
 
 def test_codex_starts_the_progress_widget_server_through_the_plugin_launcher():
-    # Codex bundles it; Claude Code loads no MCP server from the plugin (it reads a root
-    # `.mcp.json`, so there is none). The server runs the vendored package, as `harness` does.
+    # The server runs the vendored package, as `harness` does.
     manifest = json.loads((PLUGIN / ".codex-plugin/plugin.json").read_text())
     assert manifest["mcpServers"] == "./codex-mcp.json"
     assert not (PLUGIN / ".mcp.json").exists()
@@ -77,6 +76,27 @@ def test_codex_starts_the_progress_widget_server_through_the_plugin_launcher():
     assert server["args"] == ["./scripts/harness", "-m", "harness.core.widget"]
     assert "XDG_STATE_HOME" in server["env_vars"]  # where `harness run` leaves its notes
     assert (PLUGIN / "vendor/harness/harness/core/widget.html").is_file()
+
+
+def test_claude_code_starts_the_same_widget_server_and_its_skill_opens_the_widget():
+    # In the Claude desktop app the Ink card under the Bash row is not drawn, so the run's live
+    # view there is the MCP Apps widget Codex already shows: the same server, started from the
+    # plugin's own folder whatever the session's working directory is.
+    manifest = json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())
+    assert manifest["mcpServers"] == "./claude-mcp.json"
+    assert not (PLUGIN / ".mcp.json").exists()  # one declaration, not two
+    servers = json.loads((PLUGIN / "claude-mcp.json").read_text())["mcpServers"]
+    assert servers["myharness"]["command"] == "python3"
+    assert servers["myharness"]["args"] == [
+        "${CLAUDE_PLUGIN_ROOT}/scripts/harness",
+        "-m",
+        "harness.core.widget",
+    ]
+    assert "cwd" not in servers["myharness"]  # Claude Code documents no `cwd` for plugin servers
+    text = (PLUGIN / "skills/harness/SKILL.md").read_text()
+    run = text[text.index("2. **Run.**") : text.index("3. **Report.**")]
+    assert run.index("`harness_progress`") < run.index("run <task>")  # shown before the run starts
+    assert "skip it if unavailable" in run
 
 
 def test_skills_stay_small():
