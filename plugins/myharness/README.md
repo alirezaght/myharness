@@ -87,8 +87,10 @@ verified after each round.
 
 - **Claude Code:** native Ink/React card (`hooks/progress.tsx`) under the running command's row and
   in the status line, with semantic colors and an inline logical flow block (0 tokens, no HTML).
-  Where the host renders MCP Apps (the Claude desktop app), the skill also opens the same widget
-  Codex shows (`claude-mcp.json`, `harness.core.widget`): one tool call, 0 tokens per refresh.
+  The Claude desktop app draws that card once, not live, so there the skill opens the run's live
+  page (`harness view`: the same Progress / Diagram / Summary views, served on 127.0.0.1 under a
+  random path) in the browser pane beside the chat. The MCP Apps widget Codex shows is bundled
+  too (`claude-mcp.json`) for a Claude host that renders it.
 - **Antigravity (`agy`):** native `sidecar_sdk` Auxiliary Side Pane (`sidecars/harness_progress/`,
   themed via host `preload.js` tokens) with Progress, interactive Diagram (clickable node inspector
   and Copy Mermaid), Summary, and recent-runs switcher, toggled via `[Harness](sidecar://myharness/harness_progress/)`
@@ -143,6 +145,7 @@ the Codex skill's launcher:
 | `harness run [task] [--host claude\|codex\|gemini\|agy] [--reviewer-host ...] [--spec-file F\|-]` | implement and verify a task |
 | `harness amend <task>` | append clarifications (stdin) to a task's request |
 | `harness wait [task]` / `harness watch [task]` | wait for or watch a running task's live card & diagram |
+| `harness view [task]` | print the address of the run's live page (Progress, Diagram, Summary) for a browser pane |
 | `harness diagram [task] [--mermaid]` | print a task's zero-token logical architecture diagram |
 | `harness evolve [--report\|--propose [--branch]\|--reject ID]` | mine recurring findings & noisy checks; propose verified repo-local or core rules |
 | `harness status [task]` | the stored result of a task |

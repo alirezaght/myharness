@@ -64,6 +64,31 @@ def test_graph_resolves_imported_symbol_beyond_ambiguous_threshold(tmp_path, mon
     assert callees == ["mod2/repo.py::save"]
 
 
+def test_a_call_is_linked_by_name_only_within_the_callers_language(tmp_path, monkeypatch):
+    # #334: a TypeScript module exporting `accept` was drawn as called by Python and Go files that
+    # only have a function of that name, and as covered by their tests
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    r = tmp_path / "r"
+    head = init_repo(
+        r,
+        {
+            "web/state.ts": "export function accept(decision) {\n  return decision\n}\n",
+            "web/page.tsx": "export function render() {\n  return accept(1)\n}\n",
+            "svc/usecase.py": "def run(item):\n    return accept(item)\n",
+            "svc/tests/test_usecase.py": "def test_run():\n    assert accept(1)\n",
+            "batch/runner.go": "package batch\n\nfunc Run() int {\n\treturn accept(1)\n}\n",
+        },
+    )
+    g = context.Graph(Store(r), r, head)
+    callers = sorted(c.path for c in g.callers["web/state.ts::accept"])
+    assert callers == ["web/page.tsx"]  # JavaScript and TypeScript files do call each other
+    assert not g.covered_by["web/state.ts::accept"]
+    from harness.core import diagram
+
+    drawn = diagram.build(r, changed=["web/state.ts"], graph=g)
+    assert sorted(n["path"] for n in drawn["nodes"]) == ["web/page.tsx", "web/state.ts"]
+
+
 def test_graph_cochange_is_lazy(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     r = tmp_path / "r"

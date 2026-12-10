@@ -356,7 +356,7 @@
   function draw(shot) {
     if (!shot || typeof shot !== "object") return;
     if (typeof shot.since === "number") since = shot.since;
-    if (shot.task && !task) task = shot.task;
+    if (shot.task && !task && !shot.earlier) task = shot.task;
     if (shot.error) { $("err").textContent = shot.error; stop(); }
     if (!shot.waiting && Array.isArray(shot.lines) && shot.lines.length) {
       latest = shot;
@@ -424,8 +424,20 @@
     }
   });
 
+  // Opened as a page of its own (`harness view`, a browser pane): asks the local server.
+  const paged = window.parent === window && /^https?:$/.test(location.protocol);
+  if (paged) {
+    const asked = new URLSearchParams(location.search).get("task");
+    if (asked) task = asked;
+    document.title = "Harness" + (asked ? " " + asked : "");
+  }
   async function view() {
     const args = task ? { task, since } : { since };
+    if (paged) {
+      const answer = await fetch("view?" + new URLSearchParams(args), { cache: "no-store" });
+      if (!answer.ok) throw new Error("the live view's server answered " + answer.status);
+      return { structuredContent: await answer.json() };
+    }
     if (bridge === "mcp-apps") {
       try { return await rpc("tools/call", { name: "harness_progress_view", arguments: args }); }
       catch (e) { if (!(window.openai && window.openai.callTool)) throw e; }
@@ -447,6 +459,7 @@
 
   let greeted = false, retried = false;
   async function greet() {
+    if (paged) { greeted = true; bridge = "page"; return; }
     try {
       await rpc("ui/initialize", {
         protocolVersion: "2026-01-26",

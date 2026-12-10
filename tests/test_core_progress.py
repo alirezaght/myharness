@@ -1,6 +1,8 @@
 """Live progress (#318): writer events from either host become the same short lines, and the
 step list renders the plan, the current step and the last test result."""
 
+import os
+
 import pytest
 
 from harness.core import progress
@@ -325,6 +327,7 @@ def test_the_step_list_a_client_draws_is_kept_current_in_the_task_folder(log):
     assert shown == {
         "task": p.path.parent.name,
         "started": 100.0,
+        "pid": os.getpid(),  # the worker, for a client asking whether the run still works
         "head": "",
         "done": ["  ✓ writer, round 1: done (0:30)"],
         "stage": {"text": "checks and review (fable)", "t": 30.0},

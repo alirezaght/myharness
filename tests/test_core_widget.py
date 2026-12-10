@@ -23,8 +23,12 @@ def state(tmp_path, monkeypatch):
     return tmp_path
 
 
+def task_folder_path(root, task=TASK):
+    return root / "repo/.git/myharness/tasks" / task
+
+
 def task_folder(root, task=TASK):
-    folder = root / "repo/.git/myharness/tasks" / task
+    folder = task_folder_path(root, task)
     folder.mkdir(parents=True)
     return folder
 
@@ -142,16 +146,61 @@ def test_the_step_list_is_the_one_harness_watch_draws(state):
     assert "  → checks and review (fable) · 0:30" in shot["lines"]
 
 
-def test_a_widget_with_no_task_follows_the_run_started_after_it_not_an_earlier_one(state):
+def test_a_widget_with_no_task_follows_the_run_started_after_it_not_an_earlier_result(state):
     folder = task_folder(state)
     run = Progress(folder)
     run.stage("writer, round 1", writer=True)
     cli.announce(TASK, folder)
     at = json.loads((state / "state/myharness/live/latest.json").read_text())["at"]
-    # a widget opened a minute after that run started waits for the next one
-    assert widget.snapshot(None, since=at + 60, now=at + 61)["waiting"] is True
-    # one opened just before (or a moment after) it follows it
-    assert widget.snapshot(None, since=at + 3, now=at + 4)["task"] == TASK
+    # one opened just before (or a moment after) the run started follows it, and keeps to it
+    fresh = widget.snapshot(None, since=at + 3, now=at + 4)
+    assert (fresh["task"], fresh["earlier"]) == (TASK, False)
+    run.emit("final", "APPROVED · 1 round(s) · 10 tokens")
+    done = json.loads((folder / progress.VIEW).read_text())
+    ended = done["started"] + done["t"]
+    # a widget opened a minute after that run ended waits for the next one
+    assert widget.snapshot(None, since=ended + 60, now=ended + 61)["waiting"] is True
+
+
+def test_a_widget_opened_during_a_run_shows_that_run_until_the_next_one_starts(state):
+    # #335: opened with no task six minutes into a run, the widget stayed empty
+    folder = task_folder(state)
+    run = Progress(folder)  # this process is the worker: it is still there
+    run.stage("writer, round 1", writer=True)
+    cli.announce(TASK, folder)
+    at = json.loads((state / "state/myharness/live/latest.json").read_text())["at"]
+    shot = widget.snapshot(None, since=at + 360, now=at + 361)
+    assert (shot["task"], shot["waiting"], shot["final"]) == (TASK, False, False)
+    assert shot["lines"][-1].startswith("  → writer, round 1 · ")
+    # marked as found, not asked for: the widget does not lock onto it, so the run it was opened
+    # for takes over when it starts
+    assert shot["earlier"] is True
+    other = "t20261208-120000-aaaaaa"
+    later = Progress(task_folder(state, other))
+    later.stage("writer, round 1", writer=True)
+    cli.announce(other, task_folder_path(state, other))
+    note = state / "state/myharness/live/latest.json"
+    note.write_text(json.dumps(dict(json.loads(note.read_text()), at=at + 400)))
+    assert widget.snapshot(None, since=at + 360, now=at + 401)["task"] == other
+    # the run it found ends while the widget is open: its result is shown, not hidden
+    cli.announce(TASK, folder)
+    note.write_text(json.dumps(dict(json.loads(note.read_text()), at=at)))
+    run.emit("final", "APPROVED · 1 round(s) · 10 tokens")
+    started = json.loads((folder / progress.VIEW).read_text())["started"]
+    assert widget.snapshot(None, since=started - 100, now=started + 1)["final"] is True
+
+
+def test_a_run_whose_worker_is_gone_is_not_shown_as_the_run_in_progress(state):
+    folder = task_folder(state)
+    Progress(folder).stage("writer, round 1", writer=True)
+    cli.announce(TASK, folder)
+    at = json.loads((state / "state/myharness/live/latest.json").read_text())["at"]
+    view = folder / progress.VIEW
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    for pid in (gone.pid, 0, 1, -1, "x", None):
+        view.write_text(json.dumps(dict(json.loads(view.read_text()), pid=pid)))
+        assert widget.snapshot(None, since=at + 360, now=at + 361)["waiting"] is True, pid
 
 
 def test_a_rerun_of_a_task_does_not_show_its_earlier_result(state):

@@ -1,11 +1,12 @@
-"""Harness command line: `intake` (prompt hook), `run`, `wait`, `watch`, `amend`, `status`,
-`context`.
+"""Harness command line: `intake` (prompt hook), `run`, `wait`, `watch`, `view`, `amend`,
+`status`, `context`.
 
 `run` starts the task in a detached worker (its own process group, logging to the task folder)
 and waits for it up to `--wait` seconds, so a run is never cut short by the caller's own command
 time limit. While it waits it prints the run's progress lines as they arrive (#318). When the
 wait ends first it says so; `harness wait <task>` keeps waiting. `harness watch` shows the live
-step list in a terminal.
+step list in a terminal; `harness view` prints the address of the same run as a live local page
+(Progress, Diagram, Summary) for a browser pane.
 """
 
 import argparse
@@ -347,6 +348,8 @@ def main(argv=None):
     v = sub.add_parser("watch", help="show a task's live step list until it is final")
     v.add_argument("task", nargs="?", help="task id (default: the latest task)")
     v.add_argument("--repository", type=Path)
+    lv = sub.add_parser("view", help="print the address of a live page for a browser pane")
+    lv.add_argument("task", nargs="?", help="task id (default: the next or current run)")
     a = sub.add_parser("amend", help="append clarified answers (stdin) to a task's request")
     a.add_argument("task", nargs="?")
     a.add_argument("--repository", type=Path)
@@ -380,6 +383,18 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.cmd == "intake":
         return intake(sys.stdin.read(), args.plain, args.antigravity)
+    if args.cmd == "view":  # needs no repository: the page finds the run through its live note
+        from . import viewer, widget
+
+        if args.task and not widget.TASK.fullmatch(args.task):
+            print(f"harness: not a task id: {args.task[:40]}", file=sys.stderr)
+            return 2
+        url = viewer.address(args.task)
+        if not url:
+            print("harness: the live view did not start; use `harness watch`", file=sys.stderr)
+            return 3
+        print(f"live view: {url}")
+        return 0
     try:
         # A recorded task runs in the repository it was recorded in, wherever this was started.
         task_id = getattr(args, "task", None)

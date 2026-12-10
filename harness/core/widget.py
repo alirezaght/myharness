@@ -5,12 +5,14 @@ standard library only.
 `harness_progress_view` every 2 s and stops once the run is final. Both return the step list
 `harness watch` draws (`progress.render`). The server reads only Harness's live notes (the
 `live/` folder `harness run` and `wait` write) and the progress files of the task folders they
-name: no shell, no subprocess, no network, no writes.
+name: no shell, no subprocess, no network, no writes. With no task it follows the run started
+after it opened, or the one still working when it opened (#335).
 
 Run it from the plugin: `scripts/harness -m harness.core.widget`.
 """
 
 import json
+import os
 import re
 import sys
 import time
@@ -92,6 +94,28 @@ def _folder(note, task):
     return None
 
 
+def _working(view):
+    """Whether the process that wrote this step list is still there."""
+    try:
+        pid = int(view.get("pid"))
+        if pid <= 1:
+            return False
+        os.kill(pid, 0)
+    except PermissionError:
+        return True  # there, and not ours to signal
+    except (OSError, ValueError, TypeError, OverflowError):
+        return False
+    return True
+
+
+def _current(view, since):
+    """Whether a run announced before the widget opened is still its to show: still working, or
+    finished after the widget opened."""
+    if view.get("final"):
+        return float(view.get("started") or 0) + float(view.get("t") or 0) >= since - STALE
+    return _working(view)
+
+
 def _safe_json(folder, name):
     path = Path(folder) / name
     if path.is_symlink():
@@ -152,12 +176,15 @@ def snapshot(task=None, since=None, now=None):
     note = _json(live / f"{task or 'latest'}.json")
     if not isinstance(note, dict) or not TASK.fullmatch(str(note.get("task", ""))):
         return waiting
+    earlier = False
     if task is None:
-        if float(note.get("at") or 0) < since - STALE:
-            return waiting  # an earlier run's: wait for this one to start
+        # a run announced before the widget opened is shown only while it is still working
+        earlier = float(note.get("at") or 0) < since - STALE
         task = note["task"]
     folder = _folder(note, task)
     view = _json(folder / progress.VIEW) if folder else None
+    if earlier and not (isinstance(view, dict) and _current(view, since)):
+        return waiting  # an earlier run's result, or a dead run: wait for this one to start
     if not isinstance(view, dict):
         return dict(waiting, task=task)
     started = float(view.get("started") or now)
@@ -171,6 +198,9 @@ def snapshot(task=None, since=None, now=None):
     plan = view.get("plan") if isinstance(view.get("plan"), list) else []
     return dict(
         task=task,
+        # found as the run in progress, not asked for: the widget keeps following `latest`, so the
+        # run started next (the one it was opened for) takes over
+        earlier=earlier,
         lines=lines,
         final=bool(view.get("final")),
         waiting=False,

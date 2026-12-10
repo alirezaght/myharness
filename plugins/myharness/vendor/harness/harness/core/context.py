@@ -22,6 +22,7 @@ tasks recorded about the files it touches.
 """
 
 import ast
+import functools
 import json
 import re
 import subprocess
@@ -80,6 +81,21 @@ CODE = {
     ".h",
     ".hpp",
 }
+# Suffixes whose code can call each other directly; any other suffix is a family of its own.
+_FAMILIES = (
+    {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"},
+    {".java", ".kt", ".scala"},
+    {".c", ".cc", ".cpp", ".h", ".hpp"},
+)
+
+
+@functools.cache
+def family(path):
+    """The language family of `path`: a call is linked by name only within one (#334)."""
+    suffix = PurePosixPath(path).suffix.lower()
+    return next((min(f) for f in _FAMILIES if suffix in f), suffix)
+
+
 STOP = set(
     """the and for with that this from into must should will would can are was were been being
     have has had not but all any each every only also than then them they their there here when
@@ -624,6 +640,10 @@ class Graph:
             matched = [c for c in candidates if c.path in imported]
             if matched:
                 return matched
+        # by name alone: only code the caller's language can call, so `accept` in a TypeScript
+        # module is never the `accept` of a Python or Go one (#334)
+        own = family(path)
+        candidates = [c for c in candidates if family(c.path) == own]
         return candidates if len(candidates) <= AMBIGUOUS else []
 
     def text(self, path):

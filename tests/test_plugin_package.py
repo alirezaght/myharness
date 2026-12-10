@@ -78,10 +78,9 @@ def test_codex_starts_the_progress_widget_server_through_the_plugin_launcher():
     assert (PLUGIN / "vendor/harness/harness/core/widget.html").is_file()
 
 
-def test_claude_code_starts_the_same_widget_server_and_its_skill_opens_the_widget():
-    # In the Claude desktop app the Ink card under the Bash row is not drawn, so the run's live
-    # view there is the MCP Apps widget Codex already shows: the same server, started from the
-    # plugin's own folder whatever the session's working directory is.
+def test_claude_code_bundles_the_widget_server_and_its_skill_opens_the_live_page():
+    # The same server Codex starts, from the plugin's own folder whatever the session's working
+    # directory is, for a Claude host that renders MCP Apps.
     manifest = json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())
     assert manifest["mcpServers"] == "./claude-mcp.json"
     assert not (PLUGIN / ".mcp.json").exists()  # one declaration, not two
@@ -93,10 +92,14 @@ def test_claude_code_starts_the_same_widget_server_and_its_skill_opens_the_widge
         "harness.core.widget",
     ]
     assert "cwd" not in servers["myharness"]  # Claude Code documents no `cwd` for plugin servers
+    # The desktop app draws the card under the command's row once, not live, so there the skill
+    # opens the run's live page in the browser pane, before the run starts.
     text = (PLUGIN / "skills/harness/SKILL.md").read_text()
     run = text[text.index("2. **Run.**") : text.index("3. **Report.**")]
-    assert run.index("`harness_progress`") < run.index("run <task>")  # shown before the run starts
-    assert "skip it if unavailable" in run
+    assert "`<harness> view <task>`" in run and "first run" in run
+    assert run.index("`<harness> view <task>`") > run.index("`<harness> run <task>`")
+    assert "browser pane" in run and "skip it without such a pane" in run
+    assert (PLUGIN / "vendor/harness/harness/core/viewer.py").is_file()
 
 
 def test_skills_stay_small():

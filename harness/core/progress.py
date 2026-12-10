@@ -10,6 +10,7 @@ and a progress failure never affects the run.
 """
 
 import json
+import os
 import re
 import threading
 import time
@@ -142,6 +143,7 @@ class Progress:
                     out.write(json.dumps(record) + "\n")
                 self.records.append(record)
                 shown = dict(view(self.records), task=self.path.parent.name, started=self.started)
+                shown["pid"] = os.getpid()  # so a client can tell a run still working (#335)
                 if self.meta:
                     shown["meta"] = self.meta
                 tmp = self.path.parent / (VIEW + ".tmp")
