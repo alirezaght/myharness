@@ -1,6 +1,6 @@
 {
   "name": "myharness",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "Harness: /harness <request> implements it as the smallest change that fixes the cause: one cause-first writer, then tests, slop and risk checks and one review by a different model that cuts, at near-direct cost.",
   "author": {
     "name": "alirezaght"

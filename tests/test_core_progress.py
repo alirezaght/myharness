@@ -357,3 +357,29 @@ def test_a_new_stage_drops_the_writer_s_last_action_and_test_result(tmp_path):
     p.outcome("checks: tests: pass (2 passed) (0:00)")
     p.emit("final", "APPROVED · 1 round(s) · 2,220 tokens")
     assert progress.view(progress.read(tmp_path)[0])["rest"] == []
+
+
+def test_view_keeps_latest_plan_across_rounds_and_render_box_shows_task(log):
+    p, _ = log
+    p.stage("writer, round 1", writer=True)
+    turn = p.turn("claude", "/repo")
+    say = lambda t: turn(  # noqa: E731
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": t}]}}
+    )
+    say("1. Inspect billing\n2. Cap amount at 100")
+    say("Step 1: inspecting billing.")
+    turn.close()
+    p.outcome("writer, round 1: done (0:10)")
+    p.stage("writer, round 2 (correction: 1 finding(s))", writer=True)
+    records = progress.read(p.path.parent)[0]
+    shown = progress.view(records)
+    assert shown["plan"] == ["Inspect billing", "Cap amount at 100"]
+    assert shown["rest"] == []
+    box = progress.render_box(
+        "t20261209-120000-abcdef",
+        records,
+        now=15,
+        color=False,
+        spec="Cap charge amounts at 100.\n\nDetails follow.",
+    )
+    assert any("task: Cap charge amounts at 100." in line for line in box)

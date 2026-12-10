@@ -99,22 +99,44 @@ def _safe_json(folder, name):
     return _json(path)
 
 
+def _safe_text(folder, name, limit=16000):
+    path = Path(folder) / name
+    try:
+        if path.is_symlink():
+            return None
+        text = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not text:
+        return None
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
 def _result_summary(folder):
     res = _safe_json(folder, "result.json")
     if not isinstance(res, dict):
         return None
     usage = res.get("usage") or {}
+    size = res.get("size") or {}
+    findings = (
+        res.get("open_findings")
+        if isinstance(res.get("open_findings"), list)
+        else (res.get("findings") or [])
+    )
+    change = diagram._parse_change(res.get("root_cause") or "")
     return dict(
         status=res.get("status"),
         rounds=res.get("rounds"),
-        added=res.get("added"),
-        removed=res.get("removed"),
+        added=size.get("added", res.get("added")),
+        removed=size.get("removed", res.get("removed")),
+        files=res.get("files") if isinstance(res.get("files"), list) else [],
         tokens=usage.get("tokens"),
         breakdown=usage.get("breakdown"),
-        findings=res.get("findings") or [],
+        findings=findings,
         removal_candidates=res.get("removal_candidates") or [],
         restore=res.get("restore"),
         stop=res.get("stop"),
+        change=change or None,
     )
 
 
@@ -145,6 +167,8 @@ def snapshot(task=None, since=None, now=None):
     elapsed = float(view.get("t") or 0) if view.get("final") else max(0.0, now - started)
     lines = progress.render(task, records, now - started)
     diag = _safe_json(folder, diagram.FILE)
+    spec = _safe_text(folder, "spec.md")
+    plan = view.get("plan") if isinstance(view.get("plan"), list) else []
     return dict(
         task=task,
         lines=lines,
@@ -157,6 +181,8 @@ def snapshot(task=None, since=None, now=None):
         done=view.get("done") or [],
         stage=view.get("stage"),
         rest=view.get("rest") or [],
+        spec=spec,
+        plan=plan,
         diagram=diag,
         summary=_result_summary(folder) if view.get("final") else None,
     )

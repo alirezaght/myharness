@@ -2,10 +2,15 @@
 Antigravity/Gemini progress events, and enriched Codex widget snapshots."""
 
 import json
+import os
+import shutil
 import stat
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
+
+import pytest
 
 from harness.core import cli, context, diagram, progress, widget
 from harness.core.store import Store
@@ -88,6 +93,15 @@ def test_diagram_builds_four_layers_mermaid_ascii_and_warnings(tmp_path):
     assert "billing.py" in data["mermaid"] and "util.py" in data["mermaid"]
     assert any("billing.py" in line and "★" in line for line in data["ascii"])
     assert any("⚠" in line for line in data["ascii"])
+    assert any("plan: cap amount at 100 in charge()" in line for line in data["ascii"])
+
+    feat = diagram.build(
+        repo,
+        edited_paths=["billing.py"],
+        analysis="PLACE: billing.py\nOWNER: billing.py\nCHANGE: add currency helper",
+    )
+    assert any("place: billing.py" in line for line in feat["ascii"])
+    assert any("plan: add currency helper" in line for line in feat["ascii"])
 
 
 def test_progress_generic_tools_on_edit_and_render_box(tmp_path):
@@ -183,16 +197,122 @@ def test_foreground_run_announces_live_writes_diagram_and_cli_diagram_works(tmp_
     assert diag and diag["stage"] == "verified"
     assert any(n["path"] == "billing.py" and n["owner"] for n in diag["nodes"])
 
-    # Enriched widget.snapshot() exposes status, meta, diagram, and summary
+    # Enriched widget.snapshot() exposes status, meta, spec, diagram, and summary
     shot = widget.snapshot(task, since=0)
     assert shot["waiting"] is False and shot["final"] is True
     assert shot["status"] == "approved"
+    assert shot["spec"] == "Cap charge at 100."
     assert shot["meta"]["writer_model"] == "gemini-4-neon-medium"
     assert shot["diagram"]["stage"] == "verified"
     assert shot["summary"]["status"] == "approved"
+    assert shot["summary"]["added"] >= 1
+    assert shot["summary"]["change"]["CHANGE"] == "cap charge at 100"
 
     # `harness diagram --mermaid` outputs Mermaid flowchart
     capsys.readouterr()
     assert cli.main(["diagram", task, "--repository", str(repo), "--mermaid"]) == 0
     out = capsys.readouterr().out
     assert "flowchart LR" in out and "billing.py" in out
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node to execute sidecar main.mjs")
+def test_antigravity_sidecar_build_response_exposes_spec_plan_summary_and_rejects_symlink(tmp_path):
+    task = "t20261209-120000-abcdef"
+    folder = tmp_path / "repo/.git/myharness/tasks" / task
+    folder.mkdir(parents=True)
+    (folder / "spec.md").write_text(
+        "Add rate limit.\n\nClarified with the developer:\nUse 100 req/min per key.\n"
+    )
+    (folder / "progress.view.json").write_text(
+        json.dumps(
+            {
+                "task": task,
+                "started": 1000,
+                "head": "APPROVED · 1 round(s) · 420 tokens",
+                "done": ["  ✓ writer, round 1: done (0:10)"],
+                "stage": None,
+                "rest": [],
+                "plan": ["Inspect middleware", "Add token bucket"],
+                "final": True,
+                "t": 12,
+            }
+        )
+    )
+    (folder / "result.json").write_text(
+        json.dumps(
+            {
+                "status": "approved",
+                "rounds": 1,
+                "size": {"added": 14, "removed": 2},
+                "files": ["middleware.py"],
+                "open_findings": ["middleware.py: check burst edge case"],
+                "removal_candidates": ["unused helper"],
+                "root_cause": "PLACE: middleware.py\nOWNER: middleware.py\nCHANGE: enforce 100 req/min",
+                "usage": {"tokens": 420, "breakdown": {"input": 300, "output": 120}},
+            }
+        )
+    )
+    live = tmp_path / "state/myharness/live"
+    live.mkdir(parents=True)
+    note = {"task": task, "view": str(folder / "progress.view.json"), "at": 1000}
+    (live / f"{task}.json").write_text(json.dumps(note))
+    (live / "latest.json").write_text(json.dumps(note))
+
+    main_mjs = Path(__file__).resolve().parents[1] / "plugins/myharness/sidecars/harness_progress/main.mjs"
+    script = f"""
+import {{ registerHooks }} from 'node:module';
+registerHooks({{
+  resolve(specifier, ctx, next) {{
+    if (specifier === 'sidecar_sdk') return {{ shortCircuit: true, url: 'mock://sidecar_sdk' }};
+    return next(specifier, ctx);
+  }},
+  load(url, ctx, next) {{
+    if (url === 'mock://sidecar_sdk') {{
+      return {{
+        shortCircuit: true,
+        format: 'module',
+        source: 'export class SidecarApp {{ page(){{}} api(){{}} run(){{}} }} export class Response {{}}',
+      }};
+    }}
+    return next(url, ctx);
+  }},
+}});
+const mod = await import({json.dumps(main_mjs.as_uri())});
+console.log(JSON.stringify(mod.buildResponse({json.dumps(task)})));
+"""
+    env = dict(os.environ, XDG_STATE_HOME=str(tmp_path / "state"))
+    run = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=True,
+    )
+    payload = json.loads(run.stdout)
+    snap = payload["snapshot"]
+    assert "Add rate limit." in snap["spec"]
+    assert "Use 100 req/min per key." in snap["spec"]
+    assert snap["plan"] == ["Inspect middleware", "Add token bucket"]
+    assert snap["summary"]["added"] == 14 and snap["summary"]["removed"] == 2
+    assert snap["summary"]["files"] == ["middleware.py"]
+    assert snap["summary"]["findings"] == ["middleware.py: check burst edge case"]
+    assert snap["summary"]["change"] == {
+        "PLACE": "middleware.py",
+        "OWNER": "middleware.py",
+        "CHANGE": "enforce 100 req/min",
+    }
+
+    # Symlinked spec.md must never be read
+    secret = tmp_path / "secret.md"
+    secret.write_text("SECRET_SPEC")
+    (folder / "spec.md").unlink()
+    (folder / "spec.md").symlink_to(secret)
+    run2 = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=True,
+    )
+    snap2 = json.loads(run2.stdout)["snapshot"]
+    assert snap2["spec"] is None and "SECRET_SPEC" not in run2.stdout

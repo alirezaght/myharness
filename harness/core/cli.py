@@ -242,6 +242,7 @@ def watch(store, task, interval=1.0):
                     meta=view_meta,
                     color=True,
                     waiting=row["status"] if not records and not final else None,
+                    spec=row.get("spec"),
                 )
                 print("\x1b[H\x1b[2J" + "\n".join(lines), flush=True)
             else:

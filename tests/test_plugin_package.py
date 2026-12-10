@@ -60,6 +60,7 @@ def test_antigravity_sidecar_and_gemini_command_manifests():
     assert sidecar["ui_config"]["views"][0]["entrypoint"] == "SIDECAR_UI_ENTRYPOINT_AUX_PANE"
     main_js = (PLUGIN / "sidecars/harness_progress/main.mjs").read_text()
     assert "from 'sidecar_sdk'" in main_js and "isSymbolicLink" in main_js
+    assert "spec.md" in main_js and "open_findings" in main_js
 
     cmd = tomllib.loads((PLUGIN / "commands/harness.toml").read_text())
     assert "--host gemini" in cmd["prompt"] and "harness watch" in cmd["prompt"]

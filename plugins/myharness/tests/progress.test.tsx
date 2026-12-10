@@ -39,7 +39,8 @@ function world(on: On, files: Record<string, unknown>) {
     if (!(e.path in files)) {
       throw new Error(`ENOENT: ${e.path}`)
     }
-    return { value: JSON.stringify(files[e.path]) }
+    const raw = files[e.path]
+    return { value: typeof raw === 'string' ? raw : JSON.stringify(raw) }
   })
   const statuses: (string | undefined)[] = []
   on('ui.status', (_, e) => {
@@ -202,20 +203,28 @@ test('a stale note from an earlier run is not shown for a run with no task id', 
   await call
 })
 
-test('the card shows the live logical diagram and model pair when present', async ($, on) => {
+test('the card shows the live logical diagram, task summary, and plan when present', async ($, on) => {
   const DIAGRAM = '/repo/.git/myharness/tasks/t20261208-110821-1761c2/progress.diagram.json'
+  const SPEC = '/repo/.git/myharness/tasks/t20261208-110821-1761c2/spec.md'
   const w = world(on, {
     [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 999 },
     [VIEW]: { ...running, meta: { writer_model: 'opus', reviewer_model: 'fable' } },
+    [SPEC]: 'Cap charge amounts at 100.\n\nClarified with the developer:\nKeep negative values clamped at 0.',
     [DIAGRAM]: {
-      ascii: ['callers(cli.py) ──▶ [★hosts.py (+12/-3)]', 'tests: test_hosts.py ✓'],
+      ascii: [
+        'callers(cli.py) ──▶ [★hosts.py (+12/-3)]',
+        'tests: test_hosts.py ✓',
+        'plan: cap charge at 100 in charge()',
+      ],
     },
   })
   const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
   await w.clock.advance(1000)
   const ui = await $.ui.mount({ ...ROW, surface: 'terminal', props: { ...ROW.props, tool_use_id: w.id() } })
   expect((await ui.find({ type: 'Text', text: /models:/ }))?.text).toBe('  models: opus → fable')
+  expect((await ui.find({ type: 'Text', text: /task:/ }))?.text).toBe('  task: Cap charge amounts at 100.')
   expect((await ui.find({ type: 'Text', text: /callers\(cli\.py\)/ }))?.text).toContain('★hosts.py')
+  expect((await ui.find({ type: 'Text', text: /plan:/ }))?.text).toContain('cap charge at 100')
   await ui.unmount()
   await w.clock.advance(5000)
   await call

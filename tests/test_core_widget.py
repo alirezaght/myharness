@@ -210,6 +210,52 @@ def test_a_symlinked_progress_file_is_not_read(state, tmp_path):
     assert shot["waiting"] is True and "ELSEWHERE" not in json.dumps(shot)
 
 
+def test_widget_snapshot_exposes_spec_plan_and_summary_and_rejects_symlinked_spec(state, tmp_path):
+    folder = task_folder(state)
+    (folder / "spec.md").write_text(
+        "Cap charge at 100.\n\nClarified with the developer:\nClamp negatives to 0.\n"
+    )
+    run = Progress(folder)
+    cli.announce(TASK, folder)
+    run.stage("writer, round 1", writer=True)
+    run.emit("plan", "plan: 2 steps", steps=["Inspect billing", "Cap charge at 100"])
+    run.outcome("writer, round 1: done (0:10)")
+    run.emit("final", "NEEDS_ATTENTION · 1 round(s) · 500 tokens")
+    (folder / "result.json").write_text(
+        json.dumps(
+            {
+                "status": "needs_attention",
+                "rounds": 1,
+                "size": {"added": 6, "removed": 1},
+                "files": ["billing.py"],
+                "open_findings": ["billing.py: handle None input"],
+                "removal_candidates": ["unused helper foo"],
+                "root_cause": "CAUSE: missing cap\nOWNER: billing.py\nCHANGE: cap at 100",
+                "usage": {"tokens": 500, "breakdown": {"input": 400, "output": 100}},
+            }
+        )
+    )
+    shot = widget.snapshot(TASK, since=0)
+    assert "Cap charge at 100." in shot["spec"]
+    assert "Clarified with the developer:" in shot["spec"]
+    assert shot["plan"] == ["Inspect billing", "Cap charge at 100"]
+    assert shot["summary"]["added"] == 6 and shot["summary"]["removed"] == 1
+    assert shot["summary"]["files"] == ["billing.py"]
+    assert shot["summary"]["findings"] == ["billing.py: handle None input"]
+    assert shot["summary"]["change"] == {
+        "CAUSE": "missing cap",
+        "OWNER": "billing.py",
+        "CHANGE": "cap at 100",
+    }
+
+    secret = tmp_path / "secret.md"
+    secret.write_text("TOP SECRET")
+    (folder / "spec.md").unlink()
+    (folder / "spec.md").symlink_to(secret)
+    safe = widget.snapshot(TASK, since=0)
+    assert safe["spec"] is None and "TOP SECRET" not in json.dumps(safe)
+
+
 OLD_PYTHON = Path("/usr/bin/python3")  # the system's own, older than Harness needs (macOS: 3.9)
 
 

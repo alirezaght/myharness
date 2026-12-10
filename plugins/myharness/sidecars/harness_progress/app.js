@@ -166,27 +166,69 @@
       $('inspector').classList.add('hidden');
     }
     const ch = diag.change || {};
-    $('why').innerHTML = ['CAUSE', 'OWNER', 'CHANGE', 'REUSE'].filter((k) => ch[k]).map((k) => `<dt>${k}</dt><dd>${esc(ch[k])}</dd>`).join('');
+    $('why').innerHTML = ['CAUSE', 'PLACE', 'OWNER', 'CHOICE', 'CHANGE', 'REUSE'].filter((k) => ch[k]).map((k) => `<dt>${k}</dt><dd>${esc(ch[k])}</dd>`).join('');
+  }
+
+  function splitSpec(spec) {
+    if (!spec) return { request: '', clarified: '' };
+    const marker = '\n\nClarified with the developer:\n';
+    const idx = spec.indexOf(marker);
+    if (idx === -1) return { request: spec.trim(), clarified: '' };
+    return { request: spec.slice(0, idx).trim(), clarified: spec.slice(idx + marker.length).trim() };
   }
 
   function renderSummary(snap) {
-    const sum = snap.summary;
-    if (!sum) {
-      $('summary-body').innerHTML = '<span class="muted">Summary appears once the run finishes.</span>';
-      return;
+    const sections = [];
+    const { request, clarified } = splitSpec(snap.spec);
+    if (request || clarified) {
+      let body = request ? `<div class="spec-text">${esc(request)}</div>` : '';
+      if (clarified) {
+        body += `<div class="spec-clarified"><div class="sum-subtitle">Clarified with developer</div><div class="spec-text">${esc(clarified)}</div></div>`;
+      }
+      sections.push(`<div class="sum-section"><div class="sum-title">Task</div>${body}</div>`);
     }
-    const bd = sum.breakdown || {};
-    let html = '<div class="kv">';
-    if (sum.added !== undefined) html += `<span><strong>+${sum.added}/-${sum.removed}</strong> lines</span>`;
-    if (sum.rounds !== undefined) html += `<span><strong>${sum.rounds}</strong> round(s)</span>`;
-    if (sum.tokens !== undefined) html += `<span><strong>${Number(sum.tokens).toLocaleString()}</strong> tokens</span>`;
-    if (bd.input || bd.output) html += `<span>in ${bd.input || 0} · cache ${bd.cache_read || 0} · out ${bd.output || 0}</span>`;
-    html += '</div>';
-    if (sum.stop) html += `<div class="restore"><strong>Stopped (${esc(sum.stop.code)}):</strong> ${esc(sum.stop.detail)}<br>${esc(sum.stop.remedy)}</div>`;
-    if (sum.findings?.length) html += `<div><strong>Open findings</strong><ul class="list">${sum.findings.map((f) => `<li>${esc(typeof f === 'string' ? f : f.text)}</li>`).join('')}</ul></div>`;
-    if (sum.removal_candidates?.length) html += `<div><strong>Removal candidates</strong><ul class="list">${sum.removal_candidates.map((c) => `<li>${esc(`${c.path}:${c.line} — ${c.reason}`)}</li>`).join('')}</ul></div>`;
-    if (sum.restore?.command) html += `<div class="restore">Restore: <code>${esc(sum.restore.command)}</code></div>`;
-    $('summary-body').innerHTML = html;
+
+    const steps = Array.isArray(snap.plan) ? snap.plan.filter(Boolean) : [];
+    const ch = (snap.diagram && snap.diagram.change && Object.keys(snap.diagram.change).length)
+      ? snap.diagram.change
+      : (snap.summary && snap.summary.change) || {};
+    const chKeys = ['CAUSE', 'PLACE', 'OWNER', 'ORDERS', 'OPTIONS', 'CHOICE', 'CHANGE', 'REUSE'].filter((k) => ch[k]);
+    let planBody = '';
+    if (steps.length) {
+      planBody += `<ol class="plan-steps">${steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>`;
+    }
+    if (chKeys.length) {
+      planBody += `<dl class="why plan-dl">${chKeys.map((k) => `<dt>${k}</dt><dd>${esc(ch[k])}</dd>`).join('')}</dl>`;
+    }
+    if (!planBody) {
+      planBody = `<div class="muted">${snap.final ? 'No explicit plan recorded.' : 'Plan appears once the writer states its steps or change summary.'}</div>`;
+    }
+    sections.push(`<div class="sum-section"><div class="sum-title">Plan</div>${planBody}</div>`);
+
+    const sum = snap.summary;
+    if (sum) {
+      const bd = sum.breakdown || {};
+      let resHtml = '<div class="kv">';
+      if (sum.added !== undefined && sum.added !== null) resHtml += `<span><strong>+${sum.added}/-${sum.removed || 0}</strong> lines</span>`;
+      if (sum.files?.length) resHtml += `<span><strong>${sum.files.length}</strong> file(s)</span>`;
+      if (sum.rounds !== undefined && sum.rounds !== null) resHtml += `<span><strong>${sum.rounds}</strong> round(s)</span>`;
+      if (sum.tokens !== undefined && sum.tokens !== null) resHtml += `<span><strong>${Number(sum.tokens).toLocaleString()}</strong> tokens</span>`;
+      if (bd.input || bd.output) resHtml += `<span>in ${bd.input || 0} · cache ${bd.cache_read || 0} · out ${bd.output || 0}</span>`;
+      resHtml += '</div>';
+      if (sum.stop) resHtml += `<div class="restore"><strong>Stopped (${esc(sum.stop.code)}):</strong> ${esc(sum.stop.detail)}<br>${esc(sum.stop.remedy)}</div>`;
+      if (sum.findings?.length) resHtml += `<div><strong>Open findings</strong><ul class="list">${sum.findings.map((f) => `<li>${esc(typeof f === 'string' ? f : f.text)}</li>`).join('')}</ul></div>`;
+      if (sum.removal_candidates?.length) {
+        const fmtCand = (c) => (typeof c === 'string' ? c : `${c.path}:${c.line} — ${c.reason}`);
+        resHtml += `<div><strong>Removal candidates</strong><ul class="list">${sum.removal_candidates.map((c) => `<li>${esc(fmtCand(c))}</li>`).join('')}</ul></div>`;
+      }
+      if (sum.restore?.command) resHtml += `<div class="restore">Restore: <code>${esc(sum.restore.command)}</code></div>`;
+      sections.push(`<div class="sum-section"><div class="sum-title">Result</div>${resHtml}</div>`);
+    } else {
+      sections.push('<div class="sum-section"><div class="sum-title">Result</div><div class="muted">Run metrics and findings appear once the run finishes.</div></div>');
+    }
+
+    $('summary-body').className = '';
+    $('summary-body').innerHTML = sections.join('');
   }
 
   function updateTaskSelect(recent, activeTask) {

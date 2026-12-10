@@ -14,6 +14,17 @@ import { SidecarApp, Response } from 'sidecar_sdk';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const TASK_RE = /^t\d{8}-\d{6}-[0-9a-f]{6}$/;
 const MAX_RECENT = 15;
+const MAX_SPEC_CHARS = 16000;
+const CHANGE_FIELDS = new Set([
+  'CAUSE',
+  'PLACE',
+  'OWNER',
+  'ORDERS',
+  'OPTIONS',
+  'CHOICE',
+  'CHANGE',
+  'REUSE',
+]);
 
 function liveDir() {
   const base = process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state');
@@ -35,6 +46,30 @@ function readJson(path) {
   } catch {
     return null;
   }
+}
+
+function readText(path, limit = MAX_SPEC_CHARS) {
+  try {
+    if (isSymlink(path)) return null;
+    const text = readFileSync(path, 'utf-8').trim();
+    if (!text) return null;
+    return text.length <= limit ? text : `${text.slice(0, limit - 1).trimEnd()}…`;
+  } catch {
+    return null;
+  }
+}
+
+function parseChangeBlock(text) {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  const info = {};
+  for (const line of text.split(/\r?\n/)) {
+    const idx = line.indexOf(': ');
+    if (idx <= 0) continue;
+    const key = line.slice(0, idx).trim();
+    const value = line.slice(idx + 2).trim();
+    if (CHANGE_FIELDS.has(key) && value) info[key] = value;
+  }
+  return Object.keys(info).length ? info : null;
 }
 
 function taskFolder(note, task) {
@@ -70,17 +105,25 @@ function summaryOf(folder) {
   const res = readJson(join(folder, 'result.json'));
   if (!res || typeof res !== 'object') return null;
   const usage = res.usage || {};
+  const size = res.size || {};
+  const findings = Array.isArray(res.open_findings)
+    ? res.open_findings
+    : Array.isArray(res.findings)
+      ? res.findings
+      : [];
   return {
     status: res.status,
     rounds: res.rounds,
-    added: res.added,
-    removed: res.removed,
+    added: size.added !== undefined ? size.added : res.added,
+    removed: size.removed !== undefined ? size.removed : res.removed,
+    files: Array.isArray(res.files) ? res.files : [],
     tokens: usage.tokens,
     breakdown: usage.breakdown || null,
-    findings: Array.isArray(res.findings) ? res.findings : [],
+    findings,
     removal_candidates: Array.isArray(res.removal_candidates) ? res.removal_candidates : [],
     restore: res.restore || null,
     stop: res.stop || null,
+    change: parseChangeBlock(res.root_cause),
   };
 }
 
@@ -132,6 +175,7 @@ export function buildResponse(requestedTask) {
   const latestRunning = (recent.find((r) => !r.final) || {}).task || null;
   const view = readJson(join(picked.folder, 'progress.view.json'));
   const diagram = readJson(join(picked.folder, 'progress.diagram.json'));
+  const spec = readText(join(picked.folder, 'spec.md'));
   const now = Date.now() / 1000;
   const started = Number((view && view.started) || picked.at || now);
   const elapsed = view && view.final ? Number(view.t || 0) : Math.max(0, now - started);
@@ -148,10 +192,20 @@ export function buildResponse(requestedTask) {
         done: Array.isArray(view.done) ? view.done : [],
         stage: view.stage || null,
         rest: Array.isArray(view.rest) ? view.rest : [],
+        spec,
+        plan: Array.isArray(view.plan) ? view.plan : [],
         diagram: diagram || null,
         summary: view.final ? summaryOf(picked.folder) : null,
       }
-    : { task: picked.task, final: false, waiting: true, status: 'waiting', diagram: diagram || null };
+    : {
+        task: picked.task,
+        final: false,
+        waiting: true,
+        status: 'waiting',
+        spec,
+        plan: [],
+        diagram: diagram || null,
+      };
   return { activeTask: picked.task, latestRunning, recent: publicRecent, snapshot };
 }
 

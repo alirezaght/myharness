@@ -5,6 +5,8 @@ export type Card = {
   status: string
   final: boolean
   models?: string
+  task?: string
+  plan?: string
   diagram?: string[]
 }
 

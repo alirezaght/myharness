@@ -195,6 +195,10 @@ def to_ascii(nodes, edges, change_info):
         out.append(f"owner: {change_info['OWNER'][:88]}")
     if change_info.get("CAUSE"):
         out.append(f"cause: {change_info['CAUSE'][:88]}")
+    elif change_info.get("PLACE"):
+        out.append(f"place: {change_info['PLACE'][:88]}")
+    if change_info.get("CHANGE"):
+        out.append(f"plan: {change_info['CHANGE'][:88]}")
     return out
 
 

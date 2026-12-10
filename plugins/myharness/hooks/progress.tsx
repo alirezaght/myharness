@@ -23,6 +23,7 @@ type View = {
   done: string[]
   stage: { text: string; t: number } | null
   rest: string[]
+  plan?: string[]
   final: boolean
   t: number
   meta?: {
@@ -31,8 +32,18 @@ type View = {
     reviewer_model?: string
   }
 }
-type Diagram = { ascii?: string[] }
+type Diagram = { ascii?: string[]; change?: Record<string, string> }
 type Note = { task: string; view: string; at: number }
+
+const firstLine = (text: string, max = 88): string | undefined => {
+  for (const raw of text.split(/\r?\n/)) {
+    const clean = raw.trim().replace(/^[#>*•-]+\s*/, '').replace(/\*\*|`/g, '').trim()
+    if (clean) {
+      return clean.length <= max ? clean : `${clean.slice(0, max - 1).trimEnd()}…`
+    }
+  }
+  return undefined
+}
 
 const clock = (seconds: number) => {
   const s = Math.max(0, Math.floor(seconds))
@@ -106,6 +117,7 @@ export const register: Register = on => {
         lines.push(...v.rest)
         const now = v.stage?.text ?? v.head
         let diagram: string[] = []
+        let planSummary: string | undefined
         try {
           const diagramPath = found.view.replace(/progress\.view\.json$/, 'progress.diagram.json')
           if (diagramPath !== found.view) {
@@ -113,9 +125,21 @@ export const register: Register = on => {
             if (Array.isArray(parsed.ascii)) {
               diagram = parsed.ascii
             }
+            if (!diagram.some(line => line.startsWith('plan:')) && parsed.change?.CHANGE) {
+              planSummary = firstLine(parsed.change.CHANGE)
+            }
           }
         } catch {
           diagram = []
+        }
+        let taskSummary: string | undefined
+        try {
+          const specPath = found.view.replace(/progress\.view\.json$/, 'spec.md')
+          if (specPath !== found.view) {
+            taskSummary = firstLine(await $.fs.read(specPath))
+          }
+        } catch {
+          taskSummary = undefined
         }
         const models =
           v.meta?.writer_model && v.meta?.reviewer_model
@@ -127,6 +151,8 @@ export const register: Register = on => {
           status: `harness · ${now ? `${now} · ` : ''}${clock(elapsed)}`,
           final: v.final,
           models,
+          task: taskSummary,
+          plan: planSummary,
           diagram,
         }
       } catch {
@@ -193,6 +219,8 @@ export const register: Register = on => {
             {value.head}
           </Text>
           {value.models ? <Text dimColor>{`  models: ${value.models}`}</Text> : null}
+          {value.task ? <Text dimColor>{`  task: ${value.task}`}</Text> : null}
+          {value.plan ? <Text dimColor>{`  plan: ${value.plan}`}</Text> : null}
           {value.lines.map((line, index) => {
             const color = lineColor(line)
             return color ? (

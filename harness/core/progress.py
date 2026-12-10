@@ -463,7 +463,7 @@ def view(records):
     stages (`done`), the stage still running (`stage`, with its start `t`), then the writer's plan
     with the current step and its latest action, and the last test result (`rest`); `t` is the
     last record's time. `render` draws it, and so does a client that adds a live clock."""
-    stages, plan, step, action, tested, final = [], [], None, None, None, None
+    stages, plan, latest_plan, step, action, tested, final = [], [], [], None, None, None, None
     for r in records:
         kind = r.get("kind")
         if kind == "stage":
@@ -477,6 +477,8 @@ def view(records):
             final = r
         elif kind == "plan":
             plan = r.get("steps") or []
+            if plan:
+                latest_plan = list(plan)
         elif kind == "step":
             step, action = r, None
         elif kind == "tests":
@@ -501,7 +503,7 @@ def view(records):
         rest.append(f"    {action}")
     if tested:
         rest.append(f"  {tested}")
-    return dict(
+    out = dict(
         head=head,
         done=[f"  ✓ {s[0]}" for s in stages if s[2] is not None],
         stage=current and dict(text=current[0], t=current[1]),
@@ -509,6 +511,9 @@ def view(records):
         final=bool(final),
         t=final["t"] if final else records[-1]["t"] if records else 0,
     )
+    if latest_plan:
+        out["plan"] = latest_plan
+    return out
 
 
 def render(task, records, now=None):
@@ -538,7 +543,9 @@ def status_of(v):
     return "approved"
 
 
-def render_box(task, records, now=None, diagram_data=None, meta=None, color=True, waiting=None):
+def render_box(
+    task, records, now=None, diagram_data=None, meta=None, color=True, waiting=None, spec=None
+):
     """Native terminal rounded-box card for `harness watch` (#330), matching Claude Code's Ink card
     look & feel with semantic ANSI colors and an inline logical flow block."""
     c_reset = "\x1b[0m" if color else ""
@@ -574,6 +581,10 @@ def render_box(task, records, now=None, diagram_data=None, meta=None, color=True
     body = []  # list of (plain_text, colored_text)
     colored_badge = f"{badge_color}{badge_label}{c_reset}{c_bold}"
     body.append((head_plain, f"{c_bold}{head_plain.replace(badge_label, colored_badge)}{c_reset}"))
+
+    if spec and (task_line := sentence(spec)):
+        t_txt = short(f"  task: {task_line}", WIDTH + 16)
+        body.append((t_txt, f"{c_dim}{t_txt}{c_reset}"))
 
     if waiting and not records and not v["final"]:
         msg = f"  waiting for the run to start ({waiting})"
