@@ -89,6 +89,67 @@ def test_a_call_is_linked_by_name_only_within_the_callers_language(tmp_path, mon
     assert sorted(n["path"] for n in drawn["nodes"]) == ["web/page.tsx", "web/state.ts"]
 
 
+def test_a_call_by_name_needs_the_callers_file_to_reach_the_definition(tmp_path, monkeypatch):
+    # #334, same language: files that only share a method name were drawn as callers
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    r = tmp_path / "r"
+    accept = "export function accept(decision) {\n  return decision\n}\n"
+    head = init_repo(
+        r,
+        {
+            "web/consent/state.ts": accept,
+            # says it imports the module, through an alias no path resolves
+            "web/pages/banner.tsx": 'import { accept } from "@/consent/state"\n'
+            "export function click() {\n  return accept(1)\n}\n",
+            # beside it: one folder, no import needed to be believed
+            "web/consent/panel.ts": "export function open() {\n  return accept(2)\n}\n",
+            # elsewhere, importing other things: its `accept` is someone else's
+            "admin/leads/bulk.ts": 'import { post } from "@/http/client"\n'
+            "export function bulk(queue) {\n  return queue.accept(3)\n}\n",
+            "admin/leads/bulk.test.ts": 'import { bulk } from "./bulk"\n'
+            'test("bulk accepts", () => {\n  accept(4)\n})\n',
+            # other languages, each with its own way to state an import
+            "svc/consent/store.go": "package consent\n\nfunc Adopt() int {\n\treturn 1\n}\n",
+            "svc/api/handler.go": 'package api\n\nimport (\n\t"fmt"\n\t"example.com/svc/consent"\n)\n'
+            "\nfunc Handle() int {\n\treturn consent.Adopt()\n}\n",
+            "svc/batch/runner.go": 'package batch\n\nimport "fmt"\n'
+            "\nfunc Run(q Queue) int {\n\treturn q.Adopt()\n}\n",
+            "jvm/com/x/consent/Ledger.java": "class Ledger {\n  public int restore() {\n    return 1;\n  }\n}\n",
+            "jvm/com/x/api/Api.java": "import com.x.consent.Ledger;\n"
+            "class Api {\n  public int call(Ledger l) {\n    return l.restore();\n  }\n}\n",
+            "jvm/com/x/jobs/Job.java": "import com.x.jobs.util.Clock;\n"
+            "class Job {\n  public int tick(Backup b) {\n    return b.restore();\n  }\n}\n",
+        },
+    )
+    g = context.Graph(Store(r), r, head)
+
+    def callers(symbol):
+        return sorted(c.path for c in g.callers[symbol])
+
+    assert callers("web/consent/state.ts::accept") == ["web/consent/panel.ts", "web/pages/banner.tsx"]
+    assert not g.covered_by["web/consent/state.ts::accept"]
+    assert callers("svc/consent/store.go::Adopt") == ["svc/api/handler.go"]
+    restore = next(s.id for s in g.symbols if s.name == "restore")
+    assert callers(restore) == ["jvm/com/x/api/Api.java"]
+
+
+def test_a_shared_namespace_language_still_links_by_name_without_an_import(tmp_path, monkeypatch):
+    # Ruby, PHP, C# and Swift call code in other folders that the file never names
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    r = tmp_path / "r"
+    head = init_repo(
+        r,
+        {
+            "app/models/ledger.rb": "def settle_ledger(x)\n  x\nend\n",
+            "app/jobs/nightly.rb": "def nightly\n  settle_ledger(1)\nend\n",
+        },
+    )
+    g = context.Graph(Store(r), r, head)
+    assert [c.path for c in g.callers["app/models/ledger.rb::settle_ledger"]] == [
+        "app/jobs/nightly.rb"
+    ]
+
+
 def test_graph_cochange_is_lazy(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     r = tmp_path / "r"

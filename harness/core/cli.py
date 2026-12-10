@@ -1,5 +1,5 @@
-"""Harness command line: `intake` (prompt hook), `run`, `wait`, `watch`, `view`, `amend`,
-`status`, `context`.
+"""Harness command line: `intake` (prompt hook), `record`, `run`, `wait`, `watch`, `view`,
+`amend`, `status`, `context`.
 
 `run` starts the task in a detached worker (its own process group, logging to the task folder)
 and waits for it up to `--wait` seconds, so a run is never cut short by the caller's own command
@@ -313,6 +313,8 @@ def main(argv=None):
         action="store_true",
         help="emit Antigravity PreInvocation injectSteps JSON",
     )
+    n = sub.add_parser("record", help="record the request on stdin as a task and print its id")
+    n.add_argument("--repository", type=Path)
     r = sub.add_parser("run", help="execute a recorded task and print one compact result")
     r.add_argument("task", nargs="?", help="task id (default: the latest task)")
     r.add_argument("--spec-file", type=Path, help="record this request as a new task first")
@@ -401,6 +403,14 @@ def main(argv=None):
         where = (args.repository or (task_id and repository_of(task_id)) or Path.cwd()).resolve()
         store = Store(where)
         repo = store.repo  # always the top level: a run started in a subdirectory sees it all
+        if args.cmd == "record":
+            # What the prompt hook does for a typed `/harness <request>`, for a request that
+            # reached the skill another way (#335): the task id is known before the run starts.
+            request = sys.stdin.read().strip()
+            if not request:
+                raise Stop("unknown_task", "no request on stdin")
+            print(f"Harness recorded this request as task {store.create(request, None)}.")
+            return 0
         if args.cmd == "amend":
             task = args.task or store.latest()
             if not task:

@@ -100,6 +100,10 @@ def test_claude_code_bundles_the_widget_server_and_its_skill_opens_the_live_page
     assert run.index("`<harness> view <task>`") > run.index("`<harness> run <task>`")
     assert "browser pane" in run and "skip it without such a pane" in run
     assert (PLUGIN / "vendor/harness/harness/core/viewer.py").is_file()
+    # #335: invoked by the model, the skill has no task id from the prompt hook; it records the
+    # request first, so the page and the run are for a known task
+    assert "`<harness> record`" in text[text.index("3. **Report.**") :]
+    assert "--spec-file" not in text
 
 
 def test_skills_stay_small():

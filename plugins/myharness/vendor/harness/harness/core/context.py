@@ -35,7 +35,7 @@ from . import files as classify
 from . import polyglot
 from .capture import git
 
-FACTS_VERSION = 2
+FACTS_VERSION = 3
 MAX_BYTES = 256_000
 MAX_FILES = 20_000
 WRITER_BUDGET = 6_000  # characters, about 1.5k tokens
@@ -94,6 +94,46 @@ def family(path):
     """The language family of `path`: a call is linked by name only within one (#334)."""
     suffix = PurePosixPath(path).suffix.lower()
     return next((min(f) for f in _FAMILIES if suffix in f), suffix)
+
+
+# Families where code in another directory is reached only through an import the file states.
+# In the others (a shared namespace or autoloading) a file calls code it never names.
+_STATED = {family("x" + s) for s in (".py", ".js", ".go", ".java", ".rs", ".c")}
+_QUOTED_IMPORT = re.compile(
+    r"""(?:\b(?:from|import|require|require_relative|include|use)\b\s*\(?\s*|\#\s*include\s*)"""
+    r"""['"<]([^'"<>\n]{1,200})['">]"""
+)
+_NAMED_IMPORT = re.compile(
+    r"^\s*(?:import|using|use)\s+(?:static\s+)?([A-Za-z_][\w.:\\]*)", re.MULTILINE
+)
+_IMPORT_BLOCK = re.compile(r"^\s*import\s*\(([^)]*)\)", re.MULTILINE)
+_SEGMENT = re.compile(r"[\w-]+")
+_ENTRY_FILES = {"index", "__init__", "mod"}  # a file that stands for its directory
+
+
+def stated_imports(text):
+    """Every module a file's text says it imports, as written: quoted (`from "x"`, `require("x")`,
+    `#include "x.h"`, a Go import block) or named (`import a.b.C`, `use a::b`)."""
+    found = [m[1] for m in _QUOTED_IMPORT.finditer(text)]
+    found += [m[1] for m in _NAMED_IMPORT.finditer(text)]
+    for block in _IMPORT_BLOCK.finditer(text):
+        found += re.findall(r"""["`]([^"`\n]{1,200})["`]""", block[1])
+    return sorted(set(found))[:200]
+
+
+def _import_names(raw):
+    """(the module names an import ends in, the names one step before): `a/b/consent.js` ends in
+    `consent`; `com.x.consent.Store` ends in `Store`, with `consent` before it."""
+    last, before = set(), set()
+    for imp in raw:
+        parts = _SEGMENT.findall(imp)
+        if len(parts) > 1 and "." + parts[-1].lower() in CODE:
+            parts.pop()  # the file's suffix
+        if parts:
+            last.add(parts[-1])
+        if len(parts) > 1:
+            before.add(parts[-2])
+    return last, before
 
 
 STOP = set(
@@ -337,7 +377,8 @@ def facts_for(path, text):
         if path.endswith(".py"):
             return python_facts(text)
         ts_facts = polyglot.extract_facts(path, text)
-        return ts_facts if ts_facts is not None else generic_facts(text)
+        facts = ts_facts if ts_facts is not None else generic_facts(text)
+        return dict(facts, stated=stated_imports(text))
     except (SyntaxError, ValueError, RecursionError):
         return dict(symbols=[], imports=[], assigns={})
 
@@ -543,12 +584,14 @@ class Graph:
         self.blobs = _tree(repo, commit)
         facts = self._facts(store)
         self.symbols, self.module_assigns, self.imports, self.import_edges = [], {}, {}, {}
+        self.import_names = {}
         for path, data in facts.items():
             test = bool(TEST_PATH.search(path))
             self.module_assigns[path] = data.get("assigns", {})
             raw_imports = data.get("imports", [])
             self.imports[path] = raw_imports
             self.import_edges[path] = resolve_imports(path, raw_imports, self.blobs)
+            self.import_names[path] = _import_names([*raw_imports, *data.get("stated", [])])
             for s in data["symbols"]:
                 is_test = s["kind"] == "test" or (test and s["name"].lower().startswith("test"))
                 if test and not is_test:
@@ -644,7 +687,19 @@ class Graph:
         # module is never the `accept` of a Python or Go one (#334)
         own = family(path)
         candidates = [c for c in candidates if family(c.path) == own]
+        if own in _STATED:
+            # and only code the file can reach: beside it, or in a module it says it imports
+            candidates = [c for c in candidates if self._reaches(path, c.path)]
         return candidates if len(candidates) <= AMBIGUOUS else []
+
+    def _reaches(self, path, target):
+        here, there = PurePosixPath(path), PurePosixPath(target)
+        if here.parent == there.parent:
+            return True  # the same package or folder: no import is written for it
+        last, before = self.import_names.get(path) or (set(), set())
+        module = there.parent.name if there.stem in _ENTRY_FILES else there.stem
+        # the module itself, its package (a Go or wildcard import), or a member of the module
+        return module in last or there.parent.name in last or module in before
 
     def text(self, path):
         return (

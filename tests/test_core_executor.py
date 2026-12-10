@@ -664,6 +664,27 @@ def test_a_run_started_in_a_subdirectory_captures_the_whole_repository(repo, mon
     assert (repo["repo"] / "calc.py").exists() and not (sub / "calc.py").exists()
 
 
+def test_record_gives_a_request_a_task_id_before_the_run_like_the_prompt_hook(
+    repo, monkeypatch, capsys
+):
+    # #335: invoked by the model, the skill gets no task id from the hook; `record` gives one, so
+    # the live view and the run are for a known task
+    import io
+
+    monkeypatch.chdir(repo["repo"])
+    monkeypatch.setattr("sys.stdin", io.StringIO("Add fee(x).\n"))
+    assert cli.main(["record"]) == 0
+    out = capsys.readouterr().out.strip()
+    store = Store(repo["repo"])
+    task = store.latest()
+    assert out == f"Harness recorded this request as task {task}."
+    assert store.get(task)["spec"] == "Add fee(x)."
+    assert cli.repository_of(task) == repo["repo"].resolve()  # `run <task>` finds it from anywhere
+    monkeypatch.setattr("sys.stdin", io.StringIO("  \n"))
+    assert cli.main(["record"]) != 0  # nothing to record
+    assert store.latest() == task
+
+
 def test_worktrees_share_the_store_but_not_their_latest_task(repo, tmp_path):
     other = tmp_path / "wt"
     subprocess.run(

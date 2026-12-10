@@ -145,6 +145,7 @@ the Codex skill's launcher:
 | `harness run [task] [--host claude\|codex\|gemini\|agy] [--reviewer-host ...] [--spec-file F\|-]` | implement and verify a task |
 | `harness amend <task>` | append clarifications (stdin) to a task's request |
 | `harness wait [task]` / `harness watch [task]` | wait for or watch a running task's live card & diagram |
+| `harness record` | record the request on stdin as a task and print its id (what the prompt hook does) |
 | `harness view [task]` | print the address of the run's live page (Progress, Diagram, Summary) for a browser pane |
 | `harness diagram [task] [--mermaid]` | print a task's zero-token logical architecture diagram |
 | `harness evolve [--report\|--propose [--branch]\|--reject ID]` | mine recurring findings & noisy checks; propose verified repo-local or core rules |
