@@ -142,7 +142,7 @@ the Codex skill's launcher:
 
 | Command | What it does |
 |---|---|
-| `harness run [task] [--host claude\|codex\|gemini\|agy] [--reviewer-host ...] [--spec-file F\|-]` | implement and verify a task |
+| `harness run [task] [--host claude\|codex\|gemini\|agy] [--reviewer-host ...] [--spec-file F\|-] [--docker]` | implement and verify a task (`--docker`: let the agents and the test command reach the local Docker daemon, for tests that start containers; off by default) |
 | `harness amend <task>` | append clarifications (stdin) to a task's request |
 | `harness wait [task]` / `harness watch [task]` | wait for or watch a running task's live card & diagram |
 | `harness record` | record the request on stdin as a task and print its id (what the prompt hook does) |

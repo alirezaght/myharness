@@ -43,6 +43,15 @@ CATALOGUE = {
         ADVISORY,
         "The reviewer reply had no verdict; the change is reported unreviewed (needs attention).",
     ),
+    "reviewer_retried": (
+        ADVISORY,
+        "A reviewer reply had no verdict; the batch was reviewed again by a fresh reviewer.",
+    ),
+    "review_unverified": (
+        ADVISORY,
+        "The reviewer could not check these from its packet (code it was not shown); they are "
+        "listed, not counted against the change.",
+    ),
     "reviewer_failed": (
         ADVISORY,
         "The reviewer did not finish; the change is reported as unreviewed (needs attention).",
@@ -111,6 +120,13 @@ CATALOGUE = {
         ADVISORY,
         "The test command failed because test tooling or dependencies are missing in the frozen "
         "check copy, not because of a code defect; run the suite locally to verify.",
+    ),
+    "checks_container_unreachable": (
+        ADVISORY,
+        "The tests need a container runtime (Docker) this run cannot reach, so they errored at "
+        "setup; that says nothing about the change. Agents get no Docker unless the run is "
+        "started with `--docker` (and the daemon is running): rerun with it, or run the suite "
+        "locally to verify.",
     ),
     "preexisting_test_failure": (
         ADVISORY,

@@ -222,3 +222,72 @@ def test_a_change_block_needs_two_fields(analysis, block):
 )
 def test_the_ownership_answer_is_owner_coordination_or_none(text, answer):
     assert review.ownership(text) == answer
+
+
+def test_what_the_reviewer_could_not_see_is_reported_but_is_not_a_finding():
+    # #336: batches reported code they were not shown as findings ("I could not read the service")
+    seen = dict(kind="cause", where="calc.py:3", problem="the new branch is never reached", fix="x")
+    unseen = dict(
+        kind="remove", where="svc.py:9", problem="possibly dead; I could not read the service"
+    )
+    text = reply(seen, unseen, unverified=["whether the caller passes a tenant id"])
+    verdict, findings = review.parse(text)
+    assert verdict == "REQUEST_CHANGES"
+    assert [f["text"].split(":")[0] for f in findings] == ["calc.py"]
+    assert review.unverified(text) == [
+        "whether the caller passes a tenant id",
+        "svc.py:9: possibly dead; I could not read the service",
+    ]
+    assert review.unverified(reply(seen)) == []
+    assert review.unverified("not json") == []
+    assert '"unverified"' in review.packet(REQUEST, DIFF)
+
+
+def test_the_same_finding_from_two_batches_is_one_finding():
+    a = dict(
+        kind="requirement", text="a.py:4: the test asserts a field the required tests do not name"
+    )
+    b = dict(
+        kind="requirement",
+        text="a.py:9: test asserts a field the required tests list does not name",
+    )
+    other = dict(kind="requirement", text="b.py:2: the date is parsed without a time zone")
+    risky = dict(
+        kind="risk", text="a.py:4: the test asserts a field the required tests do not name"
+    )
+    # a repeat merges whichever kind a batch filed it under; other words stay a finding of their own
+    assert review.merge([a, b, other]) == [a, other]
+    assert review.merge([a, risky]) == [a]
+    assert review.merge([other, dict(kind="risk", text="b.py:2: an unbounded query per item")]) == [
+        other,
+        dict(kind="risk", text="b.py:2: an unbounded query per item"),
+    ]
+    assert review.merge([]) == []
+
+
+def test_the_packet_carries_the_writers_answers_into_every_batch():
+    answers = [("calc.py:3: unused field", "it predates this change")]
+    text = review.packet(
+        REQUEST,
+        DIFF,
+        previous=["calc.py:3: unused field"],
+        correction=DIFF,
+        answers=answers,
+        batch_label="batch 2/3: calc.py",
+    )
+    assert "## The writer's answers to those findings" in text
+    assert "- calc.py:3: unused field\n  Answer: it predates this change" in text
+    assert "stays a finding only when the answer is wrong" in text
+    assert "answers to those findings" not in review.packet(REQUEST, DIFF)
+
+
+def test_the_writers_answer_lines_are_read_by_finding_number():
+    from harness.core import parsing
+
+    text = "Done.\nANSWER 2: the field predates this change\n- **ANSWER 1:** moved to the owner\nANSWER 2: second"
+    assert parsing.answers(text) == {
+        1: "moved to the owner",
+        2: "the field predates this change",
+    }
+    assert parsing.answers("an ANSWER in prose, ANSWER 3: not at a line start") == {}
+    assert parsing.answers(None) == {}

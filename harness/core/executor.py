@@ -44,6 +44,7 @@ from .parsing import (
     NOT_A_PROPOSAL,
     OUT_OF_SCOPE,
     analysis,
+    answers,
     merged,
     out_of_scope,
 )
@@ -507,6 +508,17 @@ class Run:
             session.model, session.thread = None, None
             return session.send(text)
 
+    def _review_batch(self, session, text):
+        """One batch's reply; asked once more, by a fresh reviewer, when it had no verdict (a
+        reply cut off or off-format is a failed call, not a review)."""
+        reply = self._send_review(session, text)
+        if review.parse(reply)[0] is not None:
+            return reply
+        self.note(Stop("reviewer_retried", reply[:300]))
+        again = self.make_reviewer(len(self.reviewers) + 1)
+        self.reviewers.append(again)
+        return self._send_review(again, text)
+
     def review(
         self,
         base,
@@ -518,6 +530,7 @@ class Run:
         since=None,
         arch=None,
         tq=None,
+        answered=None,
     ):
         started = time.time()
         slim_recheck = bool(since) and not self.review_partial
@@ -578,6 +591,7 @@ class Run:
                     test_quality=tq,
                     diff_summary=summary,
                     batch_label=label,
+                    answers=answered,
                 )
             )
 
@@ -589,10 +603,10 @@ class Run:
 
         try:
             if len(sessions) == 1:
-                replies = [self._send_review(sessions[0], prompts[0])]
+                replies = [self._review_batch(sessions[0], prompts[0])]
             else:
                 with ThreadPoolExecutor(len(sessions)) as pool:
-                    replies = list(pool.map(self._send_review, sessions, prompts))
+                    replies = list(pool.map(self._review_batch, sessions, prompts))
         except Stop as stop:
             if stop.code != "writer_failed":
                 raise  # a signed-out host stops the run
@@ -601,18 +615,19 @@ class Run:
             self.progress.outcome(f"review: the reviewer failed ({stop.detail[:60]})")
             return None, []
 
-        verdicts, findings, seen_text, ownerships = [], [], set(), []
+        verdicts, findings, unverified, ownerships = [], [], [], []
         for reply in replies:
             v, fs = review.parse(reply)
             if v is None:
                 self.note(Stop("reviewer_unparsed", reply[:300]))
             verdicts.append(v)
-            for f in fs:
-                if f["text"] not in seen_text:
-                    seen_text.add(f["text"])
-                    findings.append(f)
+            findings += fs
+            unverified += review.unverified(reply)
             if own := review.ownership(reply):
                 ownerships.append(own)
+        findings = review.merge(findings)
+        if unverified:
+            self.note(Stop("review_unverified", "; ".join(dict.fromkeys(unverified))[:300]))
 
         if "coordination" in ownerships:
             self.ownership = "coordination"
@@ -769,6 +784,12 @@ class Run:
             self.progress.outcome(
                 f"writer, round {round_}: done ({progress.clock(time.time() - started)})"
             )
+            # the findings it answered without a code change: the next review reads the answers
+            answered = [
+                (findings[n - 1], why)
+                for n, why in sorted(answers(reply).items())
+                if 1 <= n <= len(findings)
+            ]
             if capture.branch(self.repo) != branch:
                 raise Stop("checkout_moved", "the writer switched branches")
             previous = commit
@@ -849,6 +870,7 @@ class Run:
                         reviewed if to_verify else None,
                         arch,
                         tq,
+                        answered,
                     )
                 checked = self.check(base, commit, command, changed=changed) if command else None
                 review_findings = []
@@ -892,7 +914,9 @@ class Run:
                 self.note(Stop("no_test_command"))
             sent, findings, sources, kinds = findings, [], [], []
             if checked and not checked["tests"]["passed"]:
-                if checked["tests"].get("env_error"):
+                if checked["tests"].get("container"):
+                    self.note(Stop("checks_container_unreachable", checked["tests"]["tail"][-300:]))
+                elif checked["tests"].get("env_error"):
                     self.note(Stop("checks_environment_failed", checked["tests"]["tail"][-300:]))
                 elif checked.get("preexisting"):
                     self.note(Stop("preexisting_test_failure", checked["tests"]["tail"][-300:]))

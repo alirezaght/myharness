@@ -288,6 +288,7 @@ def start_worker(store, task, repo, args):
             argv += [flag, value]
     argv += ["--no-context"] * bool(args.no_context) + ["--verbose"] * bool(args.verbose)
     argv += ["--mutants"] * bool(args.mutants)
+    argv += ["--docker"] * bool(getattr(args, "docker", False))
     with (folder / "worker.log").open("w") as log:
         proc = subprocess.Popen(
             argv,
@@ -332,6 +333,12 @@ def main(argv=None):
     r.add_argument("--reviewer-model")
     r.add_argument("--reviewer-effort", default="medium")
     r.add_argument("--rounds", type=int, default=ROUNDS)
+    r.add_argument(
+        "--docker",
+        action="store_true",
+        help="let the writer and the test command reach the local Docker daemon (tests that "
+        "start containers); off by default, as Docker can mount any of your files",
+    )
     r.add_argument("--json", action="store_true", help="print the full result")
     r.add_argument("--verbose", action="store_true", help="progress on stderr")
     r.add_argument(
@@ -385,6 +392,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.cmd == "intake":
         return intake(sys.stdin.read(), args.plain, args.antigravity)
+    if args.cmd == "run" and args.docker:
+        os.environ[hosts.DOCKER_OPT_IN] = "1"  # read by `hosts.agent_env` for the agents and tests
     if args.cmd == "view":  # needs no repository: the page finds the run through its live note
         from . import viewer, widget
 

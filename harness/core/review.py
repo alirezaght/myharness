@@ -52,8 +52,10 @@ FORMAT = """Reply with only a JSON object:
  "findings": [{"kind": "cause" | "remove" | "reuse" | "requirement" | "risk",
                "where": "file:line or area", "problem": "what is wrong, concretely",
                "fix": "the smallest correct change"}]}
-Use REQUEST_CHANGES only for a finding you can point to in the diff; list at most 6 findings, most
-important first. No other style remarks."""
+Use REQUEST_CHANGES only for a finding you can point to in the code shown above; list at most 6
+findings, most important first. No other style remarks. You cannot open files: what depends on code
+you were not shown (another file, a service, a caller) is not a finding; list it in one line under
+"unverified" ("unverified": ["…"]) and it does not count against the change."""
 
 OWNERSHIP_FORMAT = (
     FORMAT.replace(
@@ -93,6 +95,7 @@ def packet(
     test_quality=None,
     diff_summary=None,
     batch_label=None,
+    answers=None,
 ):
     """The reviewer's prompt. When `correction` and `diff_summary` are both given (a slim round-2
     re-review of an already-reviewed change, #323), only the whole-change `--stat` summary and the
@@ -137,6 +140,13 @@ def packet(
             + "\nCHANGE block lines the correction did not restate predate it: where they differ, "
             "this diff decides.",
         ]
+    if answers:
+        parts += [
+            "## The writer's answers to those findings",
+            "\n".join(f"- {finding}\n  Answer: {why}" for finding, why in answers),
+            "A finding the writer answered stays a finding only when the answer is wrong or the "
+            "code shown contradicts it; then say why. Otherwise do not raise it again.",
+        ]
     parts += [CHECKLIST if correction is None else RECHECK, OWNERSHIP_FORMAT if asked else FORMAT]
     return "\n\n".join(p for p in parts if p)
 
@@ -150,29 +160,87 @@ def _kind(value):
     return value if value in KINDS else "requirement"
 
 
-def parse(reply):
-    """(verdict, [{kind, text}]) from the reviewer's reply; None verdict when it gave none."""
+# A finding that says the reviewer could not see what it judges is a question, not a defect.
+UNSEEN = re.compile(
+    r"(?i)\b(?:could\s?n[o']t|can\s?not|can't|unable to|did not|didn't)\s+(?:read|see|open|view|"
+    r"verify|confirm|find|check)\b|\bunconfirmed\b|\bunverified\b|\bnot shown\b"
+    r"|\boutside (?:this|the) (?:batch|diff|packet)\b"
+)
+
+
+def _data(reply):
     match = re.search(r"\{.*\}", reply or "", re.DOTALL)
-    if not match:
-        return None, []
     try:
-        data = json.loads(match[0])
+        data = json.loads(match[0]) if match else None
     except ValueError:
-        return None, []
-    verdict = data.get("verdict")
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _read(reply):
+    """(verdict, findings, unverified) from the reply; the verdict is None when it gave none."""
+    data = _data(reply)
+    verdict = data and data.get("verdict")
     if verdict not in ("APPROVE", "REQUEST_CHANGES"):
-        return None, []
+        return None, [], []
     found = data.get("findings")
-    findings = []
+    findings, unverified = [], []
     for f in found if isinstance(found, list) else []:
         if isinstance(f, dict):
             text = f"{f.get('where', '?')}: {str(f.get('problem') or '').strip()}"
             if f.get("fix"):
                 text += f" Fix: {str(f['fix']).strip()}"
-            findings.append(dict(kind=_kind(f.get("kind")), text=text))
+            item = dict(kind=_kind(f.get("kind")), text=text)
         elif isinstance(f, str):
-            findings.append(dict(kind="requirement", text=f))
-    return verdict, findings[:6]
+            item = dict(kind="requirement", text=f)
+        else:
+            continue
+        (unverified if UNSEEN.search(item["text"]) else findings).append(item)
+    claimed = data.get("unverified")
+    claims = (
+        [str(c).strip() for c in claimed if str(c).strip()] if isinstance(claimed, list) else []
+    )
+    return verdict, findings[:6], claims + [i["text"] for i in unverified]
+
+
+def parse(reply):
+    """(verdict, [{kind, text}]) from the reviewer's reply; None verdict when it gave none.
+    What the reviewer says it could not see is not a finding (see `unverified`)."""
+    verdict, findings, _ = _read(reply)
+    return verdict, findings
+
+
+def unverified(reply):
+    """What the reviewer could not check from its packet: its `unverified` lines and the findings
+    that say they rest on code it was not shown. Reported; never sent back to the writer."""
+    return _read(reply)[2]
+
+
+def _words(text):
+    return {w for w in re.findall(r"[a-z0-9_]+", text.lower()) if len(w) > 2}
+
+
+def _similar(a, b):
+    """Whether two findings say the same thing: the same kind of question and most of the same
+    words, or the same file and many of them."""
+    wa, wb = _words(a["text"]), _words(b["text"])
+    if not wa or not wb:
+        return a["text"] == b["text"]
+    overlap = len(wa & wb) / len(wa | wb)
+    if a["kind"] == b["kind"]:
+        return overlap >= 0.6
+    same_file = a["text"].split(":", 1)[0] == b["text"].split(":", 1)[0]
+    return overlap >= 0.8 or (same_file and overlap >= 0.7)
+
+
+def merge(findings):
+    """The findings with repeats removed, first one kept (batches of one diff raise the same
+    finding about the same lines)."""
+    kept = []
+    for f in findings:
+        if not any(_similar(f, k) for k in kept):
+            kept.append(f)
+    return kept
 
 
 def ownership(reply):

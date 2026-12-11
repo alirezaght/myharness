@@ -41,6 +41,8 @@ FAKE = textwrap.dedent(f'''\
         if scenario == "switch-branch":
             os.system("git checkout -q -b elsewhere")
         reply = "Done.\\nTEST_COMMAND: {PY} -m pytest -q -p no:cacheprovider"
+        if os.environ.get("FAKE_ANSWER") and len(writes) > 1:
+            reply += "\\nANSWER 1: " + os.environ["FAKE_ANSWER"]
         if scenario.startswith("flag"):
             # Round 1 settles the server's state through a new flag the client sends; round 2
             # makes the server settle on its own.
@@ -119,6 +121,12 @@ FAKE = textwrap.dedent(f'''\
                      "    assert handle(send(), {{}}) == {{'done': True}}"]
             if len(writes) == 1:
                 tests += ["    assert handle({{}}, {{}}) == {{}}"]
+        elif scenario == "container":
+            # tests whose fixture starts a container: they error at setup, none fails on its own
+            Path("calc.py").write_text("def fee(x):\\n    return 5 if x > 10 else 0\\n")
+            tests = ["import pytest", "@pytest.fixture", "def db():",
+                     "    raise RuntimeError('Cannot connect to the Docker daemon at unix:///x')",
+                     "def test_fee(db):", "    pass"]
         elif scenario == "nothing":
             tests = None
         elif scenario in ("non-code-preexisting", "non-code-real-break"):
@@ -1172,8 +1180,12 @@ def test_a_change_whose_first_review_gave_no_answer_gets_the_full_review(repo, m
     monkeypatch.setenv("FAKE_REVIEW", "garbage")
     store, task, run = execute(repo, use_mutants=True)
     result = run.execute()
-    reviewers = [c["prompt"] for c in calls(repo) if c["role"] == "reviewer"]
-    assert result["rounds"] == 2 and len(reviewers) == 2
+    asked = [c["prompt"] for c in calls(repo) if c["role"] == "reviewer"]
+    # each unreadable reply is asked once more, with the same prompt, before it counts as unread
+    assert (
+        result["rounds"] == 2 and len(asked) == 4 and asked[0] == asked[1] and asked[2] == asked[3]
+    )
+    reviewers = asked[::2]
     assert "\n1. Cause" in reviewers[1] and "re-review" not in reviewers[1]
     assert "## The correction" not in reviewers[1]
     assert result["status"] != "approved", "an unread review never approves"
@@ -1878,3 +1890,85 @@ def test_nested_ignored_dependency_folder_allows_frozen_copy_checks_to_pass(repo
     assert result["status"] == "approved"
     assert result["rounds"] == 1
     assert result["tests"]["passed"] is True
+
+
+def test_tests_that_cannot_reach_a_container_runtime_are_a_limit_not_a_defect(repo, monkeypatch):
+    # #333: every container-backed test errored at setup, the verdict read `tests FAIL`, and the
+    # errors went back to the writer as if the change had caused them
+    monkeypatch.setenv("FAKE_SCENARIO", "container")
+    store, task, run = execute(repo)
+    result = run.execute()
+    codes = {n["code"] for n in result["notes"]}
+    assert "checks_container_unreachable" in codes
+    assert not codes & {"tests_failed", "checks_environment_failed"}
+    assert result["status"] == "needs_attention" and result["rounds"] == 1
+    writers = [c for c in calls(repo) if c["role"] == "writer"]
+    assert len(writers) == 1, "the setup errors are not sent to the writer as a finding"
+    note = next(n for n in result["notes"] if n["code"] == "checks_container_unreachable")
+    assert "--docker" in note["remedy"]
+
+
+def test_a_real_test_failure_next_to_a_docker_message_is_still_a_failure(tmp_path):
+    ok = tmp_path / "t_docker.py"
+    ok.write_text("def test_a():\n    assert False, 'Cannot connect to the Docker daemon'\n")
+    run = checks.run_tests(f"{PY} -m pytest -q -p no:cacheprovider t_docker.py", tmp_path, tmp_path)
+    assert not run["passed"] and not run["container"] and not run["env_error"]
+    sentinel = checks.run_tests(
+        f"{PY} -c \"print('unix:///nonexistent/myharness-no-credentials');raise SystemExit(1)\"",
+        tmp_path,
+        tmp_path,
+    )
+    assert sentinel["container"] and sentinel["env_error"]
+
+
+def test_docker_flag_opts_the_run_in_to_the_local_daemon(repo, monkeypatch):
+    import io
+
+    from harness.core import hosts
+
+    monkeypatch.setenv(hosts.DOCKER_OPT_IN, "0")
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.chdir(repo["repo"])
+    monkeypatch.setattr("sys.stdin", io.StringIO("Add fee(x)."))
+    code = cli.main(["run", "--spec-file", "-", "--docker", "--executable", str(repo["fake"])])
+    assert code == 0
+    assert os.environ[hosts.DOCKER_OPT_IN] == "1"
+    assert (
+        hosts.agent_env({"PATH": "/bin", hosts.DOCKER_OPT_IN: "1"})["DOCKER_HOST"]
+        != (hosts.agent_env({"PATH": "/bin"})["DOCKER_HOST"])
+    )
+
+
+def test_a_finding_the_writer_answered_is_shown_answered_to_the_next_review(repo, monkeypatch):
+    # #336: the answer lived only in the writer's log, so every batch raised the finding again
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_REVIEW", "risk")
+    monkeypatch.setenv("FAKE_ANSWER", "the loop predates this change and runs once")
+    store, task, run = execute(repo)
+    run.execute()
+    reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
+    assert len(reviewers) == 2
+    assert "answers to those findings" not in reviewers[0]["prompt"]
+    again = reviewers[1]["prompt"]
+    assert "The writer's answers to those findings" in again
+    assert "the fee is read once per item in a loop" in again
+    assert "Answer: the loop predates this change and runs once" in again
+    assert "do not raise it again" in again
+
+
+def test_a_review_without_a_verdict_is_asked_once_more_by_a_fresh_reviewer(repo, monkeypatch):
+    store, task, run = execute(repo)
+    sent = []
+    good = json.dumps(dict(verdict="APPROVE", findings=[]))
+
+    def send(session, text):
+        sent.append(session)
+        return "(cut off" if len(sent) == 1 else good
+
+    monkeypatch.setattr(run, "_send_review", send)
+    assert run._review_batch("first", "prompt") == good
+    assert len(sent) == 2 and sent[0] == "first" and sent[1] != "first"
+    assert "reviewer_retried" in {n["code"] for n in run.notes}
+    sent.clear()
+    monkeypatch.setattr(run, "_send_review", lambda s, t: sent.append(s) or good)
+    assert run._review_batch("only", "prompt") == good and sent == ["only"]

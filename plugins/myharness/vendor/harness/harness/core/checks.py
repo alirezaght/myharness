@@ -84,6 +84,18 @@ ENV_FAILURE = re.compile(
     r"|proceed\?\s*\(y/n\)"
     r"|err_pnpm_recursive_run_first_fail.*(?:command not found|node_modules missing))"
 )
+# A test that needs containers (testcontainers, docker compose) cannot start them when the run
+# hides the Docker daemon from its agents, or when no daemon runs: every such test errors at setup.
+CONTAINER_UNREACHABLE = re.compile(
+    r"(?i)(myharness-no-credentials"
+    r"|cannot connect to the docker daemon"
+    r"|is the docker daemon running"
+    r"|could not find a working container runtime"
+    r"|docker\.errors\.dockerexception"
+    r"|error while fetching server api version)"
+)
+# What a real test failure prints (pytest, go test, jest/vitest); setup errors print none of it.
+REAL_FAILURE = re.compile(r"(?m)^(?:FAILED\s|--- FAIL\b)|^\s*[✕×]\s|AssertionError")
 UNSAFE_COMMAND = re.compile(
     r"(?i)"
     r"(\b(?:curl|wget)\b[^|;\n]*\|\s*(?:ba|z|da)?sh\b"
@@ -189,6 +201,13 @@ def environment_failure(tail, exit_code):
     if exit_code == 127:
         return True
     return bool(ENV_FAILURE.search(tail or ""))
+
+
+def container_unreachable(tail):
+    """Whether the failure is tests that need a container runtime this run cannot reach (#333):
+    the signal is in the output and no test failed on its own."""
+    tail = tail or ""
+    return bool(CONTAINER_UNREACHABLE.search(tail)) and not REAL_FAILURE.search(tail)
 
 
 def _package_root(repo, rel_path):
@@ -470,11 +489,13 @@ def run_tests(command, tree, repo, timeout=900):
         partial = (exc.stdout or "") + (rest or "")
         code, output = -1, f"timed out after {timeout}s\n" + partial[-TAIL:]
     tail = output[-TAIL:]
+    container = code != 0 and container_unreachable(tail)
     return dict(
         command=command,
         exit=code,
         passed=code == 0,
-        env_error=code != 0 and environment_failure(tail, code),
+        env_error=code != 0 and (container or environment_failure(tail, code)),
+        container=container,
         seconds=round(time.time() - start, 1),
         tail=tail,
     )

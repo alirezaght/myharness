@@ -3,6 +3,10 @@
 import re
 
 CLAIM = re.compile(r"^\s*UNOBSERVABLE:\s*(\S+?):(\d+)\s+(.+?)\s*$", re.MULTILINE)
+ANSWER = re.compile(
+    r"^[ \t]*(?:[-*+][ \t]*)?(?:\*\*)?ANSWER[ \t]+(\d{1,3})(?:\*\*)?[ \t]*:[ \t]*(.+?)[ \t]*$",
+    re.MULTILINE,
+)
 FIELDS = (
     "CAUSE",
     "PLACE",
@@ -50,3 +54,13 @@ def out_of_scope(reply):
     match = OUT_OF_SCOPE.search(reply or "")
     value = match and match[2].replace("**", "").strip().strip("`'\"").strip()
     return value if value and not NOT_A_PROPOSAL.match(value) else None
+
+
+def answers(reply):
+    """{finding number: the writer's reason} for each finding it answered without changing code
+    (`ANSWER 2: the field predates this change`); the first answer to a number counts."""
+    found = {}
+    for number, why in ANSWER.findall(reply or ""):
+        if why := why.replace("**", "").strip():
+            found.setdefault(int(number), why[:600])
+    return found

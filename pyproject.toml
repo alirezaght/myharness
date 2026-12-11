@@ -1,6 +1,6 @@
 [project]
 name = "harness"
-version = "0.5.6"
+version = "0.5.7"
 description = "Harness: implement a request as the smallest change that fixes the cause, with one cause-first writer, tests, slop and risk checks, one review by a different model and bounded corrections (mutants opt-in), with a governed context graph, at near-direct cost"
 readme = "README.md"
 requires-python = ">=3.13"

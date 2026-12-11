@@ -68,6 +68,10 @@ tests again. Never install toolchains or dependencies or modify unrelated lockfi
 
 {findings}
 
+For a finding you answer without changing code (the code is right, or it predates this change),
+write one line `ANSWER <number>: <why>`; the next review reads it, and does not raise the finding
+again unless your answer is wrong.
+
 End your reply with {ending}"""
 FIX = "Fix only what they name, within the original request, and keep every test passing."
 CUT = "Make these deletions or replacements, add nothing else, and keep the suite passing."
