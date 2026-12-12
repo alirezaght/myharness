@@ -2,6 +2,9 @@
 launcher, and the vendored Harness package, all current with the source tree."""
 
 import json
+import os
+import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -96,9 +99,9 @@ def test_claude_code_bundles_the_widget_server_and_its_skill_opens_the_live_page
     # opens the run's live page in the browser pane, before the run starts.
     text = (PLUGIN / "skills/harness/SKILL.md").read_text()
     run = text[text.index("2. **Run.**") : text.index("3. **Report.**")]
-    assert "`<harness> view <task>`" in run and "first run" in run
-    assert run.index("`<harness> view <task>`") > run.index("`<harness> run <task>`")
-    assert "browser pane" in run and "skip it without such a pane" in run
+    assert "`<harness> view <task>`" in run and "`Live view of this run:`" in run
+    assert "before the run" in run and "browser pane" in run
+    assert "skip it without such a pane" in run
     assert (PLUGIN / "vendor/harness/harness/core/viewer.py").is_file()
     # #335: invoked by the model, the skill has no task id from the prompt hook; it records the
     # request first, so the page and the run are for a known task
@@ -161,19 +164,29 @@ def test_prompt_hook_records_a_harness_request_through_the_installed_launcher(tm
         "hooks"
     ][0]
     command = hook["command"].replace("${CLAUDE_PLUGIN_ROOT}", str(PLUGIN))
+    env = {**os.environ, "XDG_STATE_HOME": str(tmp_path / "state")}
     done = subprocess.run(
-        command, shell=True, input=event, capture_output=True, text=True, cwd=repo
+        command, shell=True, input=event, capture_output=True, text=True, cwd=repo, env=env
     )
     assert done.returncode == 0
     note = json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
-    task = note.rsplit(" ", 1)[1].rstrip(".")
-    status = subprocess.run(
-        [sys.executable, str(PLUGIN / "scripts/harness"), "status", task],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-    )
-    assert json.loads(status.stdout) == {"task": task, "status": "new"}
+    try:
+        task = re.match(r"Harness recorded this request as task (t[\w-]+)\.", note)[1]
+        assert (
+            "Live view of this run: http://127.0.0.1:" in note
+        )  # the pane's address (Claude Code)
+        status = subprocess.run(
+            [sys.executable, str(PLUGIN / "scripts/harness"), "status", task],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        assert json.loads(status.stdout) == {"task": task, "status": "new"}
+    finally:  # the hook leaves the live page's server running for the developer
+        viewer = tmp_path / "state/myharness/live/viewer.json"
+        if viewer.exists():
+            os.kill(json.loads(viewer.read_text())["pid"], signal.SIGTERM)
     other = subprocess.run(
         command,
         shell=True,

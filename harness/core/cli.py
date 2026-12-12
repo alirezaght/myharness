@@ -28,6 +28,23 @@ from .store import Store, repository_of, task_index
 ENTRY = re.compile(r"^\s*[/$](?:myharness:)?harness(?:\s+|$)(.*)\Z", re.DOTALL)
 
 
+def _live_view(task):
+    """The note's line telling Claude Code where the run's live page is, so a host with a browser
+    pane shows it beside the chat without being told by a skill; "" when it cannot start."""
+    try:
+        from . import viewer
+
+        url = viewer.address(task)
+    except Exception:  # noqa: BLE001 - the developer's prompt goes through regardless
+        return ""
+    if not url:
+        return ""
+    return (
+        f" Live view of this run: {url} If you have a browser pane (a `preview_start` tool), "
+        "open that address in it now and show the pane; the developer watches the run there."
+    )
+
+
 def intake(stdin, plain=False, antigravity=False):
     """Prompt hook: record a `/harness <request>` prompt as a task, byte for byte.
 
@@ -48,6 +65,8 @@ def intake(stdin, plain=False, antigravity=False):
         store = Store(cwd)
         task = store.create(match[1].strip(), session=session)
         note = f"Harness recorded this request as task {task}."
+        if not is_agy and not plain:
+            note += _live_view(task)
         if is_agy:
             print(
                 json.dumps(
