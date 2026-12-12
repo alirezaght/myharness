@@ -22,11 +22,17 @@ _LABEL = r"^[ \t]*(?:[-*+]|\d+[.)])?[ \t]*(?:\*\*|__)?(%s)(?:\*\*|__)?[ \t]*:(?:
 ANALYSIS = re.compile(
     _LABEL % "|".join(FIELDS)
     + r"(.+(?:\n(?!"
-    + _LABEL.replace("(%s)", "(?:%s)") % ("|".join(FIELDS) + "|OUT_OF_SCOPE|TEST_COMMAND")
+    + _LABEL.replace("(%s)", "(?:%s)")
+    % ("|".join(FIELDS) + "|OUT_OF_SCOPE|BLOCKED_INPUT|TEST_COMMAND")
     + r"|[ \t]*$).+)*)",
     re.MULTILINE,
 )
 OUT_OF_SCOPE = re.compile(_LABEL % "OUT_OF_SCOPE" + r"(.+?)[ \t]*$", re.MULTILINE)
+BLOCKED_INPUT = re.compile(_LABEL % "BLOCKED_INPUT" + r"(.+?)[ \t]*$", re.MULTILINE)
+# What a writer session cannot fetch for itself: a `gh`/`curl`/`wget` call or a URL in the request.
+UNREADABLE = re.compile(
+    r"\b(?:gh\s+(?:issue|pr|api|run|release|gist)\b[^\n`'\"]*|(?:curl|wget)\s+\S+)|https?://[^\s)>`'\"]+"
+)
 NOT_A_PROPOSAL = re.compile(
     r"^(none|n/?a|not applicable|nothing|nil|in scope|done|fixed|resolved|-+)(\W|$)|^no\W*$",
     re.IGNORECASE,
@@ -64,3 +70,16 @@ def answers(reply):
         if why := why.replace("**", "").strip():
             found.setdefault(int(number), why[:600])
     return found
+
+
+def blocked_input(reply):
+    """The input the writer says it cannot get and will not guess (`BLOCKED_INPUT: <what>`), or
+    None (#338)."""
+    match = BLOCKED_INPUT.search(reply or "")
+    value = match and match[2].replace("**", "").strip().strip("`'\"").strip()
+    return value if value and not NOT_A_PROPOSAL.match(value) else None
+
+
+def unreadable_inputs(spec):
+    """Commands and URLs in the request that the writer's sandbox cannot run or fetch (#338)."""
+    return list(dict.fromkeys(m.strip() for m in UNREADABLE.findall(spec or "")))

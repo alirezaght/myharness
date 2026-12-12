@@ -41,6 +41,8 @@ FAKE = textwrap.dedent(f'''\
         if scenario == "switch-branch":
             os.system("git checkout -q -b elsewhere")
         reply = "Done.\\nTEST_COMMAND: {PY} -m pytest -q -p no:cacheprovider"
+        if scenario == "missing-runner":  # the launcher the repo's docs name is not installed here
+            reply = "Done.\\nTEST_COMMAND: no-such-launcher-3.14 -m pytest -q"
         if os.environ.get("FAKE_ANSWER") and len(writes) > 1:
             reply += "\\nANSWER 1: " + os.environ["FAKE_ANSWER"]
         if scenario.startswith("flag"):
@@ -129,6 +131,11 @@ FAKE = textwrap.dedent(f'''\
                      "def test_fee(db):", "    pass"]
         elif scenario == "nothing":
             tests = None
+        elif scenario == "blocked":
+            # the spec lives in an issue the writer cannot read: it builds part and will not guess
+            Path("calc.py").write_text("def fee(x):\\n    return 0\\n")
+            tests = None
+            reply = "Partial.\\nBLOCKED_INPUT: the config field list from issue 14\\nTEST_COMMAND: none"
         elif scenario in ("non-code-preexisting", "non-code-real-break"):
             Path("ProjectSettings/ProjectSettings.asset").write_text(
                 "versionCode: broken\\n" if scenario == "non-code-real-break" and len(writes) == 1 else "versionCode: 2\\n"
@@ -165,7 +172,7 @@ FAKE = textwrap.dedent(f'''\
         else:
             Path("calc.py").write_text("def fee(x):\\n    if x <= 10:\\n        return 0\\n    return 5\\n")
             tests = ["from calc import fee", "def test_small():", "    assert fee(3) == 0"]
-            if len(writes) > 1 or scenario == "strong":
+            if len(writes) > 1 or scenario in ("strong", "missing-runner"):
                 tests += ["def test_edges():", "    assert fee(10) == 0", "    assert fee(11) == 5"]
         if tests:
             Path("test_calc.py").write_text("\\n".join(tests) + "\\n")
@@ -176,7 +183,13 @@ FAKE = textwrap.dedent(f'''\
                 print(json.dumps(dict(type="assistant", message=dict(content=list(blocks)))))
             text = lambda t: dict(type="text", text=t)
             tool = lambda i, name, **kw: dict(type="tool_use", id=i, name=name, input=kw)
-            if scenario == "heavy-build-verified":
+            if scenario == "missing-runner":
+                say(tool("w1", "Write", file_path=os.getcwd() + "/calc.py"))
+                say(tool("b1", "Bash", command="{PY} -m pytest -q -p no:cacheprovider 2>&1 | tail -3"))
+                print(json.dumps(dict(type="user", message=dict(content=[dict(
+                    type="tool_result", tool_use_id="b1", is_error=False,
+                    content="2 passed in 0.01s")]))))
+            elif scenario == "heavy-build-verified":
                 say(tool("w1", "Write", file_path=os.getcwd() + "/ProjectSettings/ProjectSettings.asset"))
                 cmd = f"{PY} build_release.py -projectPath {{os.getcwd()}} 2>&1 | tee /tmp/b.log"
                 say(tool("b1", "Bash", command=cmd))
@@ -2002,3 +2015,93 @@ def test_intake_tells_claude_where_the_live_page_is_and_the_page_shows_the_task(
         assert capsys.readouterr().out.strip().endswith(f"{Store(repo['repo']).latest('s9')}.")
     finally:
         os.kill(pid, 15)
+
+
+def test_a_check_command_missing_on_this_machine_falls_back_to_the_writers_passing_run(
+    repo, monkeypatch
+):
+    # #337: CLAUDE.md names a launcher (`py -3.14`) this machine does not have; the writer ran the
+    # suite with another command and it passed. The check must run that one, not report FAIL.
+    monkeypatch.setenv("FAKE_SCENARIO", "missing-runner")
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert result["status"] == "approved" and result["rounds"] == 1
+    assert result["tests"]["passed"] and result["tests"]["exit"] == 0
+    assert "pytest" in result["tests"]["command"] and "no-such-launcher" not in result["tests"]["command"]
+    codes = {n["code"] for n in result["notes"]}
+    assert "check_command_replaced" in codes and "checks_environment_failed" not in codes
+    assert "tests pass" in compact(result)
+
+
+def test_a_check_command_that_cannot_run_is_reported_as_not_run_never_as_a_failing_suite(repo):
+    # #337: with no runnable alternative the tests did not run; saying `tests FAIL` is wrong
+    store, task, run = execute(repo)
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo["repo"], text=True).strip()
+    checked = run.check(head, head, "no-such-launcher-3.14 -m pytest -q")
+    assert checked["tests"]["exit"] == 127 and checked["tests"]["env_error"]
+    assert checked["tests"]["seconds"] < 5
+    line = compact(
+        dict(
+            task="t",
+            status="needs_attention",
+            files=["a.py"],
+            size=None,
+            tests={k: checked["tests"][k] for k in ("command", "exit", "passed", "env_error", "seconds")},
+            mutants=None,
+            review="APPROVE",
+            rounds=1,
+            usage=dict(tokens=1),
+            seconds=1.0,
+            open_findings=[],
+            notes=[],
+        )
+    )
+    assert "tests not run (exit 127" in line and "FAIL" not in line
+
+
+def test_a_writer_blocked_on_missing_input_stops_the_run_with_the_question(repo, monkeypatch):
+    # #338: the writer could not read the spec and would not guess; no review, no repeated round
+    monkeypatch.setenv("FAKE_SCENARIO", "blocked")
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert result["status"] == "needs_attention" and result["rounds"] == 1
+    assert [c["role"] for c in calls(repo)] == ["writer"], "no review or correction was spent"
+    codes = {n["code"] for n in result["notes"]}
+    assert "blocked_input" in codes and "rounds_exhausted" not in codes
+    assert "config field list from issue 14" in result["open_findings"][0]
+    assert f"harness amend {task}" in result["open_findings"][0]
+    assert "config field list from issue 14" in compact(result)
+
+
+def test_the_writer_is_told_how_to_report_input_it_cannot_read(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store, task, run = execute(repo)
+    run.execute()
+    writer = next(c for c in calls(repo) if c["role"] == "writer")
+    assert "BLOCKED_INPUT:" in writer["prompt"]
+
+
+def test_a_request_pointing_at_a_command_or_url_the_writer_cannot_reach_is_flagged(repo, monkeypatch):
+    # #338: the orchestrator cannot know the writer sandbox denies `gh`; Harness warns up front
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    r = repo["repo"]
+    store = Store(r)
+    task = store.create("Read the spec with `gh issue view 14` and add the config fields.")
+    result = Run(store, task, r, executable=str(repo["fake"]), home=repo["home"]).execute()
+    note = next(n for n in result["notes"] if n["code"] == "request_needs_inline_content")
+    assert "gh issue view 14" in note["detail"] and "amend" in note["remedy"]
+    plain = execute(repo)[2].execute()
+    assert "request_needs_inline_content" not in {n["code"] for n in plain["notes"]}
+
+
+def test_the_same_finding_after_the_last_round_suggests_amending_the_task(repo, monkeypatch):
+    # #338: a repeated blocker is the writer lacking something, not a defect another round fixes
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_REVIEW", "risk,risk")
+    store, task, run = execute(repo)
+    clock(monkeypatch, run)
+    result = run.execute()
+    codes = {n["code"] for n in result["notes"]}
+    assert result["status"] == "needs_attention"
+    assert {"rounds_exhausted", "findings_repeated"} <= codes
+    assert "amend" in next(n for n in result["notes"] if n["code"] == "findings_repeated")["remedy"]

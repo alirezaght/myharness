@@ -87,6 +87,29 @@ CATALOGUE = {
         "A correction round did not finish; the last checked change and its findings are reported.",
     ),
     "rounds_exhausted": (ADVISORY, "Findings remain after the last correction; they are reported."),
+    "findings_repeated": (
+        ADVISORY,
+        "The last correction left the same finding the writer was sent, so more rounds will not "
+        "help: the writer lacks something. Answer it with `harness amend <task>` (paste the "
+        "missing content or decision) and rerun.",
+    ),
+    "blocked_input": (
+        ADVISORY,
+        "The writer stopped because input it needs is missing and it would not guess. Answer the "
+        "question with `harness amend <task>` (paste the content inline) and rerun; no review "
+        "or correction round was spent on it.",
+    ),
+    "request_needs_inline_content": (
+        ADVISORY,
+        "The request points at a command or URL (`gh`, `curl`, a link) the writer's sandbox "
+        "cannot run or fetch, so it may never see that content. Paste the content into the task "
+        "with `harness amend <task>` before running.",
+    ),
+    "check_command_replaced": (
+        ADVISORY,
+        "The reported test command does not exist on this machine (exit 127); the checks ran a "
+        "test command the writer had already run successfully instead.",
+    ),
     "coordination_patch": (
         ADVISORY,
         "The fix adds coordination between components; the reviewer was asked who owns the facts.",
@@ -118,8 +141,9 @@ CATALOGUE = {
     ),
     "checks_environment_failed": (
         ADVISORY,
-        "The test command failed because test tooling or dependencies are missing in the frozen "
-        "check copy, not because of a code defect; run the suite locally to verify.",
+        "The test command could not run (a missing command, tooling or dependencies in the "
+        "frozen check copy), not because of a code defect, so the tests did not run; run the "
+        "suite locally to verify.",
     ),
     "checks_container_unreachable": (
         ADVISORY,

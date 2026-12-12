@@ -9,6 +9,7 @@ Harness recorded the request below as a task; the task id is in your context ("H
 Request: $ARGUMENTS
 
 1. **Gap check.** Decide whether anything would change *what gets built* if answered differently: behavior, scope, data, compatibility, scale, trust, cost. Ask about a point only when unknown and the answer would change the outcome. Inspect code only to settle such a point; leave engineering details to the writer.
+   - Content the writer's sandbox cannot reach (`gh`, URLs): read it and `amend` it in.
    - Nothing open: go to step 2 now without asking for approval.
    - Open points: ask them together using your host's native question tool (`AskUserQuestion` in Claude Code, `ask_question` in Antigravity with `(Recommended)` first), recommendation first. Record answers verbatim:
      `<harness> amend <task> <<'HARNESS_EOF'` … `HARNESS_EOF`

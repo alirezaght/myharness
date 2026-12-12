@@ -184,6 +184,23 @@ def already_verified(ran, edit_seq, command, repo, min_seconds=None):
     return False
 
 
+def writer_test_commands(ran, edit_seq, repo):
+    """Test commands the writer ran and passed after its last edit, newest first (#337)."""
+    found = []
+    for entry in reversed(ran or []):
+        if not entry.get("passed") or entry.get("edit_seq") != edit_seq:
+            continue
+        command = normalize_command(entry.get("command"), repo)
+        if (
+            command
+            and command not in found
+            and is_test_command(command)
+            and safe_test_command(command)[0]
+        ):
+            found.append(command)
+    return found
+
+
 def safe_test_command(command):
     """(ok, reason) screening writer-supplied TEST_COMMAND before shell execution (#325)."""
     if not command or not command.strip():

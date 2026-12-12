@@ -17,6 +17,10 @@ Follow the code's existing patterns and names. Validate untrusted input at the b
 the existing auth, secret and injection guards. Make no query, network or paid call per item where
 a batch or an existing cache would do, and no unbounded read on a request path.
 Test {tested} once, through public behavior, and run the tests.{defect}
+If the request depends on input you cannot read (a command you may not run, a page or file you
+cannot open) and you cannot work out its content from the code, do not guess and do not build
+part of it: make no change and end your reply with the one line
+`BLOCKED_INPUT: <the exact input you need>`.
 End your reply with only this block, then the test command, and no other summary:
 CHANGE:
 - {first}
@@ -71,6 +75,9 @@ tests again. Never install toolchains or dependencies or modify unrelated lockfi
 For a finding you answer without changing code (the code is right, or it predates this change),
 write one line `ANSWER <number>: <why>`; the next review reads it, and does not raise the finding
 again unless your answer is wrong.
+
+If a finding needs input you still cannot read, do not repeat the attempt: end your reply with
+the one line `BLOCKED_INPUT: <the exact input you need>`.
 
 End your reply with {ending}"""
 FIX = "Fix only what they name, within the original request, and keep every test passing."

@@ -17,9 +17,12 @@ def compact(result):
     ]
     if result.get("size"):
         parts.append(f"+{result['size']['added']}/-{result['size']['removed']} lines")
-    parts += [
-        f"tests {'pass' if t.get('passed') else 'FAIL' if t else 'not run'}",
-    ]
+    if t.get("env_error") and not t.get("passed"):
+        # the command could not run here (not found, missing tooling): that is not a failing suite
+        tests = f"tests not run (exit {t.get('exit')}: check environment)"
+    else:
+        tests = f"tests {'pass' if t.get('passed') else 'FAIL' if t else 'not run'}"
+    parts.append(tests)
     if m:
         parts.append(f"mutants killed {m['killed']}/{m['total']}")
     review = result["review"] or "none"

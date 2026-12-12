@@ -45,8 +45,10 @@ from .parsing import (
     OUT_OF_SCOPE,
     analysis,
     answers,
+    blocked_input,
     merged,
     out_of_scope,
+    unreadable_inputs,
 )
 from .prompts import (
     BRIEF,
@@ -197,6 +199,16 @@ def _tail_touches_changed(tail, changed, repo=None):
             if not m_pkg and has_root_code and classify.is_test(m):
                 return True
     return False
+
+
+def _repeats(sent, findings):
+    """The first of `findings` that says what a finding the writer was just `sent` already said,
+    or '' (#338): another round would send the writer the same blocker again."""
+    for f in findings:
+        for s in sent:
+            if review._similar(dict(text=f, kind=""), dict(text=s, kind="")):
+                return f
+    return ""
 
 
 def _normalize_tail(tail):
@@ -352,11 +364,29 @@ class Run:
             return False
         return _normalize_tail(on_base["tail"]) == _normalize_tail(tests["tail"])
 
-    def check(self, base, commit, command, changed=None):
+    def check(self, base, commit, command, changed=None, fallbacks=()):
+        """Run the tests on the capture. A command that does not exist here (exit 127, e.g. a
+        `py -3.14` copied from the repo's docs) is replaced by the first of `fallbacks` that
+        exists: a test command the writer already ran and passed (#337)."""
         started = time.time()
         with checks.frozen_copy(self.repo, commit, changed=changed) as tree:
             tests = checks.run_tests(command, tree, self.repo)
-        result = dict(tests=tests, mutants=None, unverified=[], preexisting=False)
+            if tests["exit"] == 127:
+                for alternative in fallbacks:
+                    if alternative == command:
+                        continue
+                    alt_tests = checks.run_tests(alternative, tree, self.repo)
+                    if alt_tests["exit"] == 127:
+                        continue
+                    self.note(
+                        Stop(
+                            "check_command_replaced",
+                            f"`{command[:120]}` not found; ran `{alternative[:120]}`",
+                        )
+                    )
+                    command, tests = alternative, alt_tests
+                    break
+        result = dict(tests=tests, mutants=None, unverified=[], preexisting=False, command=command)
         if not tests["passed"] and not tests.get("env_error") and commit != base and changed:
             if self.safely(
                 "preexisting",
@@ -719,6 +749,8 @@ class Run:
         )
         if packet:
             packet, self.context_stats["writer"] = packet
+        if unreadable := unreadable_inputs(self.spec):
+            self.note(Stop("request_needs_inline_content", ", ".join(unreadable)[:300]))
         prompt = brief(self.spec, packet, bool(coordination.DEFECT.search(self.spec)))
         outside = None
         findings, command, commit, checked, verdict = [], None, base, None, None
@@ -807,6 +839,15 @@ class Run:
             if withheld:
                 self.note(Stop("hidden_edit_withheld", ", ".join(sorted(set(withheld)))[:300]))
             changed = capture.changed_files(self.repo, base, commit)
+            if missing := blocked_input(reply):
+                # The writer will not guess input it cannot read; another round would repeat the
+                # blocker, so stop here and hand the question to the orchestrator (#338).
+                self.note(Stop("blocked_input", missing[:300]))
+                findings = [
+                    f"The writer is blocked on missing input: {missing} Answer it with "
+                    f"`harness amend {self.task}` (paste the content inline) and rerun."
+                ]
+                break
             if not changed:
                 self.note(Stop("no_changes"))
                 break
@@ -823,8 +864,12 @@ class Run:
                     self.note(Stop("heavy_build_not_rerun", reported[:200]))
                 else:
                     command = reported
+            detected = checks.detect_for_change(self.repo, changed)
             if not command:
-                command = checks.detect_for_change(self.repo, changed)
+                command = detected
+            fallbacks = checks.writer_test_commands(turn.ran, turn._edit_seq, self.repo)
+            if detected:
+                fallbacks.append(detected)
             self.analysis = merged(self.analysis, analysis(reply))
             outside = self.outside = out_of_scope(reply)
             self.notes = [n for n in self.notes if n["code"] != "owner_fix_outside_scope"]
@@ -872,7 +917,11 @@ class Run:
                         tq,
                         answered,
                     )
-                checked = self.check(base, commit, command, changed=changed) if command else None
+                checked = (
+                    self.check(base, commit, command, changed=changed, fallbacks=fallbacks)
+                    if command
+                    else None
+                )
                 review_findings = []
                 if review_job:
                     verdict, review_findings = review_job.result()
@@ -944,7 +993,8 @@ class Run:
             if checked and (checked["mutants"] or {}).get("unreliable") and round_ < self.rounds:
                 findings.append(
                     UNRELIABLE_FINDING.format(
-                        files=", ".join(checked["mutants"]["unreliable"]), command=command
+                        files=", ".join(checked["mutants"]["unreliable"]),
+                        command=checked["command"],
                     )
                 )
                 sources.append("mutants")
@@ -1018,6 +1068,8 @@ class Run:
                 break
             if last:
                 self.note(Stop("rounds_exhausted", f"{len(findings)} finding(s) remain"))
+                if _repeats(sent, findings):
+                    self.note(Stop("findings_repeated", _repeats(sent, findings)[:300]))
                 break
             prompt = correction(
                 findings,
@@ -1063,7 +1115,10 @@ class Run:
             size=size,
             rounds=len(self.writer.turns),
             tests=checked
-            and {k: checked["tests"][k] for k in ("command", "exit", "passed", "seconds")},
+            and {
+                k: checked["tests"][k]
+                for k in ("command", "exit", "passed", "env_error", "seconds")
+            },
             mutants=checked
             and checked["mutants"]
             and {k: checked["mutants"][k] for k in ("total", "killed", "survivors")},

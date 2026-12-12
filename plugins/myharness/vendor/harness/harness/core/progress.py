@@ -230,7 +230,7 @@ class Turn:
                 return
         # a list's own items are not narration; the line that introduces it is
         if said := sentence("\n".join(line for line in lines if not PLAN_ITEM.match(line))):
-            if not re.match(r"^(CHANGE|TEST_COMMAND|OUT_OF_SCOPE)\b", said):
+            if not re.match(r"^(CHANGE|TEST_COMMAND|OUT_OF_SCOPE|BLOCKED_INPUT)\b", said):
                 self.emit("say", said)
 
     def command(self, key, command):
