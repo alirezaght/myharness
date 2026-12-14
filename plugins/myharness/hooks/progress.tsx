@@ -21,6 +21,13 @@ const STALE_MS = 5000 // a note or result older than the call is an earlier run'
 const FOLLOW_MS = 3 * 60 * 60 * 1000 // the longest a run is followed
 const IDLE_MS = 2 * 60 * 1000 // how long after its command a run with no step list is waited for
 const panel = { plugin: 'myharness', key: 'panel' } as const
+const tab = { plugin: 'myharness', key: 'tab' } as const
+const TABS = [
+  ['progress', 'Progress'],
+  ['diagram', 'Diagram'],
+  ['summary', 'Summary'],
+] as const
+const CHANGE_KEYS = ['CAUSE', 'PLACE', 'OWNER', 'ORDERS', 'OPTIONS', 'CHOICE', 'CHANGE', 'REUSE']
 
 type View = {
   task: string
@@ -39,6 +46,17 @@ type View = {
   }
 }
 type Diagram = { ascii?: string[]; change?: Record<string, string> }
+type Result = {
+  status?: string
+  rounds?: number
+  size?: { added?: number; removed?: number }
+  files?: unknown[]
+  usage?: { tokens?: number }
+  open_findings?: unknown[]
+  removal_candidates?: unknown[]
+  restore?: { command?: string }
+  stop?: { code?: string; detail?: string; remedy?: string }
+}
 type Note = { task: string; view: string; at: number }
 
 const firstLine = (text: string, max = 88): string | undefined => {
@@ -86,8 +104,27 @@ const lineColor = (line: string): string | undefined => {
   return undefined
 }
 
+const text = (value: unknown): string =>
+  typeof value === 'string' ? value : (((value as { text?: string })?.text ?? JSON.stringify(value)) as string)
+
+const summarize = (r: Result): Card['result'] => ({
+  status: r.status,
+  rounds: r.rounds,
+  added: r.size?.added,
+  removed: r.size?.removed,
+  files: Array.isArray(r.files) ? r.files.length : undefined,
+  tokens: r.usage?.tokens,
+  findings: (r.open_findings ?? []).map(text),
+  removals: (r.removal_candidates ?? []).map(c => {
+    const one = c as { path?: string; line?: number; reason?: string }
+    return typeof c === 'string' ? c : `${one.path}:${one.line} — ${one.reason}`
+  }),
+  restore: r.restore?.command,
+  stop: r.stop ? `${r.stop.code}: ${r.stop.detail} ${r.stop.remedy ?? ''}`.trim() : undefined,
+})
+
 // The card's rows, drawn the same in the pane and under the Bash row.
-const rows = (Text: any, value: Card) => [
+const stepRows = (Text: any, value: Card) => [
   value.models ? <Text dimColor>{`  models: ${value.models}`}</Text> : null,
   value.task ? <Text dimColor>{`  task: ${value.task}`}</Text> : null,
   value.plan ? <Text dimColor>{`  plan: ${value.plan}`}</Text> : null,
@@ -95,13 +132,64 @@ const rows = (Text: any, value: Card) => [
     const color = lineColor(line)
     return color ? <Text color={color}>{line}</Text> : <Text dimColor>{line}</Text>
   }),
-  value.diagram && value.diagram.length > 0 ? <Text bold>{'  diagram:'}</Text> : null,
-  ...(value.diagram ?? []).map(line => (
-    <Text color={line.includes('⚠') ? 'yellow' : undefined} dimColor={!line.includes('⚠')}>
-      {`    ${line}`}
-    </Text>
-  )),
 ]
+
+const flowRows = (Text: any, value: Card) =>
+  (value.diagram ?? []).map(line => (
+    <Text color={line.includes('⚠') ? 'yellow' : undefined} dimColor={!line.includes('⚠')}>
+      {`  ${line}`}
+    </Text>
+  ))
+
+const rows = (Text: any, value: Card) => [
+  ...stepRows(Text, value),
+  value.diagram && value.diagram.length > 0 ? <Text bold>{'  diagram:'}</Text> : null,
+  ...flowRows(Text, value).map(row => row),
+]
+
+const diagramTab = (Text: any, value: Card) => {
+  const keys = CHANGE_KEYS.filter(key => value.change?.[key])
+  const flow = flowRows(Text, value)
+  return [
+    ...(flow.length > 0
+      ? flow
+      : [<Text dimColor>The flow appears once the writer has changed files.</Text>]),
+    keys.length > 0 ? <Text bold>{' '}</Text> : null,
+    ...keys.map(key => <Text dimColor>{`  ${key}: ${value.change?.[key]}`}</Text>),
+  ]
+}
+
+const summaryTab = (Text: any, value: Card) => {
+  const r = value.result
+  const kv = r
+    ? [
+        r.added !== undefined ? `+${r.added}/-${r.removed ?? 0} lines` : '',
+        r.files !== undefined ? `${r.files} file(s)` : '',
+        r.rounds !== undefined ? `${r.rounds} round(s)` : '',
+        r.tokens !== undefined ? `${r.tokens.toLocaleString()} tokens` : '',
+      ].filter(Boolean)
+    : []
+  return [
+    <Text bold>Task</Text>,
+    <Text dimColor>{value.request ? `  ${value.request}` : '  (no request text yet)'}</Text>,
+    value.clarified ? <Text bold>Clarified with the developer</Text> : null,
+    value.clarified ? <Text dimColor>{`  ${value.clarified}`}</Text> : null,
+    <Text bold>Plan</Text>,
+    ...(value.steps && value.steps.length > 0
+      ? value.steps.map((step, index) => <Text dimColor>{`  ${index + 1}. ${step}`}</Text>)
+      : [<Text dimColor>{'  appears once the writer states its steps'}</Text>]),
+    <Text bold>Result</Text>,
+    ...(r
+      ? [
+          kv.length > 0 ? <Text>{`  ${kv.join(' · ')}`}</Text> : null,
+          r.stop ? <Text color="red">{`  Stopped (${r.stop})`}</Text> : null,
+          ...(r.findings ?? []).map(f => <Text color="yellow">{`  finding: ${f}`}</Text>),
+          ...(r.removals ?? []).map(f => <Text dimColor>{`  removal candidate: ${f}`}</Text>),
+          r.restore ? <Text dimColor>{`  restore: ${r.restore}`}</Text> : null,
+        ]
+      : [<Text dimColor>{'  appears once the run finishes'}</Text>]),
+  ]
+}
 
 let isOpened = false // this module has put the pane up since it loaded
 let follower: { cancel: () => void } | undefined // the one run the pane follows
@@ -141,7 +229,7 @@ export const register: Register = on => {
         ? `The Harness progress pane is open. Now: ${value.head}.`
         : 'The Harness progress pane is open, waiting for the run to start.'
       : 'This session has no pane to show it in; the developer can run `harness watch`.'
-    return { result: { isPlaced }, content: [{ type: 'text' as const, text }] }
+    return { result: text }
   }).catch(() => ({ deny: 'the Harness progress pane could not open' }))
 
   // `/harness <request>` puts the pane up at once, before the run starts, and clears the last
@@ -149,6 +237,7 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     if (ENTRY.test(e.text)) {
       await $.state.set(panel, null)
+      await $.state.set(tab, 'progress')
       await openPane($)
     }
     return next(e)
@@ -191,6 +280,7 @@ export const register: Register = on => {
         const now = v.stage?.text ?? v.head
         let diagram: string[] = []
         let planSummary: string | undefined
+        let change: Record<string, string> | undefined
         try {
           const diagramPath = found.view.replace(/progress\.view\.json$/, 'progress.diagram.json')
           if (diagramPath !== found.view) {
@@ -198,6 +288,7 @@ export const register: Register = on => {
             if (Array.isArray(parsed.ascii)) {
               diagram = parsed.ascii
             }
+            change = parsed.change
             if (!diagram.some(line => line.startsWith('plan:')) && parsed.change?.CHANGE) {
               planSummary = firstLine(parsed.change.CHANGE)
             }
@@ -206,14 +297,26 @@ export const register: Register = on => {
           diagram = []
         }
         let taskSummary: string | undefined
+        let spec = ''
         try {
           const specPath = found.view.replace(/progress\.view\.json$/, 'spec.md')
           if (specPath !== found.view) {
-            taskSummary = firstLine(await $.fs.read(specPath))
+            spec = (await $.fs.read(specPath)).trim()
+            taskSummary = firstLine(spec)
           }
         } catch {
           taskSummary = undefined
         }
+        let result: Result | undefined
+        if (v.final) {
+          try {
+            result = JSON.parse(await $.fs.read(found.view.replace(/progress\.view\.json$/, 'result.json')))
+          } catch {
+            result = undefined
+          }
+        }
+        const marker = '\n\nClarified with the developer:\n'
+        const cut = spec.indexOf(marker)
         const models =
           v.meta?.writer_model && v.meta?.reviewer_model
             ? `${v.meta.writer_model} → ${v.meta.reviewer_model}`
@@ -227,6 +330,11 @@ export const register: Register = on => {
           task: taskSummary,
           plan: planSummary,
           diagram,
+          request: cut === -1 ? spec : spec.slice(0, cut).trim(),
+          clarified: cut === -1 ? '' : spec.slice(cut + marker.length).trim(),
+          steps: Array.isArray(v.plan) ? v.plan.filter(Boolean) : [],
+          change: change ?? {},
+          result: result && summarize(result),
         }
       } catch {
         return null // not started yet, or no step list: nothing to draw
@@ -290,7 +398,7 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e)) // progress never stops the command; replay-safe once it ran
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
     const { value } = await $.state.get(panel)
     if (!value) {
       return (
@@ -310,12 +418,28 @@ export const register: Register = on => {
         </Box>
       )
     }
+    const { value: shown = 'progress' } = await $.state.get(tab)
     return (
       <Box flexDirection="column">
+        <Box flexDirection="row" gap={1}>
+          {TABS.map(([id, label]) => (
+            <Button
+              key={`tab-${id}`}
+              variant={shown === id ? 'primary' : 'secondary'}
+              onPress={() => $.state.set(tab, id)}
+            >
+              {label}
+            </Button>
+          ))}
+        </Box>
         <Text bold color={color}>
           {value.head}
         </Text>
-        {rows(Text, value)}
+        {shown === 'diagram'
+          ? diagramTab(Text, value)
+          : shown === 'summary'
+            ? summaryTab(Text, value)
+            : stepRows(Text, value)}
       </Box>
     )
   })

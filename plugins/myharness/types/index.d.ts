@@ -8,10 +8,26 @@ export type Card = {
   task?: string
   plan?: string
   diagram?: string[]
+  request?: string
+  clarified?: string
+  steps?: string[]
+  change?: Record<string, string>
+  result?: {
+    status?: string
+    rounds?: number
+    added?: number
+    removed?: number
+    files?: number
+    tokens?: number
+    findings?: string[]
+    removals?: string[]
+    restore?: string
+    stop?: string
+  }
 }
 
 declare module 'claude-code' {
   interface PluginState {
-    'myharness': { cards: StateFamily<Card>; panel: Card | null }
+    'myharness': { cards: StateFamily<Card>; panel: Card | null; tab: string }
   }
 }

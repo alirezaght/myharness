@@ -262,7 +262,7 @@ test('a /harness prompt opens the pane at once; a run fills it live and it follo
   }
   const w = world(on, files)
   on('prompt.submit', (_, e) => ({ text: e.text }))
-  await $.prompt.submit({ text: '/harness fix the rounding bug' })
+  await $.prompt.submit({ text: '/harness fix the rounding bug', wait: false, origin: { kind: 'composer' } })
   expect(w.opened).toEqual(['harness'])
   for (const surface of ['terminal', 'desktop'] as const) {
     const waiting = await $.ui.mount({ ...PANE, surface })
@@ -293,8 +293,8 @@ test('a /harness prompt opens the pane at once; a run fills it live and it follo
 test('a prompt that is not a /harness request opens nothing', async ($, on) => {
   const w = world(on, {})
   on('prompt.submit', (_, e) => ({ text: e.text }))
-  await $.prompt.submit({ text: 'what does the harness do?' })
-  await $.prompt.submit({ text: 'run harness checks' })
+  await $.prompt.submit({ text: 'what does the harness do?', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: 'run harness checks', wait: false, origin: { kind: 'composer' } })
   expect(w.opened).toEqual([])
 })
 
@@ -317,14 +317,73 @@ test('the model can ask for the pane: the tool opens it and says what the run is
   const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
   await w.clock.advance(6000)
   await call
-  const answer = await $.tool.run({ tool: 'mcp__myharness__harness_progress', input: {} })
+  const answer = await $.tool.run({ tool: 'mcp__myharness__harness_progress', input: {}, tool_use_id: 'tu-progress' })
   expect(JSON.stringify(answer)).toContain('pane is open')
   expect(w.opened).toContain('harness')
 })
 
 test('with no pane to seat, the tool says so and points at harness watch', async ($, on) => {
   const w = world(on, {}, false)
-  const answer = await $.tool.run({ tool: 'mcp__myharness__harness_progress', input: {} })
+  const answer = await $.tool.run({ tool: 'mcp__myharness__harness_progress', input: {}, tool_use_id: 'tu-progress' })
   expect(JSON.stringify(answer)).toContain('harness watch')
   expect(w.opened).toEqual(['harness']) // asked once; nothing seated it
+})
+
+test('the pane has Progress, Diagram and Summary tabs that show the run, its flow and its result', async ($, on) => {
+  const DIR = '/repo/.git/myharness/tasks/t20261208-110821-1761c2'
+  const w = world(on, {
+    [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 999 },
+    [VIEW]: { ...finished, plan: ['cap charge at 100', 'clamp negatives'] },
+    [`${DIR}/spec.md`]:
+      'Cap charge amounts at 100.\n\nClarified with the developer:\nKeep negative values clamped at 0.',
+    [`${DIR}/progress.diagram.json`]: {
+      ascii: ['callers(cli.py) ──▶ [★hosts.py (+12/-3)]', 'tests: test_hosts.py ✓'],
+      change: { CAUSE: 'no cap in charge()', CHANGE: 'cap at 100' },
+    },
+    [`${DIR}/result.json`]: {
+      status: 'approved',
+      rounds: 1,
+      size: { added: 12, removed: 3 },
+      files: ['hosts.py', 'test_hosts.py'],
+      usage: { tokens: 2220 },
+      open_findings: [{ text: 'a missing test for 0' }],
+      removal_candidates: [{ path: 'hosts.py', line: 9, reason: 'dead branch' }],
+    },
+  })
+  const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
+  await w.clock.advance(6000)
+  await call
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Button', text: /Diagram/ })).toBeDefined()
+    expect(await ui.find({ type: 'Button', text: /Summary/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /✓ writer/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /callers\(cli\.py\)/ })).toBeUndefined()
+
+    await ui.press({ key: 'tab-diagram' })
+    expect((await ui.find({ type: 'Text', text: /callers\(cli\.py\)/ }))?.text).toContain('★hosts.py')
+    expect((await ui.find({ type: 'Text', text: /CAUSE/ }))?.text).toContain('no cap in charge()')
+    expect(await ui.find({ type: 'Text', text: /✓ writer/ })).toBeUndefined()
+
+    await ui.press({ key: 'tab-summary' })
+    expect((await ui.find({ type: 'Text', text: /Cap charge amounts/ }))?.text).toContain('at 100')
+    expect((await ui.find({ type: 'Text', text: /Keep negative/ }))?.text).toContain('clamped')
+    expect((await ui.find({ type: 'Text', text: /1\. cap charge/ }))?.text).toContain('cap charge at 100')
+    expect((await ui.find({ type: 'Text', text: /lines/ }))?.text).toContain('+12/-3 lines · 2 file(s) · 1 round(s) · 2,220 tokens')
+    expect((await ui.find({ type: 'Text', text: /finding:/ }))?.text).toContain('a missing test for 0')
+    expect((await ui.find({ type: 'Text', text: /removal candidate/ }))?.text).toContain('hosts.py:9')
+    await ui.press({ key: 'tab-progress' })
+    await ui.unmount()
+  }
+})
+
+test('the progress tool answers with a string, the shape a registered tool may return (#339)', async ($, on) => {
+  world(on, {})
+  const answer = (await $.tool.run({
+    tool: 'mcp__myharness__harness_progress',
+    input: {},
+    tool_use_id: 'tu-progress',
+  })) as { result?: unknown }
+  expect(typeof answer.result).toBe('string')
 })
