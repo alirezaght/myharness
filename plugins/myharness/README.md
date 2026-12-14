@@ -85,12 +85,12 @@ diagram** (`progress.diagram.json`) from the context graph, diff stats, `CHANGE`
 results (`Callers → Changed / Owner → Reused / Dependencies ← Tests`)—live during the run and
 verified after each round.
 
-- **Claude Code:** native Ink/React card (`hooks/progress.tsx`) under the running command's row and
-  in the status line, with semantic colors and an inline logical flow block (0 tokens, no HTML).
-  The Claude desktop app draws that card once, not live, so there the skill opens the run's live
-  page (`harness view`: the same Progress / Diagram / Summary views, served on 127.0.0.1 under a
-  random path) in the browser pane beside the chat. The MCP Apps widget Codex shows is bundled
-  too (`claude-mcp.json`) for a Claude host that renders it.
+- **Claude Code (terminal and desktop app):** a native pane beside the chat (`hooks/progress.tsx`)
+  that opens by itself when `/harness` is sent (or a `harness run` starts), fills with the run's
+  steps and logical flow, and follows the run to its result even when the command runs in the
+  background. A card under the command's row and the status line carry the same steps. All 0
+  tokens. If the pane was closed, the model's `harness_progress` tool opens it again. `harness
+  view` still serves the Progress / Diagram / Summary page on 127.0.0.1 for a browser.
 - **Antigravity (`agy`):** native `sidecar_sdk` Auxiliary Side Pane (`sidecars/harness_progress/`,
   themed via host `preload.js` tokens) with Progress, interactive Diagram (clickable node inspector
   and Copy Mermaid), Summary, and recent-runs switcher, toggled via `[Harness](sidecar://myharness/harness_progress/)`

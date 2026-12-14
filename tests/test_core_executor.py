@@ -1990,31 +1990,16 @@ def test_a_review_without_a_verdict_is_asked_once_more_by_a_fresh_reviewer(repo,
     assert run._review_batch("only", "prompt") == good and sent == ["only"]
 
 
-def test_intake_tells_claude_where_the_live_page_is_and_the_page_shows_the_task(
-    repo, capsys, monkeypatch
-):
-    # the desktop app opens it in the browser pane from this line, not from the skill's wording
-    from urllib.request import urlopen
-
-    from harness.core import viewer
-
-    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[1]))
+def test_intake_note_is_the_plain_task_sentence_and_starts_no_live_page(repo, capsys):
+    # The progress pane belongs to the plugin's hooks module, not to a line the model must act on:
+    # the note names the task only, and intake starts no page server.
     event = json.dumps(dict(prompt="/harness Add clamp", cwd=str(repo["repo"]), session_id="s9"))
     assert cli.intake(event) == 0
     note = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
     task = Store(repo["repo"]).latest("s9")
-    pid = json.loads(Path(viewer._note_path()).read_text())["pid"]
-    try:
-        assert note.startswith(f"Harness recorded this request as task {task}.")
-        url = re.search(r"Live view of this run: (http://127\.0\.0\.1:\d+/\S+/\?task=\S+)", note)[1]
-        assert url.endswith(f"?task={task}") and "browser pane" in note
-        with urlopen(url.split("?")[0] + "view?task=" + task, timeout=5) as answer:  # noqa: S310
-            assert json.loads(answer.read())["task"] in (task, None)
-        # Codex and Antigravity have no such pane: their note is the plain sentence
-        assert cli.intake(event, plain=True) == 0
-        assert capsys.readouterr().out.strip().endswith(f"{Store(repo['repo']).latest('s9')}.")
-    finally:
-        os.kill(pid, 15)
+    assert note == f"Harness recorded this request as task {task}."
+    assert cli.intake(event, plain=True) == 0
+    assert capsys.readouterr().out.strip().endswith(f"{Store(repo['repo']).latest('s9')}.")
 
 
 def test_a_check_command_missing_on_this_machine_falls_back_to_the_writers_passing_run(

@@ -12,6 +12,6 @@ export type Card = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'myharness': { cards: StateFamily<Card> }
+    'myharness': { cards: StateFamily<Card>; panel: Card | null }
   }
 }

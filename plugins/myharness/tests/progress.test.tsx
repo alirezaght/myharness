@@ -30,7 +30,7 @@ const finished = {
   t: 130,
 }
 
-function world(on: On, files: Record<string, unknown>) {
+function world(on: On, files: Record<string, unknown>, isPlaced = true) {
   const clock = mock.clock(on, { now: 1_000_000 })
   mock.env(on, { HOME: '/home/dev' })
   let reads = 0
@@ -41,6 +41,11 @@ function world(on: On, files: Record<string, unknown>) {
     }
     const raw = files[e.path]
     return { value: typeof raw === 'string' ? raw : JSON.stringify(raw) }
+  })
+  const opened: string[] = []
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+    return { value: isPlaced ? { isPlaced } : { isPlaced, reason: 'no surface' } }
   })
   const statuses: (string | undefined)[] = []
   on('ui.status', (_, e) => {
@@ -53,7 +58,7 @@ function world(on: On, files: Record<string, unknown>) {
     await clock.sleep(5000) // the command runs for five seconds
     return { result: {} }
   })
-  return { clock, statuses, id: () => id, reads: () => reads }
+  return { clock, statuses, opened, id: () => id, reads: () => reads }
 }
 
 test('a running harness run shows its live step list under the row and in the status line', async ($, on) => {
@@ -128,7 +133,7 @@ test('a command that only mentions harness draws nothing, even while a run is li
   expect(w.statuses).toEqual([])
 })
 
-test('the card stays with its own run when another run starts meanwhile, and stops looking once over', async ($, on) => {
+test('the card stays with its own run when another run starts meanwhile, and stops looking once it is over', async ($, on) => {
   const OTHER = 't20261208-120000-abcdef'
   const OTHER_VIEW = `/repo/.git/myharness/tasks/${OTHER}/progress.view.json`
   const files: Record<string, unknown> = {
@@ -148,6 +153,12 @@ test('the card stays with its own run when another run starts meanwhile, and sto
   expect((await ui.find({ type: 'Text', text: /^harness / }))?.text).toMatch(`harness ${TASK} · `)
   expect((await ui.find({ type: 'Text', text: /→/ }))?.text).toMatch('checks and review (fable)')
   await ui.unmount()
+  // the run is still going when its command ends (a background run): it is followed to its result
+  const during = w.reads()
+  await w.clock.advance(3000)
+  expect(w.reads()).toBeGreaterThan(during)
+  files[VIEW] = finished
+  await w.clock.advance(3000)
   const after = w.reads()
   await w.clock.advance(10_000)
   expect(w.reads()).toBe(after)
@@ -228,4 +239,92 @@ test('the card shows the live logical diagram, task summary, and plan when prese
   await ui.unmount()
   await w.clock.advance(5000)
   await call
+})
+
+const PANE = {
+  plugin: 'myharness',
+  component: 'Pane',
+  requestId: 'harness',
+  props: {
+    title: 'Harness',
+    isFocused: false,
+    bodyColumns: 60,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 20 },
+    view: {},
+  },
+} as const
+
+test('a /harness prompt opens the pane at once; a run fills it live and it follows a background run to the result', async ($, on) => {
+  const files: Record<string, unknown> = {
+    [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 999 },
+    [VIEW]: running,
+  }
+  const w = world(on, files)
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  await $.prompt.submit({ text: '/harness fix the rounding bug' })
+  expect(w.opened).toEqual(['harness'])
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const waiting = await $.ui.mount({ ...PANE, surface })
+    expect((await waiting.find({ type: 'Text', text: /waiting for the run/ }))?.text).toContain('waiting')
+    await waiting.unmount()
+  }
+
+  const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}`, run_in_background: true })
+  await w.clock.advance(6000) // the command has returned; the run has not finished
+  await call
+  const live = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await live.find({ type: 'Text', text: /^harness / }))?.text).toMatch(`harness ${TASK} · `)
+  expect((await live.find({ type: 'Text', text: /→/ }))?.text).toContain('checks and review (fable)')
+  await live.unmount()
+
+  files[VIEW] = finished
+  await w.clock.advance(2000)
+  const done = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await done.find({ type: 'Text', text: /^harness / }))?.text).toBe(
+    `harness ${TASK} · 2:10 · APPROVED · 1 round(s) · 2,220 tokens`,
+  )
+  expect(await done.find({ type: 'Text', text: /→/ })).toBeUndefined()
+  await done.unmount()
+  expect(w.statuses.at(-1)).toBeUndefined()
+  expect(w.opened).toEqual(['harness']) // opened once: a pane the developer closed stays closed
+})
+
+test('a prompt that is not a /harness request opens nothing', async ($, on) => {
+  const w = world(on, {})
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  await $.prompt.submit({ text: 'what does the harness do?' })
+  await $.prompt.submit({ text: 'run harness checks' })
+  expect(w.opened).toEqual([])
+})
+
+test('a harness run started without a /harness prompt opens the pane too', async ($, on) => {
+  const w = world(on, {})
+  const call = $.tool.call({ tool: 'Bash', command: 'harness run --spec-file -' })
+  await w.clock.advance(6000)
+  await call
+  expect(w.opened).toEqual(['harness'])
+})
+
+test('the model can ask for the pane: the tool opens it and says what the run is doing', async ($, on) => {
+  const w = world(on, {
+    [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 999 },
+    [VIEW]: running,
+  })
+  on('tool.register', () => ({ value: { tool: 'mcp__myharness__harness_progress' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
+  await w.clock.advance(6000)
+  await call
+  const answer = await $.tool.run({ tool: 'mcp__myharness__harness_progress', input: {} })
+  expect(JSON.stringify(answer)).toContain('pane is open')
+  expect(w.opened).toContain('harness')
+})
+
+test('with no pane to seat, the tool says so and points at harness watch', async ($, on) => {
+  const w = world(on, {}, false)
+  const answer = await $.tool.run({ tool: 'mcp__myharness__harness_progress', input: {} })
+  expect(JSON.stringify(answer)).toContain('harness watch')
+  expect(w.opened).toEqual(['harness']) // asked once; nothing seated it
 })

@@ -2,10 +2,11 @@ import type { Register } from 'claude-code'
 
 import type { Card } from '../types'
 
-// Harness's live step list (#318), drawn under the Bash row of a running `harness run` or
-// `harness wait` and kept in the status line. It reads the step list the run writes
-// (`progress.view.json`), found through the note `harness run` and `wait` leave in Harness's
-// state folder; it costs no model tokens. With no note or no step list it draws nothing.
+// Harness's live step list (#318): a pane beside the chat that opens by itself when a `/harness`
+// request is sent or a `harness run` starts, a card under the Bash row of the run, and the status
+// line. It reads the step list the run writes (`progress.view.json`), found through the note
+// `harness run` and `wait` leave in Harness's state folder; it costs no model tokens. The pane
+// keeps following the run after its command ends or moves to the background, until the result.
 
 // `harness` in command position: `harness run <task>`, `"…/scripts/harness" wait --wait 30 <task>`,
 // `cd x && FOO=1 harness run --spec-file -`, `'/a b/harness' run`; never `git commit -m "fix harness
@@ -13,8 +14,13 @@ import type { Card } from '../types'
 const HARNESS =
   /(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*(?:"[^"\n]*\/|'[^'\n]*\/|[\w./${}~-]*\/)?harness["']?\s+(run|wait)\b([^;&|\n]*)/
 const TASK = /(?:^|\s)(t\d{8}-\d{6}-[0-9a-f]{6})(?=\s|$)/
+const ENTRY = /^\s*[/$](?:myharness:)?harness(?:\s|$)/ // a `/harness <request>` prompt
+const PANE = 'harness'
 const POLL_MS = 1000
 const STALE_MS = 5000 // a note or result older than the call is an earlier run's
+const FOLLOW_MS = 3 * 60 * 60 * 1000 // the longest a run is followed
+const IDLE_MS = 2 * 60 * 1000 // how long after its command a run with no step list is waited for
+const panel = { plugin: 'myharness', key: 'panel' } as const
 
 type View = {
   task: string
@@ -80,7 +86,74 @@ const lineColor = (line: string): string | undefined => {
   return undefined
 }
 
+// The card's rows, drawn the same in the pane and under the Bash row.
+const rows = (Text: any, value: Card) => [
+  value.models ? <Text dimColor>{`  models: ${value.models}`}</Text> : null,
+  value.task ? <Text dimColor>{`  task: ${value.task}`}</Text> : null,
+  value.plan ? <Text dimColor>{`  plan: ${value.plan}`}</Text> : null,
+  ...value.lines.map(line => {
+    const color = lineColor(line)
+    return color ? <Text color={color}>{line}</Text> : <Text dimColor>{line}</Text>
+  }),
+  value.diagram && value.diagram.length > 0 ? <Text bold>{'  diagram:'}</Text> : null,
+  ...(value.diagram ?? []).map(line => (
+    <Text color={line.includes('⚠') ? 'yellow' : undefined} dimColor={!line.includes('⚠')}>
+      {`    ${line}`}
+    </Text>
+  )),
+]
+
+let isOpened = false // this module has put the pane up since it loaded
+let follower: { cancel: () => void } | undefined // the one run the pane follows
+
+async function openPane($: any): Promise<boolean> {
+  isOpened = true
+  try {
+    const placed = await $.ui.open({ id: PANE, title: 'Harness' })
+    return placed.isPlaced !== false
+  } catch {
+    return false // no surface seats a pane here: the card and status line remain
+  }
+}
+
 export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    try {
+      await $.tool.register({
+        name: 'harness_progress',
+        description:
+          'Show the live Harness progress pane beside the chat. It opens by itself when /harness ' +
+          'starts a run, so call this only when the developer asks to see the progress and it is ' +
+          'not showing. Do not call it to read the status yourself.',
+        isDeferred: false,
+      })
+    } catch {
+      // an older Claude Code: the pane still opens by itself
+    }
+    return next(e)
+  })
+
+  on('tool.run', { tool: 'mcp__myharness__harness_progress' }, async $ => {
+    const isPlaced = await openPane($)
+    const { value } = await $.state.get(panel)
+    const text = isPlaced
+      ? value
+        ? `The Harness progress pane is open. Now: ${value.head}.`
+        : 'The Harness progress pane is open, waiting for the run to start.'
+      : 'This session has no pane to show it in; the developer can run `harness watch`.'
+    return { result: { isPlaced }, content: [{ type: 'text' as const, text }] }
+  }).catch(() => ({ deny: 'the Harness progress pane could not open' }))
+
+  // `/harness <request>` puts the pane up at once, before the run starts, and clears the last
+  // run's step list from it.
+  on('prompt.submit', async ($, e, next) => {
+    if (ENTRY.test(e.text)) {
+      await $.state.set(panel, null)
+      await openPane($)
+    }
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const match = HARNESS.exec(e.command)
     if (!match) {
@@ -160,21 +233,40 @@ export const register: Register = on => {
       }
     }
 
-    let isOver = false
+    // A look that ends after a newer one began must not cover it.
+    let asked = 0
+    let written = 0
+    const watch = async (): Promise<Card | null> => {
+      const mine = ++asked
+      const seen = await look()
+      if (seen && mine > written) {
+        written = mine
+        await $.state.set(card, seen)
+        await $.state.set(panel, seen)
+        $.ui.status(seen.final ? undefined : seen.status)
+      }
+      return seen
+    }
+
+    // The pane follows the run to its result, not just while this command lasts: a run started
+    // in the background, or one that ends this command with `still running`, goes on.
+    follower?.cancel()
+    if (!isOpened) {
+      void openPane($)
+    }
+    const startedAt = since
+    let endedAt = 0
     let isBusy = false
     const timer = $.clock.every(POLL_MS, () => {
-      if (isBusy || isOver) {
+      if (isBusy) {
         return
       }
       isBusy = true
-      void look()
+      void watch()
         .then(async seen => {
-          // a look that ends after the command has ended must not cover the final card
-          if (seen && !isOver) {
-            await $.state.set(card, seen)
-            if (!isOver) {
-              $.ui.status(seen.final ? undefined : seen.status)
-            }
+          const at = await $.clock.now()
+          if (seen?.final || at - startedAt > FOLLOW_MS || (endedAt && !seen && at - endedAt > IDLE_MS)) {
+            timer.cancel()
           }
         })
         .catch(() => undefined) // the next look tries again
@@ -182,18 +274,51 @@ export const register: Register = on => {
           isBusy = false
         })
     })
+    follower = timer
     try {
       return await next(e)
     } finally {
-      isOver = true
-      timer.cancel()
-      const seen = await look() // the card keeps the run's final state under the row
-      if (seen) {
-        await $.state.set(card, seen)
+      endedAt = await $.clock.now()
+      const seen = await watch() // the card keeps the run's final state under the row
+      if (seen?.final) {
+        timer.cancel()
       }
-      $.ui.status(undefined)
+      if (!seen || seen.final) {
+        $.ui.status(undefined)
+      }
     }
   }).catch(($, e, next) => next(e)) // progress never stops the command; replay-safe once it ran
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Text } = $.ui.resolve(e)
+    const { value } = await $.state.get(panel)
+    if (!value) {
+      return (
+        <Box flexDirection="column">
+          <Text dimColor>harness: waiting for the run to start…</Text>
+        </Box>
+      )
+    }
+    const color = headColor(value)
+    if (e.props.placement === 'widget') {
+      return (
+        <Box flexDirection="column">
+          <Text bold color={color}>
+            {value.head}
+          </Text>
+          {value.final ? null : <Text dimColor>{value.status}</Text>}
+        </Box>
+      )
+    }
+    return (
+      <Box flexDirection="column">
+        <Text bold color={color}>
+          {value.head}
+        </Text>
+        {rows(Text, value)}
+      </Box>
+    )
+  })
 
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     if (e.props.tool !== 'Bash') {
@@ -209,40 +334,14 @@ export const register: Register = on => {
     }
     const { Box, Text } = $.ui.resolve(e)
 
-    const hColor = headColor(value)
-
     return (
       <Box flexDirection="column">
         {await next(e)}
         <Box flexDirection="column" borderStyle="round" paddingLeft={1} paddingRight={1}>
-          <Text bold color={hColor}>
+          <Text bold color={headColor(value)}>
             {value.head}
           </Text>
-          {value.models ? <Text dimColor>{`  models: ${value.models}`}</Text> : null}
-          {value.task ? <Text dimColor>{`  task: ${value.task}`}</Text> : null}
-          {value.plan ? <Text dimColor>{`  plan: ${value.plan}`}</Text> : null}
-          {value.lines.map((line, index) => {
-            const color = lineColor(line)
-            return color ? (
-              <Text key={`l-${index}`} color={color}>
-                {line}
-              </Text>
-            ) : (
-              <Text key={`l-${index}`} dimColor>
-                {line}
-              </Text>
-            )
-          })}
-          {value.diagram && value.diagram.length > 0 ? (
-            <>
-              <Text bold>{'  diagram:'}</Text>
-              {value.diagram.map((line, index) => (
-                <Text key={`d-${index}`} color={line.includes('⚠') ? 'yellow' : undefined} dimColor={!line.includes('⚠')}>
-                  {`    ${line}`}
-                </Text>
-              ))}
-            </>
-          ) : null}
+          {rows(Text, value)}
         </Box>
       </Box>
     )

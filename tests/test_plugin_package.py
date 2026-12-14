@@ -27,7 +27,6 @@ def test_plugin_carries_only_the_request_path():
         ".claude-plugin/plugin.json",
         ".codex-plugin/plugin.json",
         "README.md",
-        "claude-mcp.json",  # the Claude Code progress widget's server
         "codex-mcp.json",  # the Codex progress widget's server (#318)
         "codex-skills/harness/SKILL.md",
         "commands/harness.toml",  # Gemini CLI native /harness slash command (#330)
@@ -35,7 +34,7 @@ def test_plugin_carries_only_the_request_path():
         "hooks.json",  # Antigravity native PreInvocation intake hook (#320)
         "hooks/codex-hooks.json",
         "hooks/hooks.json",
-        "hooks/progress.tsx",  # the live progress card (#318)
+        "hooks/progress.tsx",  # the live progress pane, card and status line (#318)
         "plugin.json",  # Antigravity native plugin manifest (#320)
         "scripts/harness",
         "scripts/intake.py",
@@ -81,28 +80,20 @@ def test_codex_starts_the_progress_widget_server_through_the_plugin_launcher():
     assert (PLUGIN / "vendor/harness/harness/core/widget.html").is_file()
 
 
-def test_claude_code_bundles_the_widget_server_and_its_skill_opens_the_live_page():
-    # The same server Codex starts, from the plugin's own folder whatever the session's working
-    # directory is, for a Claude host that renders MCP Apps.
+def test_claude_code_shows_progress_in_a_pane_the_hooks_module_opens_by_itself():
+    # No MCP server for Claude Code: the model was calling the widget's app-only refresh tool and
+    # showing raw JSON inline. The hooks module opens a pane and registers the one tool the model
+    # may call to show it again.
     manifest = json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())
-    assert manifest["mcpServers"] == "./claude-mcp.json"
-    assert not (PLUGIN / ".mcp.json").exists()  # one declaration, not two
-    servers = json.loads((PLUGIN / "claude-mcp.json").read_text())["mcpServers"]
-    assert servers["myharness"]["command"] == "python3"
-    assert servers["myharness"]["args"] == [
-        "${CLAUDE_PLUGIN_ROOT}/scripts/harness",
-        "-m",
-        "harness.core.widget",
-    ]
-    assert "cwd" not in servers["myharness"]  # Claude Code documents no `cwd` for plugin servers
-    # The desktop app draws the card under the command's row once, not live, so there the skill
-    # opens the run's live page in the browser pane, before the run starts.
+    assert "mcpServers" not in manifest
+    assert not (PLUGIN / "claude-mcp.json").exists() and not (PLUGIN / ".mcp.json").exists()
+    module = (PLUGIN / "hooks/progress.tsx").read_text()
+    assert "$.ui.open" in module and "component: 'Pane'" in module and "'prompt.submit'" in module
+    assert "mcp__myharness__harness_progress" in module
     text = (PLUGIN / "skills/harness/SKILL.md").read_text()
     run = text[text.index("2. **Run.**") : text.index("3. **Report.**")]
-    assert "`<harness> view <task>`" in run and "`Live view of this run:`" in run
-    assert "before the run" in run and "browser pane" in run
-    assert "skip it without such a pane" in run
-    assert (PLUGIN / "vendor/harness/harness/core/viewer.py").is_file()
+    assert "progress pane" in run and "`harness_progress`" in run
+    assert "preview_start" not in run and "Live view of this run" not in run
     # #335: invoked by the model, the skill has no task id from the prompt hook; it records the
     # request first, so the page and the run are for a known task
     assert "`<harness> record`" in text[text.index("3. **Report.**") :]
@@ -172,9 +163,7 @@ def test_prompt_hook_records_a_harness_request_through_the_installed_launcher(tm
     note = json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
     try:
         task = re.match(r"Harness recorded this request as task (t[\w-]+)\.", note)[1]
-        assert (
-            "Live view of this run: http://127.0.0.1:" in note
-        )  # the pane's address (Claude Code)
+        assert "Live view" not in note  # the pane comes from the plugin's hooks module
         status = subprocess.run(
             [sys.executable, str(PLUGIN / "scripts/harness"), "status", task],
             cwd=repo,
