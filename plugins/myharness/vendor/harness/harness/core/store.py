@@ -5,6 +5,7 @@ the working tree, and are shared by every worktree of it. Each task also gets a 
 logs and a `result.json` written when the run ends.
 """
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -176,7 +177,85 @@ class Store:
             (folder / "result.json").unlink(missing_ok=True)
             (folder / f"request-{row['revision']}.md").write_text(row["spec"])
             (folder / "attempt.md").write_text(row["spec"])
+            try:
+                self._replace(folder / "scope.json", self._scope(row))
+                if isinstance(row["session"], str) and row["session"]:
+                    # The Antigravity pane can open before the command. Follow new starts,
+                    # never a later wait on an old task or the machine-wide latest note.
+                    sessions = task_index().parent / "live" / "sessions"
+                    sessions.mkdir(parents=True, exist_ok=True)
+                    key = hashlib.sha256(row["session"].encode()).hexdigest()
+                    tmp = sessions / f".{row['attempt']}"
+                    tmp.write_text(
+                        json.dumps(dict(task=task, view=str(folder / "progress.view.json")))
+                    )
+                    tmp.replace(sessions / f"{key}.json")
+            except OSError:
+                pass  # the optional history must never prevent a run
             return row
+
+    def _scope(self, row):
+        # A missing host session is private to this task. Worktrees share a Git directory.
+        identity = (
+            [str(self.repo), "session", row["session"]]
+            if row["session"]
+            else [str(self.repo), "task", row["id"]]
+        )
+        return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+    def _remember(self, row, result):
+        """Freeze only the displayed fields. The SQLite write lock also serializes the index."""
+        from . import progress
+
+        task, attempt = row["id"], row["attempt"]
+        if not attempt or not attempt.isalnum():
+            return
+        folder = self.folder(task)
+        if (folder / progress.VIEW).is_symlink() or (folder / "attempt.md").is_symlink():
+            return
+        view = json.loads((folder / progress.VIEW).read_text())
+        if not view.get("final") or (view.get("meta") or {}).get("attempt") != attempt:
+            return
+        spec = (folder / "attempt.md").read_text().strip()
+        history = self.root / "history" / self._scope(row)
+        if history.parent.is_symlink() or history.is_symlink():
+            return
+        history.mkdir(parents=True, exist_ok=True)
+        index = history / "index.json"
+        if index.is_symlink():
+            return
+        runs = json.loads(index.read_text()) if index.exists() else []
+        if any(run["attempt"] == attempt for run in runs):
+            return
+        saved = dict(
+            task=task,
+            meta=view["meta"],
+            started=view["started"],
+            elapsed=view["t"],
+            status=result["status"],
+            waiting=False,
+            final=True,
+            head=view["head"],
+            done=view["done"],
+            rest=view["rest"],
+            plan=view.get("plan", []),
+            spec=spec if len(spec) <= 16000 else spec[:15999].rstrip() + "…",
+            summary=progress.result_summary(result),
+        )
+        self._replace(history / f"{attempt}.json", saved)
+        runs.insert(
+            0,
+            dict(
+                task=task,
+                attempt=attempt,
+                revision=result["revision"],
+                status=result["status"],
+                title=spec.partition("\n")[0][:80],
+                elapsed=view["t"],
+                started=view["started"],
+            ),
+        )
+        self._replace(index, runs)
 
     def latest(self, session=None):
         """The newest task of this worktree (worktrees share one store), or of `session`."""
@@ -248,6 +327,10 @@ class Store:
             self._publish(db, task, result, result["status"])
             if notify:
                 notify(result)
+            try:
+                self._remember(row, result)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                pass  # an unavailable progress view never invalidates the receipt
 
     def set_status(self, task, status):
         with self._db() as db:

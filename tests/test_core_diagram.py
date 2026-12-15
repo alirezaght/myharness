@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from harness.core import cli, context, diagram, progress, widget
+from harness.core import cli, context, diagram, progress, viewer, widget
 from harness.core.store import Store
 
 
@@ -287,6 +287,42 @@ def test_foreground_run_announces_live_writes_diagram_and_cli_diagram_works(
     assert "★billing.py" in capsys.readouterr().out
 
 
+def sidecar(tmp_path, task=None, attempt=None, conversation=None):
+    main_mjs = (
+        Path(__file__).resolve().parents[1] / "plugins/myharness/sidecars/harness_progress/main.mjs"
+    )
+    script = f"""
+import {{ registerHooks }} from 'node:module';
+registerHooks({{
+  resolve(specifier, ctx, next) {{
+    if (specifier === 'sidecar_sdk') return {{ shortCircuit: true, url: 'mock://sidecar_sdk' }};
+    return next(specifier, ctx);
+  }},
+  load(url, ctx, next) {{
+    if (url === 'mock://sidecar_sdk') {{
+      return {{
+        shortCircuit: true,
+        format: 'module',
+        source: 'export class SidecarApp {{ page(){{}} api(){{}} run(){{}} }} export class Response {{}}',
+      }};
+    }}
+    return next(url, ctx);
+  }},
+}});
+const mod = await import({json.dumps(main_mjs.as_uri())});
+console.log(JSON.stringify(mod.buildResponse(...{json.dumps([task, attempt, conversation])})));
+"""
+    env = dict(os.environ, XDG_STATE_HOME=str(tmp_path / "state"))
+    run = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=True,
+    )
+    return json.loads(run.stdout)
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node to execute sidecar main.mjs")
 def test_antigravity_sidecar_build_response_exposes_spec_plan_summary_and_rejects_symlink(tmp_path):
     task = "t20261209-120000-abcdef"
@@ -330,39 +366,7 @@ def test_antigravity_sidecar_build_response_exposes_spec_plan_summary_and_reject
     (live / f"{task}.json").write_text(json.dumps(note))
     (live / "latest.json").write_text(json.dumps(note))
 
-    main_mjs = (
-        Path(__file__).resolve().parents[1] / "plugins/myharness/sidecars/harness_progress/main.mjs"
-    )
-    script = f"""
-import {{ registerHooks }} from 'node:module';
-registerHooks({{
-  resolve(specifier, ctx, next) {{
-    if (specifier === 'sidecar_sdk') return {{ shortCircuit: true, url: 'mock://sidecar_sdk' }};
-    return next(specifier, ctx);
-  }},
-  load(url, ctx, next) {{
-    if (url === 'mock://sidecar_sdk') {{
-      return {{
-        shortCircuit: true,
-        format: 'module',
-        source: 'export class SidecarApp {{ page(){{}} api(){{}} run(){{}} }} export class Response {{}}',
-      }};
-    }}
-    return next(url, ctx);
-  }},
-}});
-const mod = await import({json.dumps(main_mjs.as_uri())});
-console.log(JSON.stringify(mod.buildResponse({json.dumps(task)})));
-"""
-    env = dict(os.environ, XDG_STATE_HOME=str(tmp_path / "state"))
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script],
-        capture_output=True,
-        text=True,
-        env=env,
-        check=True,
-    )
-    payload = json.loads(run.stdout)
+    payload = sidecar(tmp_path, task)
     snap = payload["snapshot"]
     assert "Add rate limit." in snap["spec"]
     assert "Use 100 req/min per key." in snap["spec"]
@@ -381,15 +385,8 @@ console.log(JSON.stringify(mod.buildResponse({json.dumps(task)})));
     secret.write_text("SECRET_SPEC")
     (folder / "spec.md").unlink()
     (folder / "spec.md").symlink_to(secret)
-    run2 = subprocess.run(
-        ["node", "--input-type=module", "-e", script],
-        capture_output=True,
-        text=True,
-        env=env,
-        check=True,
-    )
-    snap2 = json.loads(run2.stdout)["snapshot"]
-    assert snap2["spec"] is None and "SECRET_SPEC" not in run2.stdout
+    snap2 = sidecar(tmp_path, task)["snapshot"]
+    assert snap2["spec"] is None and "SECRET_SPEC" not in json.dumps(snap2)
 
 
 def test_run_evidence_does_not_depend_on_the_graph():
@@ -491,3 +488,149 @@ console.log(root.innerHTML)
         assert "aria-pressed" in html and "Tests pending" in html
         output.append(html)
     assert output[0] == output[1]
+
+
+def _start(store, task):
+    row = store.begin(task)
+    meta = dict(attempt=row["attempt"], revision=row["revision"])
+    cli.announce(task, store.folder(task))
+    run = progress.Progress(store.folder(task), meta=meta)
+    run.stage("writer, round 1")
+    return run, meta
+
+
+def _complete(store, task, change, status="approved"):
+    run, meta = _start(store, task)
+    run.emit("plan", "Plan", steps=[change])
+    run.outcome("writer finished " + change)
+    receipt = dict(
+        task=task, status=status, root_cause="CHANGE: " + change, files=[change + ".py"], **meta
+    )
+    store.finish(task, receipt, notify=lambda r: run.emit("final", r["status"].upper()))
+    return meta["attempt"]
+
+
+@pytest.fixture
+def history(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    store = Store(_seed_graph_repo(tmp_path))
+    first = store.create("Limit charges", session="chat-a")
+    before = _complete(store, first, "first try", "stopped")
+    store.amend(first, "Exclude refunds")
+    after = _complete(store, first, "revised")
+    active = store.create("Add invoice", session="chat-a")
+    _start(store, active)
+    other = store.create("Outside", session="chat-b")
+    private = _complete(store, other, "unrelated")
+    cli.announce(first, store.folder(first))  # a wait mustn't move the conversation's live pointer
+    return store, active, before, after, private
+
+
+def test_widget_and_local_page_use_the_current_tasks_session_and_preserve_attempts(history):
+    store, active, before, after, private = history
+
+    def refresh(attempt=None):
+        args = dict(task=active, since=0, history=True)
+        if attempt:
+            args["attempt"] = attempt
+        return widget.call("harness_progress_view", args)["structuredContent"]
+
+    live = refresh()
+    assert live["spec"] == "Add invoice" and live["status"] == "running"
+    assert [r["attempt"] for r in live["recent"]] == [after, before]
+    assert "recent" not in widget.call("harness_progress", dict(task=active))["structuredContent"]
+    assert (
+        "recent" not in widget.call("harness_progress_view", dict(task=active))["structuredContent"]
+    )
+    assert "chat-a" not in json.dumps(live)
+    old = refresh(before)
+    assert old["status"] == "stopped" and old["spec"] == "Limit charges"
+    assert old["solution"]["fix"] == "first try" and old["plan"] == ["first try"]
+    assert old["summary"]["files"] == ["first try.py"] and "first try" in old["done"][0]
+    assert "Exclude refunds" in refresh(after)["spec"]
+    assert refresh(after)["meta"]["revision"] == 2
+    reopening = widget.snapshot(
+        old["task"], since=refresh(after)["started"] + refresh(after)["elapsed"] + 1, history=True
+    )
+    assert reopening["waiting"] and reopening["recent"][0]["attempt"] == after
+    assert refresh()["task"] == active
+    url = f"/tok/view?task={active}&attempt={before}"
+    assert json.loads(viewer.respond(url, "localhost:9", "tok", 9)[2]) == old
+    for attempt in (private, "../index", "0" * 32):
+        assert refresh(attempt)["waiting"] and "unrelated" not in json.dumps(refresh(attempt))
+    # A missing or replaced archive must not fall through to a different attempt.
+    saved = next((store.root / "history").glob(f"*/{before}.json"))
+    saved.unlink()
+    assert refresh(before)["waiting"]
+    saved.symlink_to(saved.with_name(after + ".json"))
+    assert refresh(before)["waiting"]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node to execute sidecar main.mjs")
+def test_agy_follows_its_conversation_even_when_other_chats_and_waits_are_newer(tmp_path, history):
+    store, active, before, after, private = history
+    live = sidecar(tmp_path, conversation="chat-a")
+    assert live["activeTask"] == live["latestRunning"] == active
+    assert [r["attempt"] for r in live["recent"]] == [after, before]
+    old = sidecar(tmp_path, attempt=before, conversation="chat-a")
+    assert old["snapshot"]["spec"] == "Limit charges"
+    assert old["snapshot"]["summary"]["solution"]["fix"] == "first try"
+    assert old["latestRunning"] == active
+    assert sidecar(tmp_path, active, after)["snapshot"]["meta"]["revision"] == 2
+    assert not sidecar(tmp_path, active, private, "chat-a")["snapshot"]
+    assert not sidecar(tmp_path, active, "../index", "chat-a")["snapshot"]
+    assert not sidecar(tmp_path, active, conversation="empty")["snapshot"]
+    assert not sidecar(tmp_path)["recent"]
+    assert not sidecar(tmp_path, conversation="chat-b")["recent"]
+    current = store.create("Another request", session="chat-a")
+    _start(store, current)
+    assert sidecar(tmp_path, conversation="chat-a")["activeTask"] == current
+
+
+def test_an_unknown_session_is_private_to_one_task_and_history_is_optional(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    store = Store(_seed_graph_repo(tmp_path))
+    first, second = store.create("First"), store.create("Second")
+    _complete(store, first, "private")
+    attempt = _complete(store, second, "retry", "stopped")
+    _complete(store, second, "done")
+    shot = widget.snapshot(second, since=0, history=True)
+    assert [r["attempt"] for r in shot["recent"]] == [attempt]
+    path = next((store.root / "history").glob(f"*/{attempt}.json")).with_name("index.json")
+    path.write_text("{")
+    _complete(store, second, "next")
+    assert store.get(second)["status"] == "approved"
+    assert widget.snapshot(second, since=0, history=True)["recent"] == []
+
+
+@pytest.mark.parametrize("env", ["CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID"])
+def test_record_fallback_joins_hook_tasks_only_in_the_current_worktree(tmp_path, monkeypatch, env):
+    from io import StringIO
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.delenv("ANTIGRAVITY_CONVERSATION_ID", raising=False)
+    monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
+    monkeypatch.setenv(env, "conversation")
+    repo = _seed_graph_repo(tmp_path)
+    monkeypatch.chdir(repo)
+    if env == "CODEX_THREAD_ID":
+        cli.intake(
+            json.dumps(dict(prompt="$harness Original", session_id="conversation")), plain=True
+        )
+    else:
+        cli.intake(
+            json.dumps(dict(lastUserInput="/harness Original", conversationId="conversation"))
+        )
+    store = Store(repo)
+    previous = _complete(store, store.latest("conversation"), "saved")
+    other = tmp_path / "other-worktree"
+    git(repo, "worktree", "add", "-q", "--detach", str(other))
+    sibling = Store(other)
+    _complete(sibling, sibling.create("Another worktree", session="conversation"), "outside")
+    monkeypatch.setattr(sys, "stdin", StringIO("Follow-up"))
+    assert cli.main(["record"]) == 0
+    current = store.latest()
+    _start(store, current)
+    shot = widget.snapshot(current, history=True)
+    assert shot["spec"] == "Follow-up"
+    assert [r["attempt"] for r in shot["recent"]] == [previous]

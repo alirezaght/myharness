@@ -1,6 +1,6 @@
 import type { Register } from 'claude-code'
 
-import type { Card } from '../types'
+import type { Browse, Card, RunLink } from '../types'
 
 // Harness's live step list (#318): a pane beside the chat that opens by itself when a `/harness`
 // request is sent or a `harness run` starts, a card under the Bash row of the run, and the status
@@ -69,6 +69,9 @@ const FOLLOW_MS = 3 * 60 * 60 * 1000 // the longest a run is followed
 const IDLE_MS = 2 * 60 * 1000 // how long after its command a run with no step list is waited for
 const panel = { plugin: 'myharness', key: 'panel' } as const
 const tab = { plugin: 'myharness', key: 'tab' } as const
+const runs = { plugin: 'myharness', key: 'runs' } as const
+const browse = { plugin: 'myharness', key: 'browse' } as const
+const PAGE_SIZE = 5
 const TABS = [
   ['progress', 'Progress'],
   ['diagram', 'How it works'],
@@ -87,6 +90,7 @@ type View = {
   t: number
   meta?: {
     attempt?: string
+    revision?: number
     host?: string
     writer_model?: string
     reviewer_model?: string
@@ -290,7 +294,7 @@ const diagramTab = (
 ) => {
   const flow = value.flow
   const c = value.change ?? {}
-  const key = 'diagram:' + (value.attempt ?? '') + ':' + (value.round ?? 0) + ':'
+  const key = 'diagram:' + value.run + ':' + (value.round ?? 0) + ':'
   const [index, detail] = state.startsWith(key) ? state.slice(key.length).split(':') : []
   const selected = flow?.cases[Number(index)] ? Number(index) : 0
   const expanded = detail === 'open'
@@ -413,6 +417,69 @@ const summaryTab = (Text: any, value: Card) => {
   ]
 }
 
+const runLabel = (v: Card, current: boolean) => {
+  if (!v.final) return current ? 'Live' : 'Last seen'
+  if (v.head.includes('APPROVED')) return 'Approved'
+  if (v.head.includes('STOPPED')) return 'Stopped'
+  if (v.head.includes('NEEDS_ATTENTION')) return 'Needs attention'
+  return 'Finished'
+}
+
+// Load only the visible page, from the same session state as the inline cards.
+async function historyPage($: any, ui: any, links: RunLink[], choice: Browse, live?: Card | null) {
+  const { Box, Button, Text } = ui
+  const page = choice.page ?? 0
+  const end = links.length - page * PAGE_SIZE
+  const rows = []
+  for (let n = end; n > Math.max(0, end - PAGE_SIZE); n--) {
+    const link = links[n - 1]!
+    const { value: saved } = await $.state.get({ plugin: 'myharness', key: 'cards', id: link.card } as const)
+    if (!saved) {
+      rows.push(<Text dimColor>{`Run ${n} · snapshot unavailable`}</Text>)
+      continue
+    }
+    const current = live?.run === link.run
+    const revision = saved.revision ? ' · rev ' + saved.revision : ''
+    rows.push(
+      <Button
+        key={'run-' + n}
+        variant={(choice.pinned ?? live?.run) === link.run ? 'primary' : 'secondary'}
+        onPress={() => $.state.set(browse, current ? {} : { pinned: link.run })}
+      >
+        {`Run ${n} · ${runLabel(saved, current)} · ${saved.elapsed}${revision}`}
+      </Button>,
+      <Text>{saved.task || link.run.split(':')[0]}</Text>,
+    )
+  }
+  return (
+    <Box flexDirection="column">
+      <Box flexDirection="row" gap={1}>
+        <Button
+          key="history"
+          variant="secondary"
+          onPress={() => $.state.set(browse, choice.pinned ? { pinned: choice.pinned } : {})}
+        >
+          Close history
+        </Button>
+        <Text bold>{`This session · ${links.length} ${links.length === 1 ? 'run' : 'runs'}`}</Text>
+      </Box>
+      {rows}
+      <Box flexDirection="row" gap={1}>
+        {page > 0 ? (
+          <Button key="newer" onPress={() => $.state.set(browse, { ...choice, page: page - 1 })}>
+            Newer
+          </Button>
+        ) : null}
+        {end > PAGE_SIZE ? (
+          <Button key="older" onPress={() => $.state.set(browse, { ...choice, page: page + 1 })}>
+            Older
+          </Button>
+        ) : null}
+      </Box>
+    </Box>
+  )
+}
+
 async function openPane($: any): Promise<boolean> {
   try {
     const placed = await $.ui.open({ id: PANE, title: 'Harness' })
@@ -424,6 +491,7 @@ async function openPane($: any): Promise<boolean> {
 
 export const register: Register = on => {
   let follower: { cancel: () => void } | undefined
+  let generation = 0
   let opened = false
   let openedForPrompt = false
 
@@ -458,8 +526,9 @@ export const register: Register = on => {
   // run's step list from it.
   on('prompt.submit', async ($, e, next) => {
     if (ENTRY.test(e.text)) {
+      generation++
       await $.state.set(panel, null)
-      await $.state.set(tab, 'progress')
+      if (!(await $.state.get(browse)).value?.pinned) await $.state.set(tab, 'progress')
       opened = await openPane($)
       openedForPrompt = opened
     }
@@ -472,6 +541,7 @@ export const register: Register = on => {
       return next(e)
     }
     const isRun = match.verb === 'run'
+    const active = ++generation
     const card = { plugin: 'myharness', key: 'cards', id: e.tool_use_id } as const
     const since = await $.clock.now()
     const state = (await $.env.get('XDG_STATE_HOME')) || `${await $.env.get('HOME')}/.local/state`
@@ -484,6 +554,7 @@ export const register: Register = on => {
         const found: Note = JSON.parse(
           await $.fs.read(`${state}/myharness/live/${task ?? 'latest'}.json`),
         )
+        if (!TASK.test(found.task) || (task && task !== found.task)) return null
         if (!task) {
           if (found.at * 1000 < since - STALE_MS) {
             return null
@@ -491,7 +562,10 @@ export const register: Register = on => {
           task = found.task
         }
         const v: View = JSON.parse(await $.fs.read(found.view))
-        if (isRun && v.final && (v.started + v.t) * 1000 < since - STALE_MS) {
+        if (v.task !== task) return null
+        // A stopped attempt can still be on disk during the first poll of a quick retry.
+        const grace = v.meta?.attempt ? 0 : STALE_MS
+        if (isRun && v.final && (v.started + v.t) * 1000 < since - grace) {
           return null // the task's earlier run, until this one replaces its step list
         }
         const elapsed = v.final ? v.t : (await $.clock.now()) / 1000 - v.started
@@ -549,6 +623,9 @@ export const register: Register = on => {
             ? `${v.meta.writer_model} → ${v.meta.reviewer_model}`
             : undefined
         return {
+          run: v.task + ':' + (v.meta?.attempt || v.started),
+          revision: v.meta?.revision,
+          elapsed: clock(elapsed),
           head: `harness ${v.task} · ${clock(elapsed)}${v.head ? ` · ${v.head}` : ''}`,
           lines,
           status: `harness · ${now ? `${now} · ` : ''}${clock(elapsed)}`,
@@ -577,14 +654,29 @@ export const register: Register = on => {
     // A look that ends after a newer one began must not cover it.
     let asked = 0
     let written = 0
+    let observed: string | undefined
     const watch = async (): Promise<Card | null> => {
       const mine = ++asked
       const seen = await look()
       if (seen && mine > written) {
+        // A rerun reuses the same files. Never overwrite an earlier command's card with it.
+        if (observed && observed !== seen.run) return null
         written = mine
         await $.state.set(card, seen)
-        await $.state.set(panel, seen)
-        $.ui.status(seen.final ? undefined : seen.status)
+        if (active === generation) {
+          await $.state.set(panel, seen)
+          $.ui.status(seen.final ? undefined : seen.status)
+        }
+        // Only a task named in this chat is proof of membership. The global latest
+        // note may come from another window. Index once per command, never per tick.
+        if (!observed && match.task && active === generation) {
+          const { value: links = [] } = await $.state.get(runs)
+          const updated = links.slice()
+          const index = updated.findIndex(link => link.run === seen.run)
+          updated[index < 0 ? updated.length : index] = { run: seen.run, card: e.tool_use_id }
+          await $.state.set(runs, updated)
+        }
+        observed = seen.run
       }
       return seen
     }
@@ -596,7 +688,7 @@ export const register: Register = on => {
     // pane, but polling the same run must respect a manually closed panel.
     if (isRun && !openedForPrompt) {
       await $.state.set(panel, null)
-      await $.state.set(tab, 'progress')
+      if (!(await $.state.get(browse)).value?.pinned) await $.state.set(tab, 'progress')
     }
     if (!opened || (isRun && !openedForPrompt)) opened = await openPane($)
     if (isRun) openedForPrompt = false
@@ -629,7 +721,7 @@ export const register: Register = on => {
       if (seen?.final) {
         timer.cancel()
       }
-      if (!seen || seen.final) {
+      if (active === generation && (!seen || seen.final)) {
         $.ui.status(undefined)
       }
     }
@@ -637,29 +729,53 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Svg } = $.ui.resolve(e) as any
-    const { value } = await $.state.get(panel)
-    if (!value) {
-      return (
-        <Box flexDirection="column">
-          <Text dimColor>harness: waiting for the run to start…</Text>
-        </Box>
-      )
-    }
-    const color = headColor(value)
+    const { value: live } = await $.state.get(panel)
+    const waiting = <Text dimColor>harness: waiting for the run to start…</Text>
     if (e.props.placement === 'widget') {
+      if (!live) return <Box>{waiting}</Box>
       return (
         <Box flexDirection="column">
-          <Text bold color={color}>
-            {value.head}
+          <Text bold color={headColor(live)}>
+            {live.head}
           </Text>
-          {value.final ? null : <Text dimColor>{value.status}</Text>}
+          {live.final ? null : <Text dimColor>{live.status}</Text>}
         </Box>
       )
     }
+    const { value: links = [] } = await $.state.get(runs)
+    const { value: choice = {} } = await $.state.get(browse)
+    if (choice.page !== undefined) return historyPage($, { Box, Button, Text }, links, choice, live)
+    const index = links.findIndex(link => link.run === (choice.pinned ?? live?.run))
+    const value =
+      choice.pinned && index >= 0
+        ? (await $.state.get({ plugin: 'myharness', key: 'cards', id: links[index]!.card } as const)).value
+        : live
+    const picker = links.length ? (
+      <Box flexDirection="row" gap={1}>
+        <Button key="history" variant="secondary" onPress={() => $.state.set(browse, { ...choice, page: 0 })}>
+          {`History (${links.length})`}
+        </Button>
+        {index >= 0 ? <Text bold>{`Run ${index + 1}${choice.pinned ? ' · saved' : ''}`}</Text> : null}
+        {choice.pinned ? (
+          <Button key="latest" variant="primary" onPress={() => $.state.set(browse, {})}>
+            {live?.final ? 'Latest run' : 'Back to live'}
+          </Button>
+        ) : null}
+      </Box>
+    ) : null
+    if (!value)
+      return (
+        <Box flexDirection="column">
+          {picker}
+          {choice.pinned ? <Text>Snapshot unavailable</Text> : waiting}
+        </Box>
+      )
+    const color = headColor(value)
     const { value: current = 'progress' } = await $.state.get(tab)
     const shown = current.split(':')[0]
     return (
       <Box flexDirection="column">
+        {picker}
         <Box flexDirection="row" gap={1}>
           {TABS.map(([id, label]) => (
             <Button
@@ -697,7 +813,7 @@ export const register: Register = on => {
       plugin: 'myharness',
       key: 'cards',
       id: e.props.tool_use_id,
-    })
+    } as const)
     if (!value) {
       return next(e)
     }

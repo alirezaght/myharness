@@ -121,6 +121,19 @@ In result.json, seconds is monotonic elapsed run time. Each stage has start and 
 in seconds relative to the run. Context can contain graph construction and review can overlap
 checks. Adding durations overstates elapsed time. Cache statistics describe the current graph.
 
+## Run history
+
+Open **History** in the Claude Code pane, Codex widget, Antigravity sidecar or a local
+`harness view <task>` page to revisit a run. Progress, How it works and Summary follow
+your selection. **Back to live** returns to the current run. A retry gets a separate entry.
+Waiting on the same attempt updates a single entry.
+
+Claude uses the named run cards in this chat. Codex and Antigravity use snapshots saved
+when each attempt finishes, including stopped attempts. These snapshots are local to the
+conversation and Git worktree. If the host supplies no conversation ID, only attempts of
+the named task are available. History starts with runs captured by this version. Opening
+an entry reads the saved result and never runs the writer or changes the working tree.
+
 ## Context graph
 
 Harness builds a graph of the repository in code, with no model calls: files, functions and

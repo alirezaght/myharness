@@ -58,6 +58,8 @@ TOOLS = [
             "properties": {
                 "task": TASK_ARG,
                 "since": {"type": "number", "description": "Widget open epoch s."},
+                "history": {"type": "boolean", "description": "Include this session's run list."},
+                "attempt": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
             },
             "additionalProperties": False,
         },
@@ -136,71 +138,92 @@ def _safe_text(folder, name, limit=16000):
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-def _result_summary(folder):
-    res = _safe_json(folder, "result.json")
-    if not isinstance(res, dict):
-        return None
-    usage = res.get("usage") or {}
-    size = res.get("size") or {}
-    findings = (
-        res.get("open_findings")
-        if isinstance(res.get("open_findings"), list)
-        else (res.get("findings") or [])
-    )
-    change = diagram._parse_change(res.get("root_cause") or "")
-    return dict(
-        status=res.get("status"),
-        solution=res.get("solution"),
-        attempt=res.get("attempt"),
-        tests=res.get("tests"),
-        review=res.get("review"),
-        notes=res.get("notes"),
-        rounds=res.get("rounds"),
-        added=size.get("added", res.get("added")),
-        removed=size.get("removed", res.get("removed")),
-        files=res.get("files") if isinstance(res.get("files"), list) else [],
-        tokens=usage.get("tokens"),
-        breakdown=usage.get("breakdown"),
-        findings=findings,
-        removal_candidates=res.get("removal_candidates") or [],
-        restore=res.get("restore"),
-        stop=res.get("stop"),
-        change=change or None,
-    )
+def _history(folder, attempt):
+    """Resolve a saved run only inside the named task's conversation and worktree."""
+    scope = _safe_json(folder, "scope.json") if folder else None
+    if not isinstance(scope, str) or not re.fullmatch("[0-9a-f]{64}", scope):
+        return [], None
+    history = folder.parent.parent / "history" / scope
+    if history.parent.is_symlink() or history.is_symlink():
+        return [], None
+    runs = _safe_json(history, "index.json")
+    if not isinstance(runs, list):
+        return [], None
+    runs = [
+        r
+        for r in runs
+        if isinstance(r, dict)
+        and TASK.fullmatch(str(r.get("task")))
+        and re.fullmatch("[0-9a-f]{32}", str(r.get("attempt")))
+    ]
+    if attempt:
+        entry = next((r for r in runs if r["attempt"] == attempt), None)
+        if entry:
+            saved = _safe_json(history, f"{attempt}.json")
+            if (
+                isinstance(saved, dict)
+                and saved.get("task") == entry["task"]
+                and isinstance(saved.get("meta"), dict)
+                and saved["meta"].get("attempt") == attempt
+                and isinstance(saved.get("summary"), dict)
+                and saved["summary"].get("attempt") == attempt
+                and saved.get("final")
+            ):
+                return runs, dict(
+                    saved,
+                    solution=saved["summary"].get("solution"),
+                    lines=[saved.get("head", ""), *saved.get("done", []), *saved.get("rest", [])],
+                )
+    return runs, None
 
 
-def snapshot(task=None, since=None, now=None):
+def snapshot(task=None, since=None, now=None, *, history=False, attempt=None):
     """The step list for `task`, or for the run a fresh `latest` note names (one at most STALE
     seconds older than `since`). `waiting` while no run has written one yet."""
     now = time.time() if now is None else now
     since = now if since is None else since
     waiting = dict(task=task, lines=[], final=False, waiting=True)
+    if attempt and not task:
+        return dict(waiting, error="Choose a task to view its session history.")
     if task is not None and not TASK.fullmatch(str(task)):
         return dict(waiting, task=None, error=f"not a task id: {str(task)[:40]}")
     live = task_index().parent / "live"
-    note = _json(live / f"{task or 'latest'}.json")
+    note = _safe_json(live, f"{task or 'latest'}.json")
     if not isinstance(note, dict) or not TASK.fullmatch(str(note.get("task", ""))):
         return waiting
+    if task and task != note["task"]:
+        return waiting
     earlier = False
+    named = bool(task)
     if task is None:
         # a run announced before the widget opened is shown only while it is still working
         earlier = float(note.get("at") or 0) < since - STALE
         task = note["task"]
     folder = _folder(note, task)
+    if attempt:
+        _, saved = _history(folder, attempt)
+        return saved or dict(waiting, error="This saved run is unavailable.")
     view = _json(folder / progress.VIEW) if folder else None
+    if history and named:
+        waiting["recent"], _ = _history(folder, None)
     if earlier and not (isinstance(view, dict) and _current(view, since)):
         return waiting  # an earlier run's result, or a dead run: wait for this one to start
     if not isinstance(view, dict):
         return dict(waiting, task=task)
     started = float(view.get("started") or now)
-    if view.get("final") and started + float(view.get("t") or 0) < since - STALE:
+    # The named widget opens before the command. Even a very recent stopped attempt
+    # must not end polling before its retry has written the first step.
+    grace = 0 if named and (view.get("meta") or {}).get("attempt") else STALE
+    if view.get("final") and started + float(view.get("t") or 0) < since - grace:
         return dict(waiting, task=task)  # the task's earlier run, until this one starts
     records = progress.read(folder)[0]
     elapsed = float(view.get("t") or 0) if view.get("final") else max(0.0, now - started)
     lines = progress.render(task, records, now - started)
     diag = _safe_json(folder, diagram.FILE)
     spec = _safe_text(folder, "spec.md")
-    summary = _result_summary(folder) if view.get("final") else None
+    summary = (
+        progress.result_summary(_safe_json(folder, "result.json")) if view.get("final") else None
+    )
     attempt = (view.get("meta") or {}).get("attempt")
     if attempt:
         spec = _safe_text(folder, "attempt.md") or spec
@@ -209,7 +232,7 @@ def snapshot(task=None, since=None, now=None):
         if view.get("final") and (summary or {}).get("attempt") != attempt:
             return dict(waiting, task=task)
     plan = view.get("plan") if isinstance(view.get("plan"), list) else []
-    return dict(
+    shot = dict(
         task=task,
         # found as the run in progress, not asked for: the widget keeps following `latest`, so the
         # run started next (the one it was opened for) takes over
@@ -230,6 +253,9 @@ def snapshot(task=None, since=None, now=None):
         solution=(summary or {}).get("solution") or diagram.solution(diag, summary),
         summary=summary,
     )
+    if "recent" in waiting:
+        shot["recent"] = [r for r in waiting["recent"] if r["attempt"] != attempt]
+    return shot
 
 
 def _summary(shot):
@@ -241,14 +267,20 @@ def _summary(shot):
 def call(name, args, now=None):
     now = time.time() if now is None else now
     if name == "harness_progress":
-        shot = dict(snapshot(args.get("task"), now, now), since=now)
+        shot = dict(snapshot(args.get("task"), now, now), since=now, named=bool(args.get("task")))
         return {
             "content": [{"type": "text", "text": _summary(shot)}],
             "structuredContent": shot,
             "_meta": {"ui": {"resourceUri": URI}, "openai/outputTemplate": URI},
         }
     if name == "harness_progress_view":
-        shot = snapshot(args.get("task"), args.get("since"), now)
+        shot = snapshot(
+            args.get("task"),
+            args.get("since"),
+            now,
+            history=args.get("history") is True,
+            attempt=args.get("attempt"),
+        )
         return {"content": [{"type": "text", "text": _summary(shot)}], "structuredContent": shot}
     raise Unknown(f"unknown tool {name}")
 

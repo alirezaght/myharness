@@ -533,6 +533,39 @@ def render(task, records, now=None):
     return out + v["rest"]
 
 
+def result_summary(res):
+    """The result fields shown in both live and saved progress views."""
+    if not isinstance(res, dict):
+        return None
+    usage = res.get("usage") or {}
+    size = res.get("size") or {}
+    findings = (
+        res.get("open_findings")
+        if isinstance(res.get("open_findings"), list)
+        else (res.get("findings") or [])
+    )
+    change = diagram._parse_change(res.get("root_cause") or "")
+    return dict(
+        status=res.get("status"),
+        solution=res.get("solution"),
+        attempt=res.get("attempt"),
+        tests=res.get("tests"),
+        review=res.get("review"),
+        notes=res.get("notes"),
+        rounds=res.get("rounds"),
+        added=size.get("added", res.get("added")),
+        removed=size.get("removed", res.get("removed")),
+        files=res.get("files") if isinstance(res.get("files"), list) else [],
+        tokens=usage.get("tokens"),
+        breakdown=usage.get("breakdown"),
+        findings=findings,
+        removal_candidates=res.get("removal_candidates") or [],
+        restore=res.get("restore"),
+        stop=res.get("stop"),
+        change=change or None,
+    )
+
+
 def status_of(v):
     """Derive a clean status string (`running` | `approved` | `needs_attention` | `stopped`) from a
     `view()` dict."""

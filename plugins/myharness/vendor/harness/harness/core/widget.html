@@ -36,6 +36,10 @@
   .pill.running .dot { animation:pulse 1.4s ease-in-out infinite; }
   @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.35; } }
   .clock { font:600 12px/1.3 var(--mono); color:var(--muted); }
+  #history:not([hidden]) { display:flex; align-items:center; gap:8px; margin-top:8px; color:var(--muted); font:12px var(--font); }
+  #history select, #history button { padding:5px 8px; background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:6px; font:inherit; cursor:pointer; }
+  #history select { min-width:0; flex:1; text-overflow:ellipsis; }
+  #history button { color:var(--primary); }
   .tabs { display:flex; gap:14px; margin:8px 0 6px; border-bottom:1px solid var(--border); }
   .tab { background:none; border:0; border-bottom:2px solid transparent; padding:4px 2px 6px; cursor:pointer;
          color:var(--muted); font:600 12px/1.2 var(--font); }
@@ -91,6 +95,11 @@
   <span id="pill" class="pill"><span class="dot"></span><span id="pill-text">Waiting</span></span>
   <span id="clock" class="clock">0:00</span>
 </div>
+<div id="history" hidden>
+  <label for="task-select">History</label>
+  <select id="task-select" aria-label="Runs in this session"></select>
+  <button type="button" id="latest" hidden>Back to live</button>
+</div>
 <div class="tabs" role="tablist">
   <button class="tab active" data-tab="progress" role="tab">Progress</button>
   <button class="tab" data-tab="diagram" role="tab">How it works</button>
@@ -119,6 +128,7 @@
   const pending = new Map();
   let nextId = 1, bridge = "none", pollTimer = null, clockTimer = null, over = false, busy = false;
   let task = null, since = Date.now() / 1000, seen = "", changed = Date.now(), opened = Date.now();
+  let selected = "", menu = "", selectionNo = 0, named = false;
   let latest = null, activeTab = "progress";
 
   const fmtClock = (sec) => {
@@ -301,13 +311,57 @@
     return shot.started ? Math.max(0, Date.now() / 1000 - shot.started) : (shot.elapsed || 0);
   }
 
-  function draw(shot) {
-    if (!shot || typeof shot !== "object") return;
-    if (typeof shot.since === "number") since = shot.since;
-    if (shot.task && !task && !shot.earlier) task = shot.task;
-    if (shot.error) { $("err").textContent = shot.error; stop(); }
-    if (!shot.waiting && Array.isArray(shot.lines) && shot.lines.length) {
-      latest = shot;
+  function updateHistory() {
+    const runs = latest.recent || [];
+    $("history").hidden = !runs.length && !selected;
+    const label = latest.final ? "Current run" : latest.waiting ? "Waiting for run" : "Live run";
+    const key = JSON.stringify([runs, label]);
+    const select = $("task-select");
+    if (key !== menu) {
+      menu = key;
+      select.replaceChildren(new Option(label, ""));
+      runs.forEach((run, i) => {
+        const status = String(run.status || "finished").replace("_", " ");
+        const name = "Run " + (runs.length - i) + " · " + (run.title || run.task) + " · " +
+          status + " · " + fmtClock(run.elapsed) + " · rev " + run.revision;
+        select.add(new Option(name, run.attempt));
+      });
+    }
+    select.value = selected;
+    $("latest").hidden = !selected;
+    $("latest").textContent = latest.final ? "Current run" : "Back to live";
+  }
+
+  async function choose(attempt) {
+    const mine = ++selectionNo;
+    selected = attempt;
+    updateHistory();
+    if (!selected) return show(latest);
+    try {
+      const shot = shotOf(await view(attempt));
+      if (mine !== selectionNo) return;
+      if (shot?.meta?.attempt !== attempt || !shot.final) throw new Error();
+      show(shot);
+    } catch {
+      if (mine !== selectionNo) return;
+      await choose("");
+      $("err").textContent = "This saved run is unavailable.";
+      size();
+    }
+  }
+  $("task-select").addEventListener("change", () => choose($("task-select").value));
+  $("latest").addEventListener("click", () => choose(""));
+
+  function show(shot) {
+    if (shot.waiting) {
+      $("head").textContent = "harness · waiting for the run to start…";
+      $("models").textContent = $("lines").textContent = $("stepper").textContent = "";
+      $("pill").className = "pill";
+      $("pill-text").textContent = "Waiting";
+      $("clock").textContent = "0:00";
+      renderSolution(null);
+      renderSummary(shot);
+    } else {
       const elapsed = currentElapsed(shot);
       const st = shot.status || (shot.final ? "unknown" : "running");
       $("head").textContent = "harness " + (shot.task || "");
@@ -320,10 +374,24 @@
       renderProgress(shot, elapsed);
       renderSolution(shot.solution);
       renderSummary(shot);
+    }
+    size();
+  }
+
+  function draw(shot) {
+    if (!shot || typeof shot !== "object") return;
+    if (typeof shot.since === "number") since = shot.since;
+    if (shot.named) named = true;
+    if (shot.task && !task && !shot.earlier) task = shot.task;
+    if (shot.error) { $("err").textContent = shot.error; stop(); return; }
+    latest = shot;
+    if (Array.isArray(shot.recent)) updateHistory();
+    if (!selected) show(shot);
+    if (!shot.waiting && Array.isArray(shot.lines) && shot.lines.length) {
       const body = shot.lines.slice(1).join("\n") + JSON.stringify([shot.spec || "", shot.plan || [], shot.solution || {}, shot.summary || {}]);
       if (body !== seen) { seen = body; changed = Date.now(); }
     }
-    if (shot.final) stop();
+    if (shot.final && shot.since === undefined) stop();
     else if (shot.waiting && !seen && Date.now() - opened > WAIT_MS) {
       $("err").textContent = "no Harness run started; this widget stopped looking"; stop();
     } else if (seen && Date.now() - changed > QUIET_MS) {
@@ -361,7 +429,7 @@
     }
     if (m.method === "ui/notifications/tool-input") {
       const args = (m.params && m.params.arguments) || {};
-      if (args.task && !task) task = args.task;
+      if (args.task) { task = args.task; named = true; }
     } else if (m.method === "ui/notifications/tool-result") {
       draw(shotOf(m.params));
     } else if (m.method === "ui/resource-teardown") {
@@ -376,11 +444,13 @@
   const paged = window.parent === window && /^https?:$/.test(location.protocol);
   if (paged) {
     const asked = new URLSearchParams(location.search).get("task");
-    if (asked) task = asked;
+    if (asked) { task = asked; named = true; }
     document.title = "Harness" + (asked ? " " + asked : "");
   }
-  async function view() {
+  async function view(attempt) {
     const args = task ? { task, since } : { since };
+    if (named) args.history = true;
+    if (attempt) args.attempt = attempt;
     if (paged) {
       const answer = await fetch("view?" + new URLSearchParams(args), { cache: "no-store" });
       if (!answer.ok) throw new Error("the live view's server answered " + answer.status);
@@ -430,7 +500,7 @@
     if (!over) {
       pollTimer = setInterval(tick, POLL_MS);
       clockTimer = setInterval(() => {
-        if (latest && !latest.final && !latest.waiting) {
+        if (!selected && latest && !latest.final && !latest.waiting) {
           const el = currentElapsed(latest);
           $("clock").textContent = fmtClock(el);
           renderProgress(latest, el);

@@ -53,7 +53,9 @@ def respond(path, host, token, port, now=None):
             since = float((query.get("since") or [""])[0])
         except ValueError:
             since = None
-        shot = widget.snapshot(task, since, now)
+        attempt = (query.get("attempt") or [None])[0]
+        history = query.get("history") == ["true"]
+        shot = widget.snapshot(task, since, now, history=history, attempt=attempt)
         return 200, "application/json", json.dumps(shot).encode()
     return 404, "text/plain", b"not found"
 

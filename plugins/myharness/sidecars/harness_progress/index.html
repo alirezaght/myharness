@@ -17,10 +17,10 @@
         <span id="pill" class="pill"><span class="dot"></span><span id="pill-text">Idle</span></span>
         <span id="clock" class="clock">0:00</span>
       </div>
-      <div class="controls">
-        <select id="task-select" class="select" aria-label="Select Harness task"></select>
-        <span class="spacer"></span>
-        <span class="zero-tok" title="All live updates and logical diagrams run locally in code with zero LLM calls">0 tokens</span>
+      <div id="history" class="controls hidden">
+        <label for="task-select" class="muted">History</label>
+        <select id="task-select" class="select" aria-label="Runs in this session"></select>
+        <button id="latest" type="button" class="btn hidden">Back to live</button>
       </div>
       <nav class="tabs" role="tablist" aria-label="Harness views">
         <button type="button" role="tab" class="tab active" data-tab="progress" aria-selected="true">Progress</button>
@@ -30,6 +30,7 @@
     </header>
 
     <main class="main">
+      <div id="history-error" role="status"></div>
       <section id="empty" class="empty">
         <p class="empty-title">No Harness run active</p>
         <p class="empty-body">Run <code>/harness &lt;request&gt;</code> in chat — live progress and the solution (cause, fix, proof) will appear here automatically.</p>

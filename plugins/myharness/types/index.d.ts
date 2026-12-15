@@ -1,5 +1,8 @@
 /** The step list drawn under one `harness run` or `harness wait` call. */
 export type Card = {
+  run: string
+  revision?: number
+  elapsed: string
   head: string
   lines: string[]
   status: string
@@ -39,8 +42,18 @@ export type Card = {
   }
 }
 
+/** References to the existing tool cards, scoped to this conversation. */
+export type RunLink = { run: string; card: string }
+export type Browse = { pinned?: string; page?: number }
+
 declare module 'claude-code' {
   interface PluginState {
-    'myharness': { cards: StateFamily<Card>; panel: Card | null; tab: string }
+    'myharness': {
+      cards: StateFamily<Card>
+      panel: Card | null
+      tab: string
+      runs: RunLink[]
+      browse: Browse
+    }
   }
 }

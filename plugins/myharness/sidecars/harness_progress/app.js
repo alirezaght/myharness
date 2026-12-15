@@ -2,7 +2,10 @@
   const $ = (id) => document.getElementById(id);
   const POLL_MS = 1500;
   let activeTab = 'progress';
-  let manualTask = '';
+  const anchor = window.sidecar?.conversationId
+    ? { conversationId: window.sidecar.conversationId }
+    : { task: new URLSearchParams(window.location.search).get('task') || '' };
+  let selected = '', menu = '', selectionNo = 0;
   let requestNo = 0;
   let latestSnap = null;
 
@@ -32,10 +35,8 @@
   }
 
   document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
-  $('task-select').addEventListener('change', () => {
-    manualTask = $('task-select').value;
-    poll();
-  });
+  $('task-select').addEventListener('change', () => choose($('task-select').value));
+  $('latest').addEventListener('click', () => choose(''));
 
   function currentElapsed(snap) {
     if (!snap || snap.waiting) return 0;
@@ -183,51 +184,80 @@
     $('summary-body').innerHTML = sections.join('');
   }
 
-  function updateTaskSelect(recent, activeTask) {
-    const sel = $('task-select');
-    if (!recent.length) {
-      sel.innerHTML = '<option value="">No recent tasks</option>';
-      sel.disabled = true;
+  function updateHistory(recent) {
+    $('history').classList.toggle('hidden', !recent.length && !selected);
+    const label = latestSnap?.final ? 'Current run' : latestSnap?.waiting ? 'Waiting for run' : 'Live run';
+    const key = JSON.stringify([recent, label]);
+    const select = $('task-select');
+    if (key !== menu) {
+      menu = key;
+      select.replaceChildren(new Option(label, ''));
+      recent.forEach((run, i) => {
+        const status = String(run.status || 'finished').replace('_', ' ');
+        const name = `Run ${recent.length - i} · ${run.title || run.task} · ${status} · ${fmtClock(run.elapsed)} · rev ${run.revision}`;
+        select.add(new Option(name, run.attempt));
+      });
+    }
+    select.value = selected;
+    $('latest').classList.toggle('hidden', !selected);
+    $('latest').textContent = latestSnap?.final ? 'Current run' : 'Back to live';
+  }
+
+  let runs = [];
+  async function choose(attempt) {
+    const mine = ++selectionNo;
+    selected = attempt;
+    updateHistory(runs);
+    $('history-error').textContent = '';
+    if (!selected) return show(latestSnap);
+    try {
+      const data = await getJson('/api/progress?' + new URLSearchParams({ ...anchor, attempt }));
+      if (mine !== selectionNo) return;
+      if (data.snapshot?.meta?.attempt !== attempt || !data.snapshot.final) throw new Error();
+      show(data.snapshot);
+    } catch {
+      if (mine !== selectionNo) return;
+      await choose('');
+      $('history-error').textContent = 'This saved run is unavailable.';
+    }
+  }
+
+  function show(snap) {
+    if (!snap) {
+      $('empty').classList.remove('hidden');
+      document.querySelectorAll('.pane').forEach((p) => p.classList.add('hidden'));
+      $('title').textContent = 'Harness';
+      $('models').textContent = '';
+      $('pill').className = 'pill';
+      $('pill-text').textContent = 'Idle';
+      $('clock').textContent = '0:00';
       return;
     }
-    sel.disabled = false;
-    sel.innerHTML = recent.map((r) => `<option value="${esc(r.task)}"${r.task === activeTask ? ' selected' : ''}>${esc(r.task)} · ${esc(r.status)}</option>`).join('');
+    $('empty').classList.add('hidden');
+    document.querySelectorAll('.pane').forEach((p) => p.classList.remove('hidden'));
+    switchTab(activeTab);
+    const elapsed = currentElapsed(snap);
+    const st = snap.status || (snap.final ? 'unknown' : 'running');
+    $('title').textContent = `harness ${snap.task}`;
+    const m = snap.meta || {};
+    $('models').textContent = m.writer_model && m.reviewer_model ? `${m.writer_model} → ${m.reviewer_model}` : '';
+    $('pill').className = `pill ${st}`;
+    $('pill-text').textContent = st.replace('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    $('clock').textContent = fmtClock(elapsed);
+    renderProgress(snap, elapsed);
+    renderSolution(snap.summary?.solution || snap.diagram?.solution);
+    renderSummary(snap);
   }
 
   async function poll() {
     const mine = ++requestNo;
     try {
-      const qs = manualTask ? `?task=${encodeURIComponent(manualTask)}` : '';
-      const data = await getJson(`/api/progress${qs}`);
-      if (mine !== requestNo || (manualTask && data.activeTask !== manualTask)) return;
-      updateTaskSelect(data.recent || [], data.activeTask);
-      const snap = data.snapshot;
-      if (!snap) {
-        latestSnap = null;
-        $('empty').classList.remove('hidden');
-        document.querySelectorAll('.pane').forEach((p) => p.classList.add('hidden'));
-        $('title').textContent = 'Harness';
-        $('models').textContent = '';
-        $('pill').className = 'pill';
-        $('pill-text').textContent = 'Idle';
-        $('clock').textContent = '0:00';
-        return;
-      }
-      latestSnap = snap;
-      $('empty').classList.add('hidden');
-      document.querySelectorAll('.pane').forEach((p) => p.classList.remove('hidden'));
-      switchTab(activeTab);
-      const elapsed = currentElapsed(snap);
-      const st = snap.status || (snap.final ? 'unknown' : 'running');
-      $('title').textContent = `harness ${snap.task}`;
-      const m = snap.meta || {};
-      $('models').textContent = m.writer_model && m.reviewer_model ? `${m.writer_model} → ${m.reviewer_model}` : '';
-      $('pill').className = `pill ${st}`;
-      $('pill-text').textContent = st.replace('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-      $('clock').textContent = fmtClock(elapsed);
-      renderProgress(snap, elapsed);
-      renderSolution(snap.summary?.solution || snap.diagram?.solution);
-      renderSummary(snap);
+      const data = await getJson('/api/progress?' + new URLSearchParams(anchor));
+      if (mine !== requestNo) return;
+      runs = data.recent || [];
+      latestSnap = data.snapshot;
+      updateHistory(runs);
+      if (!selected) show(latestSnap);
     } catch {
       // Transient read error while file is being rotated: retry on next tick.
     }
@@ -236,7 +266,7 @@
   poll();
   setInterval(poll, POLL_MS);
   setInterval(() => {
-    if (latestSnap && !latestSnap.final && !latestSnap.waiting) {
+    if (!selected && latestSnap && !latestSnap.final && !latestSnap.waiting) {
       const el = currentElapsed(latestSnap);
       $('clock').textContent = fmtClock(el);
       renderProgress(latestSnap, el);

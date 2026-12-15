@@ -577,6 +577,110 @@ test('the diagram distinguishes a first draft from a revision and hides the prev
   await call
 })
 
+test('session history keeps distinct attempts and stays on a saved result while live work advances', async ($, on) => {
+  const folder = VIEW.slice(0, VIEW.lastIndexOf('/') + 1)
+  const files: Record<string, unknown> = {
+    [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 1000 },
+    [VIEW]: { ...finished, meta: { attempt: 'a', revision: 1 } },
+    [folder + 'attempt.md']: 'Limit charges to 100.\n\nClarified with the developer:\nExclude refunds.',
+    [folder + 'result.json']: {
+      status: 'approved',
+      rounds: 1,
+      attempt: 'a',
+      files: ['billing.py'],
+      solution: {
+        flow: {
+          kind: 'branch',
+          input: 'Charge 150',
+          rule: 'Apply the cap',
+          cases: [
+            ['Over', 'Pay 100'],
+            ['Under', 'Pay the amount'],
+          ],
+        },
+      },
+    },
+  }
+  const w = world(on, files)
+  const first = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
+  await w.clock.advance(6000)
+  await first
+  const again = $.tool.call({ tool: 'Bash', command: `harness wait ${TASK}` })
+  await w.clock.advance(6000)
+  await again
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', text: 'History (1)' })).toBeDefined()
+
+  // This is the same task and directory. Even the request and outcome are replaced.
+  files[VIEW] = { ...running, meta: { attempt: 'b', revision: 2 } }
+  files[folder + 'attempt.md'] = 'Use the revised limit.'
+  delete files[folder + 'result.json']
+  const second = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
+  await w.clock.advance(1500)
+  expect(await ui.find({ type: 'Button', text: 'History (2)' })).toBeDefined()
+  await ui.press({ key: 'history' })
+  expect(await ui.find({ type: 'Text', text: /Limit charges to 100/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Use the revised limit/ })).toBeDefined()
+  expect(await ui.find({ type: 'Button', text: /Run 1.*Approved/ })).toBeDefined()
+  expect(await ui.find({ type: 'Button', text: /Run 2.*Live/ })).toBeDefined()
+  await ui.press({ key: 'run-1' })
+  expect(await ui.find({ type: 'Button', text: /Back to live/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /APPROVED/ })).toBeDefined()
+  await ui.press({ key: 'tab-diagram' })
+  expect((await ui.find({ type: 'Svg' }))?.props?.alt).toContain('Apply the cap')
+  await ui.press({ key: 'tab-summary' })
+  expect(await ui.find({ type: 'Text', text: /Exclude refunds/ })).toBeDefined()
+  await w.clock.advance(2000)
+  expect(w.statuses.at(-1)).toMatch(/checks and review/)
+  const row = await $.ui.mount({ ...ROW, surface: 'desktop', props: { ...ROW.props, tool_use_id: w.id() } })
+  expect(await row.find({ type: 'Text', text: /Use the revised limit/ })).toBeDefined()
+  await row.unmount()
+  files[VIEW] = { ...finished, head: 'STOPPED: test failure', meta: { attempt: 'b', revision: 2 } }
+  files[folder + 'result.json'] = { status: 'stopped', attempt: 'b', rounds: 2 }
+  await w.clock.advance(3000)
+  await second
+  expect(await ui.find({ type: 'Text', text: /Exclude refunds/ })).toBeDefined()
+  expect(await ui.find({ type: 'Button', text: /Latest run/ })).toBeDefined()
+  await ui.press({ key: 'latest' })
+  expect(await ui.find({ type: 'Text', text: /Use the revised limit/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /STOPPED/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Exclude refunds/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the terminal picker works while waiting for a new prompt and never searches other conversations', async ($, on) => {
+  const other = 't20261208-120000-abcdef'
+  const otherView = VIEW.replace(TASK, other)
+  const files: Record<string, unknown> = {
+    [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 1000 },
+    [VIEW]: finished,
+    [VIEW.replace('progress.view.json', 'spec.md')]: 'Original task',
+    [`${LIVE}/latest.json`]: { task: other, view: otherView, at: 1005 },
+    [otherView]: { ...finished, task: other },
+    [otherView.replace('progress.view.json', 'spec.md')]: 'Other conversation',
+  }
+  const w = world(on, files)
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  const first = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
+  await w.clock.advance(6000)
+  await first
+  await $.prompt.submit({ text: '/harness a new request', wait: false, origin: { kind: 'composer' } })
+  const before = w.reads()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /waiting for the run/ })).toBeDefined()
+  await ui.press({ key: 'history' })
+  expect(await ui.find({ type: 'Text', text: /Other conversation/ })).toBeUndefined()
+  await ui.press({ key: 'run-1' })
+  expect(await ui.find({ type: 'Text', text: /Original task/ })).toBeDefined()
+  await ui.unmount()
+  const reopened = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await reopened.find({ type: 'Text', text: /Original task/ })).toBeDefined()
+  await reopened.press({ key: 'latest' })
+  expect(await reopened.find({ type: 'Text', text: /waiting for the run/ })).toBeDefined()
+  expect(w.reads()).toBe(before)
+  await reopened.unmount()
+})
+
 test('the progress tool answers with a string, the shape a registered tool may return (#339)', async ($, on) => {
   world(on, {})
   const answer = (await $.tool.run({
@@ -585,4 +689,56 @@ test('the progress tool answers with a string, the shape a registered tool may r
     tool_use_id: 'tu-progress',
   })) as { result?: unknown }
   expect(typeof answer.result).toBe('string')
+})
+
+test('a fast retry ignores the just-finished attempt until new files arrive', async ($, on) => {
+  const receipt = VIEW.replace('progress.view', 'result')
+  const files: Record<string, unknown> = {
+    [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 1000 },
+    [VIEW]: { ...finished, started: 875, head: 'STOPPED', meta: { attempt: 'a' } },
+    [receipt]: { attempt: 'a', status: 'stopped' },
+  }
+  const w = world(on, files)
+  const first = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
+  await w.clock.advance(6000)
+  await first
+  const retry = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
+  await w.clock.advance(1500)
+  files[VIEW] = { ...running, started: 1007, meta: { attempt: 'b' } }
+  delete files[receipt]
+  await w.clock.advance(1500)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Button', text: 'History (2)' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /checks and review/ })).toBeDefined()
+  await ui.unmount()
+  await w.clock.advance(3000)
+  await retry
+})
+
+test('history pages across tasks and can return from the oldest run', async ($, on) => {
+  const files: Record<string, unknown> = {}
+  const w = world(on, files)
+  for (let n = 1; n <= 6; n++) {
+    const task = TASK.slice(0, -1) + n
+    const path = VIEW.replace(TASK, task)
+    files[`${LIVE}/${task}.json`] = { task, view: path, at: 1000 + n * 6 }
+    files[path] = { ...finished, task, started: 1000 + n * 6 - finished.t }
+    files[path.replace('progress.view.json', 'spec.md')] = 'Request ' + n
+    const call = $.tool.call({ tool: 'Bash', command: `harness run ${task}` })
+    await w.clock.advance(6000)
+    await call
+  }
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'history' })
+  expect(await ui.find({ type: 'Text', text: 'Request 6' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Request 1' })).toBeUndefined()
+  await ui.press({ key: 'older' })
+  expect(await ui.find({ type: 'Text', text: 'Request 1' })).toBeDefined()
+  await ui.press({ key: 'newer' })
+  await ui.press({ key: 'older' })
+  await ui.press({ key: 'run-1' })
+  expect(await ui.find({ type: 'Text', text: /Request 1/ })).toBeDefined()
+  await ui.press({ key: 'latest' })
+  expect(await ui.find({ type: 'Text', text: /Request 6/ })).toBeDefined()
+  await ui.unmount()
 })

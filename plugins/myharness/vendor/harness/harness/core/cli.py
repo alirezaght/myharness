@@ -28,6 +28,10 @@ from .store import Store, repository_of, task_index
 ENTRY = re.compile(r"^\s*[/$](?:myharness:)?harness(?:\s+|$)(.*)\Z", re.DOTALL)
 
 
+def _session():
+    return os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or os.environ.get("CODEX_THREAD_ID")
+
+
 def intake(stdin, plain=False, antigravity=False):
     """Prompt hook: record a `/harness <request>` prompt as a task, byte for byte.
 
@@ -45,6 +49,8 @@ def intake(stdin, plain=False, antigravity=False):
             return 0
         cwd = event.get("cwd") or (event.get("workspacePaths") or ["."])[0]
         session = event.get("conversationId") if is_agy else event.get("session_id")
+        if (plain or is_agy) and not session:
+            session = _session()
         store = Store(cwd)
         task = store.create(match[1].strip(), session=session)
         note = f"Harness recorded this request as task {task}."
@@ -453,7 +459,8 @@ def main(argv=None):
             request = sys.stdin.read().strip()
             if not request:
                 raise Stop("unknown_task", "no request on stdin")
-            print(f"Harness recorded this request as task {store.create(request, None)}.")
+            task = store.create(request, _session())
+            print(f"Harness recorded this request as task {task}.")
             return 0
         if args.cmd == "amend":
             task = args.task or store.latest()
@@ -551,7 +558,9 @@ def main(argv=None):
             spec_text = (
                 sys.stdin.read() if str(args.spec_file) == "-" else args.spec_file.read_text()
             )
-        task = store.create(spec_text, None) if args.spec_file else (args.task or store.latest())
+        task = (
+            store.create(spec_text, _session()) if args.spec_file else (args.task or store.latest())
+        )
         if not task:
             raise Stop("unknown_task", "no recorded request")
         row = store.get(task)

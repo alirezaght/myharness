@@ -5,7 +5,8 @@
  * `~/.local/state/myharness/live/*.json`) and the task progress, logical diagram, and result files
  * they point to. No shell, no subprocesses, no network, no writes, zero model tokens.
  */
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +14,7 @@ import { SidecarApp, Response } from 'sidecar_sdk';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const TASK_RE = /^t\d{8}-\d{6}-[0-9a-f]{6}$/;
-const MAX_RECENT = 15;
+const ATTEMPT_RE = /^[0-9a-f]{32}$/;
 const MAX_SPEC_CHARS = 16000;
 const CHANGE_FIELDS = new Set([
   'CAUSE',
@@ -127,64 +128,55 @@ function summaryOf(folder) {
   };
 }
 
-function listRecent() {
-  const dir = liveDir();
-  let entries;
-  try {
-    entries = readdirSync(dir);
-  } catch {
-    return [];
-  }
-  const items = [];
-  for (const name of entries) {
-    if (!name.endsWith('.json') || name === 'latest.json' || name.startsWith('.')) continue;
-    const task = name.slice(0, -5);
-    if (!TASK_RE.test(task)) continue;
-    const note = readJson(join(dir, name));
-    if (!note || note.task !== task) continue;
-    const folder = taskFolder(note, task);
-    if (!folder) continue;
-    const view = readJson(join(folder, 'progress.view.json'));
-    items.push({
-      task,
-      at: Number(note.at || 0),
-      folder,
-      final: Boolean(view && view.final),
-      status: view ? statusOf(view) : 'waiting',
-    });
-  }
-  items.sort((a, b) => b.at - a.at);
-  return items.slice(0, MAX_RECENT);
+function sessionHistory(folder, requestedAttempt) {
+  const scope = readJson(join(folder, 'scope.json'));
+  if (typeof scope !== 'string' || !/^[0-9a-f]{64}$/.test(scope)) return {};
+  const history = join(dirname(dirname(folder)), 'history', scope);
+  if (isSymlink(dirname(history)) || isSymlink(history)) return {};
+  const entries = readJson(join(history, 'index.json'));
+  if (!Array.isArray(entries)) return {};
+  const runs = entries.filter(r => TASK_RE.test(r?.task) && ATTEMPT_RE.test(r?.attempt));
+  const entry = requestedAttempt && runs.find(r => r.attempt === requestedAttempt);
+  if (!entry) return { runs };
+  const saved = readJson(join(history, requestedAttempt + '.json'));
+  if (saved?.final && saved.task === entry.task && saved.meta?.attempt === requestedAttempt &&
+      saved.summary?.attempt === requestedAttempt) return { runs, saved };
+  return { runs };
 }
 
-export function buildResponse(requestedTask) {
-  const recent = listRecent();
-  const latestNote = readJson(join(liveDir(), 'latest.json'));
-  const latestTask = latestNote && TASK_RE.test(String(latestNote.task || '')) ? latestNote.task : null;
-  let picked = null;
-  if (requestedTask && TASK_RE.test(requestedTask)) {
-    picked = recent.find((r) => r.task === requestedTask) || null;
+export function buildResponse(requestedTask, requestedAttempt, conversationId) {
+  // A native conversation is authoritative, even before its first run starts.
+  const idle = { activeTask: null, latestRunning: null, recent: [], snapshot: null };
+  let note;
+  if (conversationId) {
+    const key = createHash('sha256').update(conversationId).digest('hex');
+    note = readJson(join(liveDir(), 'sessions', key + '.json'));
+  } else if (TASK_RE.test(requestedTask)) {
+    note = readJson(join(liveDir(), requestedTask + '.json'));
+    if (note?.task !== requestedTask) return idle;
   }
-  if (!picked) {
-    picked = recent.find((r) => !r.final) || recent.find((r) => r.task === latestTask) || recent[0] || null;
-  }
-  const publicRecent = recent.map(({ task, at, final, status }) => ({ task, at, final, status }));
-  if (!picked) {
-    return { activeTask: null, latestRunning: null, recent: publicRecent, snapshot: null };
-  }
-  const latestRunning = (recent.find((r) => !r.final) || {}).task || null;
-  const view = readJson(join(picked.folder, 'progress.view.json'));
+  if (!TASK_RE.test(note?.task)) return idle;
+  const task = note.task;
+  const folder = taskFolder(note, task);
+  if (!folder) return idle;
+  const view = readJson(join(folder, 'progress.view.json'));
   const attempt = view?.meta?.attempt;
-  const diagram = readJson(join(picked.folder, 'progress.diagram.json'));
-  const summary = view?.final ? summaryOf(picked.folder) : null;
+  const { runs = [], saved } = sessionHistory(folder, requestedAttempt);
+  const recent = runs.filter(r => r.attempt !== attempt);
+  const latestRunning = view && !view.final ? task : null;
+  if (requestedAttempt) {
+    return { activeTask: task, latestRunning, recent, snapshot: saved || null };
+  }
+  const diagram = readJson(join(folder, 'progress.diagram.json'));
+  const summary = view?.final ? summaryOf(folder) : null;
   const finishing = attempt && view?.final && summary?.attempt !== attempt;
-  const spec = readText(join(picked.folder, attempt ? 'attempt.md' : 'spec.md'));
+  const spec = readText(join(folder, attempt ? 'attempt.md' : 'spec.md'));
   const now = Date.now() / 1000;
-  const started = Number((view && view.started) || picked.at || now);
+  const started = Number((view && view.started) || note.at || now);
   const elapsed = view && view.final ? Number(view.t || 0) : Math.max(0, now - started);
   const snapshot = view && !finishing
     ? {
-        task: picked.task,
+        task,
         final: Boolean(view.final),
         waiting: false,
         status: statusOf(view),
@@ -201,7 +193,7 @@ export function buildResponse(requestedTask) {
         summary,
       }
     : {
-        task: picked.task,
+        task,
         final: false,
         waiting: true,
         status: 'waiting',
@@ -209,7 +201,7 @@ export function buildResponse(requestedTask) {
         plan: [],
         diagram: diagram || null,
       };
-  return { activeTask: picked.task, latestRunning, recent: publicRecent, snapshot };
+  return { activeTask: task, latestRunning, recent, snapshot };
 }
 
 const app = new SidecarApp();
@@ -227,7 +219,7 @@ app.api(
 );
 app.api(
   '/api/progress',
-  (data) => buildResponse(typeof data?.task === 'string' ? data.task : ''),
+  (data) => buildResponse(data.task, data.attempt, app.config?.conversationId || data.conversationId),
   'GET',
 );
 
