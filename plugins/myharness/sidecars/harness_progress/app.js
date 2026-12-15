@@ -83,13 +83,8 @@
     const ch = (diag && diag.change) || {};
     const nodes = Array.isArray(diag?.nodes) ? diag.nodes : [];
     const files = nodes.filter((n) => n.layer === 'changed').map((n) => ({ name: n.label || '', added: n.added || 0, removed: n.removed || 0 }));
-    const tests = nodes.filter((n) => n.layer === 'tests').map((n) => n.status);
-    const state = tests.includes('fail') ? 'fail' : tests.includes('pass') ? 'pass' : 'unknown';
-    const proof = [state === 'pass' ? { text: 'Tests pass', tone: 'ok' } : state === 'fail' ? { text: 'Tests fail', tone: 'bad' } : { text: 'Tests not run yet', tone: 'wait' }];
-    if (!sum) proof.push({ text: 'Review pending', tone: 'wait' });
-    else if (sum.stop) proof.push({ text: 'Stopped', tone: 'bad' });
-    else if (sum.findings && sum.findings.length) proof.push({ text: `${sum.findings.length} open finding(s)`, tone: 'bad' });
-    else proof.push({ text: `Review: ${sum.status || 'done'}`, tone: 'ok' });
+    if (sum?.solution || diag?.solution) return sum?.solution || diag.solution;
+    const proof = [{ text: 'Checks unavailable', tone: 'wait' }];
     const cause = first(ch.CAUSE);
     const fix = first(ch.CHANGE) || first(ch.CHOICE);
     const size = sum && sum.added !== undefined && sum.added !== null ? `+${sum.added} −${sum.removed || 0} lines` : '';
@@ -205,7 +200,7 @@
       document.querySelectorAll('.pane').forEach((p) => p.classList.remove('hidden'));
       switchTab(activeTab);
       const elapsed = currentElapsed(snap);
-      const st = snap.status || (snap.final ? 'approved' : 'running');
+      const st = snap.status || (snap.final ? 'unknown' : 'running');
       $('title').textContent = `harness ${snap.task}`;
       const m = snap.meta || {};
       $('models').textContent = m.writer_model && m.reviewer_model ? `${m.writer_model} → ${m.reviewer_model}` : '';

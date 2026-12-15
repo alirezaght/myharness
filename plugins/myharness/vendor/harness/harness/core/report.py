@@ -50,6 +50,10 @@ def compact(result):
             )
     for n in result["notes"]:
         # which check failed is in the detail; the remedy alone does not say
-        which = f" ({n['detail'][:200]})" if n["code"] == "check_unavailable" else ""
+        which = (
+            f" ({n['detail'][:200]})"
+            if n["code"] in ("check_unavailable", "reviewer_failed")
+            else ""
+        )
         line += f"\nnote: {n['code']}{which}: {n['remedy']}"
     return line

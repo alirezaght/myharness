@@ -85,7 +85,7 @@ def test_diagram_builds_four_layers_mermaid_ascii_and_warnings(tmp_path):
     assert by_path["util.py"]["layer"] == "dependencies"
     assert by_path["util.py"]["reused"] is True
     assert by_path["test_billing.py"]["layer"] == "tests"
-    assert by_path["test_billing.py"]["status"] == "pass"
+    assert by_path["test_billing.py"]["status"] == "unknown"
 
     edge_kinds = {e["kind"] for e in data["edges"]}
     assert {"imports", "covers", "warning"}.issubset(edge_kinds)
@@ -105,6 +105,7 @@ def test_diagram_builds_four_layers_mermaid_ascii_and_warnings(tmp_path):
 
 
 SOLVED = dict(
+    tests=dict(passed=True),
     ascii=["callers(api.py) ──▶ [★billing.py (+2/-0)]"],
     change=dict(
         CAUSE="no cap in charge()",
@@ -125,15 +126,22 @@ def test_the_solution_is_cause_fix_proof_and_files_for_every_host():
     assert sol["fix"] == "cap the amount at 100 inside charge()" and sol["place"] == "billing.py"
     assert [p["text"] for p in sol["proof"]] == ["Tests pass", "Review pending"]
     assert sol["files"] == [dict(name="billing.py", added=2, removed=0)]
-    done = diagram.solution(SOLVED, dict(status="approved", findings=[], added=2, removed=0))
+    done = diagram.solution(
+        SOLVED, dict(status="approved", review="APPROVE", findings=[], added=2, removed=0)
+    )
     assert [p["tone"] for p in done["proof"]] == ["ok", "ok"] and done["size"] == "+2 −0 lines"
-    assert diagram.solution(SOLVED, dict(findings=["a gap"]))["proof"][1]["text"] == "1 open finding(s)"
-    assert diagram.solution(SOLVED, dict(stop=dict(code="x")))["proof"][1]["tone"] == "bad"
-    failing = dict(SOLVED, nodes=[dict(layer="tests", label="t", status="fail")])
+    assert (
+        diagram.solution(SOLVED, dict(findings=["a gap"]))["proof"][2]["text"]
+        == "1 open finding(s)"
+    )
+    assert diagram.solution(SOLVED, dict(stop=dict(code="x")))["proof"][-1]["tone"] == "bad"
+    failing = dict(
+        SOLVED, tests=dict(passed=False), nodes=[dict(layer="tests", label="t", status="fail")]
+    )
     assert diagram.solution(failing)["proof"][0] == dict(text="Tests fail", tone="bad")
     rows = diagram.solution_lines(sol)
     assert rows[0] == "cause  no cap in charge()" and "owner: billing.charge" in rows[1]
-    assert rows[2].startswith("fix    cap the amount") and rows[-1] == "files  billing.py +2 −0"
+    assert rows[2].startswith("fix    cap the amount") and rows[-1].strip() == "billing.py +2 −0"
 
 
 def test_before_the_writer_states_a_cause_there_is_no_solution_to_draw():
@@ -149,8 +157,17 @@ def test_progress_generic_tools_on_edit_and_render_box(tmp_path):
     p.stage("writer, round 1", writer=True)
     turn = p.turn("agy", "/repo", on_edit=edited.append)
     turn({"type": "tool_use", "id": "1", "name": "search_web", "input": {"query": "x"}})
-    turn({"type": "tool_use", "id": "2", "name": "replace_file_content", "input": {"TargetFile": "/repo/billing.py"}})
-    turn({"type": "tool_use", "id": "3", "name": "invoke_subagent", "input": {"Role": "Researcher"}})
+    turn(
+        {
+            "type": "tool_use",
+            "id": "2",
+            "name": "replace_file_content",
+            "input": {"TargetFile": "/repo/billing.py"},
+        }
+    )
+    turn(
+        {"type": "tool_use", "id": "3", "name": "invoke_subagent", "input": {"Role": "Researcher"}}
+    )
     turn.close()
 
     assert edited == ["billing.py"]
@@ -178,7 +195,14 @@ def test_progress_generic_tools_on_edit_and_render_box(tmp_path):
     assert "billing.py +2 −0" in joined and "Tests pass · Review pending" in joined
 
 
-def test_foreground_run_announces_live_writes_diagram_and_cli_diagram_works(tmp_path, monkeypatch, capsys):
+def test_foreground_run_announces_live_writes_diagram_and_cli_diagram_works(
+    tmp_path, monkeypatch, capsys
+):
+    from dataclasses import replace
+
+    from harness.core import hosts
+
+    monkeypatch.setitem(hosts.ADAPTERS, "agy", replace(hosts.ADAPTERS["agy"], packet_only=True))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     repo = _seed_graph_repo(tmp_path)
 
@@ -257,8 +281,12 @@ def test_foreground_run_announces_live_writes_diagram_and_cli_diagram_works(tmp_
     # plain `harness diagram` is the solution: cause, fix, proof, files; `--flow` the file flow
     assert cli.main(["diagram", task, "--repository", str(repo)]) == 0
     out = capsys.readouterr().out
-    assert "fix    cap charge at 100" in out and "proof  Tests pass · Review: approved" in out
-    assert "files  billing.py" in out
+    assert (
+        "fix    cap charge at 100" in out
+        and "proof  Tests pass" in out
+        and "Review: approved" in out
+    )
+    assert "billing.py" in out and "changed ·" in out
     assert cli.main(["diagram", task, "--repository", str(repo), "--flow"]) == 0
     assert "★billing.py" in capsys.readouterr().out
 
@@ -306,7 +334,9 @@ def test_antigravity_sidecar_build_response_exposes_spec_plan_summary_and_reject
     (live / f"{task}.json").write_text(json.dumps(note))
     (live / "latest.json").write_text(json.dumps(note))
 
-    main_mjs = Path(__file__).resolve().parents[1] / "plugins/myharness/sidecars/harness_progress/main.mjs"
+    main_mjs = (
+        Path(__file__).resolve().parents[1] / "plugins/myharness/sidecars/harness_progress/main.mjs"
+    )
     script = f"""
 import {{ registerHooks }} from 'node:module';
 registerHooks({{
@@ -364,3 +394,32 @@ console.log(JSON.stringify(mod.buildResponse({json.dumps(task)})));
     )
     snap2 = json.loads(run2.stdout)["snapshot"]
     assert snap2["spec"] is None and "SECRET_SPEC" not in run2.stdout
+
+
+def test_run_evidence_does_not_depend_on_the_graph():
+    paths = [f"src/{i}/same.py" for i in range(12)] + [f"tests/test_{i}.py" for i in range(9)]
+    d = diagram.build(changed=paths, tests=dict(command="pytest -k small", passed=True))
+    sol = d["solution"]
+    assert sol["counts"] == dict(total=21, source=12, tests=9)
+    assert [f["name"] for f in sol["files"]] == paths
+    assert "pytest -k small" in sol["proof"][0]["text"]
+    assert all(n["status"] == "unknown" for n in d["nodes"] if n["layer"] == "tests")
+    for tests, label in [
+        (dict(env_error=True, passed=False), "unavailable"),
+        (dict(skipped=True), "skipped"),
+        (dict(preexisting=True), "base"),
+        (dict(passed=False), "fail"),
+    ]:
+        assert label in diagram.evidence(tests)[0]["text"]
+    assert diagram.evidence(None)[0]["text"] == "Tests pending"
+    assert all(p["tone"] != "ok" for p in diagram.evidence(None, dict(status="unknown")))
+    proof = diagram.evidence(
+        None,
+        dict(
+            review="APPROVE",
+            status="needs_attention",
+            notes=[dict(code="review_unverified", detail="helper missing")],
+        ),
+    )
+    assert [p["tone"] for p in proof] == ["wait", "ok", "wait", "wait"]
+    assert "helper missing" in proof[2]["text"]

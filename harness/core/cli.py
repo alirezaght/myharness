@@ -121,6 +121,8 @@ def _report(result, as_json, store):
     else:
         print(json.dumps(result, indent=2) if as_json else compact(result))
     print(f"details: {store.folder(result['task']) / 'result.json'}")
+    if result.get("pending_message"):
+        print(result["pending_message"], file=sys.stderr)
     return EXIT[result["status"]]
 
 
@@ -244,6 +246,7 @@ def watch(store, task, interval=1.0):
                     color=True,
                     waiting=row["status"] if not records and not final else None,
                     spec=row.get("spec"),
+                    result=json.loads(row["result"]) if row.get("result") else None,
                 )
                 print("\x1b[H\x1b[2J" + "\n".join(lines), flush=True)
             else:
@@ -267,8 +270,21 @@ def watch(store, task, interval=1.0):
 def start_worker(store, task, repo, args):
     """Start the run in its own process group, unless one is already running for the task.
     Whether it started one."""
-    if _worker(store, task):
-        return False
+    import fcntl
+
+    with (store.folder(task) / "start.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        row = store.get(task)
+        if _worker(store, task) or (
+            row["status"] in DECIDED
+            and row["result"]
+            and not json.loads(row["result"]).get("pending_revision")
+        ):
+            return False
+        return _launch(store, task, repo, args)
+
+
+def _launch(store, task, repo, args):
     folder = store.folder(task)
     for name in (progress.LOG, progress.SEEN, progress.VIEW):  # the new run's starts empty
         (folder / name).unlink(missing_ok=True)
@@ -468,9 +484,9 @@ def main(argv=None):
                     base=res.get("base"),
                     commit=res.get("commit"),
                     changed=res.get("files"),
-                    analysis=res.get("analysis") or "",
+                    analysis=res.get("root_cause") or res.get("analysis") or "",
                     tests=res.get("tests"),
-                    findings=res.get("findings"),
+                    findings=res.get("open_findings") or res.get("findings"),
                     stage="verified" if res else "live",
                 )
             if args.json:
@@ -483,13 +499,7 @@ def main(argv=None):
                 result = None
                 if (row := store.get(task)).get("result"):
                     done = json.loads(row["result"])
-                    result = dict(
-                        status=done.get("status"),
-                        findings=done.get("open_findings") or [],
-                        stop=done.get("stop"),
-                        added=(done.get("size") or {}).get("added"),
-                        removed=(done.get("size") or {}).get("removed"),
-                    )
+                    result = done
                 print("\n".join(diagram.solution_lines(diagram.solution(data, result))))
             return 0
         if args.cmd == "evolve":
@@ -528,7 +538,12 @@ def main(argv=None):
         if not task:
             raise Stop("unknown_task", "no recorded request")
         row = store.get(task)
-        if not args.foreground and row["status"] in DECIDED and row["result"]:
+        if (
+            not args.foreground
+            and row["status"] in DECIDED
+            and row["result"]
+            and not json.loads(row["result"]).get("pending_revision")
+        ):
             # Running a finished task again would overwrite its record; give the record instead.
             # A stopped task (a signed-out host, a failed writer) simply runs again.
             print(

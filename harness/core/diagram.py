@@ -62,9 +62,7 @@ def _matches_text(path, text):
     low = text.lower()
     p = PurePosixPath(path)
     return (
-        path.lower() in low
-        or p.name.lower() in low
-        or (len(p.stem) >= 3 and p.stem.lower() in low)
+        path.lower() in low or p.name.lower() in low or (len(p.stem) >= 3 and p.stem.lower() in low)
     )
 
 
@@ -107,7 +105,7 @@ def _escape_mermaid(text):
 def to_mermaid(nodes, edges):
     """Render a valid `flowchart LR` Mermaid diagram from structured nodes and edges."""
     if not nodes:
-        return "flowchart LR\n  EMPTY[\"No modified files yet\"]"
+        return 'flowchart LR\n  EMPTY["No modified files yet"]'
     by_layer = {"callers": [], "changed": [], "dependencies": [], "tests": []}
     for node in nodes:
         by_layer.setdefault(node["layer"], []).append(node)
@@ -206,43 +204,110 @@ def _first(text):
     return re.sub(r"^[-\s]+", "", " ".join(str(text or "").split()))
 
 
-def solution(data, result=None):
-    """The solution at a glance, for every host: cause, fix, proof and the files (0 model calls).
-
-    Built from the stored diagram (the writer's CHANGE block, the changed files, the tests' state)
-    and, once the run has ended, its result (`status`, `findings`, `stop`, `added`, `removed`).
-    `ready` is false until the writer has stated its cause or change."""
-    data = data if isinstance(data, dict) else {}
-    change = data.get("change") if isinstance(data.get("change"), dict) else {}
-    nodes = [n for n in data.get("nodes") or [] if isinstance(n, dict)]
-    files = [
-        dict(name=n.get("label", ""), added=n.get("added") or 0, removed=n.get("removed") or 0)
-        for n in nodes
-        if n.get("layer") == "changed"
-    ]
-    tests = [n.get("status") for n in nodes if n.get("layer") == "tests"]
-    state = "fail" if "fail" in tests else "pass" if "pass" in tests else "unknown"
-    proof = [
-        dict(
-            text={"pass": "Tests pass", "fail": "Tests fail"}.get(state, "Tests not run yet"),
-            tone={"pass": "ok", "fail": "bad"}.get(state, "wait"),
+def evidence(tests, result=None):
+    """Report only observations made for this attempt. Static test edges are not executions."""
+    done = isinstance(result, dict)
+    res = result if done else {}
+    t = tests if isinstance(tests, dict) else {}
+    notes = {
+        n.get("code"): n.get("detail")
+        for n in res.get("notes") or []
+        if isinstance(n, dict) and isinstance(n.get("code"), str)
+    }
+    if t.get("container") or t.get("env_error"):
+        label = "Tests unavailable · " + (
+            "container unreachable" if t.get("container") else "environment error"
         )
-    ]
-    if not isinstance(result, dict):
-        proof.append(dict(text="Review pending", tone="wait"))
-    elif result.get("stop"):
-        proof.append(dict(text="Stopped", tone="bad"))
-    elif result.get("findings"):
-        proof.append(dict(text=f"{len(result['findings'])} open finding(s)", tone="bad"))
+    elif t.get("preexisting"):
+        label = "Tests also failed on base"
+    elif t.get("skipped") or "no_test_command" in notes:
+        label = "Tests skipped"
+    elif t.get("passed") is True and t.get("exit") in (None, 0):
+        label = "Tests pass"
+    elif t.get("passed") is False:
+        label = "Tests fail"
+    elif done or tests is not None:
+        label = "Tests unavailable"
     else:
-        proof.append(dict(text=f"Review: {result.get('status') or 'done'}", tone="ok"))
+        label = "Tests pending"
+    command = _first(t.get("command"))
+    tone = {"Tests pass": "ok", "Tests fail": "bad"}.get(label, "wait")
+    rows = [dict(text=label + (f" · {command}" if command else ""), tone=tone)]
+    if not done:
+        return rows + [dict(text="Review pending", tone="wait")]
+    verdict = res.get("review")
+    if res.get("pending_revision"):
+        rows.append(dict(text=res.get("pending_message") or "Amendment pending", tone="wait"))
+    if verdict == "APPROVE":
+        rows.append(dict(text="Review: approved", tone="ok"))
+    elif verdict == "REQUEST_CHANGES":
+        rows.append(dict(text="Review: changes requested", tone="bad"))
+    else:
+        rows.append(dict(text="Review unavailable", tone="wait"))
+    if res.get("removal_candidates") or "cut_skipped" in notes:
+        rows.append(dict(text="Removal candidates remain", tone="wait"))
+    for n in res.get("notes") or []:
+        if isinstance(n, dict) and n.get("code") in (
+            "review_unverified",
+            "review_partial",
+            "reviewer_failed",
+            "cut_failed",
+            "writer_failed",
+            "correction_failed",
+        ):
+            rows.append(
+                dict(text=f"{n['code'].replace('_', ' ')} · {_first(n.get('detail'))}", tone="wait")
+            )
+    findings = res.get("open_findings") or res.get("findings")
+    if isinstance(findings, list) and findings:
+        rows.append(dict(text=f"{len(findings)} open finding(s)", tone="bad"))
+    status = "stopped" if res.get("stop") else res.get("status")
+    if status != "approved":
+        rows.append(
+            dict(
+                text="Stopped"
+                if status == "stopped"
+                else "Needs attention"
+                if status == "needs_attention"
+                else "Run status unknown",
+                tone="bad" if status == "stopped" else "wait",
+            )
+        )
+    return rows
+
+
+def solution(data, result=None):
+    data = data if isinstance(data, dict) else {}
+    res = result if isinstance(result, dict) else {}
+    change = data.get("change") if isinstance(data.get("change"), dict) else {}
+    change = change or _parse_change(res.get("root_cause") or "")
+    files = data.get("files") or [
+        dict(
+            name=n.get("path") or n.get("label", ""),
+            added=n.get("added") or 0,
+            removed=n.get("removed") or 0,
+        )
+        for n in data.get("nodes") or []
+        if isinstance(n, dict) and n.get("layer") == "changed"
+    ]
+    if isinstance(res.get("files"), list):
+        by_name = {f["name"]: f for f in files}
+        files = [
+            by_name.get(p, dict(name=p, added=0, removed=0))
+            for p in res["files"]
+            if isinstance(p, str)
+        ]
+    test_count = sum(bool(classify.TEST.search(f["name"])) for f in files)
+    proof = evidence(res.get("tests", data.get("tests")), result)
     fix = _first(change.get("CHANGE")) or _first(change.get("CHOICE"))
     cause = _first(change.get("CAUSE"))
     size = ""
-    if isinstance(result, dict) and result.get("added") is not None:
-        size = f"+{result['added']} −{result.get('removed') or 0} lines"
+    stats = res.get("size") or res
+    if isinstance(stats, dict) and stats.get("added") is not None:
+        size = f"+{stats['added']} −{stats.get('removed') or 0} lines"
     return dict(
-        ready=bool(cause or fix),
+        ready=bool(cause or fix or res),
+        counts=dict(total=len(files), source=len(files) - test_count, tests=test_count),
         cause=cause,
         owner=_first(change.get("OWNER")),
         fix=fix,
@@ -268,9 +333,12 @@ def solution_lines(sol):
         out.append(f"       reuses: {sol['reuse']}")
     out.append("proof  " + " · ".join(p["text"] for p in sol["proof"]))
     if sol["files"]:
-        chips = ", ".join(f"{f['name']} +{f['added']} −{f['removed']}" for f in sol["files"][:6])
-        more = f" (+{len(sol['files']) - 6} more)" if len(sol["files"]) > 6 else ""
-        out.append(f"files  {chips}{more}")
+        counts = sol["counts"]
+        out.append(
+            f"files  {counts['total']} changed · {counts['source']} source"
+            f" · {counts['tests']} tests"
+        )
+        out.extend(f"       {f['name']} +{f['added']} −{f['removed']}" for f in sol["files"])
     return out
 
 
@@ -341,16 +409,10 @@ def build(
                         raw_edges.append((cov.path, path, "covers"))
 
     top_callers = [p for p, _ in caller_scores.most_common(MAX_NEIGHBORS)]
-    top_deps = [
-        p for p, _ in dep_scores.most_common(MAX_NEIGHBORS) if p not in set(top_callers)
-    ]
+    top_deps = [p for p, _ in dep_scores.most_common(MAX_NEIGHBORS) if p not in set(top_callers)]
     top_tests = [p for p, _ in test_scores.most_common(MAX_NEIGHBORS)]
 
-    # Test pass/fail status from checks
-    if isinstance(tests, dict) and "passed" in tests:
-        test_status = "pass" if tests["passed"] else "fail"
-    else:
-        test_status = "unknown"
+    test_status = "unknown"
 
     nodes = []
     path_to_id = {}
@@ -361,19 +423,9 @@ def build(
         nid = _mermaid_id(len(nodes) + 1)
         path_to_id[path] = nid
         added, removed = stats.get(path, (0, 0))
-        syms = (
-            [s.name for s in graph.by_path.get(path, ())[:6]]
-            if graph is not None
-            else []
-        )
+        syms = [s.name for s in graph.by_path.get(path, ())[:6]] if graph is not None else []
         node_find = _node_findings(path, findings)
-        status = (
-            test_status
-            if layer == "tests"
-            else "warn"
-            if node_find
-            else "ok"
-        )
+        status = test_status if layer == "tests" else "warn" if node_find else "ok"
         nodes.append(
             dict(
                 id=nid,
@@ -418,9 +470,13 @@ def build(
                 seen_edges.add(key)
                 edges.append({"from": path_to_id[src], "to": path_to_id[dst], "kind": "warning"})
 
-    # If tests changed without any production file edits, link changed tests as active targets
-    return dict(
-        version=1,
+    data = dict(
+        version=2,
+        files=[
+            dict(name=p, added=stats.get(p, (0, 0))[0], removed=stats.get(p, (0, 0))[1])
+            for p in raw_paths
+        ],
+        tests=tests,
         stage=stage,
         change=change_info,
         nodes=nodes,
@@ -428,6 +484,9 @@ def build(
         mermaid=to_mermaid(nodes, edges),
         ascii=to_ascii(nodes, edges, change_info),
     )
+
+    data["solution"] = solution(data)
+    return data
 
 
 def write(folder, data):

@@ -150,6 +150,11 @@ def _result_summary(folder):
     change = diagram._parse_change(res.get("root_cause") or "")
     return dict(
         status=res.get("status"),
+        solution=res.get("solution"),
+        attempt=res.get("attempt"),
+        tests=res.get("tests"),
+        review=res.get("review"),
+        notes=res.get("notes"),
         rounds=res.get("rounds"),
         added=size.get("added", res.get("added")),
         removed=size.get("removed", res.get("removed")),
@@ -215,7 +220,7 @@ def snapshot(task=None, since=None, now=None):
         spec=spec,
         plan=plan,
         diagram=diag,
-        solution=diagram.solution(diag, summary),
+        solution=(summary or {}).get("solution") or diagram.solution(diag, summary),
         summary=summary,
     )
 

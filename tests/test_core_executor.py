@@ -315,7 +315,13 @@ def test_spawned_agents_get_least_privilege(repo):
     run.execute()
     for c in calls(repo):
         assert c["env_gh"] is None, "no GitHub token reaches an agent"
-        assert c["args"][c["args"].index("--setting-sources") + 1] == "project,local"
+        sources = c["args"][c["args"].index("--setting-sources") + 1]
+        if c["role"] == "writer":
+            assert sources == "project,local"
+        else:
+            assert sources == "" and "--safe-mode" in c["args"]
+            assert "--disable-slash-commands" in c["args"]
+            assert c["args"][c["args"].index("--mcp-config") + 1] == '{"mcpServers":{}}'
         assert "--strict-mcp-config" in c["args"]
         assert set(c["settings"]) == {"model", "effortLevel", "permissions", "claudeMdExcludes"}, (
             "posture only, no hooks"
@@ -389,11 +395,15 @@ def test_a_writer_that_commits_its_work_is_still_reviewed_not_stopped(repo, monk
     assert "do not commit" in [c for c in calls(repo) if c["role"] == "writer"][0]["prompt"]
 
 
-def test_a_test_command_with_a_placeholder_is_replaced_by_the_detected_one_not_run(repo, monkeypatch):
+def test_a_test_command_with_a_placeholder_is_replaced_by_the_detected_one_not_run(
+    repo, monkeypatch
+):
     # #341: `<throwaway postgres url>` runs as a redirect and fails whatever the code does; the run
     # says so and checks with the detected command instead of sending the writer a false failure
     monkeypatch.setenv("FAKE_SCENARIO", "strong")
-    monkeypatch.setenv("FAKE_TEST_COMMAND", "DB=<throwaway postgres url> python3 -m pytest -q tests")
+    monkeypatch.setenv(
+        "FAKE_TEST_COMMAND", "DB=<throwaway postgres url> python3 -m pytest -q tests"
+    )
     store, task, run = execute(repo)
     result = run.execute()
     notes = [n for n in result["notes"] if n["code"] == "test_command_placeholder"]
@@ -1835,7 +1845,7 @@ def test_short_waits_each_print_only_the_new_progress_lines_then_the_result(
     assert finished["status"] == "approved"
     capsys.readouterr()  # what that run printed
     log.emit("final", "APPROVED · 1 round(s) · 2,220 tokens")
-    store.finish(task, {**finished, "task": task})
+    store.finish(task, {**finished, "task": task, "attempt": store.begin(task)["attempt"]})
     assert cli.main(["wait", task, "--repository", str(repo["repo"]), "--wait", "0"]) == 0
     last = capsys.readouterr().out.splitlines()
     assert last[0].endswith("APPROVED · 1 round(s) · 2,220 tokens")
@@ -2053,7 +2063,10 @@ def test_a_check_command_missing_on_this_machine_falls_back_to_the_writers_passi
     result = run.execute()
     assert result["status"] == "approved" and result["rounds"] == 1
     assert result["tests"]["passed"] and result["tests"]["exit"] == 0
-    assert "pytest" in result["tests"]["command"] and "no-such-launcher" not in result["tests"]["command"]
+    assert (
+        "pytest" in result["tests"]["command"]
+        and "no-such-launcher" not in result["tests"]["command"]
+    )
     codes = {n["code"] for n in result["notes"]}
     assert "check_command_replaced" in codes and "checks_environment_failed" not in codes
     assert "tests pass" in compact(result)
@@ -2062,7 +2075,9 @@ def test_a_check_command_missing_on_this_machine_falls_back_to_the_writers_passi
 def test_a_check_command_that_cannot_run_is_reported_as_not_run_never_as_a_failing_suite(repo):
     # #337: with no runnable alternative the tests did not run; saying `tests FAIL` is wrong
     store, task, run = execute(repo)
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo["repo"], text=True).strip()
+    head = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=repo["repo"], text=True
+    ).strip()
     checked = run.check(head, head, "no-such-launcher-3.14 -m pytest -q")
     assert checked["tests"]["exit"] == 127 and checked["tests"]["env_error"]
     assert checked["tests"]["seconds"] < 5
@@ -2072,7 +2087,10 @@ def test_a_check_command_that_cannot_run_is_reported_as_not_run_never_as_a_faili
             status="needs_attention",
             files=["a.py"],
             size=None,
-            tests={k: checked["tests"][k] for k in ("command", "exit", "passed", "env_error", "seconds")},
+            tests={
+                k: checked["tests"][k]
+                for k in ("command", "exit", "passed", "env_error", "seconds")
+            },
             mutants=None,
             review="APPROVE",
             rounds=1,
@@ -2107,7 +2125,9 @@ def test_the_writer_is_told_how_to_report_input_it_cannot_read(repo, monkeypatch
     assert "BLOCKED_INPUT:" in writer["prompt"]
 
 
-def test_a_request_pointing_at_a_command_or_url_the_writer_cannot_reach_is_flagged(repo, monkeypatch):
+def test_a_request_pointing_at_a_command_or_url_the_writer_cannot_reach_is_flagged(
+    repo, monkeypatch
+):
     # #338: the orchestrator cannot know the writer sandbox denies `gh`; Harness warns up front
     monkeypatch.setenv("FAKE_SCENARIO", "strong")
     r = repo["repo"]
@@ -2131,3 +2151,59 @@ def test_the_same_finding_after_the_last_round_suggests_amending_the_task(repo, 
     assert result["status"] == "needs_attention"
     assert {"rounds_exhausted", "findings_repeated"} <= codes
     assert "amend" in next(n for n in result["notes"] if n["code"] == "findings_repeated")["remedy"]
+
+
+@pytest.mark.parametrize("barrier", ["writer", "review", "finish", "after"])
+def test_amendments_do_not_inherit_approval(repo, monkeypatch, barrier):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store, task, run = execute(repo)
+
+    def amend():
+        store.amend(task, "Also clamp negatives.")
+        store.amend(task, "Preserve zero.")
+
+    if barrier != "after":
+        obj, attr = {
+            "writer": (run.writer, "send"),
+            "review": (run, "_send_review"),
+            "finish": (store, "finish"),
+        }[barrier]
+        original = getattr(obj, attr)
+
+        def intercept(*args, **kw):
+            amend()
+            monkeypatch.setattr(obj, attr, original)
+            return original(*args, **kw)
+
+        monkeypatch.setattr(obj, attr, intercept)
+    old = run.execute()
+    if barrier == "after":
+        amend()
+    pending = json.loads(store.get(task)["result"])
+    assert pending["status"] == "needs_attention" and pending["pending_revision"] == 3
+    assert pending["revision"] == 1 and all(
+        "Preserve zero." not in c["prompt"] for c in calls(repo)
+    )
+    saved = json.loads((store.folder(task) / f"receipt-{old['attempt']}.json").read_text())
+    assert saved["status"] == "approved"
+    latest = Run(
+        store, task, repo["repo"], executable=str(repo["fake"]), home=repo["home"]
+    ).execute()
+    assert latest["revision"] == 3 and latest["base"] == old["base"]
+    assert latest["attempt"] != old["attempt"] and "Preserve zero." in calls(repo)[-1]["prompt"]
+    with pytest.raises(Stop):
+        store.finish(task, old)
+    assert json.loads(store.get(task)["result"])["attempt"] == latest["attempt"]
+
+
+@pytest.mark.parametrize("host", ["codex", "gemini", "agy"])
+def test_unsupported_reviewer_never_launches(repo, monkeypatch, host):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    _, _, run = execute(
+        repo, reviewer_host=host, reviewer_executable=str(repo["fake"]), reviewer_model="override"
+    )
+    result = run.execute()
+    assert result["status"] == "needs_attention" and result["tests"]["passed"]
+    assert "calc.py" in result["files"] and not result["review"]
+    assert any("tool-free" in note["detail"] for note in result["notes"])
+    assert [c["role"] for c in calls(repo)] == ["writer"]

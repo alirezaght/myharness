@@ -45,8 +45,10 @@ type View = {
   }
 }
 type DiagramNode = { label: string; layer: string; added?: number; removed?: number; status?: string }
-type Diagram = { change?: Record<string, string>; nodes?: DiagramNode[] }
+type Shared = Pick<Card, 'proof' | 'files'>
+type Diagram = { solution?: Shared; change?: Record<string, string>; nodes?: DiagramNode[] }
 type Result = {
+  solution?: Shared
   status?: string
   rounds?: number
   size?: { added?: number; removed?: number }
@@ -160,21 +162,7 @@ const mid = (t: string, n: number) =>
 const one = (text?: string) => (text ?? '').replace(/^[-\s]+/, '')
 
 const proofLines = (value: Card): { text: string; tone: 'ok' | 'bad' | 'wait' }[] => {
-  const r = value.result
-  const tests =
-    value.tests === 'pass'
-      ? { text: 'Tests pass', tone: 'ok' as const }
-      : value.tests === 'fail'
-        ? { text: 'Tests fail', tone: 'bad' as const }
-        : { text: 'Tests not run yet', tone: 'wait' as const }
-  const review = !r
-    ? { text: 'Review pending', tone: 'wait' as const }
-    : r.stop
-      ? { text: 'Stopped', tone: 'bad' as const }
-      : (r.findings ?? []).length > 0
-        ? { text: `${r.findings!.length} open finding(s)`, tone: 'bad' as const }
-        : { text: `Review: ${r.status ?? 'done'}`, tone: 'ok' as const }
-  return [tests, review]
+  return value.proof ?? [{ text: 'Checks unavailable', tone: 'wait' }]
 }
 
 const fileChips = (value: Card) => (value.files ?? []).map(f => `${f.name} +${f.added} −${f.removed}`)
@@ -411,22 +399,21 @@ export const register: Register = on => {
         const now = v.stage?.text ?? v.head
         let planSummary: string | undefined
         let change: Record<string, string> | undefined
+        let shared: Shared | undefined
         let files: Card['files']
         let tests: Card['tests']
         try {
           const diagramPath = found.view.replace(/progress\.view\.json$/, 'progress.diagram.json')
           if (diagramPath !== found.view) {
             const parsed: Diagram = JSON.parse(await $.fs.read(diagramPath))
+            shared = parsed.solution
             change = parsed.change
             const nodes = Array.isArray(parsed.nodes) ? parsed.nodes : []
             files = nodes
               .filter(n => n.layer === 'changed')
               .map(n => ({ name: n.label, added: n.added ?? 0, removed: n.removed ?? 0 }))
-            const t = nodes.filter(n => n.layer === 'tests')
-            tests = t.some(n => n.status === 'fail') ? 'fail' : t.some(n => n.status === 'pass') ? 'pass' : 'unknown'
-            if (parsed.change?.CHANGE) {
-              planSummary = firstLine(parsed.change.CHANGE)
-            }
+            tests = 'unknown'
+            if (parsed.change?.CHANGE) planSummary = firstLine(parsed.change.CHANGE)
           }
         } catch {
           change = undefined
@@ -468,7 +455,8 @@ export const register: Register = on => {
           clarified: cut === -1 ? '' : spec.slice(cut + marker.length).trim(),
           steps: Array.isArray(v.plan) ? v.plan.filter(Boolean) : [],
           change: change ?? {},
-          files,
+          files: result?.solution?.files ?? shared?.files ?? files,
+          proof: result?.solution?.proof ?? shared?.proof,
           tests,
           result: result && summarize(result),
         }

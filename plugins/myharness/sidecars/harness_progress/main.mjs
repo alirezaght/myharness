@@ -98,7 +98,7 @@ function statusOf(view) {
   if (head.startsWith('APPROVED')) return 'approved';
   if (head.startsWith('NEEDS_ATTENTION')) return 'needs_attention';
   if (head.startsWith('STOPPED')) return 'stopped';
-  return 'approved';
+  return 'unknown';
 }
 
 function summaryOf(folder) {
@@ -112,7 +112,7 @@ function summaryOf(folder) {
       ? res.findings
       : [];
   return {
-    status: res.status,
+    status: res.status, solution: res.solution, attempt: res.attempt,
     rounds: res.rounds,
     added: size.added !== undefined ? size.added : res.added,
     removed: size.removed !== undefined ? size.removed : res.removed,

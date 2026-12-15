@@ -544,11 +544,19 @@ def status_of(v):
         return "needs_attention"
     if head.startswith("STOPPED"):
         return "stopped"
-    return "approved"
+    return "unknown"
 
 
 def render_box(
-    task, records, now=None, diagram_data=None, meta=None, color=True, waiting=None, spec=None
+    task,
+    records,
+    now=None,
+    diagram_data=None,
+    meta=None,
+    color=True,
+    waiting=None,
+    spec=None,
+    result=None,
 ):
     """Native terminal rounded-box card for `harness watch` (#330), matching Claude Code's Ink card
     look & feel with semantic ANSI colors and an inline logical flow block."""
@@ -614,7 +622,9 @@ def render_box(
             body.append((item, f"{c_dim}{item}{c_reset}"))
 
     if diagram_data:
-        sol = diagram.solution(diagram_data, dict(status=status_of(v)) if v["final"] else None)
+        sol = diagram.solution(
+            diagram_data, result or (dict(status=status_of(v)) if v["final"] else None)
+        )
         if sol["ready"]:
             body.append(("  solution:", f"{c_bold}  solution:{c_reset}"))
             for row in diagram.solution_lines(sol):

@@ -86,9 +86,15 @@ class Store:
         self.path = self.root / "state.db"
         with self._db() as db:
             db.executescript(SCHEMA)
+            db.execute("begin immediate")
             columns = {row[1] for row in db.execute("pragma table_info(tasks)")}
             if "repo" not in columns:  # tasks recorded before worktrees were told apart
                 db.execute("alter table tasks add column repo text")
+
+            if "revision" not in columns:
+                db.execute("alter table tasks add column revision integer not null default 1")
+            if "attempt" not in columns:
+                db.execute("alter table tasks add column attempt text")
 
     def _db(self):
         """A connection used as `with`: commits on success, then closes."""
@@ -115,31 +121,62 @@ class Store:
 
     def amend(self, task, text):
         """Append the developer's answers or decisions to the request the writer will get."""
-        spec = (
-            self.get(task)["spec"].rstrip()
-            + "\n\nClarified with the developer:\n"
-            + text.strip()
-            + "\n"
-        )
         with self._db() as db:
-            db.execute("update tasks set spec=? where id=?", (spec, task))
-            # A finished task runs again with the answers; a running one keeps its status.
-            db.execute(
-                "update tasks set status='amended' where id=? and status in "
-                "('approved', 'needs_attention')",
-                (task,),
+            db.execute("begin immediate")
+            row = self._row(db, task)
+            spec = (
+                row["spec"].rstrip() + "\n\nClarified with the developer:\n" + text.strip() + "\n"
             )
-        (self.folder(task) / "spec.md").write_text(spec)
+            db.execute("update tasks set spec=?,revision=revision+1 where id=?", (spec, task))
+            if row["result"] and row["status"] not in ("running", "queued"):
+                prior = json.loads(row["result"])
+                prior.setdefault("revision", row["revision"])
+                self._archive(task, prior)
+                self._pending(prior, row["revision"] + 1)
+                self._publish(db, task, prior, "amended")
+                # The finished progress view is the notification channel for native clients.
+                path = self.folder(task) / "progress.view.json"
+                if path.exists():
+                    try:
+                        view = json.loads(path.read_text())
+                        view.update(head="NEEDS_ATTENTION · amendment pending")
+                        self._replace(path, view)
+                    except (OSError, ValueError, AttributeError):
+                        pass
+            folder = self.folder(task)
+            tmp = folder / "spec.tmp"
+            tmp.write_text(spec)
+            tmp.replace(folder / "spec.md")
         return spec
+
+    def _row(self, db, task):
+        keys = "id created spec status session result revision attempt".split()
+        row = db.execute(f"select {','.join(keys)} from tasks where id=?", (task,)).fetchone()
+        if not row:
+            raise Stop("unknown_task", task)
+        return dict(zip(keys, row, strict=True))
 
     def get(self, task):
         with self._db() as db:
-            row = db.execute(
-                "select id, created, spec, status, session, result from tasks where id=?", (task,)
-            ).fetchone()
-        if not row:
-            raise Stop("unknown_task", task)
-        return dict(zip(("id", "created", "spec", "status", "session", "result"), row, strict=True))
+            return self._row(db, task)
+
+    def begin(self, task):
+        """Freeze the request and retire the last receipt before publishing new progress."""
+        with self._db() as db:
+            db.execute("begin immediate")
+            row = self._row(db, task)
+            row["attempt"] = uuid.uuid4().hex
+            db.execute(
+                "update tasks set attempt=?,status='running',result=null where id=?",
+                (row["attempt"], task),
+            )
+            folder = self.folder(task)
+            if row["result"]:
+                self._archive(task, json.loads(row["result"]))
+            (folder / "result.json").unlink(missing_ok=True)
+            (folder / f"request-{row['revision']}.md").write_text(row["spec"])
+            (folder / "attempt.md").write_text(row["spec"])
+            return row
 
     def latest(self, session=None):
         """The newest task of this worktree (worktrees share one store), or of `session`."""
@@ -163,16 +200,54 @@ class Store:
             ).fetchall()
         return [dict(at=a, stage=s, **json.loads(d)) for a, s, d in rows]
 
-    def finish(self, task, result):
-        with self._db() as db:
-            db.execute(
-                "update tasks set status=?, result=? where id=?",
-                (result["status"], json.dumps(result), task),
-            )
-        path = self.folder(task) / "result.json"
+    @staticmethod
+    def _replace(path, data):
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(result, indent=2))
+        tmp.write_text(json.dumps(data, indent=2))
         tmp.replace(path)
+
+    def _archive(self, task, result):
+        if result.get("pending_revision"):
+            return
+        key = result.get("attempt") or "legacy"
+        if not isinstance(key, str) or not key.isalnum():
+            return
+        path = self.folder(task) / f"receipt-{key}.json"
+        if not path.exists():
+            self._replace(path, result)
+
+    @staticmethod
+    def _pending(result, revision):
+        result["pending_revision"] = revision
+        if result["status"] != "stopped":
+            result["status"] = "needs_attention"
+        result["pending_message"] = (
+            f"Request revision {revision} pending. Run harness run {result['task']} again."
+        )
+
+    def _publish(self, db, task, result, status):
+        from . import diagram
+
+        data = diagram.read(self.folder(task))
+        result["solution"] = diagram.solution(data, result)
+        self._replace(self.folder(task) / "result.json", result)
+        db.execute(
+            "update tasks set status=?, result=? where id=?", (status, json.dumps(result), task)
+        )
+
+    def finish(self, task, result, notify=None):
+        with self._db() as db:
+            db.execute("begin immediate")
+            row = self._row(db, task)
+            if result.get("attempt") != row["attempt"]:
+                raise Stop("internal_error", "Superseded attempt cannot publish a receipt")
+            result.setdefault("revision", row["revision"])
+            if row["revision"] != result["revision"]:
+                self._archive(task, result)
+                self._pending(result, row["revision"])
+            self._publish(db, task, result, result["status"])
+            if notify:
+                notify(result)
 
     def set_status(self, task, status):
         with self._db() as db:

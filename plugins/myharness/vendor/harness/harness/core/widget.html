@@ -276,7 +276,7 @@
     if (!shot.waiting && Array.isArray(shot.lines) && shot.lines.length) {
       latest = shot;
       const elapsed = currentElapsed(shot);
-      const st = shot.status || (shot.final ? "approved" : "running");
+      const st = shot.status || (shot.final ? "unknown" : "running");
       $("head").textContent = "harness " + (shot.task || "");
       const m = shot.meta || {};
       $("models").textContent = m.writer_model && m.reviewer_model ? (m.writer_model + " → " + m.reviewer_model) : "";

@@ -295,17 +295,21 @@ class Run:
         self.scans = {}
         self._graphs = {}  # commit -> Graph, cached per run (#321)
         self.context_stats = dict(writer=None, reviewers=[], remembered=0)
-        self.progress = progress.Progress(
-            self.folder,
-            meta=dict(
-                host=host,
-                writer_model=self.writer.model or host,
-                writer_effort=self.writer.effort,
-                reviewer_host=rev_host,
-                reviewer_model=self.reviewer_model,
-                reviewer_effort=reviewer_effort,
-            ),
+        self.progress_meta = dict(
+            host=host,
+            writer_model=self.writer.model or host,
+            writer_effort=self.writer.effort,
+            reviewer_host=rev_host,
+            reviewer_model=self.reviewer_model,
+            reviewer_effort=reviewer_effort,
         )
+
+    @property
+    def progress(self):
+        # Standalone checks may also report progress without starting a writer.
+        if not hasattr(self, "_progress"):
+            self._progress = progress.Progress(self.folder, meta=self.progress_meta)
+        return self._progress
 
     def graph(self, commit):
         """Cached `context.Graph` for `commit` within this run (#321)."""
@@ -688,6 +692,22 @@ class Run:
     def execute(self):
         """Run the task. A safety stop, a failed Git command or an unexpected error is recorded as
         a stopped result (with the traceback in error.txt) and raised as a Stop."""
+        import fcntl
+
+        with (self.folder / "worker.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Stop("internal_error", "Another worker is running this task") from None
+            return self._run_locked()
+
+    def _run_locked(self):
+        row = self.store.begin(self.task)
+        self.spec = row["spec"]
+        self.identity = dict(attempt=row["attempt"], revision=row["revision"])
+        self._progress = progress.Progress(
+            self.folder, meta={**self.progress_meta, **self.identity}
+        )
         try:
             try:
                 return self._execute()
@@ -706,16 +726,17 @@ class Run:
                 (self.folder / "error.txt").write_text(traceback.format_exc())
                 raise Stop("internal_error", f"{type(exc).__name__}: {exc}"[:300]) from exc
         except Stop as stop:
-            self.progress.emit("final", f"STOPPED: {stop.code}")
             self.store.finish(
                 self.task,
                 dict(
                     task=self.task,
+                    **self.identity,
                     status="stopped",
                     stop=stop.record(),
                     stages=self.stages,
                     notes=self.notes,
                 ),
+                notify=lambda r: self.progress.emit("final", "STOPPED: " + r["stop"]["code"]),
             )
             raise
 
@@ -739,7 +760,6 @@ class Run:
                 start_ref,
                 f"Harness {self.task} start",
             )
-        self.store.set_status(self.task, "running")
         self.progress.stage("preparing the writer's context")
         packet = self._context(
             "writer",
@@ -964,7 +984,7 @@ class Run:
                         graph=self.graph(commit),
                         analysis=self.analysis,
                         arch=arch,
-                        tests=checked and checked.get("tests"),
+                        tests=checked and self._test_summary(checked),
                         findings=review_findings,
                         stage="verified",
                     ),
@@ -1110,6 +1130,17 @@ class Run:
         self.start_head = start_head
         return self.result(status, base, commit, checked, verdict, findings)
 
+    @staticmethod
+    def _test_summary(checked):
+        tests = checked["tests"]
+        return dict(
+            {
+                k: tests.get(k)
+                for k in ("command", "exit", "passed", "env_error", "seconds", "container")
+            },
+            preexisting=checked.get("preexisting", False),
+        )
+
     def result(self, status, base, commit, checked, verdict, findings):
         sessions = [self.writer, *self.reviewers]
         files = capture.changed_files(self.repo, base, commit) if commit != base else []
@@ -1119,6 +1150,7 @@ class Run:
             for k, v in s.breakdown.items():
                 total_bd[k] += v
         result = dict(
+            **self.identity,
             task=self.task,
             status=status,
             head=getattr(self, "start_head", None),
@@ -1127,11 +1159,7 @@ class Run:
             files=files,
             size=size,
             rounds=len(self.writer.turns),
-            tests=checked
-            and {
-                k: checked["tests"][k]
-                for k in ("command", "exit", "passed", "env_error", "seconds")
-            },
+            tests=checked and self._test_summary(checked),
             mutants=checked
             and checked["mutants"]
             and {k: checked["mutants"][k] for k in ("total", "killed", "survivors")},
@@ -1174,10 +1202,12 @@ class Run:
             except Exception as exc:  # noqa: BLE001 - memory must never fail a finished run
                 self.note(Stop("context_unavailable", f"write-back: {exc}"[:300]))
                 result["notes"] = [n for n in self.notes if n["kind"] == ADVISORY]
-        self.progress.emit(
-            "final",
-            f"{status.upper()} · {result['rounds']} round(s) · "
-            f"{result['usage']['tokens']:,} tokens",
-        )
-        self.store.finish(self.task, result)
+
+        def notify(receipt):
+            message = receipt.get("pending_message") or (
+                f"{receipt['rounds']} round(s) · {receipt['usage']['tokens']:,} tokens"
+            )
+            self.progress.emit("final", f"{receipt['status'].upper()} · {message}")
+
+        self.store.finish(self.task, result, notify=notify)
         return result

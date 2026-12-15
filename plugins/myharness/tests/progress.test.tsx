@@ -392,7 +392,7 @@ test('the diagram tab shows the solution at a glance: cause, fix, proof and the 
       ],
       edges: [],
     },
-    [`${DIR}/result.json`]: { status: 'approved', rounds: 1, size: { added: 12, removed: 3 }, files: ['billing.py'] },
+    [`${DIR}/result.json`]: { status: 'approved', rounds: 1, size: { added: 12, removed: 3 }, files: ['billing.py'], solution: { proof: [{ text: 'Tests pass', tone: 'ok' }, { text: 'Review: approved', tone: 'ok' }] } },
   })
   const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
   await w.clock.advance(6000)

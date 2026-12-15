@@ -7,6 +7,7 @@ export type Card = {
   models?: string
   task?: string
   plan?: string
+  proof?: { text: string; tone: 'ok' | 'bad' | 'wait' }[]
   files?: { name: string; added: number; removed: number }[]
   tests?: 'pass' | 'fail' | 'unknown'
   request?: string

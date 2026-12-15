@@ -2,6 +2,13 @@
 
 `/harness <request>` implements a request with independent verification at near-direct cost.
 
+## Reviewer availability
+
+Claude Code can run the packet-only reviewer. Codex, Gemini CLI and Antigravity writers
+remain available. Select `--reviewer-host claude` on those hosts if a signed-in Claude CLI
+is available. Otherwise Harness preserves edits, reports unavailable review and returns
+NEEDS_ATTENTION. There is no automatic switch to a different provider.
+
 ## Install
 
 Claude Code:

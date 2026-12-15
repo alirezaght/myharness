@@ -24,6 +24,9 @@ records the request, asks only what would change what gets built, and then runs 
     directions, cross-module private imports, mixed I/O in pure modules, and coordination patches.
   - **Static test quality:** assertion-less, mock-only, or self-mocking tests, and untested
     concurrency primitives.
+- **Review availability** depends on the [reviewer isolation matrix](docs/reviewers.md).
+  Codex, Gemini CLI and Antigravity writers can use a Claude reviewer with
+  `--reviewer-host claude`. Without a packet-only adapter the change is left for review.
 - **Independent tool-less review:** One fresh reviewer on a different model asks about the cause,
   what to remove, requirements (including invented restrictions), and risks. Large diffs are
   prioritized production-first and split into parallel batches; round-2 re-reviews send only the

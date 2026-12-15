@@ -12,11 +12,8 @@ Every agent Harness starts gets only what its role needs:
   has no credential helper, no SSH keys and cannot push;
 - for a Claude writer, deny rules on the user's key and login files and on push-like commands.
 
-Known gaps: Codex has no tool-less mode (its reviewer runs read-only, with a shell), and Codex
-still loads the user's ~/.codex/AGENTS.md; Antigravity (`agy`) has no `--tools ""` flag, so its
-reviewer enforces least privilege via `--settings` `permissions.deny` and
-`--disable-slash-commands`; shell file reads rely on optional OS sandboxing
-(`MYHARNESS_TEST_SANDBOX=1` in checks.py).
+Only adapters with an enforceable packet-only mode can run reviewers. See docs/reviewers.md.
+Shell file reads by writers rely on optional OS sandboxing (MYHARNESS_TEST_SANDBOX=1).
 
 Outward actions (issues, pushes, releases) are left to the developer's own session.
 """
@@ -202,6 +199,8 @@ class HostAdapter:
     build_argv: object  # callable(session) -> list[str]
     parse_log: object  # callable(session, text, log, code) -> (reply, tokens, breakdown)
 
+    packet_only: bool = False
+
 
 def _claude_argv(session):
     posture = claude_posture(session.home)
@@ -218,7 +217,7 @@ def _claude_argv(session):
         "stream-json",
         "--verbose",
         "--setting-sources",
-        "project,local",
+        "project,local" if session.role == "writer" else "",
         "--strict-mcp-config",
         "--mcp-config",
         '{"mcpServers":{}}',
@@ -227,6 +226,8 @@ def _claude_argv(session):
         "--tools",
         WRITER_TOOLS if session.role == "writer" else "",
     ]
+    if session.role != "writer":
+        argv += ["--safe-mode", "--disable-slash-commands"]
     if session.thread:
         argv += ["--resume", session.thread]
     else:
@@ -513,10 +514,7 @@ def _agy_parse(session, text, log, code):
         input=int(u.get("input_tokens") or u.get("input") or 0),
         cache_write=int(u.get("cache_creation_input_tokens") or u.get("cache_write") or 0),
         cache_read=int(
-            u.get("cache_read_tokens")
-            or u.get("cache_read_input_tokens")
-            or u.get("cached")
-            or 0
+            u.get("cache_read_tokens") or u.get("cache_read_input_tokens") or u.get("cached") or 0
         ),
         output=int(u.get("output_tokens") or u.get("output") or 0),
     )
@@ -524,7 +522,9 @@ def _agy_parse(session, text, log, code):
 
 
 ADAPTERS = {
-    "claude": HostAdapter("claude", ("opus", "high"), "fable", _claude_argv, _claude_parse),
+    "claude": HostAdapter(
+        "claude", ("opus", "high"), "fable", _claude_argv, _claude_parse, packet_only=True
+    ),
     "codex": HostAdapter(
         "codex", ("gpt-6.2-sol", "high"), "gpt-6.3-astra", _codex_argv, _codex_parse
     ),
@@ -569,6 +569,12 @@ class Session:
     def send(self, prompt, timeout=1800, listener=None):
         """Run one turn. The host streams its events into the turn's log as they arrive, and each
         one is passed, parsed, to `listener` (live progress); the reply is read from the log."""
+        if self.role != "writer" and not self.adapter.packet_only:
+            raise Stop(
+                "writer_failed",
+                f"{self.host} cannot guarantee tool-free review. "
+                "Use --reviewer-host claude for a packet-only review.",
+            )
         n = len(self.turns) + 1
         log = self.folder / f"{self.role}-{n}.log"
         argv = self.adapter.build_argv(self)
