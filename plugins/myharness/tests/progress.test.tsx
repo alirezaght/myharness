@@ -378,6 +378,49 @@ test('the pane has Progress, Diagram and Summary tabs that show the run, its flo
   }
 })
 
+test('on the desktop the diagram tab draws the flow as a picture; the terminal keeps the text flow', async ($, on) => {
+  const DIR = '/repo/.git/myharness/tasks/t20261208-110821-1761c2'
+  const w = world(on, {
+    [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 999 },
+    [VIEW]: finished,
+    [`${DIR}/progress.diagram.json`]: {
+      ascii: ['callers(cli.py) ──▶ [★hosts.py (+12/-3)]'],
+      change: { CAUSE: 'no cap in charge()' },
+      nodes: [
+        { id: 'A', label: 'cli.py', layer: 'callers', status: 'ok' },
+        { id: 'B', label: 'hosts.py', layer: 'changed', owner: true, added: 12, removed: 3, status: 'warn' },
+        { id: 'C', label: 'store.py', layer: 'dependencies', reused: true, status: 'ok' },
+        { id: 'D', label: 'test_hosts.py', layer: 'tests', status: 'pass' },
+      ],
+      edges: [
+        { from: 'A', to: 'B', kind: 'calls' },
+        { from: 'B', to: 'C', kind: 'imports' },
+        { from: 'D', to: 'B', kind: 'covers' },
+      ],
+    },
+  })
+  const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
+  await w.clock.advance(6000)
+  await call
+
+  const desktop = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await desktop.press({ key: 'tab-diagram' })
+  const picture = await desktop.find({ type: 'Svg' })
+  const source: string = (picture as { props?: { source?: string } } | undefined)?.props?.source ?? ''
+  expect(source).toContain('hosts.py')
+  expect(source).toContain('+12 −3')
+  expect(source).toContain('owner')
+  expect(source.match(/<path d="M[^"]*" fill="none"/g)?.length).toBe(3) // an arrow per edge
+  expect(await desktop.find({ type: 'Text', text: /callers\(cli\.py\)/ })).toBeUndefined()
+  expect((await desktop.find({ type: 'Text', text: /CAUSE/ }))?.text).toContain('no cap in charge()')
+  await desktop.unmount()
+
+  const terminal = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await terminal.press({ key: 'tab-diagram' })
+  expect((await terminal.find({ type: 'Text', text: /callers\(cli\.py\)/ }))?.text).toContain('★hosts.py')
+  await terminal.unmount()
+})
+
 test('the progress tool answers with a string, the shape a registered tool may return (#339)', async ($, on) => {
   world(on, {})
   const answer = (await $.tool.run({

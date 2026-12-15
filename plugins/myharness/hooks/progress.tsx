@@ -45,7 +45,19 @@ type View = {
     reviewer_model?: string
   }
 }
-type Diagram = { ascii?: string[]; change?: Record<string, string> }
+type Node = {
+  id: string
+  label: string
+  path?: string
+  layer: 'callers' | 'changed' | 'dependencies' | 'tests'
+  owner?: boolean
+  reused?: boolean
+  added?: number
+  removed?: number
+  status?: string
+}
+type Edge = { from: string; to: string; kind: string }
+type Diagram = { ascii?: string[]; change?: Record<string, string>; nodes?: Node[]; edges?: Edge[] }
 type Result = {
   status?: string
   rounds?: number
@@ -147,11 +159,115 @@ const rows = (Text: any, value: Card) => [
   ...flowRows(Text, value).map(row => row),
 ]
 
-const diagramTab = (Text: any, value: Card) => {
+
+// The logical flow as a picture (desktop): callers and tests on the left, the changed files in the
+// middle, what they lean on on the right; arrows follow the edges, dashed red where a check warns.
+const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
+const mid = (t: string, n: number) =>
+  t.length > n ? `${t.slice(0, Math.ceil((n - 1) / 2))}…${t.slice(t.length - Math.floor((n - 1) / 2))}` : t
+const COLS: Record<Node['layer'], number> = { callers: 0, tests: 0, changed: 1, dependencies: 2 }
+const COLUMN_TITLES = ['calls / tested by', 'changed', 'relies on']
+
+function diagramSvg(nodes: Node[], edges: Edge[]): string {
+  const W = 236
+  const H = 46
+  const GAP = 14
+  const X: number[] = [20, 330, 640]
+  const TOP = 44
+  const placed = new Map<string, { x: number; y: number; n: Node }>()
+  const used: number[] = [0, 0, 0]
+  const order = ['callers', 'tests', 'changed', 'dependencies']
+  const sorted = [...nodes].sort((a, b) => order.indexOf(a.layer) - order.indexOf(b.layer))
+  for (const n of sorted) {
+    const c = COLS[n.layer] ?? 1
+    placed.set(n.id, { x: X[c]!, y: TOP + used[c]! * (H + GAP), n })
+    used[c] = used[c]! + 1
+  }
+  const rows = Math.max(1, ...used)
+  const height = TOP + rows * (H + GAP) + 34
+  const width = X[2]! + W + 20
+  const out: string[] = [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" font-family="-apple-system,Helvetica,Arial,sans-serif">`,
+    '<defs>',
+    '<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker>',
+    '<marker id="w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#dc2626"/></marker>',
+    '</defs>',
+    `<rect width="${width}" height="${height}" rx="10" fill="#ffffff" stroke="#e2e8f0"/>`,
+  ]
+  COLUMN_TITLES.forEach((title, c) => {
+    out.push(`<text x="${X[c]!}" y="26" font-size="11" font-weight="600" fill="#64748b" letter-spacing=".06em">${esc(title.toUpperCase())}</text>`)
+  })
+  for (const e of edges) {
+    const a = placed.get(e.from)
+    const b = placed.get(e.to)
+    if (!a || !b || a === b) {
+      continue
+    }
+    const warn = e.kind === 'warning'
+    const stroke = warn ? '#dc2626' : '#94a3b8'
+    const marker = warn ? 'w' : 'a'
+    const dash = warn ? ' stroke-dasharray="5 4"' : e.kind === 'covers' ? ' stroke-dasharray="2 3"' : ''
+    let d: string
+    if (a.x === b.x) {
+      const x = a.x + W
+      const y1 = a.y + H / 2
+      const y2 = b.y + H / 2
+      d = `M${x} ${y1} C${x + 42} ${y1} ${x + 42} ${y2} ${x} ${y2}`
+    } else {
+      const forward = a.x < b.x
+      const x1 = forward ? a.x + W : a.x
+      const x2 = forward ? b.x : b.x + W
+      const y1 = a.y + H / 2
+      const y2 = b.y + H / 2
+      const mid = (x1 + x2) / 2
+      d = `M${x1} ${y1} C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}`
+    }
+    out.push(`<path d="${d}" fill="none" stroke="${stroke}" stroke-width="1.5"${dash} marker-end="url(#${marker})"/>`)
+  }
+  for (const { x, y, n } of placed.values()) {
+    const changed = n.layer === 'changed'
+    const edge =
+      n.status === 'warn' || n.status === 'fail'
+        ? '#dc2626'
+        : n.status === 'pass'
+          ? '#16a34a'
+          : changed
+            ? '#2563eb'
+            : '#94a3b8'
+    const fill = changed ? '#dbeafe' : n.layer === 'tests' ? '#f0fdf4' : '#f1f5f9'
+    const sw = n.owner ? 3 : 1.5
+    const dir = (n.path ?? '').split('/').slice(0, -1).slice(-2).join('/')
+    const notes = [
+      n.added || n.removed ? `+${n.added ?? 0} −${n.removed ?? 0}` : '',
+      n.owner ? 'owner' : '',
+      n.reused ? 'reused' : '',
+      n.status === 'warn' ? 'finding' : n.status === 'fail' ? 'failing' : n.status === 'pass' ? 'passing' : '',
+      dir ? `${dir}/` : '',
+    ].filter(Boolean)
+    out.push(`<rect x="${x}" y="${y}" width="${W}" height="${H}" rx="8" fill="${fill}" stroke="${edge}" stroke-width="${sw}"/>`)
+    out.push(`<text x="${x + 10}" y="${y + 20}" font-size="12.5" font-weight="600" fill="#0f172a">${esc(mid(n.label, 32))}</text>`)
+    if (notes.length > 0) {
+      out.push(`<text x="${x + 10}" y="${y + 36}" font-size="11" fill="#475569">${esc(clip(notes.join(' · '), 40))}</text>`)
+    }
+  }
+  out.push(`<text x="20" y="${height - 12}" font-size="10.5" fill="#64748b">solid: imports / calls · dotted: covered by tests · red dashed: architecture warning · thick border: owner</text>`)
+  out.push('</svg>')
+  return out.join('')
+}
+
+const diagramTab = (Text: any, value: Card, Svg?: any) => {
   const keys = CHANGE_KEYS.filter(key => value.change?.[key])
   const flow = flowRows(Text, value)
+  const picture = Svg && value.graph && value.graph.nodes.length > 0
   return [
-    ...(flow.length > 0
+    picture ? (
+      <Svg
+        source={diagramSvg(value.graph!.nodes, value.graph!.edges)}
+        alt={`Changed files with their callers, tests and dependencies: ${(value.diagram ?? []).join('; ')}`}
+      />
+    ) : null,
+    ...(picture ? [] : flow.length > 0
       ? flow
       : [<Text dimColor>The flow appears once the writer has changed files.</Text>]),
     keys.length > 0 ? <Text bold>{' '}</Text> : null,
@@ -279,6 +395,7 @@ export const register: Register = on => {
         lines.push(...v.rest)
         const now = v.stage?.text ?? v.head
         let diagram: string[] = []
+        let graph: Card['graph']
         let planSummary: string | undefined
         let change: Record<string, string> | undefined
         try {
@@ -289,6 +406,9 @@ export const register: Register = on => {
               diagram = parsed.ascii
             }
             change = parsed.change
+            if (Array.isArray(parsed.nodes) && parsed.nodes.length > 0) {
+              graph = { nodes: parsed.nodes, edges: Array.isArray(parsed.edges) ? parsed.edges : [] }
+            }
             if (!diagram.some(line => line.startsWith('plan:')) && parsed.change?.CHANGE) {
               planSummary = firstLine(parsed.change.CHANGE)
             }
@@ -330,6 +450,7 @@ export const register: Register = on => {
           task: taskSummary,
           plan: planSummary,
           diagram,
+          graph,
           request: cut === -1 ? spec : spec.slice(0, cut).trim(),
           clarified: cut === -1 ? '' : spec.slice(cut + marker.length).trim(),
           steps: Array.isArray(v.plan) ? v.plan.filter(Boolean) : [],
@@ -398,7 +519,7 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e)) // progress never stops the command; replay-safe once it ran
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text, Button, Svg } = $.ui.resolve(e) as any
     const { value } = await $.state.get(panel)
     if (!value) {
       return (
@@ -436,7 +557,7 @@ export const register: Register = on => {
           {value.head}
         </Text>
         {shown === 'diagram'
-          ? diagramTab(Text, value)
+          ? diagramTab(Text, value, e.surface === 'terminal' ? undefined : Svg)
           : shown === 'summary'
             ? summaryTab(Text, value)
             : stepRows(Text, value)}

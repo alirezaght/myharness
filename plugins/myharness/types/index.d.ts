@@ -8,6 +8,20 @@ export type Card = {
   task?: string
   plan?: string
   diagram?: string[]
+  graph?: {
+    nodes: {
+      id: string
+      label: string
+      path?: string
+      layer: 'callers' | 'changed' | 'dependencies' | 'tests'
+      owner?: boolean
+      reused?: boolean
+      added?: number
+      removed?: number
+      status?: string
+    }[]
+    edges: { from: string; to: string; kind: string }[]
+  }
   request?: string
   clarified?: string
   steps?: string[]
