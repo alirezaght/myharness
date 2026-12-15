@@ -526,7 +526,7 @@ def _agy_parse(session, text, log, code):
 ADAPTERS = {
     "claude": HostAdapter("claude", ("opus", "high"), "fable", _claude_argv, _claude_parse),
     "codex": HostAdapter(
-        "codex", ("gpt-6.2-sol", "high"), "gpt-6.2-astra", _codex_argv, _codex_parse
+        "codex", ("gpt-6.2-sol", "high"), "gpt-6.3-astra", _codex_argv, _codex_parse
     ),
     "gemini": HostAdapter(
         "gemini", ("gemini-4-neon-medium", None), "gemini-4-neon-xhigh", _gemini_argv, _gemini_parse

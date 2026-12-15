@@ -531,7 +531,7 @@ def test_explicit_host_model_and_effort_defaults_ignore_user_settings_and_allow_
     }
     assert hosts.REVIEWER_MODEL == {
         "claude": "fable",
-        "codex": "gpt-6.2-astra",
+        "codex": "gpt-6.3-astra",
         "gemini": "gemini-4-neon-xhigh",
         "agy": "gemini-4-neon-xhigh",
     }

@@ -130,7 +130,7 @@ network).
 
 Models (explicit defaults—not inherited from user settings):
 - **Claude (`--host claude`)**: `opus` (`high`) writes, `fable` (`medium`) reviews.
-- **Codex (`--host codex`)**: `gpt-6.2-sol` (`high`) writes, `gpt-6.2-astra` (`medium`) reviews.
+- **Codex (`--host codex`)**: `gpt-6.2-sol` (`high`) writes, `gpt-6.3-astra` (`medium`) reviews.
 - **Antigravity (`--host agy`) & Gemini CLI (`--host gemini`)**: `gemini-4-neon-medium` writes, `gemini-4-neon-xhigh` reviews.
 
 Override for any session via CLI flags or chat (`--host`, `--reviewer-host`, `--writer-model`, `--writer-effort`, `--reviewer-model`, `--reviewer-effort`). Any unavailable default falls back cleanly to the host CLI's default model.
