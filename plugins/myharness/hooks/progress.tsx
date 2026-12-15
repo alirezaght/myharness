@@ -27,7 +27,6 @@ const TABS = [
   ['diagram', 'Diagram'],
   ['summary', 'Summary'],
 ] as const
-const CHANGE_KEYS = ['CAUSE', 'PLACE', 'OWNER', 'ORDERS', 'OPTIONS', 'CHOICE', 'CHANGE', 'REUSE']
 
 type View = {
   task: string
@@ -45,19 +44,8 @@ type View = {
     reviewer_model?: string
   }
 }
-type Node = {
-  id: string
-  label: string
-  path?: string
-  layer: 'callers' | 'changed' | 'dependencies' | 'tests'
-  owner?: boolean
-  reused?: boolean
-  added?: number
-  removed?: number
-  status?: string
-}
-type Edge = { from: string; to: string; kind: string }
-type Diagram = { ascii?: string[]; change?: Record<string, string>; nodes?: Node[]; edges?: Edge[] }
+type DiagramNode = { label: string; layer: string; added?: number; removed?: number; status?: string }
+type Diagram = { change?: Record<string, string>; nodes?: DiagramNode[] }
 type Result = {
   status?: string
   rounds?: number
@@ -146,132 +134,157 @@ const stepRows = (Text: any, value: Card) => [
   }),
 ]
 
-const flowRows = (Text: any, value: Card) =>
-  (value.diagram ?? []).map(line => (
-    <Text color={line.includes('⚠') ? 'yellow' : undefined} dimColor={!line.includes('⚠')}>
-      {`  ${line}`}
-    </Text>
-  ))
 
-const rows = (Text: any, value: Card) => [
-  ...stepRows(Text, value),
-  value.diagram && value.diagram.length > 0 ? <Text bold>{'  diagram:'}</Text> : null,
-  ...flowRows(Text, value).map(row => row),
-]
-
-
-// The logical flow as a picture (desktop): callers and tests on the left, the changed files in the
-// middle, what they lean on on the right; arrows follow the edges, dashed red where a check warns.
+// The Diagram tab: the solution at a glance, as Cause → Fix → Proof, then the files it touches.
+// Drawn from what the run already holds (the writer's CHANGE block, the changed files, the test
+// and review outcome); it costs no model tokens.
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
+const wrap = (text: string, width: number, lines: number): string[] => {
+  const out: string[] = []
+  let line = ''
+  for (const word of text.replace(/\s+/g, ' ').trim().split(' ')) {
+    if (line && line.length + 1 + word.length > width) {
+      out.push(line)
+      line = word
+    } else {
+      line = line ? `${line} ${word}` : word
+    }
+  }
+  if (line) {
+    out.push(line)
+  }
+  return out.length > lines ? [...out.slice(0, lines - 1), `${out[lines - 1]!.slice(0, width - 1)}…`] : out
+}
 const mid = (t: string, n: number) =>
   t.length > n ? `${t.slice(0, Math.ceil((n - 1) / 2))}…${t.slice(t.length - Math.floor((n - 1) / 2))}` : t
-const COLS: Record<Node['layer'], number> = { callers: 0, tests: 0, changed: 1, dependencies: 2 }
-const COLUMN_TITLES = ['calls / tested by', 'changed', 'relies on']
+const one = (text?: string) => (text ?? '').replace(/^[-\s]+/, '')
 
-function diagramSvg(nodes: Node[], edges: Edge[]): string {
+const proofLines = (value: Card): { text: string; tone: 'ok' | 'bad' | 'wait' }[] => {
+  const r = value.result
+  const tests =
+    value.tests === 'pass'
+      ? { text: 'Tests pass', tone: 'ok' as const }
+      : value.tests === 'fail'
+        ? { text: 'Tests fail', tone: 'bad' as const }
+        : { text: 'Tests not run yet', tone: 'wait' as const }
+  const review = !r
+    ? { text: 'Review pending', tone: 'wait' as const }
+    : r.stop
+      ? { text: 'Stopped', tone: 'bad' as const }
+      : (r.findings ?? []).length > 0
+        ? { text: `${r.findings!.length} open finding(s)`, tone: 'bad' as const }
+        : { text: `Review: ${r.status ?? 'done'}`, tone: 'ok' as const }
+  return [tests, review]
+}
+
+const fileChips = (value: Card) => (value.files ?? []).map(f => `${f.name} +${f.added} −${f.removed}`)
+
+function solutionSvg(value: Card): string {
+  const c = value.change ?? {}
   const W = 236
-  const H = 46
-  const GAP = 14
-  const X: number[] = [20, 330, 640]
-  const TOP = 44
-  const placed = new Map<string, { x: number; y: number; n: Node }>()
-  const used: number[] = [0, 0, 0]
-  const order = ['callers', 'tests', 'changed', 'dependencies']
-  const sorted = [...nodes].sort((a, b) => order.indexOf(a.layer) - order.indexOf(b.layer))
-  for (const n of sorted) {
-    const c = COLS[n.layer] ?? 1
-    placed.set(n.id, { x: X[c]!, y: TOP + used[c]! * (H + GAP), n })
-    used[c] = used[c]! + 1
-  }
-  const rows = Math.max(1, ...used)
-  const height = TOP + rows * (H + GAP) + 34
+  const GAP = 44
+  const X = [20, 20 + W + GAP, 20 + 2 * (W + GAP)]
+  const TOP = 40
+  const H = 176
+  const files = fileChips(value)
+  const chipRows = Math.ceil(Math.min(files.length, 9) / 3)
+  const height = TOP + H + (chipRows > 0 ? 30 + chipRows * 30 : 0) + 24
   const width = X[2]! + W + 20
   const out: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" font-family="-apple-system,Helvetica,Arial,sans-serif">`,
-    '<defs>',
-    '<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker>',
-    '<marker id="w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#dc2626"/></marker>',
-    '</defs>',
+    '<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker></defs>',
     `<rect width="${width}" height="${height}" rx="10" fill="#ffffff" stroke="#e2e8f0"/>`,
   ]
-  COLUMN_TITLES.forEach((title, c) => {
-    out.push(`<text x="${X[c]!}" y="26" font-size="11" font-weight="600" fill="#64748b" letter-spacing=".06em">${esc(title.toUpperCase())}</text>`)
-  })
-  for (const e of edges) {
-    const a = placed.get(e.from)
-    const b = placed.get(e.to)
-    if (!a || !b || a === b) {
-      continue
-    }
-    const warn = e.kind === 'warning'
-    const stroke = warn ? '#dc2626' : '#94a3b8'
-    const marker = warn ? 'w' : 'a'
-    const dash = warn ? ' stroke-dasharray="5 4"' : e.kind === 'covers' ? ' stroke-dasharray="2 3"' : ''
-    let d: string
-    if (a.x === b.x) {
-      const x = a.x + W
-      const y1 = a.y + H / 2
-      const y2 = b.y + H / 2
-      d = `M${x} ${y1} C${x + 42} ${y1} ${x + 42} ${y2} ${x} ${y2}`
+  const proof = proofLines(value)
+  const tone = { ok: '#15803d', bad: '#b91c1c', wait: '#64748b' }
+  const cards: { x: number; title: string; fill: string; edge: string; body: string[]; note: string }[] = [
+    {
+      x: X[0]!,
+      title: 'CAUSE',
+      fill: '#fef2f2',
+      edge: '#dc2626',
+      body: wrap(one(c.CAUSE) || 'the writer states the cause first', 32, 5),
+      note: c.OWNER ? `owner: ${one(c.OWNER)}` : '',
+    },
+    {
+      x: X[1]!,
+      title: 'FIX',
+      fill: '#eff6ff',
+      edge: '#2563eb',
+      body: wrap(one(c.CHANGE) || one(c.CHOICE) || 'the smallest change that fixes it', 32, 5),
+      note: c.PLACE ? `where: ${one(c.PLACE)}` : c.REUSE ? `reuses: ${one(c.REUSE)}` : '',
+    },
+    { x: X[2]!, title: 'PROOF', fill: '#f0fdf4', edge: '#16a34a', body: [], note: '' },
+  ]
+  out.push(`<text x="20" y="26" font-size="12" font-weight="700" fill="#0f172a">${esc(wrap(value.task ?? value.head, 90, 1)[0] ?? '')}</text>`)
+  cards.forEach((card, i) => {
+    out.push(`<rect x="${card.x}" y="${TOP}" width="${W}" height="${H}" rx="10" fill="${card.fill}" stroke="${card.edge}" stroke-width="1.5"/>`)
+    out.push(`<text x="${card.x + 14}" y="${TOP + 22}" font-size="11" font-weight="700" letter-spacing=".08em" fill="${card.edge}">${card.title}</text>`)
+    if (i < 2) {
+      card.body.forEach((line, n) => {
+        out.push(`<text x="${card.x + 14}" y="${TOP + 46 + n * 18}" font-size="12.5" fill="#0f172a">${esc(line)}</text>`)
+      })
+      if (card.note) {
+        wrap(card.note, 36, 2).forEach((line, n) => {
+          out.push(`<text x="${card.x + 14}" y="${TOP + H - 30 + n * 14}" font-size="11" fill="#475569">${esc(mid(line, 36))}</text>`)
+        })
+      }
     } else {
-      const forward = a.x < b.x
-      const x1 = forward ? a.x + W : a.x
-      const x2 = forward ? b.x : b.x + W
-      const y1 = a.y + H / 2
-      const y2 = b.y + H / 2
-      const mid = (x1 + x2) / 2
-      d = `M${x1} ${y1} C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}`
+      proof.forEach((line, n) => {
+        out.push(`<text x="${card.x + 14}" y="${TOP + 50 + n * 26}" font-size="14" font-weight="600" fill="${tone[line.tone]}">${line.tone === 'ok' ? '✓' : line.tone === 'bad' ? '✗' : '…'} ${esc(line.text)}</text>`)
+      })
+      const r = value.result
+      const size = r?.added !== undefined ? `+${r.added} −${r.removed ?? 0} lines` : ''
+      const count = value.files ? `${value.files.length} file(s)` : ''
+      out.push(`<text x="${card.x + 14}" y="${TOP + H - 14}" font-size="11" fill="#475569">${esc([count, size].filter(Boolean).join(' · '))}</text>`)
     }
-    out.push(`<path d="${d}" fill="none" stroke="${stroke}" stroke-width="1.5"${dash} marker-end="url(#${marker})"/>`)
-  }
-  for (const { x, y, n } of placed.values()) {
-    const changed = n.layer === 'changed'
-    const edge =
-      n.status === 'warn' || n.status === 'fail'
-        ? '#dc2626'
-        : n.status === 'pass'
-          ? '#16a34a'
-          : changed
-            ? '#2563eb'
-            : '#94a3b8'
-    const fill = changed ? '#dbeafe' : n.layer === 'tests' ? '#f0fdf4' : '#f1f5f9'
-    const sw = n.owner ? 3 : 1.5
-    const dir = (n.path ?? '').split('/').slice(0, -1).slice(-2).join('/')
-    const notes = [
-      n.added || n.removed ? `+${n.added ?? 0} −${n.removed ?? 0}` : '',
-      n.owner ? 'owner' : '',
-      n.reused ? 'reused' : '',
-      n.status === 'warn' ? 'finding' : n.status === 'fail' ? 'failing' : n.status === 'pass' ? 'passing' : '',
-      dir ? `${dir}/` : '',
-    ].filter(Boolean)
-    out.push(`<rect x="${x}" y="${y}" width="${W}" height="${H}" rx="8" fill="${fill}" stroke="${edge}" stroke-width="${sw}"/>`)
-    out.push(`<text x="${x + 10}" y="${y + 20}" font-size="12.5" font-weight="600" fill="#0f172a">${esc(mid(n.label, 32))}</text>`)
-    if (notes.length > 0) {
-      out.push(`<text x="${x + 10}" y="${y + 36}" font-size="11" fill="#475569">${esc(clip(notes.join(' · '), 40))}</text>`)
+    if (i < 2) {
+      const x1 = card.x + W
+      out.push(`<path d="M${x1 + 4} ${TOP + H / 2} L${x1 + GAP - 6} ${TOP + H / 2}" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#a)"/>`)
+    }
+  })
+  if (files.length > 0) {
+    const y0 = TOP + H + 24
+    out.push(`<text x="20" y="${y0}" font-size="11" font-weight="700" letter-spacing=".08em" fill="#64748b">FILES</text>`)
+    files.slice(0, 9).forEach((chip, n) => {
+      const x = 20 + (n % 3) * (W + GAP)
+      const y = y0 + 10 + Math.floor(n / 3) * 30
+      out.push(`<rect x="${x}" y="${y}" width="${W}" height="24" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/>`)
+      out.push(`<text x="${x + 10}" y="${y + 16}" font-size="11.5" fill="#0f172a">${esc(chip.length > 36 ? `${chip.slice(0, 16)}…${chip.slice(-19)}` : chip)}</text>`)
+    })
+    if (files.length > 9) {
+      out.push(`<text x="${width - 20}" y="${y0}" font-size="11" text-anchor="end" fill="#64748b">+${files.length - 9} more</text>`)
     }
   }
-  out.push(`<text x="20" y="${height - 12}" font-size="10.5" fill="#64748b">solid: imports / calls · dotted: covered by tests · red dashed: architecture warning · thick border: owner</text>`)
   out.push('</svg>')
   return out.join('')
 }
 
 const diagramTab = (Text: any, value: Card, Svg?: any) => {
-  const keys = CHANGE_KEYS.filter(key => value.change?.[key])
-  const flow = flowRows(Text, value)
-  const picture = Svg && value.graph && value.graph.nodes.length > 0
-  return [
-    picture ? (
+  const c = value.change ?? {}
+  if (!c.CAUSE && !c.CHANGE && !c.CHOICE) {
+    return [
+      <Text dimColor>{'  The solution is drawn once the writer has stated its cause and change.'}</Text>,
+      value.task ? <Text dimColor>{`  task: ${value.task}`}</Text> : null,
+    ]
+  }
+  if (Svg) {
+    const proof = proofLines(value)
+    return [
       <Svg
-        source={diagramSvg(value.graph!.nodes, value.graph!.edges)}
-        alt={`Changed files with their callers, tests and dependencies: ${(value.diagram ?? []).join('; ')}`}
-      />
-    ) : null,
-    ...(picture ? [] : flow.length > 0
-      ? flow
-      : [<Text dimColor>The flow appears once the writer has changed files.</Text>]),
-    keys.length > 0 ? <Text bold>{' '}</Text> : null,
-    ...keys.map(key => <Text dimColor>{`  ${key}: ${value.change?.[key]}`}</Text>),
+        source={solutionSvg(value)}
+        alt={`Cause: ${one(c.CAUSE)}. Fix: ${one(c.CHANGE) || one(c.CHOICE)}. ${proof.map(p => p.text).join(', ')}.`}
+      />,
+    ]
+  }
+  const proof = proofLines(value)
+  return [
+    <Text color="red">{`  cause  ${one(c.CAUSE)}`}</Text>,
+    c.OWNER ? <Text dimColor>{`         owner: ${one(c.OWNER)}`}</Text> : null,
+    <Text color="cyan">{`  fix    ${one(c.CHANGE) || one(c.CHOICE)}`}</Text>,
+    c.PLACE ? <Text dimColor>{`         where: ${one(c.PLACE)}`}</Text> : null,
+    <Text color={proof.every(p => p.tone === 'ok') ? 'green' : undefined}>{`  proof  ${proof.map(p => p.text).join(' · ')}`}</Text>,
+    ...(fileChips(value).length > 0 ? [<Text dimColor>{`  files  ${fileChips(value).join(', ')}`}</Text>] : []),
   ]
 }
 
@@ -290,10 +303,12 @@ const summaryTab = (Text: any, value: Card) => {
     <Text dimColor>{value.request ? `  ${value.request}` : '  (no request text yet)'}</Text>,
     value.clarified ? <Text bold>Clarified with the developer</Text> : null,
     value.clarified ? <Text dimColor>{`  ${value.clarified}`}</Text> : null,
-    <Text bold>Plan</Text>,
     ...(value.steps && value.steps.length > 0
-      ? value.steps.map((step, index) => <Text dimColor>{`  ${index + 1}. ${step}`}</Text>)
-      : [<Text dimColor>{'  appears once the writer states its steps'}</Text>]),
+      ? [
+          <Text bold>Plan</Text>,
+          ...value.steps.map((step, index) => <Text dimColor>{`  ${index + 1}. ${step}`}</Text>),
+        ]
+      : []),
     <Text bold>Result</Text>,
     ...(r
       ? [
@@ -303,7 +318,7 @@ const summaryTab = (Text: any, value: Card) => {
           ...(r.removals ?? []).map(f => <Text dimColor>{`  removal candidate: ${f}`}</Text>),
           r.restore ? <Text dimColor>{`  restore: ${r.restore}`}</Text> : null,
         ]
-      : [<Text dimColor>{'  appears once the run finishes'}</Text>]),
+      : [<Text dimColor>{'  appears once the checks and review have finished'}</Text>]),
   ]
 }
 
@@ -394,27 +409,27 @@ export const register: Register = on => {
         }
         lines.push(...v.rest)
         const now = v.stage?.text ?? v.head
-        let diagram: string[] = []
-        let graph: Card['graph']
         let planSummary: string | undefined
         let change: Record<string, string> | undefined
+        let files: Card['files']
+        let tests: Card['tests']
         try {
           const diagramPath = found.view.replace(/progress\.view\.json$/, 'progress.diagram.json')
           if (diagramPath !== found.view) {
             const parsed: Diagram = JSON.parse(await $.fs.read(diagramPath))
-            if (Array.isArray(parsed.ascii)) {
-              diagram = parsed.ascii
-            }
             change = parsed.change
-            if (Array.isArray(parsed.nodes) && parsed.nodes.length > 0) {
-              graph = { nodes: parsed.nodes, edges: Array.isArray(parsed.edges) ? parsed.edges : [] }
-            }
-            if (!diagram.some(line => line.startsWith('plan:')) && parsed.change?.CHANGE) {
+            const nodes = Array.isArray(parsed.nodes) ? parsed.nodes : []
+            files = nodes
+              .filter(n => n.layer === 'changed')
+              .map(n => ({ name: n.label, added: n.added ?? 0, removed: n.removed ?? 0 }))
+            const t = nodes.filter(n => n.layer === 'tests')
+            tests = t.some(n => n.status === 'fail') ? 'fail' : t.some(n => n.status === 'pass') ? 'pass' : 'unknown'
+            if (parsed.change?.CHANGE) {
               planSummary = firstLine(parsed.change.CHANGE)
             }
           }
         } catch {
-          diagram = []
+          change = undefined
         }
         let taskSummary: string | undefined
         let spec = ''
@@ -449,12 +464,12 @@ export const register: Register = on => {
           models,
           task: taskSummary,
           plan: planSummary,
-          diagram,
-          graph,
           request: cut === -1 ? spec : spec.slice(0, cut).trim(),
           clarified: cut === -1 ? '' : spec.slice(cut + marker.length).trim(),
           steps: Array.isArray(v.plan) ? v.plan.filter(Boolean) : [],
           change: change ?? {},
+          files,
+          tests,
           result: result && summarize(result),
         }
       } catch {
@@ -586,7 +601,7 @@ export const register: Register = on => {
           <Text bold color={headColor(value)}>
             {value.head}
           </Text>
-          {rows(Text, value)}
+          {stepRows(Text, value)}
         </Box>
       </Box>
     )

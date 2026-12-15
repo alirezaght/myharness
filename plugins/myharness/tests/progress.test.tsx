@@ -214,27 +214,20 @@ test('a stale note from an earlier run is not shown for a run with no task id', 
   await call
 })
 
-test('the card shows the live logical diagram, task summary, and plan when present', async ($, on) => {
+test('the card shows the task summary and the change in one line when present', async ($, on) => {
   const DIAGRAM = '/repo/.git/myharness/tasks/t20261208-110821-1761c2/progress.diagram.json'
   const SPEC = '/repo/.git/myharness/tasks/t20261208-110821-1761c2/spec.md'
   const w = world(on, {
     [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 999 },
     [VIEW]: { ...running, meta: { writer_model: 'opus', reviewer_model: 'fable' } },
     [SPEC]: 'Cap charge amounts at 100.\n\nClarified with the developer:\nKeep negative values clamped at 0.',
-    [DIAGRAM]: {
-      ascii: [
-        'callers(cli.py) ──▶ [★hosts.py (+12/-3)]',
-        'tests: test_hosts.py ✓',
-        'plan: cap charge at 100 in charge()',
-      ],
-    },
+    [DIAGRAM]: { change: { CHANGE: 'cap charge at 100 in charge()' } },
   })
   const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
   await w.clock.advance(1000)
   const ui = await $.ui.mount({ ...ROW, surface: 'terminal', props: { ...ROW.props, tool_use_id: w.id() } })
   expect((await ui.find({ type: 'Text', text: /models:/ }))?.text).toBe('  models: opus → fable')
   expect((await ui.find({ type: 'Text', text: /task:/ }))?.text).toBe('  task: Cap charge amounts at 100.')
-  expect((await ui.find({ type: 'Text', text: /callers\(cli\.py\)/ }))?.text).toContain('★hosts.py')
   expect((await ui.find({ type: 'Text', text: /plan:/ }))?.text).toContain('cap charge at 100')
   await ui.unmount()
   await w.clock.advance(5000)
@@ -337,8 +330,8 @@ test('the pane has Progress, Diagram and Summary tabs that show the run, its flo
     [`${DIR}/spec.md`]:
       'Cap charge amounts at 100.\n\nClarified with the developer:\nKeep negative values clamped at 0.',
     [`${DIR}/progress.diagram.json`]: {
-      ascii: ['callers(cli.py) ──▶ [★hosts.py (+12/-3)]', 'tests: test_hosts.py ✓'],
       change: { CAUSE: 'no cap in charge()', CHANGE: 'cap at 100' },
+      nodes: [{ id: 'B', label: 'hosts.py', layer: 'changed', added: 12, removed: 3 }],
     },
     [`${DIR}/result.json`]: {
       status: 'approved',
@@ -359,11 +352,13 @@ test('the pane has Progress, Diagram and Summary tabs that show the run, its flo
     expect(await ui.find({ type: 'Button', text: /Diagram/ })).toBeDefined()
     expect(await ui.find({ type: 'Button', text: /Summary/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /✓ writer/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /callers\(cli\.py\)/ })).toBeUndefined()
 
     await ui.press({ key: 'tab-diagram' })
-    expect((await ui.find({ type: 'Text', text: /callers\(cli\.py\)/ }))?.text).toContain('★hosts.py')
-    expect((await ui.find({ type: 'Text', text: /CAUSE/ }))?.text).toContain('no cap in charge()')
+    if (surface === 'terminal') {
+      expect((await ui.find({ type: 'Text', text: /cause/ }))?.text).toContain('no cap in charge()')
+    } else {
+      expect(((await ui.find({ type: 'Svg' })) as { props?: { source?: string } } | undefined)?.props?.source).toContain('no cap in charge()')
+    }
     expect(await ui.find({ type: 'Text', text: /✓ writer/ })).toBeUndefined()
 
     await ui.press({ key: 'tab-summary' })
@@ -378,26 +373,26 @@ test('the pane has Progress, Diagram and Summary tabs that show the run, its flo
   }
 })
 
-test('on the desktop the diagram tab draws the flow as a picture; the terminal keeps the text flow', async ($, on) => {
+test('the diagram tab shows the solution at a glance: cause, fix, proof and the files', async ($, on) => {
   const DIR = '/repo/.git/myharness/tasks/t20261208-110821-1761c2'
   const w = world(on, {
     [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 999 },
     [VIEW]: finished,
+    [`${DIR}/spec.md`]: 'Cap charge amounts at 100.',
     [`${DIR}/progress.diagram.json`]: {
-      ascii: ['callers(cli.py) ──▶ [★hosts.py (+12/-3)]'],
-      change: { CAUSE: 'no cap in charge()' },
+      change: {
+        CAUSE: 'charge() never caps the amount',
+        OWNER: 'billing.charge',
+        CHANGE: 'cap the amount at 100 inside charge()',
+        PLACE: 'billing.py',
+      },
       nodes: [
-        { id: 'A', label: 'cli.py', layer: 'callers', status: 'ok' },
-        { id: 'B', label: 'hosts.py', layer: 'changed', owner: true, added: 12, removed: 3, status: 'warn' },
-        { id: 'C', label: 'store.py', layer: 'dependencies', reused: true, status: 'ok' },
-        { id: 'D', label: 'test_hosts.py', layer: 'tests', status: 'pass' },
+        { id: 'B', label: 'billing.py', layer: 'changed', added: 12, removed: 3, status: 'ok' },
+        { id: 'T', label: 'test_billing.py', layer: 'tests', status: 'pass' },
       ],
-      edges: [
-        { from: 'A', to: 'B', kind: 'calls' },
-        { from: 'B', to: 'C', kind: 'imports' },
-        { from: 'D', to: 'B', kind: 'covers' },
-      ],
+      edges: [],
     },
+    [`${DIR}/result.json`]: { status: 'approved', rounds: 1, size: { added: 12, removed: 3 }, files: ['billing.py'] },
   })
   const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
   await w.clock.advance(6000)
@@ -405,20 +400,40 @@ test('on the desktop the diagram tab draws the flow as a picture; the terminal k
 
   const desktop = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await desktop.press({ key: 'tab-diagram' })
-  const picture = await desktop.find({ type: 'Svg' })
-  const source: string = (picture as { props?: { source?: string } } | undefined)?.props?.source ?? ''
-  expect(source).toContain('hosts.py')
-  expect(source).toContain('+12 −3')
-  expect(source).toContain('owner')
-  expect(source.match(/<path d="M[^"]*" fill="none"/g)?.length).toBe(3) // an arrow per edge
-  expect(await desktop.find({ type: 'Text', text: /callers\(cli\.py\)/ })).toBeUndefined()
-  expect((await desktop.find({ type: 'Text', text: /CAUSE/ }))?.text).toContain('no cap in charge()')
+  const picture = (await desktop.find({ type: 'Svg' })) as { props?: { source?: string; alt?: string } } | undefined
+  const source = picture?.props?.source ?? ''
+  expect(source).toContain('charge() never caps the amount') // cause
+  expect(source).toContain('cap the amount at 100') // fix
+  expect(source).toContain('Tests pass')
+  expect(source).toContain('Review: approved')
+  expect(source).toContain('billing.py +12 −3')
+  expect(picture?.props?.alt).toContain('Cause: charge() never caps')
   await desktop.unmount()
 
   const terminal = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await terminal.press({ key: 'tab-diagram' })
-  expect((await terminal.find({ type: 'Text', text: /callers\(cli\.py\)/ }))?.text).toContain('★hosts.py')
+  expect((await terminal.find({ type: 'Text', text: /cause/ }))?.text).toContain('never caps')
+  expect((await terminal.find({ type: 'Text', text: /fix/ }))?.text).toContain('cap the amount')
+  expect((await terminal.find({ type: 'Text', text: /proof/ }))?.text).toContain('Tests pass')
   await terminal.unmount()
+})
+
+test('before the writer states its cause the diagram says what it waits for, and the summary hides an empty plan', async ($, on) => {
+  const w = world(on, {
+    [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 999 },
+    [VIEW]: { ...finished, final: false },
+  })
+  const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
+  await w.clock.advance(3000)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'tab-diagram' })
+  expect(await ui.find({ type: 'Text', text: /once the writer has stated its cause/ })).toBeDefined()
+  expect(await ui.find({ type: 'Svg' })).toBeUndefined()
+  await ui.press({ key: 'tab-summary' })
+  expect(await ui.find({ type: 'Text', text: /^Plan$/ })).toBeUndefined()
+  await ui.unmount()
+  await w.clock.advance(6000)
+  await call
 })
 
 test('the progress tool answers with a string, the shape a registered tool may return (#339)', async ($, on) => {
