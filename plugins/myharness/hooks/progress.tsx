@@ -8,12 +8,59 @@ import type { Card } from '../types'
 // `harness run` and `wait` leave in Harness's state folder; it costs no model tokens. The pane
 // keeps following the run after its command ends or moves to the background, until the result.
 
-// `harness` in command position: `harness run <task>`, `"…/scripts/harness" wait --wait 30 <task>`,
-// `cd x && FOO=1 harness run --spec-file -`, `'/a b/harness' run`; never `git commit -m "fix harness
-// run"` or `grep "harness wait"`
-const HARNESS =
-  /(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*(?:"[^"\n]*\/|'[^'\n]*\/|[\w./${}~-]*\/)?harness["']?\s+(run|wait)\b([^;&|\n]*)/
-const TASK = /(?:^|\s)(t\d{8}-\d{6}-[0-9a-f]{6})(?=\s|$)/
+// Match only the command word. Claude often binds the path once, then amends
+// the task via a heredoc before running "$H". Never expand or execute shell input.
+const TASK = /^t\d{8}-\d{6}-[0-9a-f]{6}$/
+function harnessCommand(command: string) {
+  if (!command.includes('harness')) return
+  const launchers = new Set<string>()
+  const isLauncher = (word: string) => /(?:^|\/)harness$/.test(word)
+  const unquote = (word: string) => word.replace(/^(['"])(.*)\1$/, '$2')
+  let delimiter = ''
+  for (const line of command.replace(/\\\r?\n/g, '').split('\n')) {
+    if (delimiter) {
+      if (line.trimEnd().replace(/^\t+/, '') === delimiter) delimiter = ''
+      continue
+    }
+    const words = line.match(/(?:[^\s;&|()"'\\]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+|[;&|()]/g) ?? []
+    let head = true
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i]!
+      if (word.startsWith('#')) break
+      if (/^[;&|()]$/.test(word)) {
+        head = true
+        continue
+      }
+      if (word.startsWith('<<') && !word.startsWith('<<<')) {
+        delimiter = unquote(word.replace(/^<<-?/, '') || words[++i] || '')
+        continue
+      }
+      if (!head) continue
+      const binding = /^([a-zA-Z_]\w*)=(.*)$/.exec(word)
+      if (binding) {
+        const name = binding[1]!
+        if (isLauncher(unquote(binding[2]!))) launchers.add(name)
+        else launchers.delete(name)
+        continue
+      }
+      head = false
+      const executable = unquote(word)
+      const variable = !word.startsWith("'") && /^\$(?:([a-zA-Z_]\w*)|\{([a-zA-Z_]\w*)\})$/.exec(executable)
+      if (!isLauncher(executable) && !(variable && launchers.has(variable[1] || variable[2]!))) {
+        continue
+      }
+      const verb = words[i + 1]
+      if (verb !== 'run' && verb !== 'wait') continue
+      for (const arg of words.slice(i + 2)) {
+        if (/^[;&|()#]|^<</.test(arg)) break
+        const task = unquote(arg)
+        if (TASK.test(task)) return { verb, task }
+      }
+      return { verb, task: undefined }
+    }
+  }
+}
+
 const ENTRY = /^\s*[/$](?:myharness:)?harness(?:\s|$)/ // a `/harness <request>` prompt
 const PANE = 'harness'
 const POLL_MS = 1000
@@ -138,47 +185,196 @@ const stepRows = (Text: any, value: Card) => [
   }),
 ]
 
+type Flow = NonNullable<Card['flow']>
 
-// Native rows wrap to the pane width and expose each alternative on both surfaces.
-const diagramTab = (Text: any, Button: any, value: Card, state: string, select: (next: string) => unknown) => {
+// Text is writer data. Keep it out of attributes and wrap even a single long identifier.
+const glyphWidth = (ch: string) =>
+  /[ il.,:;!'|]/.test(ch) ? 5 : /[A-Zmw@%]/.test(ch) ? 14 : ch.charCodeAt(0) > 127 ? 17 : 9
+
+function linesFor(text: string, pixels: number) {
+  const lines: string[] = []
+  let line = ''
+  let width = 0
+  let space = -1
+  for (const ch of text) {
+    const size = glyphWidth(ch)
+    if (width + size > pixels) {
+      lines.push(space > 0 ? line.slice(0, space) : line)
+      line = space > 0 ? line.slice(space + 1) : ''
+      width = 0
+      for (const c of line) width += glyphWidth(c)
+      space = -1
+    }
+    if (!line && ch === ' ') continue
+    if (ch === ' ') space = line.length
+    line += ch
+    width += size
+  }
+  if (line) lines.push(line)
+  return lines
+}
+
+// A decision forks. Only an ordered sequence links one outcome to the next.
+// Narrow panes and larger sets of alternatives share a vertical branch on the left.
+function flowDiagram(flow: Flow, selected: number, columns: number) {
+  const width = Math.max(340, Math.min(780, (columns || 70) * 8))
+  const mid = width / 2
+  const sequence = flow.kind === 'sequence'
+  const split = !sequence && flow.cases.length === 2 && width >= 480
+  const accent = '#165b9e'
+  const edge = '#82969a'
+  const parts: string[] = []
+  const path = (d: string, color = edge) =>
+    parts.push(`<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>`)
+  const box = (x: number, y: number, w: number, label: string, body: string, active = false) => {
+    const heading = linesFor(label, w - 34)
+    const detail = linesFor(body, w - 34)
+    const height = 26 + heading.length * 19 + detail.length * 21
+    const fill = active ? '#e9f3ff' : '#ffffff'
+    const stroke = active ? accent : '#cdd9db'
+    parts.push(
+      `<rect x="${x}" y="${y}" width="${w}" height="${height}" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="${active ? 2 : 1}"/>`,
+    )
+    const write = (raw: string, baseline: number, style: string) => {
+      const escaped = raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      parts.push(`<text x="${x + 16}" y="${baseline}" ${style}>${escaped}</text>`)
+    }
+    heading.forEach((s, i) =>
+      write(s, y + 23 + i * 19, `font-size="14" font-weight="600" fill="${active ? accent : '#51656a'}"`),
+    )
+    detail.forEach((s, i) => write(s, y + 26 + heading.length * 19 + i * 21, 'font-size="16" fill="#16292a"'))
+    return y + height
+  }
+  const down = (x: number, y: number, color = edge) => path(`M${x} ${y}v22m-5 -6l5 6 5 -6`, color)
+  let bottom = box(10, 10, width - 20, 'Input', flow.input)
+  down(mid, bottom)
+  bottom = box(10, bottom + 24, width - 20, 'Rule', flow.rule, true)
+  const fork = bottom + 16
+  let spine = fork
+  const branch = flow.kind === 'branch'
+  if (!sequence && !split) path(`M${mid} ${bottom}V${fork}H20`, branch ? accent : edge)
+  if (split) path(`M${mid} ${bottom}V${fork}`, branch ? accent : edge)
+  flow.cases.forEach(([label, outcome], i) => {
+    const active = branch && selected === i
+    const color = active ? accent : edge
+    const title = sequence ? `${i + 1}. ${label}` : branch ? `Case ${i + 1} · ${label}` : label
+    if (split) {
+      const center = i ? mid * 1.5 : mid * 0.5
+      path(`M${mid} ${fork}H${center}`, color)
+      down(center, fork, color)
+      bottom = Math.max(bottom, box(i * mid + 10, fork + 24, mid - 20, title, outcome, active))
+    } else if (sequence) {
+      down(mid, bottom)
+      bottom = box(10, bottom + 24, width - 20, title, outcome)
+    } else {
+      const y = bottom + (i ? 12 : 32)
+      path(`M20 ${spine}V${y + 28}`, branch && i <= selected ? accent : edge)
+      spine = y + 28
+      path(`M20 ${spine}h22m-6 -5l6 5 -6 5`, color)
+      bottom = box(44, y, width - 54, title, outcome, active)
+    }
+  })
+  const height = bottom + 10
+  const source = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="Helvetica,Arial,sans-serif"><rect width="${width}" height="${height}" rx="12" fill="#f3f7f7"/>${parts.join('')}</svg>`
+  const alt = [flow.input, flow.rule, ...flow.cases.map(pair => pair.join(' → '))]
+  if (flow.kind === 'branch') alt.push('Selected: ' + flow.cases[selected]?.[0])
+  return { source, alt: alt.join('. ') }
+}
+
+const diagramTab = (
+  { Text, Button, Box, Svg }: any,
+  columns: number,
+  value: Card,
+  state: string,
+  select: (next: string) => unknown,
+) => {
   const flow = value.flow
   const c = value.change ?? {}
   const key = 'diagram:' + (value.attempt ?? '') + ':' + (value.round ?? 0) + ':'
-  const selected = state.startsWith(key) ? Number(state.slice(key.length)) : 0
+  const [index, detail] = state.startsWith(key) ? state.slice(key.length).split(':') : []
+  const selected = flow?.cases[Number(index)] ? Number(index) : 0
+  const expanded = detail === 'open'
+  const show = (i: number, open: boolean) => select(key + i + (open ? ':open' : ''))
   const rows = []
-  if (value.phase) rows.push(<Text dimColor>{value.phase + (value.round ? ' · round ' + value.round : '')}</Text>)
+  if (value.phase)
+    rows.push(<Text dimColor>{value.phase + (value.round ? ' · round ' + value.round : '')}</Text>)
   if (flow) {
-    rows.push(<Text bold>{flow.input}</Text>, <Text color="cyan">{flow.rule}</Text>)
-    flow.cases.forEach(([label, outcome], i) => {
-      if (flow.kind === 'branch') {
+    if (Svg) {
+      if (flow.kind === 'branch' && flow.cases.length > 1) {
+        const fit = flow.cases.reduce((n, [label]) => n + label.length + 5, 0) <= columns
         rows.push(
-          <Button key={'case-' + i} variant={i === selected ? 'primary' : 'secondary'} onPress={() => select(key + i)}>
-            {label}
-          </Button>,
-          <Text bold={i === selected}>{'  → ' + outcome}</Text>,
+          <Box flexDirection="row" gap={1}>
+            {flow.cases.map(([label], i) => (
+              <Button
+                key={'case-' + i}
+                variant={i === selected ? 'primary' : 'secondary'}
+                onPress={() => show(i, expanded)}
+              >
+                {fit ? label : 'Case ' + (i + 1)}
+              </Button>
+            ))}
+          </Box>,
         )
-      } else {
-        const step = flow.kind === 'sequence' ? (i + 1) + '. ' : '• '
-        rows.push(<Text>{step + label + ' → ' + outcome}</Text>)
       }
-    })
+      const diagram = flowDiagram(flow, selected, columns)
+      rows.push(<Svg source={diagram.source} alt={diagram.alt} />)
+    } else {
+      rows.push(<Text bold>{flow.input}</Text>, <Text color="cyan">{flow.rule}</Text>)
+      flow.cases.forEach(([label, outcome], i) => {
+        if (flow.kind === 'branch') {
+          rows.push(
+            <Button
+              key={'case-' + i}
+              variant={i === selected ? 'primary' : 'secondary'}
+              onPress={() => show(i, expanded)}
+            >
+              {label}
+            </Button>,
+            <Text bold={i === selected}>{'  → ' + outcome}</Text>,
+          )
+        } else {
+          const step = flow.kind === 'sequence' ? i + 1 + '. ' : '• '
+          rows.push(<Text>{step + label + ' → ' + outcome}</Text>)
+        }
+      })
+    }
     if (flow.same) rows.push(<Text>{'Unchanged · ' + flow.same}</Text>)
-    if (flow.refs?.length) rows.push(<Text dimColor>{flow.refs.join(' · ')}</Text>)
+  } else if (value.phase === 'updating' && !value.final) {
+    rows.push(<Text bold>Waiting for the revised explanation…</Text>)
   } else {
     const summary = c.CHANGE || c.CHOICE || c.CAUSE
-    rows.push(<Text bold>{summary || (value.final ? 'No explanation supplied' : 'Waiting for the writer’s explanation…')}</Text>)
+    const fallback =
+      value.result?.stop ||
+      (value.final ? 'No explanation supplied' : 'Waiting for the writer’s explanation…')
+    rows.push(<Text bold>{summary || fallback}</Text>)
     if (c.PLACE || c.OWNER) rows.push(<Text dimColor>{c.PLACE || c.OWNER}</Text>)
   }
-  if (value.proof?.length) rows.push(<Text bold>Checks</Text>)
+  const commands = []
   for (const p of value.proof ?? []) {
     const color = p.tone === 'ok' ? 'green' : p.tone === 'bad' ? 'red' : undefined
-    rows.push(<Text color={color}>{p.text}</Text>)
+    const split = /^Tests (?:pass|fail|also failed on base|skipped) · /.test(p.text)
+      ? p.text.indexOf(' · ')
+      : -1
+    if (split >= 0) commands.push(p.text.slice(split + 3))
+    rows.push(<Text color={color}>{split >= 0 ? p.text.slice(0, split) : p.text}</Text>)
   }
-  if (value.files?.length) {
+  const files = value.files ?? []
+  if (files.length || flow?.refs?.length || commands.length) {
     const counts = value.counts
-    const split = counts ? ' · ' + counts.source + ' source · ' + counts.tests + ' tests' : ''
-    rows.push(<Text bold>{value.files.length + ' changed files' + split}</Text>)
-    for (const f of value.files) rows.push(<Text dimColor>{f.name + ' +' + f.added + ' −' + f.removed}</Text>)
+    const total = files.length
+      ? ' · ' + files.length + (files.length === 1 ? ' changed file' : ' changed files')
+      : ''
+    rows.push(
+      <Button key="details" variant="secondary" onPress={() => show(selected, !expanded)}>
+        {(expanded ? 'Hide details' : 'Show details') + total}
+      </Button>,
+    )
+    if (expanded) {
+      for (const command of commands) rows.push(<Text dimColor>{command}</Text>)
+      for (const ref of flow?.refs ?? []) rows.push(<Text>{ref}</Text>)
+      if (counts) rows.push(<Text bold>{counts.source + ' source · ' + counts.tests + ' tests'}</Text>)
+      for (const f of files) rows.push(<Text dimColor>{f.name + ' +' + f.added + ' −' + f.removed}</Text>)
+    }
   }
   return rows
 }
@@ -217,20 +413,20 @@ const summaryTab = (Text: any, value: Card) => {
   ]
 }
 
-let isOpened = false // this module has put the pane up since it loaded
-let follower: { cancel: () => void } | undefined // the one run the pane follows
-
 async function openPane($: any): Promise<boolean> {
-  isOpened = true
   try {
     const placed = await $.ui.open({ id: PANE, title: 'Harness' })
     return placed.isPlaced !== false
   } catch {
-    return false // no surface seats a pane here: the card and status line remain
+    return false // the card and status line remain available
   }
 }
 
 export const register: Register = on => {
+  let follower: { cancel: () => void } | undefined
+  let opened = false
+  let openedForPrompt = false
+
   on('session.start', async ($, e, next) => {
     try {
       await $.tool.register({
@@ -248,9 +444,9 @@ export const register: Register = on => {
   })
 
   on('tool.run', { tool: 'mcp__myharness__harness_progress' }, async $ => {
-    const isPlaced = await openPane($)
+    opened = await openPane($)
     const { value } = await $.state.get(panel)
-    const text = isPlaced
+    const text = opened
       ? value
         ? `The Harness progress pane is open. Now: ${value.head}.`
         : 'The Harness progress pane is open, waiting for the run to start.'
@@ -264,23 +460,24 @@ export const register: Register = on => {
     if (ENTRY.test(e.text)) {
       await $.state.set(panel, null)
       await $.state.set(tab, 'progress')
-      await openPane($)
+      opened = await openPane($)
+      openedForPrompt = opened
     }
     return next(e)
   }).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    const match = HARNESS.exec(e.command)
+    const match = harnessCommand(e.command)
     if (!match) {
       return next(e)
     }
-    const isRun = match[1] === 'run'
+    const isRun = match.verb === 'run'
     const card = { plugin: 'myharness', key: 'cards', id: e.tool_use_id } as const
     const since = await $.clock.now()
     const state = (await $.env.get('XDG_STATE_HOME')) || `${await $.env.get('HOME')}/.local/state`
     // The task this call follows: named in the command, or else the first fresh `latest` note,
     // then kept, so a later run elsewhere never takes over this card.
-    let task = TASK.exec(match[2] ?? '')?.[1]
+    let task = match.task
 
     const look = async (): Promise<Card | null> => {
       try {
@@ -395,9 +592,14 @@ export const register: Register = on => {
     // The pane follows the run to its result, not just while this command lasts: a run started
     // in the background, or one that ends this command with `still running`, goes on.
     follower?.cancel()
-    if (!isOpened) {
-      void openPane($)
+    // A prompt and its first run share one open. A later run may need a new
+    // pane, but polling the same run must respect a manually closed panel.
+    if (isRun && !openedForPrompt) {
+      await $.state.set(panel, null)
+      await $.state.set(tab, 'progress')
     }
+    if (!opened || (isRun && !openedForPrompt)) opened = await openPane($)
+    if (isRun) openedForPrompt = false
     const startedAt = since
     let endedAt = 0
     let isBusy = false
@@ -434,7 +636,7 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e)) // progress never stops the command; replay-safe once it ran
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e) as any
+    const { Box, Text, Button, Svg } = $.ui.resolve(e) as any
     const { value } = await $.state.get(panel)
     if (!value) {
       return (
@@ -473,7 +675,13 @@ export const register: Register = on => {
           {value.head}
         </Text>
         {shown === 'diagram'
-          ? diagramTab(Text, Button, value, current, next => $.state.set(tab, next))
+          ? diagramTab(
+              { Text, Button, Box, Svg: e.surface === 'desktop' ? Svg : undefined },
+              e.props.bodyColumns,
+              value,
+              current,
+              next => $.state.set(tab, next),
+            )
           : shown === 'summary'
             ? summaryTab(Text, value)
             : stepRows(Text, value)}

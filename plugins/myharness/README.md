@@ -107,7 +107,10 @@ a completed capture. Checks show the command, reviewer verdict and remaining unc
 separately. A source location is checked against the capture for existence and line range.
 It does not prove a claim. This adds a small prompt and response cost, with no new model turn.
 
-- Claude Code uses native rows and case buttons on desktop and in the terminal.
+- Claude Code draws a connected flow on desktop and shows text rows in the terminal.
+  Select a branch to highlight it. Show details expands commands, sources and changed files.
+  A new run opens the pane even when Claude stores the launcher in a shell variable first.
+  Waiting for the same run leaves a manually closed pane closed.
 - Codex uses the MCP Apps widget. Antigravity uses the harness_progress sidecar.
   Both support keyboard selection and expandable file lists.
 - Gemini CLI uses harness watch or harness diagram with a task ID. All cases remain visible.

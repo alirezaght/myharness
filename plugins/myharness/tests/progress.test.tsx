@@ -120,6 +120,11 @@ test('a command that only mentions harness draws nothing, even while a run is li
     'git commit -m "fix harness run output"',
     'grep -rn "harness wait" .',
     `echo harness run ${TASK}`,
+    `H="/bin/other" && "$H" run ${TASK}`,
+    `H=/scripts/harness && H=/bin/other && "$H" run ${TASK}`,
+    `H=/scripts/harness && "$OTHER" run ${TASK}`,
+    `H=/scripts/harness && echo "$H" wait ${TASK}`,
+    `harness amend ${TASK} <<'END'\nharness run ${TASK}\nEND`,
   ]) {
     const call = $.tool.call({ tool: 'Bash', command })
     await w.clock.advance(3000)
@@ -131,6 +136,50 @@ test('a command that only mentions harness draws nothing, even while a run is li
   }
   expect(w.reads()).toBe(0)
   expect(w.statuses).toEqual([])
+  expect(w.opened).toEqual([])
+})
+
+test('a launcher stored in a shell variable opens the pane and tracks the named run after an amendment', async ($, on) => {
+  const w = world(on, {
+    [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 1000 },
+    [VIEW]: running,
+  })
+  const command = `cd /repo && H="/Users/dev/Application Support/Claude/scripts/harness" && "$H" amend ${TASK} <<'EOF'
+Use the chosen option.
+EOF
+"$H" run ${TASK} --intake answered --plugin-wait`
+  const call = $.tool.call({ tool: 'Bash', command })
+  await w.clock.advance(1000)
+  expect(w.opened).toEqual(['harness'])
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const row = await $.ui.mount({ ...ROW, surface: 'desktop', props: { ...ROW.props, tool_use_id: w.id() } })
+  for (const ui of [pane, row]) {
+    expect((await ui.find({ type: 'Text', text: /^harness / }))?.text).toContain(TASK)
+    expect((await ui.find({ type: 'Text', text: /→/ }))?.text).toContain('checks and review')
+    await ui.unmount()
+  }
+  await w.clock.advance(5000)
+  await call
+})
+
+test('each new run can open a pane in the same session, waits do not reopen it', async ($, on) => {
+  const w = world(on, {
+    [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 1000 },
+    [VIEW]: running,
+  })
+  for (const command of [
+    `cd /repo && H="/my plugins/scripts/harness" && "$H" run ${TASK} --plugin-wait`,
+    `tool='/my plugins/scripts/harness'; "\${tool}" wait ${TASK} --plugin-wait`,
+    `harness run ${TASK}`,
+  ]) {
+    const calls = w.reads()
+    const call = $.tool.call({ tool: 'Bash', command })
+    await w.clock.advance(6000)
+    await call
+    expect(w.reads()).toBeGreaterThan(calls)
+    expect(w.statuses.at(-1)).toMatch(/checks and review/)
+  }
+  expect(w.opened).toEqual(['harness', 'harness'])
 })
 
 test('the card stays with its own run when another run starts meanwhile, and stops looking once it is over', async ($, on) => {
@@ -299,6 +348,17 @@ test('a harness run started without a /harness prompt opens the pane too', async
   expect(w.opened).toEqual(['harness'])
 })
 
+test('a prompt that could not place a pane retries at launch without blocking the command', async ($, on) => {
+  const w = world(on, {}, false)
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  await $.prompt.submit({ text: '/harness fix rounding', wait: false, origin: { kind: 'composer' } })
+  const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
+  await w.clock.advance(6000)
+  await call
+  expect(w.opened).toEqual(['harness', 'harness'])
+  expect(w.reads()).toBeGreaterThan(0)
+})
+
 test('the model can ask for the pane: the tool opens it and says what the run is doing', async ($, on) => {
   const w = world(on, {
     [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 999 },
@@ -369,7 +429,7 @@ test('the pane has Progress, Diagram and Summary tabs that show the run, its flo
   }
 })
 
-test('the diagram tab shows the solution at a glance: cause, fix, proof and the files', async ($, on) => {
+test('the desktop diagram connects the rule to both outcomes and separates supporting details', async ($, on) => {
   const DIR = '/repo/.git/myharness/tasks/t20261208-110821-1761c2'
   const w = world(on, {
     [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 999 },
@@ -388,40 +448,128 @@ test('the diagram tab shows the solution at a glance: cause, fix, proof and the 
       ],
       edges: [],
     },
-    [`${DIR}/result.json`]: { status: 'approved', rounds: 1, size: { added: 12, removed: 3 }, files: ['billing.py'], solution: { flow: { kind: 'branch', input: 'Charge 150', rule: 'Cap at 100', cases: [['Above 100', 'Pay 100'], ['Otherwise', 'Pay the original amount']], refs: ['billing.py:1'] }, proof: [{ text: 'Tests pass', tone: 'ok' }, { text: 'Review: approved', tone: 'ok' }] } },
+    [`${DIR}/result.json`]: {
+      status: 'approved',
+      rounds: 1,
+      size: { added: 12, removed: 3 },
+      files: ['billing.py'],
+      solution: {
+        flow: {
+          kind: 'branch',
+          input: 'Charge <150> & fees',
+          rule: 'Cap at 100',
+          cases: [
+            ['Above 100', 'Pay 100'],
+            ['Otherwise', 'Pay the original amount'],
+          ],
+          refs: ['billing.py:1'],
+          same: 'Refunds still work',
+        },
+        proof: [
+          { text: 'Tests pass · pytest tests', tone: 'ok' },
+          { text: 'Review: approved', tone: 'ok' },
+        ],
+      },
+    },
   })
   const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
   await w.clock.advance(6000)
   await call
 
-  const desktop = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const desktop = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 90 }, surface: 'desktop' })
   await desktop.press({ key: 'tab-diagram' })
-  expect(await desktop.find({ type: 'Text', text: /Cap at 100/ })).toBeDefined()
-  expect(await desktop.find({ type: 'Text', text: /Pay 100/ })).toBeDefined()
+  const picture = async () => (await desktop.find({ type: 'Svg' }))?.props as { source: string; alt: string }
+  const before = await picture()
+  expect(before.source).toContain('Charge &lt;150&gt; &amp; fees')
+  expect(before.source).toContain('Cap at 100')
+  expect(before.source).toContain('Pay 100')
+  expect(before.source).toContain('Pay the original amount')
+  expect(before.alt).toContain('Above 100 → Pay 100')
+  expect(await desktop.find({ type: 'Text', text: /Refunds still work/ })).toBeDefined()
+  expect(await desktop.find({ type: 'Text', text: /billing.py|pytest/ })).toBeUndefined()
   await desktop.press({ key: 'case-1' })
-  expect(await desktop.find({ type: 'Text', text: /Pay the original amount/ })).toBeDefined()
+  const after = await picture()
+  expect(before.source === after.source).toBe(false)
+  expect(after.alt).toContain('Selected: Otherwise')
   expect(await desktop.find({ type: 'Text', text: /Review: approved/ })).toBeDefined()
+  await desktop.press({ key: 'details' })
+  expect((await picture()).source).toBe(after.source)
   expect(await desktop.find({ type: 'Text', text: /billing.py:1/ })).toBeDefined()
+  expect(await desktop.find({ type: 'Text', text: /billing.py \+12/ })).toBeDefined()
+  expect(await desktop.find({ type: 'Text', text: /pytest tests/ })).toBeDefined()
+  await desktop.press({ key: 'details' })
+  expect(await desktop.find({ type: 'Text', text: /billing.py|pytest/ })).toBeUndefined()
   await desktop.unmount()
 
   const terminal = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await terminal.press({ key: 'tab-diagram' })
+  expect(await terminal.find({ type: 'Svg' })).toBeUndefined()
   expect(await terminal.find({ type: 'Text', text: /Cap at 100/ })).toBeDefined()
+  expect(await terminal.find({ type: 'Text', text: /Pay the original amount/ })).toBeDefined()
   expect(await terminal.find({ type: 'Text', text: /Tests pass/ })).toBeDefined()
   await terminal.unmount()
 })
 
-test('before the writer states its cause the diagram says what it waits for, and the summary hides an empty plan', async ($, on) => {
+test('a narrow pane keeps long labels, orders sequence steps and shows states without numbering them', async ($, on) => {
+  const diagram = VIEW.replace('progress.view', 'progress.diagram')
+  const flow = {
+    kind: 'sequence',
+    input: 'Save a draft',
+    rule: 'Save before publishing',
+    cases: [
+      ['Save', 'Store the draft'],
+      ['Publish', 'x'.repeat(170) + ' complete'],
+    ],
+  }
   const w = world(on, {
+    [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 1000 },
+    [VIEW]: running,
+    [diagram]: { solution: { flow } },
+  })
+  const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
+  await w.clock.advance(1000)
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 40 }, surface: 'desktop' })
+  await ui.press({ key: 'tab-diagram' })
+  const svg = async () => ((await ui.find({ type: 'Svg' }))?.props as { source: string }).source
+  const steps = await svg()
+  expect(steps).toContain('1. Save')
+  expect(steps).toContain('2. Publish')
+  expect(steps.replace(/<[^>]+>/g, '')).toContain('x'.repeat(170) + ' complete')
+  flow.kind = 'state'
+  flow.cases = [
+    ['Draft', 'Can edit'],
+    ['Published', 'Read only'],
+  ]
+  await w.clock.advance(2000)
+  const states = await svg()
+  expect(states).toContain('Can edit')
+  expect(states).toContain('Read only')
+  expect(states.includes('1. Draft')).toBe(false)
+  expect(await ui.find({ type: 'Button', text: /Case 1/ })).toBeUndefined()
+  await ui.unmount()
+  await w.clock.advance(3000)
+  await call
+})
+
+test('the diagram distinguishes a first draft from a revision and hides the previous explanation', async ($, on) => {
+  const files: Record<string, unknown> = {
     [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 999 },
     [VIEW]: { ...finished, final: false },
-  })
+  }
+  const w = world(on, files)
   const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
   await w.clock.advance(3000)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'tab-diagram' })
   expect(await ui.find({ type: 'Text', text: /Waiting for the writer/ })).toBeDefined()
   expect(await ui.find({ type: 'Svg' })).toBeUndefined()
+  files[VIEW.replace('progress.view', 'progress.diagram')] = {
+    change: { CHANGE: 'Old draft' },
+    solution: { round: 2, phase: 'updating' },
+  }
+  await w.clock.advance(1000)
+  expect(await ui.find({ type: 'Text', text: /Waiting for the revised explanation/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Old draft/ })).toBeUndefined()
   await ui.press({ key: 'tab-summary' })
   expect(await ui.find({ type: 'Text', text: /^Plan$/ })).toBeUndefined()
   await ui.unmount()
