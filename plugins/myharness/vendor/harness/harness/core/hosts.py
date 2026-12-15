@@ -310,9 +310,17 @@ def _codex_parse(session, text, log, code):
             reply = item.get("text") or reply
         if e.get("type") == "turn.completed":
             u = e.get("usage") or {}
-            bd["input"] += int(u.get("input_tokens") or 0)
-            bd["cache_read"] += int(u.get("cached_input_tokens") or 0)
-            bd["output"] += int(u.get("output_tokens") or 0)
+
+            # Codex includes cached input in input_tokens and reasoning in output_tokens.
+            def count(key, usage=u):
+                value = usage.get(key) if isinstance(usage, dict) else None
+                return max(0, value) if type(value) is int else 0
+
+            total = count("input_tokens")
+            cached = min(total, count("cached_input_tokens"))
+            bd["input"] += total - cached
+            bd["cache_read"] += cached
+            bd["output"] += count("output_tokens")
     return reply, sum(bd.values()), bd
 
 

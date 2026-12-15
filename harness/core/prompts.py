@@ -28,6 +28,11 @@ CHANGE:
 - OWNER: {owner}{fields}
 - CHANGE: the smallest change, in one or two lines
 - REUSE: the existing code it uses instead of adding
+For a meaningful branch, sequence or state change, add one short line before TEST_COMMAND.
+Use real examples. Omit unsupported claims. Use up to four pairs, in order for a sequence.
+FLOW: {{"kind":"branch|sequence|state","input":"trigger","rule":"decision",\
+"cases":[["condition or actor","outcome or action"]],"same":"unchanged behavior",\
+"refs":["path:line"]}}
 TEST_COMMAND: <the shell command from the repo root that runs automated tests for the changed
 package, or none if none apply (never a release or full artifact build)>"""
 
@@ -92,7 +97,8 @@ line `UNOBSERVABLE: <path>:<line> <why>` (an independent reviewer checks the cla
 ENDING = "the TEST_COMMAND line."
 CHANGE_ENDING = (
     "only the CHANGE block lines that differ for the change you now deliver (always `- CHANGE:`, "
-    "and `- CHOICE:` when your choice changed), then the TEST_COMMAND line last, and no other "
+    "and `- CHOICE:` when your choice changed), then an updated FLOW if useful, "
+    "then the TEST_COMMAND line last, and no other "
     "summary."
 )
 COORDINATION_FINDING = (

@@ -24,7 +24,7 @@ const panel = { plugin: 'myharness', key: 'panel' } as const
 const tab = { plugin: 'myharness', key: 'tab' } as const
 const TABS = [
   ['progress', 'Progress'],
-  ['diagram', 'Diagram'],
+  ['diagram', 'How it works'],
   ['summary', 'Summary'],
 ] as const
 
@@ -39,15 +39,17 @@ type View = {
   final: boolean
   t: number
   meta?: {
+    attempt?: string
     host?: string
     writer_model?: string
     reviewer_model?: string
   }
 }
 type DiagramNode = { label: string; layer: string; added?: number; removed?: number; status?: string }
-type Shared = Pick<Card, 'proof' | 'files'>
+type Shared = Pick<Card, 'proof' | 'files' | 'attempt' | 'phase' | 'round' | 'flow' | 'counts'>
 type Diagram = { solution?: Shared; change?: Record<string, string>; nodes?: DiagramNode[] }
 type Result = {
+  attempt?: string
   solution?: Shared
   status?: string
   rounds?: number
@@ -137,143 +139,48 @@ const stepRows = (Text: any, value: Card) => [
 ]
 
 
-// The Diagram tab: the solution at a glance, as Cause → Fix → Proof, then the files it touches.
-// Drawn from what the run already holds (the writer's CHANGE block, the changed files, the test
-// and review outcome); it costs no model tokens.
-const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-const wrap = (text: string, width: number, lines: number): string[] => {
-  const out: string[] = []
-  let line = ''
-  for (const word of text.replace(/\s+/g, ' ').trim().split(' ')) {
-    if (line && line.length + 1 + word.length > width) {
-      out.push(line)
-      line = word
-    } else {
-      line = line ? `${line} ${word}` : word
-    }
-  }
-  if (line) {
-    out.push(line)
-  }
-  return out.length > lines ? [...out.slice(0, lines - 1), `${out[lines - 1]!.slice(0, width - 1)}…`] : out
-}
-const mid = (t: string, n: number) =>
-  t.length > n ? `${t.slice(0, Math.ceil((n - 1) / 2))}…${t.slice(t.length - Math.floor((n - 1) / 2))}` : t
-const one = (text?: string) => (text ?? '').replace(/^[-\s]+/, '')
-
-const proofLines = (value: Card): { text: string; tone: 'ok' | 'bad' | 'wait' }[] => {
-  return value.proof ?? [{ text: 'Checks unavailable', tone: 'wait' }]
-}
-
-const fileChips = (value: Card) => (value.files ?? []).map(f => `${f.name} +${f.added} −${f.removed}`)
-
-function solutionSvg(value: Card): string {
+// Native rows wrap to the pane width and expose each alternative on both surfaces.
+const diagramTab = (Text: any, Button: any, value: Card, state: string, select: (next: string) => unknown) => {
+  const flow = value.flow
   const c = value.change ?? {}
-  const W = 236
-  const GAP = 44
-  const X = [20, 20 + W + GAP, 20 + 2 * (W + GAP)]
-  const TOP = 40
-  const H = 176
-  const files = fileChips(value)
-  const chipRows = Math.ceil(Math.min(files.length, 9) / 3)
-  const height = TOP + H + (chipRows > 0 ? 30 + chipRows * 30 : 0) + 24
-  const width = X[2]! + W + 20
-  const out: string[] = [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" font-family="-apple-system,Helvetica,Arial,sans-serif">`,
-    '<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#64748b"/></marker></defs>',
-    `<rect width="${width}" height="${height}" rx="10" fill="#ffffff" stroke="#e2e8f0"/>`,
-  ]
-  const proof = proofLines(value)
-  const tone = { ok: '#15803d', bad: '#b91c1c', wait: '#64748b' }
-  const cards: { x: number; title: string; fill: string; edge: string; body: string[]; note: string }[] = [
-    {
-      x: X[0]!,
-      title: 'CAUSE',
-      fill: '#fef2f2',
-      edge: '#dc2626',
-      body: wrap(one(c.CAUSE) || 'the writer states the cause first', 32, 5),
-      note: c.OWNER ? `owner: ${one(c.OWNER)}` : '',
-    },
-    {
-      x: X[1]!,
-      title: 'FIX',
-      fill: '#eff6ff',
-      edge: '#2563eb',
-      body: wrap(one(c.CHANGE) || one(c.CHOICE) || 'the smallest change that fixes it', 32, 5),
-      note: c.PLACE ? `where: ${one(c.PLACE)}` : c.REUSE ? `reuses: ${one(c.REUSE)}` : '',
-    },
-    { x: X[2]!, title: 'PROOF', fill: '#f0fdf4', edge: '#16a34a', body: [], note: '' },
-  ]
-  out.push(`<text x="20" y="26" font-size="12" font-weight="700" fill="#0f172a">${esc(wrap(value.task ?? value.head, 90, 1)[0] ?? '')}</text>`)
-  cards.forEach((card, i) => {
-    out.push(`<rect x="${card.x}" y="${TOP}" width="${W}" height="${H}" rx="10" fill="${card.fill}" stroke="${card.edge}" stroke-width="1.5"/>`)
-    out.push(`<text x="${card.x + 14}" y="${TOP + 22}" font-size="11" font-weight="700" letter-spacing=".08em" fill="${card.edge}">${card.title}</text>`)
-    if (i < 2) {
-      card.body.forEach((line, n) => {
-        out.push(`<text x="${card.x + 14}" y="${TOP + 46 + n * 18}" font-size="12.5" fill="#0f172a">${esc(line)}</text>`)
-      })
-      if (card.note) {
-        wrap(card.note, 36, 2).forEach((line, n) => {
-          out.push(`<text x="${card.x + 14}" y="${TOP + H - 30 + n * 14}" font-size="11" fill="#475569">${esc(mid(line, 36))}</text>`)
-        })
+  const key = 'diagram:' + (value.attempt ?? '') + ':' + (value.round ?? 0) + ':'
+  const selected = state.startsWith(key) ? Number(state.slice(key.length)) : 0
+  const rows = []
+  if (value.phase) rows.push(<Text dimColor>{value.phase + (value.round ? ' · round ' + value.round : '')}</Text>)
+  if (flow) {
+    rows.push(<Text bold>{flow.input}</Text>, <Text color="cyan">{flow.rule}</Text>)
+    flow.cases.forEach(([label, outcome], i) => {
+      if (flow.kind === 'branch') {
+        rows.push(
+          <Button key={'case-' + i} variant={i === selected ? 'primary' : 'secondary'} onPress={() => select(key + i)}>
+            {label}
+          </Button>,
+          <Text bold={i === selected}>{'  → ' + outcome}</Text>,
+        )
+      } else {
+        const step = flow.kind === 'sequence' ? (i + 1) + '. ' : '• '
+        rows.push(<Text>{step + label + ' → ' + outcome}</Text>)
       }
-    } else {
-      proof.forEach((line, n) => {
-        out.push(`<text x="${card.x + 14}" y="${TOP + 50 + n * 26}" font-size="14" font-weight="600" fill="${tone[line.tone]}">${line.tone === 'ok' ? '✓' : line.tone === 'bad' ? '✗' : '…'} ${esc(line.text)}</text>`)
-      })
-      const r = value.result
-      const size = r?.added !== undefined ? `+${r.added} −${r.removed ?? 0} lines` : ''
-      const count = value.files ? `${value.files.length} file(s)` : ''
-      out.push(`<text x="${card.x + 14}" y="${TOP + H - 14}" font-size="11" fill="#475569">${esc([count, size].filter(Boolean).join(' · '))}</text>`)
-    }
-    if (i < 2) {
-      const x1 = card.x + W
-      out.push(`<path d="M${x1 + 4} ${TOP + H / 2} L${x1 + GAP - 6} ${TOP + H / 2}" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#a)"/>`)
-    }
-  })
-  if (files.length > 0) {
-    const y0 = TOP + H + 24
-    out.push(`<text x="20" y="${y0}" font-size="11" font-weight="700" letter-spacing=".08em" fill="#64748b">FILES</text>`)
-    files.slice(0, 9).forEach((chip, n) => {
-      const x = 20 + (n % 3) * (W + GAP)
-      const y = y0 + 10 + Math.floor(n / 3) * 30
-      out.push(`<rect x="${x}" y="${y}" width="${W}" height="24" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/>`)
-      out.push(`<text x="${x + 10}" y="${y + 16}" font-size="11.5" fill="#0f172a">${esc(chip.length > 36 ? `${chip.slice(0, 16)}…${chip.slice(-19)}` : chip)}</text>`)
     })
-    if (files.length > 9) {
-      out.push(`<text x="${width - 20}" y="${y0}" font-size="11" text-anchor="end" fill="#64748b">+${files.length - 9} more</text>`)
-    }
+    if (flow.same) rows.push(<Text>{'Unchanged · ' + flow.same}</Text>)
+    if (flow.refs?.length) rows.push(<Text dimColor>{flow.refs.join(' · ')}</Text>)
+  } else {
+    const summary = c.CHANGE || c.CHOICE || c.CAUSE
+    rows.push(<Text bold>{summary || (value.final ? 'No explanation supplied' : 'Waiting for the writer’s explanation…')}</Text>)
+    if (c.PLACE || c.OWNER) rows.push(<Text dimColor>{c.PLACE || c.OWNER}</Text>)
   }
-  out.push('</svg>')
-  return out.join('')
-}
-
-const diagramTab = (Text: any, value: Card, Svg?: any) => {
-  const c = value.change ?? {}
-  if (!c.CAUSE && !c.CHANGE && !c.CHOICE) {
-    return [
-      <Text dimColor>{'  The solution is drawn once the writer has stated its cause and change.'}</Text>,
-      value.task ? <Text dimColor>{`  task: ${value.task}`}</Text> : null,
-    ]
+  if (value.proof?.length) rows.push(<Text bold>Checks</Text>)
+  for (const p of value.proof ?? []) {
+    const color = p.tone === 'ok' ? 'green' : p.tone === 'bad' ? 'red' : undefined
+    rows.push(<Text color={color}>{p.text}</Text>)
   }
-  if (Svg) {
-    const proof = proofLines(value)
-    return [
-      <Svg
-        source={solutionSvg(value)}
-        alt={`Cause: ${one(c.CAUSE)}. Fix: ${one(c.CHANGE) || one(c.CHOICE)}. ${proof.map(p => p.text).join(', ')}.`}
-      />,
-    ]
+  if (value.files?.length) {
+    const counts = value.counts
+    const split = counts ? ' · ' + counts.source + ' source · ' + counts.tests + ' tests' : ''
+    rows.push(<Text bold>{value.files.length + ' changed files' + split}</Text>)
+    for (const f of value.files) rows.push(<Text dimColor>{f.name + ' +' + f.added + ' −' + f.removed}</Text>)
   }
-  const proof = proofLines(value)
-  return [
-    <Text color="red">{`  cause  ${one(c.CAUSE)}`}</Text>,
-    c.OWNER ? <Text dimColor>{`         owner: ${one(c.OWNER)}`}</Text> : null,
-    <Text color="cyan">{`  fix    ${one(c.CHANGE) || one(c.CHOICE)}`}</Text>,
-    c.PLACE ? <Text dimColor>{`         where: ${one(c.PLACE)}`}</Text> : null,
-    <Text color={proof.every(p => p.tone === 'ok') ? 'green' : undefined}>{`  proof  ${proof.map(p => p.text).join(' · ')}`}</Text>,
-    ...(fileChips(value).length > 0 ? [<Text dimColor>{`  files  ${fileChips(value).join(', ')}`}</Text>] : []),
-  ]
+  return rows
 }
 
 const summaryTab = (Text: any, value: Card) => {
@@ -401,18 +308,17 @@ export const register: Register = on => {
         let change: Record<string, string> | undefined
         let shared: Shared | undefined
         let files: Card['files']
-        let tests: Card['tests']
         try {
           const diagramPath = found.view.replace(/progress\.view\.json$/, 'progress.diagram.json')
           if (diagramPath !== found.view) {
             const parsed: Diagram = JSON.parse(await $.fs.read(diagramPath))
+            if (v.meta?.attempt && v.meta.attempt !== parsed.solution?.attempt) return null
             shared = parsed.solution
             change = parsed.change
             const nodes = Array.isArray(parsed.nodes) ? parsed.nodes : []
             files = nodes
               .filter(n => n.layer === 'changed')
               .map(n => ({ name: n.label, added: n.added ?? 0, removed: n.removed ?? 0 }))
-            tests = 'unknown'
             if (parsed.change?.CHANGE) planSummary = firstLine(parsed.change.CHANGE)
           }
         } catch {
@@ -423,7 +329,8 @@ export const register: Register = on => {
         try {
           const specPath = found.view.replace(/progress\.view\.json$/, 'spec.md')
           if (specPath !== found.view) {
-            spec = (await $.fs.read(specPath)).trim()
+            const requestPath = v.meta?.attempt ? specPath.replace(/spec\.md$/, 'attempt.md') : specPath
+            spec = (await $.fs.read(requestPath)).trim()
             taskSummary = firstLine(spec)
           }
         } catch {
@@ -437,6 +344,7 @@ export const register: Register = on => {
             result = undefined
           }
         }
+        if (v.final && v.meta?.attempt && result?.attempt !== v.meta.attempt) return null
         const marker = '\n\nClarified with the developer:\n'
         const cut = spec.indexOf(marker)
         const models =
@@ -457,7 +365,11 @@ export const register: Register = on => {
           change: change ?? {},
           files: result?.solution?.files ?? shared?.files ?? files,
           proof: result?.solution?.proof ?? shared?.proof,
-          tests,
+          flow: result?.solution?.flow ?? shared?.flow,
+          counts: result?.solution?.counts ?? shared?.counts,
+          phase: result?.solution?.phase ?? shared?.phase,
+          round: result?.solution?.round ?? shared?.round,
+          attempt: v.meta?.attempt,
           result: result && summarize(result),
         }
       } catch {
@@ -522,7 +434,7 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e)) // progress never stops the command; replay-safe once it ran
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Svg } = $.ui.resolve(e) as any
+    const { Box, Text, Button } = $.ui.resolve(e) as any
     const { value } = await $.state.get(panel)
     if (!value) {
       return (
@@ -542,7 +454,8 @@ export const register: Register = on => {
         </Box>
       )
     }
-    const { value: shown = 'progress' } = await $.state.get(tab)
+    const { value: current = 'progress' } = await $.state.get(tab)
+    const shown = current.split(':')[0]
     return (
       <Box flexDirection="column">
         <Box flexDirection="row" gap={1}>
@@ -560,7 +473,7 @@ export const register: Register = on => {
           {value.head}
         </Text>
         {shown === 'diagram'
-          ? diagramTab(Text, value, e.surface === 'terminal' ? undefined : Svg)
+          ? diagramTab(Text, Button, value, current, next => $.state.set(tab, next))
           : shown === 'summary'
             ? summaryTab(Text, value)
             : stepRows(Text, value)}

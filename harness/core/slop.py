@@ -23,7 +23,6 @@ line checks apply to every source language.
 import ast
 import re
 from collections import defaultdict
-from pathlib import PurePosixPath
 
 from . import context, coordination, polyglot
 from . import files as classify
@@ -159,36 +158,53 @@ def _ast_shingles(code_lines):
     return {tuple(tokens[i : i + 3]) for i in range(len(tokens) - 2)}
 
 
+def _fingerprints(graph, symbols):
+    if not symbols:
+        return
+    paths = dict.fromkeys(s.path for s in symbols)
+    texts = context.read_blobs(graph.repo, dict.fromkeys(graph.blobs[p] for p in paths))
+    lines = {p: texts.get(graph.blobs[p], "").splitlines() for p in paths}
+    for s in symbols:
+        yield s, _ast_shingles(lines[s.path][s.line - 1 : s.end])
+
+
 def _duplicates(new, old, fresh, rows):
     """Flag newly added functions whose normalized AST matches an existing function (#326)."""
-    texts = {}
 
-    def raw_lines(g, s):
-        if (g.commit, s.path) not in texts:
-            texts[(g.commit, s.path)] = g.text(s.path).splitlines()
-        return texts[(g.commit, s.path)][s.line - 1 : s.end]
+    def eligible(symbol):
+        return (
+            not symbol.test
+            and symbol.kind == "function"
+            and symbol.end - symbol.line + 1 >= DUP_MIN_LINES
+        )
 
-    by_pkg = defaultdict(list)
-    for o in old.symbols:
-        if (
-            not o.test
-            and o.kind == "function"
-            and o.path.endswith(".py")
-            and (o.end - o.line + 1) >= DUP_MIN_LINES
-        ):
-            sh = _ast_shingles(raw_lines(old, o))
+    def package(symbol):
+        return symbol.path.rpartition("/")[0]
+
+    candidates = [s for s in fresh if eligible(s)]
+    if not candidates:
+        return []
+    packages = {package(s) for s in candidates}
+    # Graphs are immutable per capture. Cache normalized fingerprints only, never source.
+    by_pkg = old.duplicate_index
+    missing = packages - by_pkg.keys()
+    if missing:
+        baseline = [
+            o
+            for o in old.symbols
+            if eligible(o) and o.path.endswith(".py") and package(o) in missing
+        ]
+        buckets = {pkg: [] for pkg in missing}
+        for o, sh in _fingerprints(old, baseline):
             if sh:
-                by_pkg[PurePosixPath(o.path).parent.as_posix()].append((o, sh))
-
+                buckets[package(o)].append((o, sh))
+        by_pkg.update(buckets)
     out = []
-    for s in fresh:
-        if s.kind != "function" or (s.end - s.line + 1) < DUP_MIN_LINES:
-            continue
-        pkg = PurePosixPath(s.path).parent.as_posix()
+    for s, sh in _fingerprints(new, [s for s in candidates if by_pkg[package(s)]]):
+        pkg = package(s)
         pool = by_pkg.get(pkg)
         if not pool:
             continue
-        sh = _ast_shingles(raw_lines(new, s))
         if not sh:
             continue
         best_sim, best_other = 0.0, None

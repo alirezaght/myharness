@@ -56,7 +56,12 @@ class FakeTSParser:
 
     def parse(self, src_bytes):
         imp_src = _mk(src_bytes, "string", "'./db'")
-        imp = _mk(src_bytes, "import_statement", "import { query } from './db';", fields={"source": imp_src})
+        imp = _mk(
+            src_bytes,
+            "import_statement",
+            "import { query } from './db';",
+            fields={"source": imp_src},
+        )
 
         cfg_id = _mk(src_bytes, "identifier", "MAX_ITEMS")
         cfg_decl = _mk(
@@ -236,9 +241,7 @@ def test_repo_local_rules_loaded_and_flagged_by_risk_scan(tmp_path):
     git(repo, "commit", "-qm", "add rules")
     base = git(repo, "rev-parse", "HEAD")
 
-    (repo / "app.py").write_text(
-        "def fetch_orders(db):\n    return db.raw_sql('select 1')\n"
-    )
+    (repo / "app.py").write_text("def fetch_orders(db):\n    return db.raw_sql('select 1')\n")
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "use raw_sql")
     commit = git(repo, "rev-parse", "HEAD")
@@ -248,7 +251,9 @@ def test_repo_local_rules_loaded_and_flagged_by_risk_scan(tmp_path):
     assert "scoped_query" in risk.evidence(sigs)
 
 
-def test_evolve_end_to_end_mine_replay_branch_propose_outcomes_and_reject(tmp_path, monkeypatch, capsys):
+def test_evolve_end_to_end_mine_replay_branch_propose_outcomes_and_reject(
+    tmp_path, monkeypatch, capsys
+):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     repo = _init_repo(tmp_path)
     store = Store(repo)
@@ -257,9 +262,7 @@ def test_evolve_end_to_end_mine_replay_branch_propose_outcomes_and_reject(tmp_pa
     # Seed 3 recurring reviewer findings referencing `raw_sql` + captured diffs, plus 2 clean diffs
     for i in range(3):
         t = store.create(f"Task {i}")
-        (repo / "app.py").write_text(
-            f"def fetch_orders_{i}(db):\n    return db.raw_sql('q{i}')\n"
-        )
+        (repo / "app.py").write_text(f"def fetch_orders_{i}(db):\n    return db.raw_sql('q{i}')\n")
         git(repo, "add", "app.py")
         git(repo, "commit", "-qm", f"task {i}")
         c_sha = git(repo, "rev-parse", "HEAD")

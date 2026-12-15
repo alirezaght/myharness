@@ -278,6 +278,7 @@ class Run:
         )
         self.rounds = rounds
         self.log = log
+        self.started = time.monotonic()
         self.stages = []
         self.notes = []
         self.reviewers = []
@@ -314,11 +315,30 @@ class Run:
     def graph(self, commit):
         """Cached `context.Graph` for `commit` within this run (#321)."""
         if commit not in self._graphs:
+            start = time.monotonic()
             self._graphs[commit] = context.Graph(self.store, self.repo, commit)
+            graph = self._graphs[commit]
+            self.stage(
+                "graph",
+                start,
+                parsed=graph.parsed,
+                cached=len(graph.blobs) - graph.parsed,
+                retained=len(self._graphs),
+                commit=commit,
+            )
         return self._graphs[commit]
 
     def stage(self, name, started, **extra):
-        self.stages.append(dict(stage=name, seconds=round(time.time() - started, 1), **extra))
+        end = time.monotonic()
+        self.stages.append(
+            dict(
+                stage=name,
+                start=round(started - self.started, 3),
+                end=round(end - self.started, 3),
+                seconds=round(end - started, 3),
+                **extra,
+            )
+        )
         self.store.event(self.task, name, **extra)
 
     def note(self, stop):
@@ -328,14 +348,14 @@ class Run:
         """A context packet, saved with the task; never fails the run."""
         if not self.use_context:
             return ""
-        started = time.time()
+        started = time.monotonic()
         try:
             text, stats = build()
         except Exception as exc:  # noqa: BLE001 - context helps; it must never stop a run
             self.note(Stop("context_unavailable", f"{type(exc).__name__}: {exc}"[:300]))
             return ""
         (self.folder / f"context-{role}.md").write_text(text)
-        stats = dict(stats, seconds=round(time.time() - started, 2))
+        stats = dict(stats, seconds=round(time.monotonic() - started, 2))
         self.stage("context", started, role=role, chars=stats["chars"])
         return text, stats
 
@@ -372,7 +392,7 @@ class Run:
         """Run the tests on the capture. A command that does not exist here (exit 127, e.g. a
         `py -3.14` copied from the repo's docs) is replaced by the first of `fallbacks` that
         exists: a test command the writer already ran and passed (#337)."""
-        started = time.time()
+        started = time.monotonic()
         with checks.frozen_copy(self.repo, commit, changed=changed) as tree:
             tests = checks.run_tests(command, tree, self.repo)
             if tests["exit"] == 127:
@@ -431,7 +451,7 @@ class Run:
         killed = result["mutants"] and f", mutants killed {killed_of(result['mutants'])}"
         self.progress.outcome(
             f"checks: {progress.tests(tests['tail'], not tests['passed'])}{killed or ''}"
-            f" ({progress.clock(time.time() - started)})"
+            f" ({progress.clock(time.monotonic() - started)})"
         )
         return result
 
@@ -447,7 +467,14 @@ class Run:
         """Model-free checks on the capture, reusing cached graphs (#321–#327)."""
         if not reviewed:
             return None, None, None, None
-        safely = self.safely
+
+        def safely(name, check):
+            start = time.monotonic()
+            result = self.safely(name, check)
+            if name != "graph":
+                self.stage(name, start)
+            return result
+
         self.coordination = safely(
             "coordination", lambda: coordination.detect(self.repo, base, commit, self.spec)
         )
@@ -456,7 +483,9 @@ class Run:
             self.note(Stop("coordination_patch", keys))
         new_g = safely("graph", lambda: self.graph(commit))
         old_g = safely("graph", lambda: self.graph(base))
+        start = time.monotonic()
         scan = self.scan(base, commit, new_g=new_g, old_g=old_g)
+        self.stage("slop", start)
         risks = safely("risk", lambda: risk.signals(self.repo, base, commit, graph=new_g))
         arch = safely(
             "architecture",
@@ -566,7 +595,7 @@ class Run:
         tq=None,
         answered=None,
     ):
-        started = time.time()
+        started = time.monotonic()
         slim_recheck = bool(since) and not self.review_partial
         packet = self._context(
             f"reviewer{len(self.reviewers) + 1}",
@@ -685,7 +714,7 @@ class Run:
         self.progress.outcome(
             f"review ({model_label}): {verdict or 'no verdict'}, "
             f"{len(findings)} finding(s){f' ({by_kind})' if by_kind else ''}"
-            f" ({progress.clock(time.time() - started)})"
+            f" ({progress.clock(time.monotonic() - started)})"
         )
         return verdict, findings
 
@@ -702,6 +731,7 @@ class Run:
             return self._run_locked()
 
     def _run_locked(self):
+        self.started = time.monotonic()
         row = self.store.begin(self.task)
         self.spec = row["spec"]
         self.identity = dict(attempt=row["attempt"], revision=row["revision"])
@@ -732,6 +762,7 @@ class Run:
                     task=self.task,
                     **self.identity,
                     status="stopped",
+                    seconds=round(time.monotonic() - self.started, 3),
                     stop=stop.record(),
                     stages=self.stages,
                     notes=self.notes,
@@ -741,6 +772,7 @@ class Run:
             raise
 
     def _execute(self):
+        start = time.monotonic()
         try:
             start_head = capture.head(self.repo)
         except subprocess.CalledProcessError:
@@ -760,6 +792,7 @@ class Run:
                 start_ref,
                 f"Harness {self.task} start",
             )
+        self.stage("capture", start, round=0)
         self.progress.stage("preparing the writer's context")
         packet = self._context(
             "writer",
@@ -780,6 +813,7 @@ class Run:
         settled = False
         reviewed = None
         live_edited = []
+        last_diagram = None
         base_graph = self._graphs.get(base)
 
         def on_live_edit(rel_path):
@@ -791,13 +825,17 @@ class Run:
                         self.repo,
                         edited_paths=live_edited,
                         graph=base_graph,
-                        analysis=self.analysis,
-                        stage="live",
+                        identity=identity,
+                        stage="live" if round_ == 1 else "updating",
                     ),
                 )
 
         for round_ in range(1, self.rounds + 1):
-            started = time.time()
+            started = time.monotonic()
+            identity = dict(self.identity, round=round_)
+            if round_ > 1:
+                last_diagram = diagram.read(self.folder)
+                diagram.write(self.folder, diagram.build(identity=identity, stage="updating"))
             self.log(f"harness: round {round_}: writer")
             why = ""
             if round_ > 1:
@@ -828,13 +866,15 @@ class Run:
             except Stop as stop:
                 if round_ == 1 or stop.code != "writer_failed":
                     raise
+                if last_diagram:
+                    diagram.write(self.folder, last_diagram)
                 self.note(Stop("correction_failed", stop.detail[:300]))
                 break
             finally:
                 turn.close()
             self.stage("write", started, round=round_)
             self.progress.outcome(
-                f"writer, round {round_}: done ({progress.clock(time.time() - started)})"
+                f"writer, round {round_}: done ({progress.clock(time.monotonic() - started)})"
             )
             # the findings it answered without a code change: the next review reads the answers
             answered = [
@@ -853,6 +893,7 @@ class Run:
                         f"HEAD moved from {start_head[:12]} to {capture.head(self.repo)[:12]}",
                     )
                 )
+            capture_started = time.monotonic()
             previous = commit
             previous_passed = bool(checked) and checked["tests"]["passed"]
             commit = capture.snapshot(
@@ -868,6 +909,7 @@ class Run:
             if withheld:
                 self.note(Stop("hidden_edit_withheld", ", ".join(sorted(set(withheld)))[:300]))
             changed = capture.changed_files(self.repo, base, commit)
+            self.stage("capture", capture_started, round=round_)
             if missing := blocked_input(reply):
                 # The writer will not guess input it cannot read; another round would repeat the
                 # blocker, so stop here and hand the question to the orchestrator (#338).
@@ -903,7 +945,22 @@ class Run:
             fallbacks = checks.writer_test_commands(turn.ran, turn._edit_seq, self.repo)
             if detected:
                 fallbacks.append(detected)
-            self.analysis = merged(self.analysis, analysis(reply))
+            recent = analysis(reply)
+            self.analysis = merged(self.analysis, recent)
+            flow = diagram.explanation(reply, self.repo, commit)
+            # Publish the writer's account before graph building or verification.
+            view_args = dict(
+                base=base,
+                commit=commit,
+                changed=changed,
+                identity=identity,
+                flow=flow,
+                analysis=recent,
+            )
+            provisional = diagram.build(self.repo, **view_args, stage="provisional")
+            diagram.write(self.folder, provisional)
+            self.progress.stage("analysing the captured change")
+            verdict = None
             outside = self.outside = out_of_scope(reply)
             self.notes = [n for n in self.notes if n["code"] != "owner_fix_outside_scope"]
             if outside:
@@ -955,6 +1012,10 @@ class Run:
                     if command
                     else None
                 )
+                if checked:
+                    provisional["tests"] = self._test_summary(checked)
+                    provisional["solution"] = diagram.solution(provisional)
+                    diagram.write(self.folder, provisional)
                 review_findings = []
                 if review_job:
                     verdict, review_findings = review_job.result()
@@ -978,11 +1039,9 @@ class Run:
                     self.folder,
                     diagram.build(
                         self.repo,
-                        base=base,
-                        commit=commit,
-                        changed=changed,
+                        **view_args,
                         graph=self.graph(commit),
-                        analysis=self.analysis,
+                        review=verdict,
                         arch=arch,
                         tests=checked and self._test_summary(checked),
                         findings=review_findings,
@@ -1127,6 +1186,7 @@ class Run:
         self.claims = [
             dict(path=p, line=n, mutant=desc, reason=why) for (p, n, desc), why in claims.items()
         ]
+        self.removal_only = settled
         self.start_head = start_head
         return self.result(status, base, commit, checked, verdict, findings)
 
@@ -1169,6 +1229,7 @@ class Run:
             removal_candidates=self.removal_candidates,
             restore=self.restore,
             root_cause=self.analysis if review.has_change_block(self.analysis) else None,
+            removal_only=bool(getattr(self, "removal_only", False)),
             coordination=self.coordination
             and dict(
                 suspected=self.coordination["suspected"],
@@ -1191,7 +1252,7 @@ class Run:
                 },
             ),
             stages=self.stages,
-            seconds=round(sum(s["seconds"] for s in self.stages), 1),
+            seconds=round(time.monotonic() - self.started, 3),
             context=self.context_stats,
         )
         if self.use_context:
@@ -1209,5 +1270,6 @@ class Run:
             )
             self.progress.emit("final", f"{receipt['status'].upper()} · {message}")
 
+        result["seconds"] = round(time.monotonic() - self.started, 3)
         self.store.finish(self.task, result, notify=notify)
         return result

@@ -9,7 +9,18 @@ export type Card = {
   plan?: string
   proof?: { text: string; tone: 'ok' | 'bad' | 'wait' }[]
   files?: { name: string; added: number; removed: number }[]
-  tests?: 'pass' | 'fail' | 'unknown'
+  attempt?: string
+  round?: number
+  phase?: string
+  counts?: { source: number; tests: number }
+  flow?: {
+    kind: 'branch' | 'sequence' | 'state'
+    input: string
+    rule: string
+    cases: [string, string][]
+    same: string
+    refs: string[]
+  }
   request?: string
   clarified?: string
   steps?: string[]

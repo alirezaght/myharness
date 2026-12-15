@@ -126,7 +126,10 @@ def test_a_call_by_name_needs_the_callers_file_to_reach_the_definition(tmp_path,
     def callers(symbol):
         return sorted(c.path for c in g.callers[symbol])
 
-    assert callers("web/consent/state.ts::accept") == ["web/consent/panel.ts", "web/pages/banner.tsx"]
+    assert callers("web/consent/state.ts::accept") == [
+        "web/consent/panel.ts",
+        "web/pages/banner.tsx",
+    ]
     assert not g.covered_by["web/consent/state.ts::accept"]
     assert callers("svc/consent/store.go::Adopt") == ["svc/api/handler.go"]
     restore = next(s.id for s in g.symbols if s.name == "restore")
@@ -643,7 +646,9 @@ def test_frozen_copy_links_nested_ignored_dependencies_and_skips_outputs_secrets
 
     with checks.frozen_copy(r, head, changed=["Assets/Plugins/Android/res.xml"]) as tree:
         assert (tree / "Assets/Feel").is_symlink()
-        assert (tree / "Assets/Feel/Plugins/Haptics.cs").read_text() == "namespace MoreMountains {}\n"
+        assert (
+            tree / "Assets/Feel/Plugins/Haptics.cs"
+        ).read_text() == "namespace MoreMountains {}\n"
         assert (tree / "ios/Pods").is_symlink()
         assert (tree / "packages/shared/node_modules").is_symlink()
         assert not (tree / "Builds").exists()
@@ -690,12 +695,8 @@ def test_reported_command_ignores_none_and_classifies_heavy_builds(tmp_path):
     assert checks.already_verified(ran, 2, unity_reported, repo)
     # An edit after the build invalidates it; a fast or failed or different-target run does not match.
     assert not checks.already_verified(ran, 3, unity_reported, repo)
-    assert not checks.already_verified(
-        [{**ran[0], "seconds": 12.0}], 2, unity_reported, repo
-    )
-    assert not checks.already_verified(
-        [{**ran[0], "passed": False}], 2, unity_reported, repo
-    )
+    assert not checks.already_verified([{**ran[0], "seconds": 12.0}], 2, unity_reported, repo)
+    assert not checks.already_verified([{**ran[0], "passed": False}], 2, unity_reported, repo)
     assert not checks.already_verified(
         ran, 2, unity_reported.replace("AndroidBundle", "IOSBuild"), repo
     )
@@ -724,7 +725,10 @@ def test_tail_touches_changed_and_normalize_tail_handle_shared_roots_and_timesta
     )
     assert not executor._tail_touches_changed(
         unity_tail,
-        ["ProjectSettings/ProjectSettings.asset", "Assets/Plugins/Android/Foo.androidlib/res/values/x.xml"],
+        [
+            "ProjectSettings/ProjectSettings.asset",
+            "Assets/Plugins/Android/Foo.androidlib/res/values/x.xml",
+        ],
         repo=r,
     )
     # Monorepo: sibling package under the same top-level `services/` is NOT touched.
@@ -755,3 +759,31 @@ def test_tail_touches_changed_and_normalize_tail_handle_shared_roots_and_timesta
     )
     assert executor._normalize_tail(a) == executor._normalize_tail(b)
     assert executor._normalize_tail(a) != executor._normalize_tail(a.replace("CS0246", "CS0103"))
+
+
+def test_duplicate_comparisons_read_only_relevant_sources(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    body = "def price(x):\n    n = abs(x)\n    if n > 10:\n        return max(n, 12)\n    return min(n, 8)\n"
+    base = init_repo(
+        repo, {"billing/a.py": body, **{f"other/p{i}.py": body + f"# {i}\n" for i in range(50)}}
+    )
+    store = Store(repo)
+    old = context.Graph(store, repo, base)
+    commit_files(repo, {"billing/b.py": body.replace("price", "amount"), "app.js": "const id = 1"})
+    new = context.Graph(store, repo, git(repo, "rev-parse", "HEAD"))
+    reads = []
+    original = context.read_blobs
+
+    def read(repo, shas):
+        reads.extend(shas)
+        return original(repo, shas)
+
+    monkeypatch.setattr(context, "read_blobs", read)
+    assert slop._duplicates(new, old, [], {}) == [] and not reads
+    fresh = slop._new_symbols(new, old)
+    found = slop._duplicates(new, old, fresh, {})
+    assert len(found) == 1 and "billing/a.py" in str(found) and "billing/b.py" in str(found)
+    assert reads == [old.blobs["billing/a.py"], new.blobs["billing/b.py"]]
+    reads.clear()
+    assert slop._duplicates(new, old, fresh, {}) == found
+    assert reads == [new.blobs["billing/b.py"]]

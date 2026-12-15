@@ -444,9 +444,7 @@ def ast_mutants(path, text, changed_lines, parser=None):
         elif t == "if_statement":
             # Guard drop: an `if (...) { return ... }` on a changed line
             cons = _child_by_field(node, "consequence")
-            if cons is not None and any(
-                sub.type == "return_statement" for sub in _walk(cons)
-            ):
+            if cons is not None and any(sub.type == "return_statement" for sub in _walk(cons)):
                 found.append(
                     dict(
                         path=path,

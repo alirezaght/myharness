@@ -83,30 +83,26 @@ Prerequisites: `git` and Python 3.13 or later.
 
    The change is left uncommitted in your checkout; Harness never rewrites it.
 
-## Watching a run & live logical diagram (0 model tokens)
+## How it works
 
-While `harness run` or `harness wait` works it prints short progress lines: Harness's stages,
-the writer's current action, each edit and command, test results with the first failing test, the
-review's verdict and the elapsed time. Harness also builds a zero-token **logical architecture
-diagram** (`progress.diagram.json`) from the context graph, diff stats, `CHANGE` block, and test
-results (`Callers → Changed / Owner → Reused / Dependencies ← Tests`)—live during the run and
-verified after each round.
+The writer can include a compact example in its existing reply. The How it works tab shows
+the trigger, the rule and both outcomes. Select a case to highlight it. Ordered interactions
+appear as numbered steps, state changes as a table. Without a usable example, the reader
+gets the writer's change in plain language. The stage and round distinguish a draft from
+a completed capture. Checks show the command, reviewer verdict and remaining uncertainty
+separately. A source location is checked against the capture for existence and line range.
+It does not prove a claim. This adds a small prompt and response cost, with no new model turn.
 
-- **Claude Code (terminal and desktop app):** a native pane beside the chat (`hooks/progress.tsx`)
-  that opens by itself when `/harness` is sent (or a `harness run` starts), fills with the run's
-  steps and logical flow, and follows the run to its result even when the command runs in the
-  background. A card under the command's row and the status line carry the same steps. All 0
-  tokens. If the pane was closed, the model's `harness_progress` tool opens it again. `harness
-  view` still serves the Progress / Diagram / Summary page on 127.0.0.1 for a browser.
-- **Antigravity (`agy`):** native `sidecar_sdk` Auxiliary Side Pane (`sidecars/harness_progress/`,
-  themed via host `preload.js` tokens) with Progress, interactive Diagram (clickable node inspector
-  and Copy Mermaid), Summary, and recent-runs switcher, toggled via `[Harness](sidecar://myharness/harness_progress/)`
-  (0 tokens, no MCP server added).
-- **Codex:** native MCP Apps widget (`codex-mcp.json`, `harness.core.widget`) with the same
-  Progress / interactive Diagram / Summary views and 1 s local clock (0 tokens per refresh).
-- **Gemini CLI / any terminal:** native `/harness` slash command (`commands/harness.toml`), styled
-  ANSI rounded-box card in `harness watch [task]`, and `harness diagram [task] [--mermaid]`
-  (0 tokens, no MCP server added).
+- Claude Code uses native rows and case buttons on desktop and in the terminal.
+- Codex uses the MCP Apps widget. Antigravity uses the harness_progress sidecar.
+  Both support keyboard selection and expandable file lists.
+- Gemini CLI uses harness watch or harness diagram with a task ID. All cases remain visible.
+  Use --flow for file relationships, --mermaid for their export and --json for the snapshot.
+- The local harness view page uses the Codex renderer. Progress and Summary remain separate.
+
+In result.json, seconds is monotonic elapsed run time. Each stage has start and end offsets
+in seconds relative to the run. Context can contain graph construction and review can overlap
+checks. Adding durations overstates elapsed time. Cache statistics describe the current graph.
 
 ## Context graph
 

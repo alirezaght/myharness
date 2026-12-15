@@ -91,15 +91,17 @@ html, body { margin: 0; padding: 0; background: var(--h-bg); color: var(--h-fg);
 .plan-steps { margin: 0 0 8px; padding-left: 18px; font: 12.5px/1.5 var(--h-font); }
 .plan-steps:last-child { margin-bottom: 0; }
 
-.sol { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: 6px; align-items: stretch; }
-.sol-card { border: 1.5px solid var(--h-border); border-radius: 8px; padding: 9px 11px; background: var(--h-card); font: 12.5px/1.45 var(--h-font); overflow-wrap: anywhere; }
-.sol-card h4 { margin: 0 0 5px; font: 700 10.5px/1 var(--h-font); letter-spacing: .08em; }
-.sol-card .note { margin-top: 6px; color: var(--h-muted); font-size: 11px; }
-.sol-cause { border-color: var(--h-err); } .sol-cause h4 { color: var(--h-err); }
-.sol-fix { border-color: var(--h-primary); } .sol-fix h4 { color: var(--h-primary); }
-.sol-proof { border-color: var(--h-ok); } .sol-proof h4 { color: var(--h-ok); }
-.sol-arrow { align-self: center; color: var(--h-muted); font-size: 18px; }
-.sol-proof .ok { color: var(--h-ok); font-weight: 600; } .sol-proof .bad { color: var(--h-err); font-weight: 600; } .sol-proof .wait { color: var(--h-muted); font-weight: 600; }
-.sol-files { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
-.sol-chip { border: 1px solid var(--h-border); border-radius: 6px; padding: 2px 8px; background: var(--h-card); font: 11.5px/1.5 var(--h-mono); }
-@media (max-width: 560px) { .sol { grid-template-columns: 1fr; } .sol-arrow { transform: rotate(90deg); } }
+  .behavior { overflow-wrap:anywhere; padding:8px 0; line-height:1.55; }
+  .behavior .phase, .behavior code { color:var(--h-muted); font-size:12px; }
+  .behavior h3 { margin:5px 0 8px; line-height:1.35; font-size:17px; }
+  .behavior .rule { border-left:3px solid var(--h-primary); padding:4px 10px; }
+  .behavior .cases { display:grid; gap:5px; margin:12px 0; }
+  .behavior .case { display:grid; grid-template-columns:minmax(0,2fr) auto minmax(0,3fr); gap:10px;
+      padding:10px; color:inherit; font:inherit; text-align:left; background:transparent;
+      border:1px solid var(--h-border); border-radius:7px; align-items:center; }
+  .behavior button, .behavior summary { cursor:pointer; }
+  .behavior button:hover, .behavior [aria-pressed=true] { border-color:var(--h-primary);
+      background:color-mix(in srgb,var(--h-primary) 8%,transparent); }
+  .behavior details, .behavior h4 { border-top:1px solid var(--h-border); padding-top:10px; margin:14px 0 4px; }
+  .behavior .bad { color:var(--h-err); } .behavior .ok { color:var(--h-ok); }
+  .behavior summary { font-weight:600; }

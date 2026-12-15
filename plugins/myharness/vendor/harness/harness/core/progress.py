@@ -12,6 +12,7 @@ and a progress failure never affects the run.
 import json
 import os
 import re
+import textwrap
 import threading
 import time
 from pathlib import Path
@@ -626,15 +627,9 @@ def render_box(
             diagram_data, result or (dict(status=status_of(v)) if v["final"] else None)
         )
         if sol["ready"]:
-            body.append(("  solution:", f"{c_bold}  solution:{c_reset}"))
             for row in diagram.solution_lines(sol):
-                row_s = short(f"    {row}", WIDTH + 16)
-                col = c_dim
-                if row.startswith("cause"):
-                    col = c_red
-                elif row.startswith("fix"):
-                    col = c_cyan
-                body.append((row_s, f"{col}{row_s}{c_reset}"))
+                for chunk in textwrap.wrap(row, WIDTH):
+                    body.append((f"  {chunk}", f"{c_dim}  {chunk}{c_reset}"))
 
     width = max((len(p) for p, _ in body), default=40)
     width = max(44, min(width, WIDTH + 24))

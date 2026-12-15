@@ -843,7 +843,8 @@ def test_a_coordination_patch_goes_back_to_the_writer_until_the_owner_settles(re
         .rstrip()
         .endswith(
             "only the CHANGE block lines that differ for the change you now deliver (always "
-            "`- CHANGE:`, and `- CHOICE:` when your choice changed), then the TEST_COMMAND line "
+            "`- CHANGE:`, and `- CHOICE:` when your choice changed), "
+            "then an updated FLOW if useful, then the TEST_COMMAND line "
             "last, and no other summary."
         )
     )
@@ -1157,7 +1158,7 @@ def clock(monkeypatch, run, write=0.0, review=0.0):
     from harness.core import executor
 
     now = [1000.0]
-    monkeypatch.setattr(executor, "time", SimpleNamespace(time=lambda: now[0]))
+    monkeypatch.setattr(executor, "time", SimpleNamespace(monotonic=lambda: now[0]))
     send, reviewed = run.writer.send, run.review
 
     def timed_send(prompt, **kwargs):
@@ -1722,7 +1723,7 @@ def test_a_run_records_its_progress_live_from_the_writers_stream(repo, monkeypat
     assert "numbered plan" not in writer["prompt"] and "Step N" not in writer["prompt"]
     # timings vary; checks and review run at the same time, so either may finish first
     texts = [re.sub(r" \(\d+:\d\d\)$", "", r["text"]) for r in progress_records(store, task)]
-    assert texts[:12] == [
+    assert texts[:13] == [
         "preparing the writer's context",
         "writer, round 1",
         "plan: 3 steps",
@@ -1734,13 +1735,14 @@ def test_a_run_records_its_progress_live_from_the_writers_stream(repo, monkeypat
         "run python3 -m pytest -q",
         "tests: 1 failed, 1 passed — test_edges: assert 5 == 0",
         "writer, round 1: done",
+        "analysing the captured change",
         "checks and review (fable)",
     ]
-    assert set(texts[12:14]) == {
+    assert set(texts[13:15]) == {
         "checks: tests: pass (2 passed)",
         "review (fable): APPROVE, 0 finding(s)",
     }
-    assert texts[14:] == ["APPROVED · 1 round(s) · 2,220 tokens"]
+    assert texts[15:] == ["APPROVED · 1 round(s) · 2,220 tokens"]
     plan = next(r for r in progress_records(store, task) if r["kind"] == "plan")
     assert plan["steps"] == ["Find the fee rule", "Change calc.py", "Run the tests"]
 
@@ -2207,3 +2209,27 @@ def test_unsupported_reviewer_never_launches(repo, monkeypatch, host):
     assert "calc.py" in result["files"] and not result["review"]
     assert any("tool-free" in note["detail"] for note in result["notes"])
     assert [c["role"] for c in calls(repo)] == ["writer"]
+
+
+def test_receipt_precedes_final_view_and_intervals_overlap(repo, monkeypatch):
+    from harness.core import progress
+
+    store, task, run = execute(repo)
+    clock(monkeypatch, run, write=10, review=20)
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    original = progress.Progress.emit
+    observations = []
+
+    def inspect(self, kind, *args, **kwargs):
+        if kind == "final":
+            receipt = json.loads((store.folder(task) / "result.json").read_text())
+            observations.append((receipt["attempt"], self.meta["attempt"]))
+        return original(self, kind, *args, **kwargs)
+
+    monkeypatch.setattr(progress.Progress, "emit", inspect)
+    result = run.execute()
+    assert observations == [(result["attempt"], result["attempt"])]
+    assert result["seconds"] == 30
+    assert all(0 <= s["start"] <= s["end"] <= result["seconds"] for s in result["stages"])
+    assert {"capture", "graph", "slop", "review", "write"} <= {s["stage"] for s in result["stages"]}
+    assert result["solution"]["commit"] == result["commit"]

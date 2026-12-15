@@ -349,16 +349,12 @@ test('the pane has Progress, Diagram and Summary tabs that show the run, its flo
 
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect(await ui.find({ type: 'Button', text: /Diagram/ })).toBeDefined()
+    expect(await ui.find({ type: 'Button', text: /How it works/ })).toBeDefined()
     expect(await ui.find({ type: 'Button', text: /Summary/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /✓ writer/ })).toBeDefined()
 
     await ui.press({ key: 'tab-diagram' })
-    if (surface === 'terminal') {
-      expect((await ui.find({ type: 'Text', text: /cause/ }))?.text).toContain('no cap in charge()')
-    } else {
-      expect(((await ui.find({ type: 'Svg' })) as { props?: { source?: string } } | undefined)?.props?.source).toContain('no cap in charge()')
-    }
+    expect(await ui.find({ type: 'Text', text: /cap at 100/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /✓ writer/ })).toBeUndefined()
 
     await ui.press({ key: 'tab-summary' })
@@ -392,7 +388,7 @@ test('the diagram tab shows the solution at a glance: cause, fix, proof and the 
       ],
       edges: [],
     },
-    [`${DIR}/result.json`]: { status: 'approved', rounds: 1, size: { added: 12, removed: 3 }, files: ['billing.py'], solution: { proof: [{ text: 'Tests pass', tone: 'ok' }, { text: 'Review: approved', tone: 'ok' }] } },
+    [`${DIR}/result.json`]: { status: 'approved', rounds: 1, size: { added: 12, removed: 3 }, files: ['billing.py'], solution: { flow: { kind: 'branch', input: 'Charge 150', rule: 'Cap at 100', cases: [['Above 100', 'Pay 100'], ['Otherwise', 'Pay the original amount']], refs: ['billing.py:1'] }, proof: [{ text: 'Tests pass', tone: 'ok' }, { text: 'Review: approved', tone: 'ok' }] } },
   })
   const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
   await w.clock.advance(6000)
@@ -400,21 +396,18 @@ test('the diagram tab shows the solution at a glance: cause, fix, proof and the 
 
   const desktop = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await desktop.press({ key: 'tab-diagram' })
-  const picture = (await desktop.find({ type: 'Svg' })) as { props?: { source?: string; alt?: string } } | undefined
-  const source = picture?.props?.source ?? ''
-  expect(source).toContain('charge() never caps the amount') // cause
-  expect(source).toContain('cap the amount at 100') // fix
-  expect(source).toContain('Tests pass')
-  expect(source).toContain('Review: approved')
-  expect(source).toContain('billing.py +12 −3')
-  expect(picture?.props?.alt).toContain('Cause: charge() never caps')
+  expect(await desktop.find({ type: 'Text', text: /Cap at 100/ })).toBeDefined()
+  expect(await desktop.find({ type: 'Text', text: /Pay 100/ })).toBeDefined()
+  await desktop.press({ key: 'case-1' })
+  expect(await desktop.find({ type: 'Text', text: /Pay the original amount/ })).toBeDefined()
+  expect(await desktop.find({ type: 'Text', text: /Review: approved/ })).toBeDefined()
+  expect(await desktop.find({ type: 'Text', text: /billing.py:1/ })).toBeDefined()
   await desktop.unmount()
 
   const terminal = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await terminal.press({ key: 'tab-diagram' })
-  expect((await terminal.find({ type: 'Text', text: /cause/ }))?.text).toContain('never caps')
-  expect((await terminal.find({ type: 'Text', text: /fix/ }))?.text).toContain('cap the amount')
-  expect((await terminal.find({ type: 'Text', text: /proof/ }))?.text).toContain('Tests pass')
+  expect(await terminal.find({ type: 'Text', text: /Cap at 100/ })).toBeDefined()
+  expect(await terminal.find({ type: 'Text', text: /Tests pass/ })).toBeDefined()
   await terminal.unmount()
 })
 
@@ -427,7 +420,7 @@ test('before the writer states its cause the diagram says what it waits for, and
   await w.clock.advance(3000)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'tab-diagram' })
-  expect(await ui.find({ type: 'Text', text: /once the writer has stated its cause/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Waiting for the writer/ })).toBeDefined()
   expect(await ui.find({ type: 'Svg' })).toBeUndefined()
   await ui.press({ key: 'tab-summary' })
   expect(await ui.find({ type: 'Text', text: /^Plan$/ })).toBeUndefined()

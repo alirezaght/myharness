@@ -409,11 +409,7 @@ def mine(
         pid = _proposal_id(cand_scope, "demote", rule)
         if pid in rejected:
             continue
-        target = (
-            risk.REPO_RULES_PATH
-            if cand_scope == "repo"
-            else _core_target_for_rule(rule)
-        )
+        target = risk.REPO_RULES_PATH if cand_scope == "repo" else _core_target_for_rule(rule)
         demote.append(
             dict(
                 id=pid,
@@ -440,7 +436,7 @@ def mine(
         pid = _proposal_id(cand_scope, "promote", f"{kind}:{sig}")
         if pid in rejected:
             continue
-        top_tok, tok_count = (c["tokens"].most_common(1)[0] if c["tokens"] else (None, 0))
+        top_tok, tok_count = c["tokens"].most_common(1)[0] if c["tokens"] else (None, 0)
         has_pattern = bool(top_tok and tok_count >= max(2, int(task_count * 0.6)))
         surface = "rule" if has_pattern else "checklist"
         pattern = re.escape(top_tok) if has_pattern else None

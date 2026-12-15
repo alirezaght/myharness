@@ -384,6 +384,39 @@ def facts_for(path, text):
 
 
 # -- git ----------------------------------------------------------------------------------------
+def cited_sources(repo, commit, paths):
+    """Read bounded, exact tracked paths, including templates outside the symbol graph."""
+    safe = {
+        p
+        for p in paths
+        if isinstance(p, str)
+        and p
+        and len(p) < 512
+        and not p.startswith("/")
+        and ".." not in p.split("/")
+        and not any(ord(c) < 32 for c in p)
+        and not SECRET.search(p)
+        and not SKIP.search(p)
+    }
+    if not safe:
+        return {}
+    raw = subprocess.check_output(
+        ["git", "--literal-pathspecs", "ls-tree", "-zl", commit, "--", *sorted(safe)],
+        cwd=repo,
+        timeout=10,
+    )
+    blobs = {}
+    for entry in raw.decode("utf8", "replace").split("\0"):
+        meta, _, path = entry.partition("\t")
+        if path not in safe:
+            continue
+        mode, kind, sha, size = meta.split()
+        if mode in ("100644", "100755") and kind == "blob" and int(size) <= MAX_BYTES:
+            blobs[path] = sha
+    texts = read_blobs(repo, blobs.values())
+    return {path: texts[sha].splitlines() for path, sha in blobs.items() if sha in texts}
+
+
 def _tree(repo, commit):
     """{path: blob} of indexable files at `commit`."""
     out = subprocess.run(
@@ -582,6 +615,13 @@ class Graph:
         self.repo, self.commit = repo, commit
         started = time.time()
         self.blobs = _tree(repo, commit)
+        self.duplicate_index = {}
+        self._locations = {}
+        for path in self.blobs:
+            file = PurePosixPath(path)
+            directory = file.parent
+            module = directory.name if file.stem in _ENTRY_FILES else file.stem
+            self._locations[path] = (str(directory), directory.name, module)
         facts = self._facts(store)
         self.symbols, self.module_assigns, self.imports, self.import_edges = [], {}, {}, {}
         self.import_names = {}
@@ -606,12 +646,27 @@ class Graph:
             self.by_path[s.path].append(s)
         self.callees, self.callers = defaultdict(list), defaultdict(list)
         self.covers, self.covered_by = defaultdict(set), defaultdict(set)
-        routes = [
-            (s, p) for s in self.symbols if not s.test for k in s.keys if (p := _route_pattern(k))
-        ]
+        routes = defaultdict(list)
+        for target in self.symbols:
+            if target.test:
+                continue
+            for key in target.keys:
+                if pattern := _route_pattern(key):
+                    first = key.split(" ", 1)[-1][1:].partition("/")[0]
+                    # Non-literal first segments need the general matcher.
+                    bucket = None if any(c in first for c in "<{:?") else first
+                    routes[bucket].append((target, pattern))
+        resolved = {}
+        last_path = None
         for s in self.symbols:
+            if s.path != last_path:
+                resolved.clear()
+                last_path = s.path
             for name in s.calls:
-                for target in self._resolve(name, s.path):
+                pair = (name, s.path)
+                if pair not in resolved:
+                    resolved[pair] = self._resolve(name, s.path)
+                for target in resolved[pair]:
                     if target is s:
                         continue
                     if s.test:
@@ -621,10 +676,15 @@ class Graph:
                         self.callees[s.id].append(target)
                         self.callers[target.id].append(s)
             if s.test:
-                for target, pattern in routes:
-                    if any(pattern.fullmatch(text) for text in s.strings):
-                        self.covers[s.id].add(target.id)
-                        self.covered_by[target.id].add(s.id)
+                for text in s.strings:
+                    if not text.startswith("/"):
+                        continue
+                    first = text[1:].partition("?")[0].partition("/")[0]
+                    for bucket in (first, None):
+                        for target, pattern in routes.get(bucket, ()):
+                            if pattern.fullmatch(text):
+                                self.covers[s.id].add(target.id)
+                                self.covered_by[target.id].add(s.id)
         self.by_id = {s.id: s for s in self.symbols}
         self._cochange = None
         self.seconds = round(time.time() - started, 2)
@@ -693,13 +753,14 @@ class Graph:
         return candidates if len(candidates) <= AMBIGUOUS else []
 
     def _reaches(self, path, target):
-        here, there = PurePosixPath(path), PurePosixPath(target)
-        if here.parent == there.parent:
-            return True  # the same package or folder: no import is written for it
-        last, before = self.import_names.get(path) or (set(), set())
-        module = there.parent.name if there.stem in _ENTRY_FILES else there.stem
-        # the module itself, its package (a Go or wildcard import), or a member of the module
-        return module in last or there.parent.name in last or module in before
+        directory, package, module = self._locations[target]
+        if self._locations[path][0] == directory:
+            return True
+        names = self.import_names.get(path)
+        if not names:
+            return False
+        last, before = names
+        return module in last or package in last or module in before
 
     def text(self, path):
         return (

@@ -353,3 +353,23 @@ def test_the_server_starts_when_the_client_gives_it_a_minimal_path(tmp_path):
     )
     assert found.returncode == 0, found.stderr
     assert Path(found.stdout.strip()).resolve() == Path(sys.executable).resolve()
+
+
+def test_final_requires_matching_receipt_and_drops_previous_diagram(state):
+    folder = task_folder(state)
+    run = Progress(folder, clock=lambda: 1000, meta=dict(attempt="new"))
+    cli.announce(TASK, folder)
+    run.emit("final", "NEEDS_ATTENTION")
+    (folder / "progress.diagram.json").write_text(
+        json.dumps(dict(attempt="old", change={"CHANGE": "stale"}))
+    )
+
+    def snap():
+        return widget.snapshot(TASK, since=1000, now=1001)
+
+    for partial in ("{", json.dumps(dict(status="approved", attempt="old"))):
+        (folder / "result.json").write_text(partial)
+        assert not snap()["final"] and snap()["waiting"]
+    (folder / "result.json").write_text(json.dumps(dict(status="needs_attention", attempt="new")))
+    assert snap()["final"] and snap()["diagram"] is None
+    assert snap()["summary"]["status"] == "needs_attention"

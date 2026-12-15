@@ -201,6 +201,13 @@ def snapshot(task=None, since=None, now=None):
     diag = _safe_json(folder, diagram.FILE)
     spec = _safe_text(folder, "spec.md")
     summary = _result_summary(folder) if view.get("final") else None
+    attempt = (view.get("meta") or {}).get("attempt")
+    if attempt:
+        spec = _safe_text(folder, "attempt.md") or spec
+        if diag and diag.get("attempt") != attempt:
+            diag = None
+        if view.get("final") and (summary or {}).get("attempt") != attempt:
+            return dict(waiting, task=task)
     plan = view.get("plan") if isinstance(view.get("plan"), list) else []
     return dict(
         task=task,

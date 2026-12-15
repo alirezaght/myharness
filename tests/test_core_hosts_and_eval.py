@@ -752,3 +752,25 @@ def test_agy_cli_flags_permissions_and_real_stream_json_parsing(tmp_path):
     assert "read 1 file(s)" in texts
     assert texts.count("edit a.py") == 1
     assert "Updated a.py cleanly." in texts
+
+
+def test_codex_usage_excludes_cache_from_fresh_input(tmp_path):
+    def event(total, cached, output):
+        return json.dumps(
+            dict(
+                type="turn.completed",
+                usage=dict(
+                    input_tokens=total,
+                    cached_input_tokens=cached,
+                    output_tokens=output,
+                    reasoning_output_tokens=3,
+                ),
+            )
+        )
+
+    raw = "\n".join(
+        [event(100, 80, 10), event(40, 0, 9), event(5, 99, -1), event(None, None, None)]
+    )
+    _, total, bd = hosts._codex_parse(None, raw, tmp_path / "unknown", 0)
+    assert bd == dict(input=60, cache_read=85, output=19, cache_write=0)
+    assert total == 164

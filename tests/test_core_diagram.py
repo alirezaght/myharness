@@ -140,14 +140,14 @@ def test_the_solution_is_cause_fix_proof_and_files_for_every_host():
     )
     assert diagram.solution(failing)["proof"][0] == dict(text="Tests fail", tone="bad")
     rows = diagram.solution_lines(sol)
-    assert rows[0] == "cause  no cap in charge()" and "owner: billing.charge" in rows[1]
-    assert rows[2].startswith("fix    cap the amount") and rows[-1].strip() == "billing.py +2 −0"
+    assert rows[0].startswith("How it works") and rows[2] == "billing.py"
+    assert rows[1].startswith("cap the amount") and rows[-1].strip() == "billing.py +2 −0"
 
 
 def test_before_the_writer_states_a_cause_there_is_no_solution_to_draw():
     sol = diagram.solution(dict(nodes=[dict(layer="changed", label="a.py")]))
     assert sol["ready"] is False
-    assert "once the writer has stated its cause" in diagram.solution_lines(sol)[0]
+    assert "Waiting for the writer" in diagram.solution_lines(sol)[0]
     assert diagram.solution(None)["ready"] is False
 
 
@@ -191,7 +191,7 @@ def test_progress_generic_tools_on_edit_and_render_box(tmp_path):
     joined = "\n".join(box)
     assert box[0].startswith("╭") and box[-1].startswith("╰")
     assert "opus → fable" in joined
-    assert "solution:" in joined and "cause no cap in charge()" in joined
+    assert "How it works" in joined and "cap the amount" in joined
     assert "billing.py +2 −0" in joined and "Tests pass · Review pending" in joined
 
 
@@ -281,11 +281,7 @@ def test_foreground_run_announces_live_writes_diagram_and_cli_diagram_works(
     # plain `harness diagram` is the solution: cause, fix, proof, files; `--flow` the file flow
     assert cli.main(["diagram", task, "--repository", str(repo)]) == 0
     out = capsys.readouterr().out
-    assert (
-        "fix    cap charge at 100" in out
-        and "proof  Tests pass" in out
-        and "Review: approved" in out
-    )
+    assert "cap charge at 100" in out and "Checks · Tests pass" in out and "Review: approved" in out
     assert "billing.py" in out and "changed ·" in out
     assert cli.main(["diagram", task, "--repository", str(repo), "--flow"]) == 0
     assert "★billing.py" in capsys.readouterr().out
@@ -423,3 +419,75 @@ def test_run_evidence_does_not_depend_on_the_graph():
     )
     assert [p["tone"] for p in proof] == ["wait", "ok", "wait", "wait"]
     assert "helper missing" in proof[2]["text"]
+
+
+def test_behavior_examples_are_optional_and_validate_the_captured_source(tmp_path):
+    from harness.core import parsing
+
+    repo = tmp_path / "demo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    (repo / "view.astro").write_text("one\ntwo\n")
+    (repo / "password.py").write_text("secret\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"],
+        cwd=repo,
+        check=True,
+    )
+    (repo / "view.astro").write_text("one\ntwo\nthree\n")
+    for kind in ("branch", "sequence", "state"):
+        data = dict(
+            kind=kind,
+            input="Submit again",
+            rule="Use the same key",
+            cases=[["Already paid", "Return receipt"], ["New", "Charge once"]],
+            same="Amount",
+            refs=["view.astro:2", "view.astro:3", "password.py:1", "../foo:1", "unknown:2"],
+        )
+        reply = "CHANGE: deduplicate\nFLOW: " + json.dumps(data) + "\nTEST_COMMAND: pytest"
+        flow = diagram.explanation(reply, repo, "HEAD")
+        assert flow["refs"] == ["view.astro:2"] and flow["cases"] == data["cases"]
+        assert parsing.analysis(reply) == "CHANGE: deduplicate"
+        sol = diagram.build(flow=flow, stage="provisional")["solution"]
+        assert "Already paid → Return receipt" in "\\n".join(diagram.solution_lines(sol))
+    for raw in ("", "{}", "[1]", "invalid", "x" * 3000):
+        assert diagram.explanation("FLOW: " + raw, repo, "HEAD") is None
+
+
+def test_both_browser_views_render_the_same_untrusted_cases_and_all_files():
+    if not shutil.which("node"):
+        pytest.skip("Node unavailable")
+    root = Path(__file__).resolve().parents[1]
+    fixture = diagram.build(
+        changed=[f"src/{i}/same.py" for i in range(20)],
+        flow=dict(
+            kind="branch",
+            input="Send <b>again</b>",
+            rule="Check ID",
+            cases=[["First", "Send"], ["Seen", "Skip"]],
+            same="Amount",
+            refs=["src/0/same.py:1"],
+        ),
+    )["solution"]
+    output = []
+    for path in ["harness/core/widget.html", "plugins/myharness/sidecars/harness_progress/app.js"]:
+        text = (root / path).read_text()
+        render = text[text.index("  let behaviorKey") : text.index("  function splitSpec")]
+        esc = next(line for line in text.splitlines() if "const esc = " in line)
+        js = (
+            esc
+            + render
+            + """
+const root={querySelector:()=>null,querySelectorAll:()=>[]}
+const $=()=>root
+renderSolution(JSON.parse(process.argv[1]))
+console.log(root.innerHTML)
+"""
+        )
+        html = subprocess.check_output(["node", "-e", js, json.dumps(fixture)], text=True)
+        assert "Send &lt;b&gt;" in html and "20 changed files" in html
+        assert "First" in html and "Skip" in html and "src/19/same.py" in html
+        assert "aria-pressed" in html and "Tests pending" in html
+        output.append(html)
+    assert output[0] == output[1]

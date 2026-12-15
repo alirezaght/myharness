@@ -54,21 +54,20 @@
   .row-test-pass { color:var(--ok); font-weight:600; }
   .row-test-fail { color:var(--err); font-weight:600; }
   .row-muted { color:var(--muted); }
-  .sol { display:grid; grid-template-columns:1fr auto 1fr auto 1fr; gap:6px; align-items:stretch; }
-  .sol-card { border:1.5px solid var(--border); border-radius:8px; padding:9px 11px; background:var(--surface);
-              font:12.5px/1.45 var(--font); overflow-wrap:anywhere; }
-  .sol-card h4 { margin:0 0 5px; font:700 10.5px/1 var(--font); letter-spacing:.08em; }
-  .sol-card .note { margin-top:6px; color:var(--muted); font-size:11px; }
-  .sol-cause { border-color:var(--err); } .sol-cause h4 { color:var(--err); }
-  .sol-fix { border-color:var(--primary); } .sol-fix h4 { color:var(--primary); }
-  .sol-proof { border-color:var(--ok); } .sol-proof h4 { color:var(--ok); }
-  .sol-arrow { align-self:center; color:var(--muted); font-size:18px; }
-  .sol-proof .ok { color:var(--ok); font-weight:600; } .sol-proof .bad { color:var(--err); font-weight:600; }
-  .sol-proof .wait { color:var(--muted); font-weight:600; }
-  .sol-files { margin-top:10px; display:flex; flex-wrap:wrap; gap:6px; }
-  .sol-chip { border:1px solid var(--border); border-radius:6px; padding:2px 8px; background:var(--surface);
-              font:11.5px/1.5 var(--mono); }
-  @media (max-width:560px) { .sol { grid-template-columns:1fr; } .sol-arrow { transform:rotate(90deg); } }
+  .behavior { overflow-wrap:anywhere; padding:8px 0; line-height:1.55; }
+  .behavior .phase, .behavior code { color:var(--muted); font-size:12px; }
+  .behavior h3 { margin:5px 0 8px; line-height:1.35; font-size:17px; }
+  .behavior .rule { border-left:3px solid var(--primary); padding:4px 10px; }
+  .behavior .cases { display:grid; gap:5px; margin:12px 0; }
+  .behavior .case { display:grid; grid-template-columns:minmax(0,2fr) auto minmax(0,3fr); gap:10px;
+      padding:10px; color:inherit; font:inherit; text-align:left; background:transparent;
+      border:1px solid var(--border); border-radius:7px; align-items:center; }
+  .behavior button, .behavior summary { cursor:pointer; }
+  .behavior button:hover, .behavior [aria-pressed=true] { border-color:var(--primary);
+      background:color-mix(in srgb,var(--primary) 8%,transparent); }
+  .behavior details, .behavior h4 { border-top:1px solid var(--border); padding-top:10px; margin:14px 0 4px; }
+  .behavior .bad { color:var(--err); } .behavior .ok { color:var(--ok); }
+  .behavior summary { font-weight:600; }
   .kv { display:flex; gap:12px; flex-wrap:wrap; margin:4px 0 8px; font:12px/1.4 var(--mono); }
   .list { margin:4px 0 0; padding-left:16px; font:12px/1.45 var(--font); }
   .restore { margin-top:8px; padding:6px 8px; border-radius:6px; border:1px solid color-mix(in srgb, var(--err) 40%, transparent);
@@ -94,7 +93,7 @@
 </div>
 <div class="tabs" role="tablist">
   <button class="tab active" data-tab="progress" role="tab">Progress</button>
-  <button class="tab" data-tab="diagram" role="tab">Diagram</button>
+  <button class="tab" data-tab="diagram" role="tab">How it works</button>
   <button class="tab" data-tab="summary" role="tab">Summary</button>
 </div>
 <div id="tab-progress" class="pane active">
@@ -102,7 +101,7 @@
   <div id="lines" class="rows"></div>
 </div>
 <div id="tab-diagram" class="pane">
-  <div id="solution" class="row-muted">The solution is drawn once the writer has stated its cause and change.</div>
+  <div id="solution" class="row-muted">Waiting for the writer’s explanation…</div>
 </div>
 <div id="tab-summary" class="pane">
   <div id="summary-body" class="row-muted">Task description, plan, and summary appear here.</div>
@@ -189,27 +188,61 @@
     $("lines").innerHTML = rows.join("");
   }
 
-  // The solution at a glance: cause -> fix -> proof, then the files (built by the server, 0 tokens).
+  // The writer describes the decision. Checks below it come from the captured run.
+  let behaviorKey = '', selectedCase = 0, rendered = '';
   function renderSolution(sol) {
-    if (!sol || !sol.ready) {
-      $("solution").className = "row-muted";
-      $("solution").textContent = "The solution is drawn once the writer has stated its cause and change.";
+    const root = $('solution');
+    const key = JSON.stringify([sol?.attempt, sol?.round, sol?.commit, sol?.flow]);
+    const version = JSON.stringify(sol);
+    if (rendered === version) return;
+    rendered = version;
+    const keep = behaviorKey === key;
+    if (!keep) selectedCase = 0;
+    const expanded = keep && root.querySelector('details')?.open;
+    behaviorKey = key;
+    root.className = 'behavior';
+    if (!sol?.ready) {
+      root.textContent = sol?.phase === 'updating' ? 'Updating explanation…' : 'Waiting for the writer’s explanation…';
       return;
     }
-    const note = (text) => (text ? '<div class="note">' + esc(text) + "</div>" : "");
-    const proof = (sol.proof || []).map((p) => '<div class="' + esc(p.tone) + '">' + (p.tone === "ok" ? "✓" : p.tone === "bad" ? "✗" : "…") + " " + esc(p.text) + "</div>").join("");
-    const meta = [sol.files && sol.files.length ? sol.files.length + " file(s)" : "", sol.size].filter(Boolean).join(" · ");
-    const files = (sol.files || []).slice(0, 9).map((f) => '<span class="sol-chip">' + esc(f.name) + " +" + f.added + " −" + f.removed + "</span>").join("");
-    const more = sol.files && sol.files.length > 9 ? '<span class="row-muted">+' + (sol.files.length - 9) + " more</span>" : "";
-    $("solution").className = "";
-    $("solution").innerHTML =
-      '<div class="sol">' +
-      '<div class="sol-card sol-cause"><h4>CAUSE</h4>' + esc(sol.cause || "—") + note(sol.owner && "owner: " + sol.owner) + "</div>" +
-      '<div class="sol-arrow">→</div>' +
-      '<div class="sol-card sol-fix"><h4>FIX</h4>' + esc(sol.fix || "—") + note(sol.place ? "where: " + sol.place : sol.reuse ? "reuses: " + sol.reuse : "") + "</div>" +
-      '<div class="sol-arrow">→</div>' +
-      '<div class="sol-card sol-proof"><h4>PROOF</h4>' + proof + note(meta) + "</div></div>" +
-      (files ? '<div class="sol-files">' + files + more + "</div>" : "");
+    const flow = sol.flow;
+    const phase = [sol.phase, sol.round && 'round ' + sol.round, sol.revision && 'request ' + sol.revision].filter(Boolean).join(' · ');
+    let html = '<div class="phase">' + esc(phase) + '</div>';
+    if (flow && Array.isArray(flow.cases)) {
+      html += '<h3>' + esc(flow.input) + '</h3><div class="rule">' + esc(flow.rule) + '</div>';
+      html += '<div class="cases">';
+      flow.cases.forEach(([label, outcome], i) => {
+        const name = flow.kind === 'sequence' ? (i + 1) + '. ' + label : label;
+        const row = '<b>' + esc(name) + '</b><span aria-hidden="true">→</span><span>' + esc(outcome) + '</span>';
+        html += flow.kind === 'branch'
+          ? '<button type="button" class="case" aria-pressed="' + (i === selectedCase) + '">' + row + '</button>'
+          : '<div class="case">' + row + '</div>';
+      });
+      html += '</div>';
+      if (flow.same) html += '<p>Unchanged · ' + esc(flow.same) + '</p>';
+      if (flow.refs?.length) html += '<code>' + esc(flow.refs.join(' · ')) + '</code>';
+    } else {
+      html += '<h3>' + esc(sol.fix || sol.cause || 'No explanation supplied') + '</h3>';
+      html += '<p>' + esc(sol.place || sol.owner || '') + '</p>';
+    }
+    html += '<h4>Checks</h4>';
+    for (const p of sol.proof || []) {
+      const tone = p.tone === 'ok' ? 'ok' : p.tone === 'bad' ? 'bad' : 'wait';
+      html += '<div class="' + tone + '">' + (tone === 'ok' ? '✓ ' : tone === 'bad' ? '× ' : '· ') + esc(p.text) + '</div>';
+    }
+    if (sol.files?.length) {
+      const counts = sol.counts;
+      const split = counts ? ' · ' + counts.source + ' source · ' + counts.tests + ' tests' : '';
+      html += '<details' + (expanded ? ' open' : '') + '><summary>' + sol.files.length + ' changed files' + esc(split) + '</summary>';
+      for (const f of sol.files) html += '<div><code>' + esc(f.name) + '</code> +' + esc(String(f.added)) + ' −' + esc(String(f.removed)) + '</div>';
+      html += '</details>';
+    }
+    root.innerHTML = html;
+    const buttons = root.querySelectorAll('button.case');
+    buttons.forEach((button, i) => button.addEventListener('click', () => {
+      selectedCase = i;
+      buttons.forEach((el, n) => el.setAttribute('aria-pressed', String(n === i)));
+    }));
   }
 
   function splitSpec(spec) {

@@ -12,8 +12,8 @@ import subprocess
 from collections import Counter
 from pathlib import Path, PurePosixPath
 
+from . import context, parsing
 from . import files as classify
-from . import parsing
 from .capture import git
 
 FILE = "progress.diagram.json"
@@ -204,6 +204,50 @@ def _first(text):
     return re.sub(r"^[-\s]+", "", " ".join(str(text or "").split()))
 
 
+def explanation(reply, repo, commit):
+    """Optional writer account. Check locations against the immutable capture only."""
+    match = re.search(r"(?m)^[ \t]*(?:- )?FLOW:[ \t]*(.{1,2400})$", reply or "")
+    if not match:
+        return None
+
+    def plain(value):
+        if not isinstance(value, str) or len(value) > 220 or any(ord(c) < 32 for c in value):
+            return ""
+        return " ".join(value.split())
+
+    try:
+        raw = json.loads(match[1])
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(raw, dict) or raw.get("kind") not in ("branch", "sequence", "state"):
+        return None
+    cases = raw.get("cases")
+    trigger, rule = plain(raw.get("input")), plain(raw.get("rule"))
+    if not trigger or not rule or not isinstance(cases, list) or not 1 <= len(cases) <= 4:
+        return None
+    if not all(
+        isinstance(pair, list) and len(pair) == 2 and all(map(plain, pair)) for pair in cases
+    ):
+        return None
+    refs = []
+    if isinstance(raw.get("refs"), list):
+        for ref in raw["refs"][:6]:
+            if found := re.fullmatch(r"(.{1,180}):([1-9]\d{0,6})", plain(ref)):
+                refs.append((found[1], int(found[2])))
+    try:
+        files = context.cited_sources(repo, commit, [path for path, _ in refs]) if refs else {}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        files = {}
+    return dict(
+        kind=raw["kind"],
+        input=trigger,
+        rule=rule,
+        same=plain(raw.get("same")),
+        cases=[[plain(a), plain(b)] for a, b in cases],
+        refs=[f"{p}:{n}" for p, n in refs if n <= len(files.get(p, ()))],
+    )
+
+
 def evidence(tests, result=None):
     """Report only observations made for this attempt. Static test edges are not executions."""
     done = isinstance(result, dict)
@@ -244,6 +288,8 @@ def evidence(tests, result=None):
         rows.append(dict(text="Review: changes requested", tone="bad"))
     else:
         rows.append(dict(text="Review unavailable", tone="wait"))
+    if res.get("removal_only"):
+        rows.append(dict(text="Removal only · no fresh approval", tone="wait"))
     if res.get("removal_candidates") or "cut_skipped" in notes:
         rows.append(dict(text="Removal candidates remain", tone="wait"))
     for n in res.get("notes") or []:
@@ -280,7 +326,8 @@ def solution(data, result=None):
     data = data if isinstance(data, dict) else {}
     res = result if isinstance(result, dict) else {}
     change = data.get("change") if isinstance(data.get("change"), dict) else {}
-    change = change or _parse_change(res.get("root_cause") or "")
+    if not data.get("attempt"):
+        change = change or _parse_change(res.get("root_cause") or "")
     files = data.get("files") or [
         dict(
             name=n.get("path") or n.get("label", ""),
@@ -299,6 +346,21 @@ def solution(data, result=None):
         ]
     test_count = sum(bool(classify.TEST.search(f["name"])) for f in files)
     proof = evidence(res.get("tests", data.get("tests")), result)
+    if not res and data.get("review"):
+        proof = proof[:-1] + evidence(None, dict(review=data["review"]))[1:2]
+    identity = {k: res.get(k, data.get(k)) for k in ("attempt", "revision", "commit", "round")}
+    if res.get("rounds") is not None:
+        identity["round"] = res["rounds"]
+    if res.get("pending_revision"):
+        phase = "amendment pending"
+    elif any(
+        isinstance(n, dict) and n.get("code") == "correction_failed" for n in res.get("notes") or []
+    ):
+        phase = "previous capture · correction failed"
+    elif res.get("stop"):
+        phase = "stopped"
+    else:
+        phase = "complete" if res else data.get("stage", "live")
     fix = _first(change.get("CHANGE")) or _first(change.get("CHOICE"))
     cause = _first(change.get("CAUSE"))
     size = ""
@@ -306,7 +368,11 @@ def solution(data, result=None):
     if isinstance(stats, dict) and stats.get("added") is not None:
         size = f"+{stats['added']} −{stats.get('removed') or 0} lines"
     return dict(
-        ready=bool(cause or fix or res),
+        version=1,
+        **identity,
+        phase=phase,
+        flow=data.get("flow"),
+        ready=bool(cause or fix or res or data.get("flow")),
         counts=dict(total=len(files), source=len(files) - test_count, tests=test_count),
         cause=cause,
         owner=_first(change.get("OWNER")),
@@ -320,18 +386,29 @@ def solution(data, result=None):
 
 
 def solution_lines(sol):
-    """`solution` as plain terminal rows: cause, fix, proof, files."""
+    """The compact explanation shared with the terminal hosts."""
     if not sol["ready"]:
-        return ["The solution is drawn once the writer has stated its cause and change."]
-    out = [f"cause  {sol['cause'] or '—'}"]
-    if sol["owner"]:
-        out.append(f"       owner: {sol['owner']}")
-    out.append(f"fix    {sol['fix'] or '—'}")
-    if sol["place"]:
-        out.append(f"       where: {sol['place']}")
-    elif sol["reuse"]:
-        out.append(f"       reuses: {sol['reuse']}")
-    out.append("proof  " + " · ".join(p["text"] for p in sol["proof"]))
+        return [
+            "Updating explanation…"
+            if sol.get("phase") == "updating"
+            else "Waiting for the writer’s explanation…"
+        ]
+    out = [f"How it works · {sol.get('phase', 'live')}"]
+    flow = sol.get("flow")
+    if flow:
+        out.extend([flow["input"], flow["rule"]])
+        for i, (label, outcome) in enumerate(flow["cases"], 1):
+            prefix = f"{i}. " if flow["kind"] == "sequence" else "• "
+            out.append(f"{prefix}{label} → {outcome}")
+        if flow["same"]:
+            out.append("Unchanged · " + flow["same"])
+        if flow["refs"]:
+            out.append("Source · " + ", ".join(flow["refs"]))
+    else:
+        out.append(sol["fix"] or sol["cause"] or "No explanation supplied.")
+        if sol["place"] or sol["owner"]:
+            out.append(sol["place"] or sol["owner"])
+    out.append("Checks · " + " · ".join(p["text"] for p in sol["proof"]))
     if sol["files"]:
         counts = sol["counts"]
         out.append(
@@ -355,6 +432,9 @@ def build(
     findings=None,
     edited_paths=None,
     stage="live",
+    identity=None,
+    flow=None,
+    review=None,
 ):
     """Build the logical architecture diagram dict from repository state (0 model calls)."""
     raw_paths = list(dict.fromkeys(changed if changed is not None else (edited_paths or [])))
@@ -472,6 +552,10 @@ def build(
 
     data = dict(
         version=2,
+        commit=commit,
+        **(identity or {}),
+        flow=flow,
+        review=review,
         files=[
             dict(name=p, added=stats.get(p, (0, 0))[0], removed=stats.get(p, (0, 0))[1])
             for p in raw_paths

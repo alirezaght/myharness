@@ -174,12 +174,15 @@ export function buildResponse(requestedTask) {
   }
   const latestRunning = (recent.find((r) => !r.final) || {}).task || null;
   const view = readJson(join(picked.folder, 'progress.view.json'));
+  const attempt = view?.meta?.attempt;
   const diagram = readJson(join(picked.folder, 'progress.diagram.json'));
-  const spec = readText(join(picked.folder, 'spec.md'));
+  const summary = view?.final ? summaryOf(picked.folder) : null;
+  const finishing = attempt && view?.final && summary?.attempt !== attempt;
+  const spec = readText(join(picked.folder, attempt ? 'attempt.md' : 'spec.md'));
   const now = Date.now() / 1000;
   const started = Number((view && view.started) || picked.at || now);
   const elapsed = view && view.final ? Number(view.t || 0) : Math.max(0, now - started);
-  const snapshot = view
+  const snapshot = view && !finishing
     ? {
         task: picked.task,
         final: Boolean(view.final),
@@ -194,8 +197,8 @@ export function buildResponse(requestedTask) {
         rest: Array.isArray(view.rest) ? view.rest : [],
         spec,
         plan: Array.isArray(view.plan) ? view.plan : [],
-        diagram: diagram || null,
-        summary: view.final ? summaryOf(picked.folder) : null,
+        diagram: attempt && diagram?.attempt !== attempt ? null : diagram || null,
+        summary,
       }
     : {
         task: picked.task,

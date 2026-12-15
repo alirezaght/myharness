@@ -23,7 +23,7 @@ ANALYSIS = re.compile(
     _LABEL % "|".join(FIELDS)
     + r"(.+(?:\n(?!"
     + _LABEL.replace("(%s)", "(?:%s)")
-    % ("|".join(FIELDS) + "|OUT_OF_SCOPE|BLOCKED_INPUT|TEST_COMMAND")
+    % ("|".join(FIELDS) + "|OUT_OF_SCOPE|BLOCKED_INPUT|TEST_COMMAND|FLOW")
     + r"|[ \t]*$).+)*)",
     re.MULTILINE,
 )

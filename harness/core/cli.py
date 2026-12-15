@@ -489,6 +489,9 @@ def main(argv=None):
                     findings=res.get("open_findings") or res.get("findings"),
                     stage="verified" if res else "live",
                 )
+            row = store.get(task)
+            done = json.loads(row["result"]) if row.get("result") else {}
+            data["solution"] = done.get("solution") or diagram.solution(data, done or None)
             if args.json:
                 print(json.dumps(data, indent=2))
             elif args.mermaid:
@@ -496,11 +499,7 @@ def main(argv=None):
             elif args.flow:
                 print("\n".join(data.get("ascii") or ["(no modified files yet)"]))
             else:
-                result = None
-                if (row := store.get(task)).get("result"):
-                    done = json.loads(row["result"])
-                    result = done
-                print("\n".join(diagram.solution_lines(diagram.solution(data, result))))
+                print("\n".join(diagram.solution_lines(data["solution"])))
             return 0
         if args.cmd == "evolve":
             if args.reject:

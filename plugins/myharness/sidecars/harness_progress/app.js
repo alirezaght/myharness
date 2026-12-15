@@ -3,7 +3,7 @@
   const POLL_MS = 1500;
   let activeTab = 'progress';
   let manualTask = '';
-  let lastAutoRunning = null;
+  let requestNo = 0;
   let latestSnap = null;
 
   const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -76,41 +76,61 @@
     $('lines').innerHTML = rows.join('') || '<div class="row-muted">Waiting for the run to start…</div>';
   }
 
-  // The solution at a glance: cause -> fix -> proof, then the files. Built here from the stored
-  // diagram and the result (0 tokens); the same reading as `harness diagram`.
-  const first = (t) => String(t || '').replace(/\s+/g, ' ').replace(/^[-\s]+/, '').trim();
-  function solutionOf(diag, sum) {
-    const ch = (diag && diag.change) || {};
-    const nodes = Array.isArray(diag?.nodes) ? diag.nodes : [];
-    const files = nodes.filter((n) => n.layer === 'changed').map((n) => ({ name: n.label || '', added: n.added || 0, removed: n.removed || 0 }));
-    if (sum?.solution || diag?.solution) return sum?.solution || diag.solution;
-    const proof = [{ text: 'Checks unavailable', tone: 'wait' }];
-    const cause = first(ch.CAUSE);
-    const fix = first(ch.CHANGE) || first(ch.CHOICE);
-    const size = sum && sum.added !== undefined && sum.added !== null ? `+${sum.added} −${sum.removed || 0} lines` : '';
-    return { ready: Boolean(cause || fix), cause, fix, owner: first(ch.OWNER), place: first(ch.PLACE), reuse: first(ch.REUSE), proof, files, size };
-  }
-
-  function renderSolution(snap) {
-    const sol = solutionOf(snap.diagram, snap.summary);
-    if (!sol.ready) {
-      $('solution').className = 'muted';
-      $('solution').textContent = 'The solution is drawn once the writer has stated its cause and change.';
+  // The writer describes the decision. Checks below it come from the captured run.
+  let behaviorKey = '', selectedCase = 0, rendered = '';
+  function renderSolution(sol) {
+    const root = $('solution');
+    const key = JSON.stringify([sol?.attempt, sol?.round, sol?.commit, sol?.flow]);
+    const version = JSON.stringify(sol);
+    if (rendered === version) return;
+    rendered = version;
+    const keep = behaviorKey === key;
+    if (!keep) selectedCase = 0;
+    const expanded = keep && root.querySelector('details')?.open;
+    behaviorKey = key;
+    root.className = 'behavior';
+    if (!sol?.ready) {
+      root.textContent = sol?.phase === 'updating' ? 'Updating explanation…' : 'Waiting for the writer’s explanation…';
       return;
     }
-    const note = (t) => (t ? `<div class="note">${esc(t)}</div>` : '');
-    const proof = sol.proof.map((p) => `<div class="${esc(p.tone)}">${p.tone === 'ok' ? '✓' : p.tone === 'bad' ? '✗' : '…'} ${esc(p.text)}</div>`).join('');
-    const meta = [sol.files.length ? `${sol.files.length} file(s)` : '', sol.size].filter(Boolean).join(' · ');
-    const chips = sol.files.slice(0, 9).map((f) => `<span class="sol-chip">${esc(f.name)} +${f.added} −${f.removed}</span>`).join('');
-    const more = sol.files.length > 9 ? `<span class="muted">+${sol.files.length - 9} more</span>` : '';
-    $('solution').className = '';
-    $('solution').innerHTML = `<div class="sol">`
-      + `<div class="sol-card sol-cause"><h4>CAUSE</h4>${esc(sol.cause || '—')}${note(sol.owner && `owner: ${sol.owner}`)}</div>`
-      + `<div class="sol-arrow">→</div>`
-      + `<div class="sol-card sol-fix"><h4>FIX</h4>${esc(sol.fix || '—')}${note(sol.place ? `where: ${sol.place}` : sol.reuse ? `reuses: ${sol.reuse}` : '')}</div>`
-      + `<div class="sol-arrow">→</div>`
-      + `<div class="sol-card sol-proof"><h4>PROOF</h4>${proof}${note(meta)}</div></div>`
-      + (chips ? `<div class="sol-files">${chips}${more}</div>` : '');
+    const flow = sol.flow;
+    const phase = [sol.phase, sol.round && 'round ' + sol.round, sol.revision && 'request ' + sol.revision].filter(Boolean).join(' · ');
+    let html = '<div class="phase">' + esc(phase) + '</div>';
+    if (flow && Array.isArray(flow.cases)) {
+      html += '<h3>' + esc(flow.input) + '</h3><div class="rule">' + esc(flow.rule) + '</div>';
+      html += '<div class="cases">';
+      flow.cases.forEach(([label, outcome], i) => {
+        const name = flow.kind === 'sequence' ? (i + 1) + '. ' + label : label;
+        const row = '<b>' + esc(name) + '</b><span aria-hidden="true">→</span><span>' + esc(outcome) + '</span>';
+        html += flow.kind === 'branch'
+          ? '<button type="button" class="case" aria-pressed="' + (i === selectedCase) + '">' + row + '</button>'
+          : '<div class="case">' + row + '</div>';
+      });
+      html += '</div>';
+      if (flow.same) html += '<p>Unchanged · ' + esc(flow.same) + '</p>';
+      if (flow.refs?.length) html += '<code>' + esc(flow.refs.join(' · ')) + '</code>';
+    } else {
+      html += '<h3>' + esc(sol.fix || sol.cause || 'No explanation supplied') + '</h3>';
+      html += '<p>' + esc(sol.place || sol.owner || '') + '</p>';
+    }
+    html += '<h4>Checks</h4>';
+    for (const p of sol.proof || []) {
+      const tone = p.tone === 'ok' ? 'ok' : p.tone === 'bad' ? 'bad' : 'wait';
+      html += '<div class="' + tone + '">' + (tone === 'ok' ? '✓ ' : tone === 'bad' ? '× ' : '· ') + esc(p.text) + '</div>';
+    }
+    if (sol.files?.length) {
+      const counts = sol.counts;
+      const split = counts ? ' · ' + counts.source + ' source · ' + counts.tests + ' tests' : '';
+      html += '<details' + (expanded ? ' open' : '') + '><summary>' + sol.files.length + ' changed files' + esc(split) + '</summary>';
+      for (const f of sol.files) html += '<div><code>' + esc(f.name) + '</code> +' + esc(String(f.added)) + ' −' + esc(String(f.removed)) + '</div>';
+      html += '</details>';
+    }
+    root.innerHTML = html;
+    const buttons = root.querySelectorAll('button.case');
+    buttons.forEach((button, i) => button.addEventListener('click', () => {
+      selectedCase = i;
+      buttons.forEach((el, n) => el.setAttribute('aria-pressed', String(n === i)));
+    }));
   }
 
   function splitSpec(spec) {
@@ -175,13 +195,11 @@
   }
 
   async function poll() {
+    const mine = ++requestNo;
     try {
       const qs = manualTask ? `?task=${encodeURIComponent(manualTask)}` : '';
       const data = await getJson(`/api/progress${qs}`);
-      if (data.latestRunning && data.latestRunning !== lastAutoRunning) {
-        lastAutoRunning = data.latestRunning;
-        manualTask = '';
-      }
+      if (mine !== requestNo || (manualTask && data.activeTask !== manualTask)) return;
       updateTaskSelect(data.recent || [], data.activeTask);
       const snap = data.snapshot;
       if (!snap) {
@@ -208,7 +226,7 @@
       $('pill-text').textContent = st.replace('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
       $('clock').textContent = fmtClock(elapsed);
       renderProgress(snap, elapsed);
-      renderSolution(snap);
+      renderSolution(snap.summary?.solution || snap.diagram?.solution);
       renderSummary(snap);
     } catch {
       // Transient read error while file is being rotated: retry on next tick.
