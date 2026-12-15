@@ -110,6 +110,10 @@ def _worker(store, task):
         pid = int((store.folder(task) / "worker.pid").read_text())
     except (OSError, ValueError):
         return None
+    # A worker is queued before its pid is published. A stale live pid alone
+    # cannot prove ownership when the platform does not allow process inspection.
+    if store.get(task)["status"] not in ("queued", "running"):
+        return None
     return pid if is_worker(pid, task) else None
 
 
@@ -181,7 +185,7 @@ def announce(task, folder):
         pass
 
 
-def wait_for(store, task, seconds, as_json=False, offset=None):
+def wait_for(store, task, seconds, as_json=False, offset=None, plugin_wait=False):
     """Wait for the task's result, printing its progress lines from `offset` (default: where the
     last wait stopped) as they arrive."""
     deadline = time.time() + seconds
@@ -203,13 +207,15 @@ def wait_for(store, task, seconds, as_json=False, offset=None):
             print(f"task {task}: not running and no result; see {log}", file=sys.stderr)
             return 3
         if time.time() >= deadline:
+            pending = plugin_wait and not as_json
+            suffix = " --plugin-wait" if pending else ""
             stages = store.events(task)
             last = stages[-1]["stage"] if stages else "starting"
             print(
                 f"task {task}: still running (last stage: {last}); run "
-                f"`harness wait {task} --wait {seconds}` the same way to keep waiting"
+                f"`harness wait {task} --wait {seconds}{suffix}` the same way to keep waiting"
             )
-            return 4
+            return 0 if pending else 4
         time.sleep(1.0)
 
 
@@ -293,6 +299,7 @@ def _launch(store, task, repo, args):
     argv += ["--repository", str(repo), "--host", args.host, "--rounds", str(args.rounds)]
     argv += ["--reviewer-effort", args.reviewer_effort]
     for flag, value in (
+        ("--intake", getattr(args, "intake", None)),
         ("--executable", args.executable),
         ("--reviewer-host", getattr(args, "reviewer_host", None)),
         ("--reviewer-executable", getattr(args, "reviewer_executable", None)),
@@ -370,6 +377,17 @@ def main(argv=None):
     w.add_argument("--repository", type=Path)
     w.add_argument("--wait", type=int, default=WAIT)
     w.add_argument("--json", action="store_true")
+    for command in (r, w):
+        command.add_argument(
+            "--plugin-wait",
+            action="store_true",
+            help="report still running as a successful poll in text mode (default exit 4)",
+        )
+    r.add_argument(
+        "--intake",
+        choices=("clear", "answered", "assumed"),
+        help="host-reported outcome of the specification gap check",
+    )
     v = sub.add_parser("watch", help="show a task's live step list until it is final")
     v.add_argument("task", nargs="?", help="task id (default: the latest task)")
     v.add_argument("--repository", type=Path)
@@ -448,7 +466,7 @@ def main(argv=None):
             task = args.task or store.latest()
             if not task:
                 raise Stop("unknown_task", "no tasks yet")
-            return wait_for(store, task, args.wait, args.json)
+            return wait_for(store, task, args.wait, args.json, plugin_wait=args.plugin_wait)
         if args.cmd == "watch":
             task = args.task or store.latest()
             if not task:
@@ -553,7 +571,14 @@ def main(argv=None):
             return _report(json.loads(row["result"]), args.json, store)
         if not args.foreground:
             started = start_worker(store, task, repo, args)
-            return wait_for(store, task, args.wait, args.json, offset=0 if started else None)
+            return wait_for(
+                store,
+                task,
+                args.wait,
+                args.json,
+                offset=0 if started else None,
+                plugin_wait=args.plugin_wait,
+            )
         announce(task, store.folder(task))
         run = Run(
             store,
@@ -571,6 +596,7 @@ def main(argv=None):
             reviewer_host=args.reviewer_host,
             reviewer_executable=args.reviewer_executable,
             writer_effort=args.writer_effort,
+            intake=args.intake,
         )
         try:
             result = run.execute()  # records a stopped result itself before raising

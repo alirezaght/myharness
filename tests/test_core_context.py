@@ -217,3 +217,33 @@ def test_a_repository_without_related_code_gets_no_packet(repo):
         store, repo, git(repo, "rev-parse", "HEAD"), "Translate the README into German."
     )
     assert text == "" and stats["chars"] == 0
+
+
+def test_correction_prioritizes_current_helper_and_template_within_budget(repo):
+    store = Store(repo)
+    base = git(repo, "rev-parse", "HEAD")
+    (repo / "view.astro").write_text("<section>\n  <button>Apply</button>\n</section>\n")
+    (repo / "helper.py").write_text("def apply_filter(value):\n    return value\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "first")
+    first = git(repo, "rev-parse", "HEAD")
+    (repo / "helper.py").write_text("def apply_filter(value):\n    return value.strip()\n")
+    git(repo, "commit", "-qam", "correction")
+    final = git(repo, "rev-parse", "HEAD")
+    (repo / "view.astro").write_text("UNCOMMITTED")
+    concerns = [
+        "view.astro:2 and helper.py:2 must agree",
+        "view.astro:2",
+        "vendor/quantity_lib.py:1 and secrets_quantity.py:1 and ../outside.py:3",
+    ]
+    text, stats = context.reviewer_packet(
+        store, repo, base, final, since=first, concerns=concerns, budget=1800
+    )
+    assert text.count("<button>Apply</button>") == 1 and "return value.strip()" in text
+    assert "def apply_filter(value)" in text and "view.astro:1-3" in text
+    assert not any(token in text for token in ("UNCOMMITTED", "hunter2", "quantity_vendor"))
+    assert 0 < stats["recheck_chars"] <= 720 and len(text) == stats["chars"] <= 1800
+    tiny, _ = context.reviewer_packet(
+        store, repo, base, final, since=first, concerns=concerns, budget=80
+    )
+    assert len(tiny) <= 80

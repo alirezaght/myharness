@@ -1104,7 +1104,77 @@ def _excerpt(text, s, limit=EXCERPT_LINES):
     return f"- {s.cite()}\n```\n{body}{more}\n```"
 
 
-def reviewer_packet(store, repo, base, commit, task=None, budget=REVIEWER_BUDGET, graph=None):
+_REFERENCE = re.compile(r"(?<![\w./-])([\w./-]+\.[\w-]+)(?::([1-9]\d{0,6})\b)?")
+
+
+def _recheck_sources(g, changed, since, concerns):
+    """Prioritize cited locations and correction sites, always from the latest capture."""
+    delta = changed_lines(g.repo, since, g.commit)
+    candidates = []
+    names = set()
+    for message in concerns[:24]:
+        text = str(message)[:1200]
+        for path, number in _REFERENCE.findall(text):
+            if path in changed or path in delta or path in g.blobs:
+                line = int(number) if number else min(delta.get(path) or changed.get(path) or {1})
+                candidates.append((path, line))
+        for name in re.findall(r"\b[A-Za-z_]\w{2,}\b", text):
+            matches = g.by_name.get(name, ())
+            if len(matches) == 1:
+                names.add(name)
+    for name in sorted(names):
+        sym = g.by_name[name][0]
+        if sym.path in changed or any(c.path in changed for c in g.callers.get(sym.id, ())):
+            candidates.append((sym.path, sym.line))
+    for path, lines in delta.items():
+        if lines:
+            candidates.append((path, min(lines)))
+    if not candidates:
+        return []
+    # Include the use of a cited control even when only its definition was corrected.
+    for path, n in candidates[:6]:
+        around = [s for s in g.by_path.get(path, ()) if s.line <= n <= s.end]
+        if around:
+            inner = min(around, key=lambda s: s.end - s.line)
+            candidates.extend((c.path, c.line) for c in g.callers.get(inner.id, ())[:2])
+    locations = list(dict.fromkeys(candidates))[:16]
+    sources = cited_sources(g.repo, g.commit, [path for path, _ in locations])
+    ranges = {}
+    for path, n in locations:
+        rows = sources.get(path)
+        if not rows or n > len(rows):
+            continue
+        around = [s for s in g.by_path.get(path, ()) if s.line <= n <= s.end]
+        start, end = max(1, n - 4), min(len(rows), n + 5)
+        if around:
+            sym = min(around, key=lambda s: s.end - s.line)
+            if sym.end - sym.line < EXCERPT_LINES:
+                start, end = sym.line, min(sym.end, len(rows))
+        for previous in ranges.setdefault(path, []):
+            if start <= previous[1] and end >= previous[0]:
+                previous[:] = [min(previous[0], start), max(previous[1], end)]
+                break
+        else:
+            ranges[path].append([start, end])
+    snippets = []
+    for path, intervals in ranges.items():
+        for start, end in intervals:
+            body = "\n".join(f"{i} {sources[path][i - 1][:180]}" for i in range(start, end + 1))
+            snippets.append(f"- {path}:{start}-{end}\n```\n{body}\n```")
+    return snippets
+
+
+def reviewer_packet(
+    store,
+    repo,
+    base,
+    commit,
+    task=None,
+    budget=REVIEWER_BUDGET,
+    graph=None,
+    since=None,
+    concerns=None,
+):
     """What the diff relies on but does not show, and what earlier tasks recorded about the files
     it touches. Returns (text, stats)."""
     g = graph or Graph(store, repo, commit)
@@ -1191,7 +1261,8 @@ def reviewer_packet(store, repo, base, commit, task=None, budget=REVIEWER_BUDGET
     files = set(changed)
     memory = recall(store, files, g.blobs, exclude_task=task)
     conventions = sibling_conventions(g, files)
-    if not (relied or shared or callers or tests or memory or conventions):
+    focus = _recheck_sources(g, changed, since, concerns or []) if since else []
+    if not (relied or shared or callers or tests or memory or conventions or focus):
         return "", dict(
             chars=0,
             relied=0,
@@ -1203,6 +1274,10 @@ def reviewer_packet(store, repo, base, commit, task=None, budget=REVIEWER_BUDGET
         )
     b = _Budget(budget)
     b.add(HEADER.format(commit=commit[:10]))
+    before = b.left
+    if focus:
+        b.section("Current code near the prior findings and correction:", focus, budget * 0.4)
+    focus_chars = before - b.left
     b.section("Sibling conventions in changed files:", conventions, budget * 0.1)
     b.section(
         "Shared state the changed code uses (defined outside the diff):", shared[:10], budget * 0.15
@@ -1228,6 +1303,7 @@ def reviewer_packet(store, repo, base, commit, task=None, budget=REVIEWER_BUDGET
     text = "\n".join(b.lines)
     return text, dict(
         chars=len(text),
+        recheck_chars=focus_chars,
         relied=len(relied),
         callers=len(callers),
         tests=len(tests),

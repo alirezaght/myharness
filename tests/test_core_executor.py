@@ -2233,3 +2233,63 @@ def test_receipt_precedes_final_view_and_intervals_overlap(repo, monkeypatch):
     assert all(0 <= s["start"] <= s["end"] <= result["seconds"] for s in result["stages"])
     assert {"capture", "graph", "slop", "review", "write"} <= {s["stage"] for s in result["stages"]}
     assert result["solution"]["commit"] == result["commit"]
+
+
+def test_plugin_wait_only_normalizes_a_live_poll(repo, monkeypatch, capsys):
+    from harness.core import cli
+
+    store = Store(repo["repo"])
+    task = store.create("Update clamp")
+    argv = ["wait", task, "--repository", str(repo["repo"]), "--wait", "0"]
+    monkeypatch.setattr(cli, "_worker", lambda *_: 1234)
+    assert cli.main(argv) == 4
+    capsys.readouterr()
+    assert cli.main(argv + ["--plugin-wait"]) == 0
+    out = capsys.readouterr().out
+    assert "still running" in out and "wait " + task + " --wait 0 --plugin-wait" in out
+    assert "APPROVED" not in out
+    assert cli.main(argv + ["--json", "--plugin-wait"]) == 4
+    monkeypatch.setattr(cli, "_worker", lambda *_: None)
+    assert cli.main(argv + ["--plugin-wait"]) == 3
+    store.finish(
+        task, dict(task=task, status="stopped", stop=Stop("writer_failed", "failed").record())
+    )
+    assert cli.main(argv + ["--plugin-wait"]) == 3
+
+
+def test_recorded_interview_reaches_both_agents_for_the_same_task(repo, monkeypatch, capsys):
+    import io
+
+    from harness.core import cli
+
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    args = ["--repository", str(repo["repo"])]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("Clamp the amount."))
+    assert cli.main(["record", *args]) == 0
+    task = Store(repo["repo"]).latest()
+    assert task in capsys.readouterr().out
+    decision = "What if it exceeds the limit?\nReturn 10 for 11, without raising."
+    monkeypatch.setattr(sys, "stdin", io.StringIO(decision))
+    assert cli.main(["amend", task, *args]) == 0
+    assert (
+        cli.main(
+            [
+                "run",
+                task,
+                *args,
+                "--foreground",
+                "--intake",
+                "answered",
+                "--plugin-wait",
+                "--executable",
+                str(repo["fake"]),
+            ]
+        )
+        == 0
+    )
+    store = Store(repo["repo"])
+    result = json.loads(store.get(task)["result"])
+    assert result["intake"] == "answered" and result["revision"] == 2
+    assert {c["role"] for c in calls(repo)} == {"writer", "reviewer"}
+    for c in calls(repo):
+        assert decision in c["prompt"] and "Clamp the amount." in c["prompt"]

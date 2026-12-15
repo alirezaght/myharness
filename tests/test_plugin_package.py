@@ -185,3 +185,16 @@ def test_prompt_hook_records_a_harness_request_through_the_installed_launcher(tm
         cwd=repo,
     )
     assert other.returncode == 0 and other.stdout == ""
+
+
+def test_all_host_launchers_reuse_the_interview_task_and_preserve_pending_polls():
+    for path in (
+        "skills/harness/SKILL.md",
+        "codex-skills/harness/SKILL.md",
+        "commands/harness.toml",
+    ):
+        text = (PLUGIN / path).read_text()
+        assert "record" in text and "amend <task>" in text
+        assert "run <task>" in text and "--spec-file" not in text
+        assert "--intake <outcome>" in text and text.count("--plugin-wait") == 2
+        assert "wait <task> --plugin-wait" in text

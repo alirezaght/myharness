@@ -239,8 +239,11 @@ class Run:
         reviewer_host=None,
         reviewer_executable=None,
         writer_effort=None,
+        intake=None,
     ):
         self.store, self.task, self.repo = store, task, repo
+        self.intake = intake or "unreported"
+        self.unverified = []
         self.spec = store.get(task)["spec"]
         self.folder = store.folder(task)
         writer_adapter = hosts.get_adapter(host)
@@ -600,7 +603,14 @@ class Run:
         packet = self._context(
             f"reviewer{len(self.reviewers) + 1}",
             lambda: context.reviewer_packet(
-                self.store, self.repo, base, commit, self.task, graph=self.graph(commit)
+                self.store,
+                self.repo,
+                base,
+                commit,
+                self.task,
+                graph=self.graph(commit),
+                since=since if slim_recheck else None,
+                concerns=[*(previous or []), *self.unverified, *[a[1] for a in answered or []]],
             ),
         )
         if packet:
@@ -689,6 +699,7 @@ class Run:
             if own := review.ownership(reply):
                 ownerships.append(own)
         findings = review.merge(findings)
+        self.unverified = list(dict.fromkeys(unverified))
         if unverified:
             self.note(Stop("review_unverified", "; ".join(dict.fromkeys(unverified))[:300]))
 
@@ -705,7 +716,17 @@ class Run:
         else:
             verdict = "APPROVE"
 
-        self.stage("review", started, verdict=verdict, findings=len(findings), batches=len(batches))
+        repeated = sum(bool(_repeats(previous or [], [f["text"]])) for f in findings)
+        self.stage(
+            "review",
+            started,
+            verdict=verdict,
+            findings=len(findings),
+            batches=len(batches),
+            repeated=repeated,
+            unverified=len(self.unverified),
+            recheck=slim_recheck,
+        )
         kinds = {}
         for f in findings:
             kinds[f["kind"]] = kinds.get(f["kind"], 0) + 1
@@ -734,7 +755,8 @@ class Run:
         self.started = time.monotonic()
         row = self.store.begin(self.task)
         self.spec = row["spec"]
-        self.identity = dict(attempt=row["attempt"], revision=row["revision"])
+        self.identity = dict(attempt=row["attempt"], revision=row["revision"], intake=self.intake)
+        self.store.event(self.task, "intake", **self.identity)
         self._progress = progress.Progress(
             self.folder, meta={**self.progress_meta, **self.identity}
         )

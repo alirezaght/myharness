@@ -83,6 +83,20 @@ Prerequisites: `git` and Python 3.13 or later.
 
    The change is left uncommitted in your checkout; Harness never rewrites it.
 
+## Questions before a run
+
+The host asks about decisions that change what a user sees or what data is affected. It
+keeps one task ID when recording the request, appending decisions and launching the writer.
+A host can report its intake outcome with --intake clear, --intake answered or --intake assumed.
+The receipt stores this outcome and the request revision. Direct runs default to unreported.
+The CLI does not start a conversation. An amendment can also contain issue context or a later
+correction, so amendment counts alone cannot measure interview quality.
+
+The ordinary run and wait commands return 4 if a worker is still running at the deadline.
+Plugin launchers pass --plugin-wait to both commands. In text mode a successful poll then
+returns 0 with “still running” and the next wait command. Continue waiting until a final result.
+JSON keeps exit 4. Needs attention returns 2, and stopped or missing workers return 3.
+
 ## How it works
 
 The writer can include a compact example in its existing reply. The How it works tab shows
