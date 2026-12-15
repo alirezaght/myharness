@@ -161,6 +161,12 @@ CATALOGUE = {
         "The test failure reproduced identically on the base commit in an untouched package; "
         "it was not sent back to the writer.",
     ),
+    "test_command_placeholder": (
+        ADVISORY,
+        "The reported TEST_COMMAND still holds a placeholder such as <url>, so it cannot run as "
+        "written; the detected test command ran instead. Report a command with the real value, or "
+        "run that step yourself.",
+    ),
     "unsafe_test_command": (
         ADVISORY,
         "The reported TEST_COMMAND looked unsafe and was skipped; run tests manually or pass a "

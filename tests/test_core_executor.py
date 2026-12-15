@@ -42,7 +42,8 @@ FAKE = textwrap.dedent(f'''\
             os.system("git update-ref HEAD $(git -c user.name=w -c user.email=w@w commit-tree 'HEAD^{{tree}}' -m rewritten)")
         if scenario == "switch-branch":
             os.system("git checkout -q -b elsewhere")
-        reply = "Done.\\nTEST_COMMAND: {PY} -m pytest -q -p no:cacheprovider"
+        reply = "Done.\\nTEST_COMMAND: " + os.environ.get(
+            "FAKE_TEST_COMMAND", "{PY} -m pytest -q -p no:cacheprovider")
         if scenario == "missing-runner":  # the launcher the repo's docs name is not installed here
             reply = "Done.\\nTEST_COMMAND: no-such-launcher-3.14 -m pytest -q"
         if os.environ.get("FAKE_ANSWER") and len(writes) > 1:
@@ -386,6 +387,20 @@ def test_a_writer_that_commits_its_work_is_still_reviewed_not_stopped(repo, monk
     assert any(n["code"] == "writer_committed" for n in result["notes"])
     assert [c["role"] for c in calls(repo)].count("reviewer") >= 1
     assert "do not commit" in [c for c in calls(repo) if c["role"] == "writer"][0]["prompt"]
+
+
+def test_a_test_command_with_a_placeholder_is_replaced_by_the_detected_one_not_run(repo, monkeypatch):
+    # #341: `<throwaway postgres url>` runs as a redirect and fails whatever the code does; the run
+    # says so and checks with the detected command instead of sending the writer a false failure
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_TEST_COMMAND", "DB=<throwaway postgres url> python3 -m pytest -q tests")
+    store, task, run = execute(repo)
+    result = run.execute()
+    notes = [n for n in result["notes"] if n["code"] == "test_command_placeholder"]
+    assert notes and "<throwaway postgres url>" in notes[0]["detail"]
+    assert result["tests"]["passed"] and "<throwaway" not in result["tests"]["command"]
+    assert not any(n["code"] == "tests_failed" for n in result["notes"])
+    assert result["status"] == "approved"
 
 
 def test_a_head_that_moves_off_the_runs_history_is_still_a_safety_stop(repo, monkeypatch):

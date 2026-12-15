@@ -289,6 +289,26 @@ def test_nested_dependency_folder_linked_into_frozen_copy(tmp_path):
         assert (tree / "apps/web/node_modules/vitest/marker").read_text() == "ok"
 
 
+def test_a_command_with_an_unresolved_placeholder_is_not_runnable_as_written():
+    # #341: the shell reads `<throwaway` as an input redirect, so the step fails on any code
+    held = "uv run pytest tests/unit -q && AMBER_TEST_DATABASE_URL=<throwaway postgres url> uv run pytest tests/integration -q"
+    assert checks.unresolved_placeholder(held) == "<throwaway postgres url>"
+    assert checks.unresolved_placeholder("API_URL=<DATABASE_URL> pytest -q") == "<DATABASE_URL>"
+    # real shell: redirects, heredocs, quoted text and comparisons are not placeholders
+    for fine in (
+        "pytest -q < input.txt > out.txt",
+        "python run.py <in.json >out.json",
+        "pytest -q -k 'a <b> c'",
+        'echo "<throwaway url>" | pytest -q',
+        "cat <<EOF | pytest -q",
+        "pytest -q 2>&1 | tail -5",
+        "test 1 -lt 2 && pytest -q",
+    ):
+        assert checks.unresolved_placeholder(fine) is None, fine
+    ran = [dict(command=held, passed=True, edit_seq=1)]
+    assert checks.writer_test_commands(ran, 1, ".") == []  # never offered as a fallback either
+
+
 def test_environment_failure_and_safe_test_command():
     assert checks.environment_failure("sh: vitest: command not found", 127)
     assert checks.environment_failure("WARN Local package.json exists, but node_modules missing", 1)

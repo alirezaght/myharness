@@ -196,9 +196,22 @@ def writer_test_commands(ran, edit_seq, repo):
             and command not in found
             and is_test_command(command)
             and safe_test_command(command)[0]
+            and not unresolved_placeholder(command)
         ):
             found.append(command)
     return found
+
+
+# A documentation placeholder such as `<throwaway postgres url>` or `<DATABASE_URL>` left in a
+# command: the shell reads `<name` as an input redirect, so the command fails on any code (#341).
+PLACEHOLDER = re.compile(r"(?<![\w<>&|$({])<([A-Za-z][\w -]*[A-Za-z0-9_])>")
+
+
+def unresolved_placeholder(command):
+    """The `<placeholder>` a command still contains outside quotes and heredoc markers, or None."""
+    bare = re.sub(r"""'[^']*'|"[^"]*"|<<-?\s*\S+""", "", command or "")
+    found = PLACEHOLDER.search(bare)
+    return f"<{found[1]}>" if found else None
 
 
 def safe_test_command(command):

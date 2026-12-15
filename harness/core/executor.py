@@ -866,6 +866,10 @@ class Run:
                 ok_cmd, bad_reason = checks.safe_test_command(reported)
                 if not ok_cmd:
                     self.note(Stop("unsafe_test_command", f"{bad_reason}: {reported[:120]}"))
+                elif placeholder := checks.unresolved_placeholder(reported):
+                    self.note(
+                        Stop("test_command_placeholder", f"{placeholder} in {reported[:160]}")
+                    )
                 elif not checks.is_test_command(reported) and checks.already_verified(
                     turn.ran, turn._edit_seq, reported, self.repo
                 ):
