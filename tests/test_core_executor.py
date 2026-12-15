@@ -38,6 +38,8 @@ FAKE = textwrap.dedent(f'''\
             print(json.dumps(dict(type="result", subtype="error_during_execution", is_error=True,
                                   result="overloaded")))
             sys.exit(1)
+        if scenario == "reset-head":  # the writer rewrites history on the same branch: a new root, not a descendant
+            os.system("git update-ref HEAD $(git -c user.name=w -c user.email=w@w commit-tree 'HEAD^{{tree}}' -m rewritten)")
         if scenario == "switch-branch":
             os.system("git checkout -q -b elsewhere")
         reply = "Done.\\nTEST_COMMAND: {PY} -m pytest -q -p no:cacheprovider"
@@ -176,6 +178,8 @@ FAKE = textwrap.dedent(f'''\
                 tests += ["def test_edges():", "    assert fee(10) == 0", "    assert fee(11) == 5"]
         if tests:
             Path("test_calc.py").write_text("\\n".join(tests) + "\\n")
+        if os.environ.get("FAKE_COMMIT") and len(writes) == 1:  # the writer commits its own work
+            os.system("git add -A && git -c user.name=w -c user.email=w@w commit -q -m 'writer commit'")
         if "stream-json" in args and "--verbose" in args:
             # What the writer's turn streams before its result: a plan, its steps, a read, an
             # edit and a failing test run.
@@ -368,6 +372,28 @@ def test_writer_switching_branches_is_a_safety_stop(repo, monkeypatch):
     with pytest.raises(Stop) as stop:
         run.execute()
     assert stop.value.code == "checkout_moved" and stop.value.kind == "safety"
+
+
+def test_a_writer_that_commits_its_work_is_still_reviewed_not_stopped(repo, monkeypatch):
+    # #340: the commit moved HEAD, the run stopped with checkout_moved, and the rerun found nothing
+    # left to review. A forward move on the same history is the writer's own work: review it.
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_COMMIT", "1")
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert result["status"] == "approved"
+    assert "calc.py" in result["files"] and result["review"] != "none"
+    assert any(n["code"] == "writer_committed" for n in result["notes"])
+    assert [c["role"] for c in calls(repo)].count("reviewer") >= 1
+    assert "do not commit" in [c for c in calls(repo) if c["role"] == "writer"][0]["prompt"]
+
+
+def test_a_head_that_moves_off_the_runs_history_is_still_a_safety_stop(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "reset-head")
+    store, task, run = execute(repo)
+    with pytest.raises(Stop) as stop:
+        run.execute()
+    assert stop.value.code == "checkout_moved"
 
 
 def test_intake_records_only_harness_prompts_verbatim(repo, capsys, monkeypatch):

@@ -33,6 +33,20 @@ def head(repo):
     return git(repo, "rev-parse", "HEAD").strip()
 
 
+def advanced(repo, start_head):
+    """True when HEAD moved forward from `start_head` on the same history: the writer committed its
+    work. That is not a lost checkout (the run's diff base is its own start snapshot, and the
+    working tree is captured whole), unlike a reset, a rebase or a switch to another history."""
+    now = head(repo)
+    if now == start_head:
+        return False
+    try:
+        git(repo, "merge-base", "--is-ancestor", start_head, now)
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
 def branch(repo):
     try:
         return git(repo, "symbolic-ref", "-q", "HEAD").strip()
@@ -112,13 +126,14 @@ def _reveal(repo, env, before, withheld):
 def snapshot(repo, start_head, parent, ref, message, hidden_before=None, withheld=None):
     """Commit the working tree (tracked changes and untracked, non-ignored files) onto `parent`.
 
-    `start_head` is the HEAD the run started on; a moved HEAD is a safety stop. The run's first
+    `start_head` is the HEAD the run started on; a HEAD that moved anywhere but forward on the same
+    history (the writer's own commits) is a safety stop. The run's first
     snapshot (parent = HEAD) records what was already uncommitted, so later diffs show only the
     writer's work, never the developer's unrelated edits. With `hidden_before` (from
     `hidden_state` at the start), hidden files the writer changed are captured too, except those
     the developer had changed locally, which are added to `withheld`.
     """
-    if head(repo) != start_head:
+    if head(repo) != start_head and not advanced(repo, start_head):
         raise Stop(
             "checkout_moved", f"HEAD is {head(repo)[:12]}, the run started at {start_head[:12]}"
         )

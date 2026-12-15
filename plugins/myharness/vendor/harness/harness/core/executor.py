@@ -824,6 +824,15 @@ class Run:
             ]
             if capture.branch(self.repo) != branch:
                 raise Stop("checkout_moved", "the writer switched branches")
+            if capture.advanced(self.repo, start_head) and not any(
+                n["code"] == "writer_committed" for n in self.notes
+            ):
+                self.note(
+                    Stop(
+                        "writer_committed",
+                        f"HEAD moved from {start_head[:12]} to {capture.head(self.repo)[:12]}",
+                    )
+                )
             previous = commit
             previous_passed = bool(checked) and checked["tests"]["passed"]
             commit = capture.snapshot(

@@ -17,6 +17,7 @@ Follow the code's existing patterns and names. Validate untrusted input at the b
 the existing auth, secret and injection guards. Make no query, network or paid call per item where
 a batch or an existing cache would do, and no unbounded read on a request path.
 Test {tested} once, through public behavior, and run the tests.{defect}
+Leave your edits uncommitted in the working tree: do not commit, and do not switch branches.
 If the request depends on input you cannot read (a command you may not run, a page or file you
 cannot open) and you cannot work out its content from the code, do not guess and do not build
 part of it: make no change and end your reply with the one line

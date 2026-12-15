@@ -36,6 +36,10 @@ CATALOGUE = {
         "Harness hit an unexpected error; the traceback is in the task folder (error.txt). "
         "Please report it.",
     ),
+    "writer_committed": (
+        ADVISORY,
+        "The writer committed its work; the review covers it and the commits stay in your history.",
+    ),
     "no_changes": (ADVISORY, "The writer changed nothing; the result reports it."),
     "no_test_command": (ADVISORY, "No test command was found; checks were skipped."),
     "tests_failed": (ADVISORY, "Delivered tests fail; findings go back to the writer."),
