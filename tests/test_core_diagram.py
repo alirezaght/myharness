@@ -104,6 +104,45 @@ def test_diagram_builds_four_layers_mermaid_ascii_and_warnings(tmp_path):
     assert any("plan: add currency helper" in line for line in feat["ascii"])
 
 
+SOLVED = dict(
+    ascii=["callers(api.py) ──▶ [★billing.py (+2/-0)]"],
+    change=dict(
+        CAUSE="no cap in charge()",
+        OWNER="billing.charge",
+        CHANGE="cap the amount at 100 inside charge()",
+        PLACE="billing.py",
+    ),
+    nodes=[
+        dict(layer="changed", label="billing.py", added=2, removed=0),
+        dict(layer="tests", label="test_billing.py", status="pass"),
+    ],
+)
+
+
+def test_the_solution_is_cause_fix_proof_and_files_for_every_host():
+    sol = diagram.solution(SOLVED)
+    assert sol["ready"] and sol["cause"] == "no cap in charge()"
+    assert sol["fix"] == "cap the amount at 100 inside charge()" and sol["place"] == "billing.py"
+    assert [p["text"] for p in sol["proof"]] == ["Tests pass", "Review pending"]
+    assert sol["files"] == [dict(name="billing.py", added=2, removed=0)]
+    done = diagram.solution(SOLVED, dict(status="approved", findings=[], added=2, removed=0))
+    assert [p["tone"] for p in done["proof"]] == ["ok", "ok"] and done["size"] == "+2 −0 lines"
+    assert diagram.solution(SOLVED, dict(findings=["a gap"]))["proof"][1]["text"] == "1 open finding(s)"
+    assert diagram.solution(SOLVED, dict(stop=dict(code="x")))["proof"][1]["tone"] == "bad"
+    failing = dict(SOLVED, nodes=[dict(layer="tests", label="t", status="fail")])
+    assert diagram.solution(failing)["proof"][0] == dict(text="Tests fail", tone="bad")
+    rows = diagram.solution_lines(sol)
+    assert rows[0] == "cause  no cap in charge()" and "owner: billing.charge" in rows[1]
+    assert rows[2].startswith("fix    cap the amount") and rows[-1] == "files  billing.py +2 −0"
+
+
+def test_before_the_writer_states_a_cause_there_is_no_solution_to_draw():
+    sol = diagram.solution(dict(nodes=[dict(layer="changed", label="a.py")]))
+    assert sol["ready"] is False
+    assert "once the writer has stated its cause" in diagram.solution_lines(sol)[0]
+    assert diagram.solution(None)["ready"] is False
+
+
 def test_progress_generic_tools_on_edit_and_render_box(tmp_path):
     edited = []
     p = progress.Progress(tmp_path, meta={"writer_model": "opus", "reviewer_model": "fable"})
@@ -128,14 +167,15 @@ def test_progress_generic_tools_on_edit_and_render_box(tmp_path):
         "t20261209-120000-abcdef",
         records,
         now=12,
-        diagram_data={"ascii": ["callers(api.py) ──▶ [★billing.py (+2/-0)]"]},
+        diagram_data=SOLVED,
         meta=view_disk["meta"],
         color=False,
     )
     joined = "\n".join(box)
     assert box[0].startswith("╭") and box[-1].startswith("╰")
     assert "opus → fable" in joined
-    assert "diagram:" in joined and "★billing.py" in joined
+    assert "solution:" in joined and "cause no cap in charge()" in joined
+    assert "billing.py +2 −0" in joined and "Tests pass · Review pending" in joined
 
 
 def test_foreground_run_announces_live_writes_diagram_and_cli_diagram_works(tmp_path, monkeypatch, capsys):
@@ -213,6 +253,14 @@ def test_foreground_run_announces_live_writes_diagram_and_cli_diagram_works(tmp_
     assert cli.main(["diagram", task, "--repository", str(repo), "--mermaid"]) == 0
     out = capsys.readouterr().out
     assert "flowchart LR" in out and "billing.py" in out
+
+    # plain `harness diagram` is the solution: cause, fix, proof, files; `--flow` the file flow
+    assert cli.main(["diagram", task, "--repository", str(repo)]) == 0
+    out = capsys.readouterr().out
+    assert "fix    cap charge at 100" in out and "proof  Tests pass · Review: approved" in out
+    assert "files  billing.py" in out
+    assert cli.main(["diagram", task, "--repository", str(repo), "--flow"]) == 0
+    assert "★billing.py" in capsys.readouterr().out
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="needs node to execute sidecar main.mjs")

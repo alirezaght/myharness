@@ -5,7 +5,6 @@
   let manualTask = '';
   let lastAutoRunning = null;
   let latestSnap = null;
-  let selectedNode = null;
 
   const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fmtClock = (sec) => {
@@ -33,22 +32,9 @@
   }
 
   document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
-  $('mini-flow').addEventListener('click', () => switchTab('diagram'));
   $('task-select').addEventListener('change', () => {
     manualTask = $('task-select').value;
-    selectedNode = null;
     poll();
-  });
-  $('copy-mmd').addEventListener('click', async () => {
-    const text = latestSnap?.diagram?.mermaid;
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      $('copy-mmd').textContent = 'Copied!';
-    } catch {
-      $('copy-mmd').textContent = 'Unavailable';
-    }
-    setTimeout(() => { $('copy-mmd').textContent = 'Copy Mermaid'; }, 1400);
   });
 
   function currentElapsed(snap) {
@@ -88,85 +74,48 @@
       rows.push(`<div class="${cls}">${esc(l)}</div>`);
     }
     $('lines').innerHTML = rows.join('') || '<div class="row-muted">Waiting for the run to start…</div>';
-    const ascii = snap.diagram?.ascii;
-    if (Array.isArray(ascii) && ascii.length) {
-      $('mini-flow').classList.remove('hidden');
-      $('mini-flow').innerHTML = `<strong>Logical flow</strong> (click for diagram)\n${esc(ascii.slice(0, 2).join('\n'))}`;
-    } else {
-      $('mini-flow').classList.add('hidden');
-    }
   }
 
-  function renderDiagram(diag) {
-    if (!diag || !Array.isArray(diag.nodes) || !diag.nodes.length) {
-      $('svg-wrap').innerHTML = '<span class="muted">Waiting for file edits…</span>';
-      $('inspector').classList.add('hidden');
-      $('why').innerHTML = '';
+  // The solution at a glance: cause -> fix -> proof, then the files. Built here from the stored
+  // diagram and the result (0 tokens); the same reading as `harness diagram`.
+  const first = (t) => String(t || '').replace(/\s+/g, ' ').replace(/^[-\s]+/, '').trim();
+  function solutionOf(diag, sum) {
+    const ch = (diag && diag.change) || {};
+    const nodes = Array.isArray(diag?.nodes) ? diag.nodes : [];
+    const files = nodes.filter((n) => n.layer === 'changed').map((n) => ({ name: n.label || '', added: n.added || 0, removed: n.removed || 0 }));
+    const tests = nodes.filter((n) => n.layer === 'tests').map((n) => n.status);
+    const state = tests.includes('fail') ? 'fail' : tests.includes('pass') ? 'pass' : 'unknown';
+    const proof = [state === 'pass' ? { text: 'Tests pass', tone: 'ok' } : state === 'fail' ? { text: 'Tests fail', tone: 'bad' } : { text: 'Tests not run yet', tone: 'wait' }];
+    if (!sum) proof.push({ text: 'Review pending', tone: 'wait' });
+    else if (sum.stop) proof.push({ text: 'Stopped', tone: 'bad' });
+    else if (sum.findings && sum.findings.length) proof.push({ text: `${sum.findings.length} open finding(s)`, tone: 'bad' });
+    else proof.push({ text: `Review: ${sum.status || 'done'}`, tone: 'ok' });
+    const cause = first(ch.CAUSE);
+    const fix = first(ch.CHANGE) || first(ch.CHOICE);
+    const size = sum && sum.added !== undefined && sum.added !== null ? `+${sum.added} −${sum.removed || 0} lines` : '';
+    return { ready: Boolean(cause || fix), cause, fix, owner: first(ch.OWNER), place: first(ch.PLACE), reuse: first(ch.REUSE), proof, files, size };
+  }
+
+  function renderSolution(snap) {
+    const sol = solutionOf(snap.diagram, snap.summary);
+    if (!sol.ready) {
+      $('solution').className = 'muted';
+      $('solution').textContent = 'The solution is drawn once the writer has stated its cause and change.';
       return;
     }
-    $('diag-meta').textContent = `${diag.stage === 'verified' ? 'Verified' : 'Live'} logical diagram · ${diag.nodes.length} nodes`;
-    const cols = ['callers', 'changed', 'dependencies', 'tests'];
-    const titles = { callers: 'Callers', changed: 'Changed / Owner', dependencies: 'Reused / Deps', tests: 'Tests' };
-    const grouped = cols.map((c) => ({ key: c, items: diag.nodes.filter((n) => n.layer === c) })).filter((g) => g.items.length);
-    const colW = 165, gapX = 36, padX = 14, padY = 26, nodeH = 38, gapY = 10;
-    const maxRows = Math.max(...grouped.map((g) => g.items.length), 1);
-    const width = padX * 2 + grouped.length * colW + Math.max(0, grouped.length - 1) * gapX;
-    const height = padY + maxRows * (nodeH + gapY) + 12;
-    const pos = {};
-    grouped.forEach((g, ci) => {
-      const x = padX + ci * (colW + gapX);
-      g.items.forEach((n, ri) => { pos[n.id] = { x, y: padY + ri * (nodeH + gapY), w: colW, h: nodeH, node: n }; });
-    });
-    let svg = `<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">`;
-    svg += '<defs><marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="currentColor" opacity="0.55"/></marker></defs>';
-    grouped.forEach((g, ci) => {
-      const x = padX + ci * (colW + gapX);
-      svg += `<text x="${x}" y="16" font-size="10.5" font-weight="600" fill="var(--h-muted)">${esc(titles[g.key])}</text>`;
-    });
-    for (const e of diag.edges || []) {
-      const a = pos[e.from], b = pos[e.to];
-      if (!a || !b) continue;
-      const hi = selectedNode && (selectedNode === e.from || selectedNode === e.to);
-      const x1 = a.x < b.x ? a.x + a.w : a.x, y1 = a.y + a.h / 2;
-      const x2 = a.x < b.x ? b.x : b.x + b.w, y2 = b.y + b.h / 2;
-      const mx = (x1 + x2) / 2;
-      const stroke = e.kind === 'warning' ? 'var(--h-err)' : hi ? 'var(--h-primary)' : 'var(--h-muted)';
-      const dash = e.kind === 'covers' || e.kind === 'warning' ? ' stroke-dasharray="4 3"' : '';
-      svg += `<path d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" fill="none" stroke="${stroke}" stroke-width="${hi ? 2 : 1.2}" opacity="${hi ? 0.95 : 0.45}"${dash} marker-end="url(#arr)"/>`;
-    }
-    for (const id of Object.keys(pos)) {
-      const p = pos[id], n = p.node;
-      const sel = selectedNode === id;
-      const stroke = sel ? 'var(--h-primary)' : n.layer === 'changed' ? 'var(--h-primary)' : n.status === 'fail' ? 'var(--h-err)' : n.status === 'pass' ? 'var(--h-ok)' : 'var(--h-border)';
-      const delta = (n.added || n.removed) ? `+${n.added}/-${n.removed}` : n.layer === 'tests' && n.status !== 'unknown' ? (n.status === 'pass' ? 'pass' : 'fail') : n.reused ? 'reused' : n.layer;
-      const label = (n.owner ? '★ ' : '') + n.label;
-      svg += `<g data-node="${esc(id)}" style="cursor:pointer">`;
-      svg += `<rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="6" fill="var(--h-card)" stroke="${stroke}" stroke-width="${sel ? 2 : 1.2}"/>`;
-      svg += `<text x="${p.x + 8}" y="${p.y + 16}" font-size="11.5" font-weight="600" font-family="var(--h-mono)" fill="var(--h-fg)">${esc(label.slice(0, 21))}</text>`;
-      svg += `<text x="${p.x + 8}" y="${p.y + 30}" font-size="10" font-family="var(--h-mono)" fill="var(--h-muted)">${esc(delta)}</text>`;
-      svg += '</g>';
-    }
-    svg += '</svg>';
-    $('svg-wrap').innerHTML = svg;
-    $('svg-wrap').querySelectorAll('[data-node]').forEach((g) => {
-      g.addEventListener('click', () => {
-        selectedNode = selectedNode === g.dataset.node ? null : g.dataset.node;
-        renderDiagram(diag);
-      });
-    });
-    const picked = selectedNode && pos[selectedNode]?.node;
-    if (picked) {
-      let html = `<strong>${esc(picked.path)}</strong>`;
-      if (picked.added || picked.removed) html += ` <code>+${picked.added}/-${picked.removed}</code>`;
-      if (picked.symbols?.length) html += `<br>Symbols: <code>${esc(picked.symbols.join(', '))}</code>`;
-      if (picked.findings?.length) html += `<br>Findings: ${esc(picked.findings.join(' · '))}`;
-      $('inspector').innerHTML = html;
-      $('inspector').classList.remove('hidden');
-    } else {
-      $('inspector').classList.add('hidden');
-    }
-    const ch = diag.change || {};
-    $('why').innerHTML = ['CAUSE', 'PLACE', 'OWNER', 'CHOICE', 'CHANGE', 'REUSE'].filter((k) => ch[k]).map((k) => `<dt>${k}</dt><dd>${esc(ch[k])}</dd>`).join('');
+    const note = (t) => (t ? `<div class="note">${esc(t)}</div>` : '');
+    const proof = sol.proof.map((p) => `<div class="${esc(p.tone)}">${p.tone === 'ok' ? '✓' : p.tone === 'bad' ? '✗' : '…'} ${esc(p.text)}</div>`).join('');
+    const meta = [sol.files.length ? `${sol.files.length} file(s)` : '', sol.size].filter(Boolean).join(' · ');
+    const chips = sol.files.slice(0, 9).map((f) => `<span class="sol-chip">${esc(f.name)} +${f.added} −${f.removed}</span>`).join('');
+    const more = sol.files.length > 9 ? `<span class="muted">+${sol.files.length - 9} more</span>` : '';
+    $('solution').className = '';
+    $('solution').innerHTML = `<div class="sol">`
+      + `<div class="sol-card sol-cause"><h4>CAUSE</h4>${esc(sol.cause || '—')}${note(sol.owner && `owner: ${sol.owner}`)}</div>`
+      + `<div class="sol-arrow">→</div>`
+      + `<div class="sol-card sol-fix"><h4>FIX</h4>${esc(sol.fix || '—')}${note(sol.place ? `where: ${sol.place}` : sol.reuse ? `reuses: ${sol.reuse}` : '')}</div>`
+      + `<div class="sol-arrow">→</div>`
+      + `<div class="sol-card sol-proof"><h4>PROOF</h4>${proof}${note(meta)}</div></div>`
+      + (chips ? `<div class="sol-files">${chips}${more}</div>` : '');
   }
 
   function splitSpec(spec) {
@@ -189,21 +138,9 @@
     }
 
     const steps = Array.isArray(snap.plan) ? snap.plan.filter(Boolean) : [];
-    const ch = (snap.diagram && snap.diagram.change && Object.keys(snap.diagram.change).length)
-      ? snap.diagram.change
-      : (snap.summary && snap.summary.change) || {};
-    const chKeys = ['CAUSE', 'PLACE', 'OWNER', 'ORDERS', 'OPTIONS', 'CHOICE', 'CHANGE', 'REUSE'].filter((k) => ch[k]);
-    let planBody = '';
     if (steps.length) {
-      planBody += `<ol class="plan-steps">${steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>`;
+      sections.push(`<div class="sum-section"><div class="sum-title">Plan</div><ol class="plan-steps">${steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol></div>`);
     }
-    if (chKeys.length) {
-      planBody += `<dl class="why plan-dl">${chKeys.map((k) => `<dt>${k}</dt><dd>${esc(ch[k])}</dd>`).join('')}</dl>`;
-    }
-    if (!planBody) {
-      planBody = `<div class="muted">${snap.final ? 'No explicit plan recorded.' : 'Plan appears once the writer states its steps or change summary.'}</div>`;
-    }
-    sections.push(`<div class="sum-section"><div class="sum-title">Plan</div>${planBody}</div>`);
 
     const sum = snap.summary;
     if (sum) {
@@ -276,7 +213,7 @@
       $('pill-text').textContent = st.replace('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
       $('clock').textContent = fmtClock(elapsed);
       renderProgress(snap, elapsed);
-      renderDiagram(snap.diagram);
+      renderSolution(snap);
       renderSummary(snap);
     } catch {
       // Transient read error while file is being rotated: retry on next tick.

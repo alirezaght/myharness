@@ -195,6 +195,7 @@ def snapshot(task=None, since=None, now=None):
     lines = progress.render(task, records, now - started)
     diag = _safe_json(folder, diagram.FILE)
     spec = _safe_text(folder, "spec.md")
+    summary = _result_summary(folder) if view.get("final") else None
     plan = view.get("plan") if isinstance(view.get("plan"), list) else []
     return dict(
         task=task,
@@ -214,7 +215,8 @@ def snapshot(task=None, since=None, now=None):
         spec=spec,
         plan=plan,
         diagram=diag,
-        summary=_result_summary(folder) if view.get("final") else None,
+        solution=diagram.solution(diag, summary),
+        summary=summary,
     )
 
 

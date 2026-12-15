@@ -146,6 +146,26 @@ def test_the_step_list_is_the_one_harness_watch_draws(state):
     assert "  → checks and review (fable) · 0:30" in shot["lines"]
 
 
+def test_the_widget_carries_the_solution_the_diagram_tab_draws(state):
+    folder = task_folder(state)
+    clock = [1000.0]
+    run = Progress(folder, clock=lambda: clock[0])
+    cli.announce(TASK, folder)
+    run.stage("writer, round 1", writer=True)
+    (folder / "progress.diagram.json").write_text(
+        json.dumps(
+            dict(
+                change=dict(CAUSE="no cap", CHANGE="cap at 100"),
+                nodes=[dict(layer="changed", label="calc.py", added=3, removed=1)],
+            )
+        )
+    )
+    shot = widget.snapshot(TASK, since=1000.0, now=1005.0)
+    assert shot["solution"]["cause"] == "no cap" and shot["solution"]["fix"] == "cap at 100"
+    assert shot["solution"]["files"] == [dict(name="calc.py", added=3, removed=1)]
+    assert shot["solution"]["proof"][1]["text"] == "Review pending"
+
+
 def test_a_widget_with_no_task_follows_the_run_started_after_it_not_an_earlier_result(state):
     folder = task_folder(state)
     run = Progress(folder)

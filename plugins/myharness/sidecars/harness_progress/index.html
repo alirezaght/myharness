@@ -32,24 +32,16 @@
     <main class="main">
       <section id="empty" class="empty">
         <p class="empty-title">No Harness run active</p>
-        <p class="empty-body">Run <code>/harness &lt;request&gt;</code> in chat — live progress and the logical architecture diagram will appear here automatically.</p>
+        <p class="empty-body">Run <code>/harness &lt;request&gt;</code> in chat — live progress and the solution (cause, fix, proof) will appear here automatically.</p>
       </section>
 
       <section id="tab-progress" class="pane active hidden" role="tabpanel">
         <div id="stepper" class="stepper"></div>
         <div id="lines" class="rows"></div>
-        <div id="mini-flow" class="mini-flow hidden" title="Open Diagram tab"></div>
       </section>
 
       <section id="tab-diagram" class="pane hidden" role="tabpanel">
-        <div class="diag-bar">
-          <span id="diag-meta" class="meta">Logical architecture diagram</span>
-          <span class="spacer"></span>
-          <button id="copy-mmd" type="button" class="btn">Copy Mermaid</button>
-        </div>
-        <div id="svg-wrap" class="svg-wrap"><span class="muted">Waiting for file edits…</span></div>
-        <div id="inspector" class="inspector hidden"></div>
-        <dl id="why" class="why"></dl>
+        <div id="solution" class="muted">The solution is drawn once the writer has stated its cause and change.</div>
       </section>
 
       <section id="tab-summary" class="pane hidden" role="tabpanel">

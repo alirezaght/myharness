@@ -368,11 +368,12 @@ def main(argv=None):
     c = sub.add_parser("context", help="print the context packet a writer would get")
     c.add_argument("task", nargs="?", help="task id (default: the request on stdin)")
     c.add_argument("--repository", type=Path)
-    d = sub.add_parser("diagram", help="print a task's zero-token logical architecture diagram")
+    d = sub.add_parser("diagram", help="print a task's solution: cause, fix, proof, files")
     d.add_argument("task", nargs="?", help="task id (default: the latest task)")
     d.add_argument("--repository", type=Path)
     d.add_argument("--mermaid", action="store_true", help="output Mermaid flowchart syntax")
     d.add_argument("--json", action="store_true", help="output structured diagram JSON")
+    d.add_argument("--flow", action="store_true", help="print the file-level flow instead")
     ev = sub.add_parser(
         "evolve", help="mine recurring findings & noisy checks and propose verified rules (#314)"
     )
@@ -476,8 +477,20 @@ def main(argv=None):
                 print(json.dumps(data, indent=2))
             elif args.mermaid:
                 print(data.get("mermaid") or "")
-            else:
+            elif args.flow:
                 print("\n".join(data.get("ascii") or ["(no modified files yet)"]))
+            else:
+                result = None
+                if (row := store.get(task)).get("result"):
+                    done = json.loads(row["result"])
+                    result = dict(
+                        status=done.get("status"),
+                        findings=done.get("open_findings") or [],
+                        stop=done.get("stop"),
+                        added=(done.get("size") or {}).get("added"),
+                        removed=(done.get("size") or {}).get("removed"),
+                    )
+                print("\n".join(diagram.solution_lines(diagram.solution(data, result))))
             return 0
         if args.cmd == "evolve":
             if args.reject:

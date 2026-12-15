@@ -16,6 +16,8 @@ import threading
 import time
 from pathlib import Path
 
+from . import diagram
+
 LOG = "progress.log"
 VIEW = "progress.view.json"  # the step list as of the last line, for a client that draws it
 DIAGRAM = "progress.diagram.json"  # live logical architecture diagram (#330)
@@ -611,13 +613,18 @@ def render_box(
         else:
             body.append((item, f"{c_dim}{item}{c_reset}"))
 
-    flow = (diagram_data or {}).get("ascii") or []
-    if flow:
-        body.append(("  diagram:", f"{c_bold}  diagram:{c_reset}"))
-        for fl in flow:
-            fl_s = short(f"    {fl}", WIDTH + 16)
-            col = c_yellow if "⚠" in fl_s else c_dim
-            body.append((fl_s, f"{col}{fl_s}{c_reset}"))
+    if diagram_data:
+        sol = diagram.solution(diagram_data, dict(status=status_of(v)) if v["final"] else None)
+        if sol["ready"]:
+            body.append(("  solution:", f"{c_bold}  solution:{c_reset}"))
+            for row in diagram.solution_lines(sol):
+                row_s = short(f"    {row}", WIDTH + 16)
+                col = c_dim
+                if row.startswith("cause"):
+                    col = c_red
+                elif row.startswith("fix"):
+                    col = c_cyan
+                body.append((row_s, f"{col}{row_s}{c_reset}"))
 
     width = max((len(p) for p, _ in body), default=40)
     width = max(44, min(width, WIDTH + 24))

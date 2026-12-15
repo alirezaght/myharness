@@ -202,6 +202,78 @@ def to_ascii(nodes, edges, change_info):
     return out
 
 
+def _first(text):
+    return re.sub(r"^[-\s]+", "", " ".join(str(text or "").split()))
+
+
+def solution(data, result=None):
+    """The solution at a glance, for every host: cause, fix, proof and the files (0 model calls).
+
+    Built from the stored diagram (the writer's CHANGE block, the changed files, the tests' state)
+    and, once the run has ended, its result (`status`, `findings`, `stop`, `added`, `removed`).
+    `ready` is false until the writer has stated its cause or change."""
+    data = data if isinstance(data, dict) else {}
+    change = data.get("change") if isinstance(data.get("change"), dict) else {}
+    nodes = [n for n in data.get("nodes") or [] if isinstance(n, dict)]
+    files = [
+        dict(name=n.get("label", ""), added=n.get("added") or 0, removed=n.get("removed") or 0)
+        for n in nodes
+        if n.get("layer") == "changed"
+    ]
+    tests = [n.get("status") for n in nodes if n.get("layer") == "tests"]
+    state = "fail" if "fail" in tests else "pass" if "pass" in tests else "unknown"
+    proof = [
+        dict(
+            text={"pass": "Tests pass", "fail": "Tests fail"}.get(state, "Tests not run yet"),
+            tone={"pass": "ok", "fail": "bad"}.get(state, "wait"),
+        )
+    ]
+    if not isinstance(result, dict):
+        proof.append(dict(text="Review pending", tone="wait"))
+    elif result.get("stop"):
+        proof.append(dict(text="Stopped", tone="bad"))
+    elif result.get("findings"):
+        proof.append(dict(text=f"{len(result['findings'])} open finding(s)", tone="bad"))
+    else:
+        proof.append(dict(text=f"Review: {result.get('status') or 'done'}", tone="ok"))
+    fix = _first(change.get("CHANGE")) or _first(change.get("CHOICE"))
+    cause = _first(change.get("CAUSE"))
+    size = ""
+    if isinstance(result, dict) and result.get("added") is not None:
+        size = f"+{result['added']} −{result.get('removed') or 0} lines"
+    return dict(
+        ready=bool(cause or fix),
+        cause=cause,
+        owner=_first(change.get("OWNER")),
+        fix=fix,
+        place=_first(change.get("PLACE")),
+        reuse=_first(change.get("REUSE")),
+        proof=proof,
+        files=files,
+        size=size,
+    )
+
+
+def solution_lines(sol):
+    """`solution` as plain terminal rows: cause, fix, proof, files."""
+    if not sol["ready"]:
+        return ["The solution is drawn once the writer has stated its cause and change."]
+    out = [f"cause  {sol['cause'] or '—'}"]
+    if sol["owner"]:
+        out.append(f"       owner: {sol['owner']}")
+    out.append(f"fix    {sol['fix'] or '—'}")
+    if sol["place"]:
+        out.append(f"       where: {sol['place']}")
+    elif sol["reuse"]:
+        out.append(f"       reuses: {sol['reuse']}")
+    out.append("proof  " + " · ".join(p["text"] for p in sol["proof"]))
+    if sol["files"]:
+        chips = ", ".join(f"{f['name']} +{f['added']} −{f['removed']}" for f in sol["files"][:6])
+        more = f" (+{len(sol['files']) - 6} more)" if len(sol["files"]) > 6 else ""
+        out.append(f"files  {chips}{more}")
+    return out
+
+
 def build(
     repo=None,
     *,
