@@ -31,8 +31,8 @@ CHANGE:
 For a meaningful branch, sequence or state change, add one compact JSON line before TEST_COMMAND.
 Use a concrete input, the decision in one sentence, and up to four outcome pairs. Omit FLOW for
 a simple edit. Optional fields are question, answer, changed, same, tradeoff and refs
-(path:line or path:start-end). List the main case first. For competing actors use ORDERS and
-CHOICE when available. Use "before" pairs for the old order and "cases" for the delivered order.
+(path:line or path:start-end). List the main case first. For competing actors follow the actual
+order and chosen approach. Use "before" pairs for the old order and "cases" for the delivered order.
 Use consistent actor names and include waits, rechecks and skipped work. Say what owns a claim
 and how long it is held if that changes the outcome.
 FLOW: {{"kind":"branch|sequence|state","input":"example input","rule":"decision",\
@@ -89,6 +89,8 @@ again unless your answer is wrong.
 If a finding needs input you still cannot read, do not repeat the attempt: end your reply with
 the one line `BLOCKED_INPUT: <the exact input you need>`.
 
+When updating FLOW, replace the previous FLOW in full with one that describes the delivered change.
+
 End your reply with {ending}"""
 FIX = "Fix only what they name, within the original request, and keep every test passing."
 CUT = "Make these deletions or replacements, add nothing else, and keep the suite passing."
@@ -101,8 +103,7 @@ line `UNOBSERVABLE: <path>:<line> <why>` (an independent reviewer checks the cla
 ENDING = "the TEST_COMMAND line."
 CHANGE_ENDING = (
     "only the CHANGE block lines that differ for the change you now deliver (always `- CHANGE:`, "
-    "and `- CHOICE:` when your choice changed), then a complete FLOW for the delivered change "
-    "if useful, "
+    "and `- CHOICE:` when your choice changed), then an updated FLOW if useful, "
     "then the TEST_COMMAND line last, and no other "
     "summary."
 )
