@@ -47,6 +47,30 @@ recurring findings, rule agreement rates, and developer keep/edit/revert outcome
 candidate rules against captured diffs, and proposes repo-local (`.myharness/rules.json` /
 `AGENTS.md`) or core rules for human approval.
 
+## How Harness runs a task
+
+```mermaid
+flowchart TD
+    plugin["Plugin hook or command"] -->|Records the request| intake["Harness task"]
+    intake -->|Plugin clarifies if needed| run["harness run"]
+    run --> writer["Cause-first writer"]
+    context_graph["Context graph"] -.->|Starting snapshot packet| writer
+    writer --> capture["Capture change on a private Git ref"]
+    capture -->|If a test command is available| checks["Scoped checks on a frozen copy"]
+    capture -->|Diff and static signals if review runs| reviewer["Independent tool-less review"]
+    context_graph -.->|Captured revision packet| reviewer
+    checks -->|Test results and optional mutants| results["Harness evaluates the round"]
+    reviewer -->|Verdict and findings| results
+    capture -.->|Skipped verification| results
+    results -->|Actionable findings and a round remains| writer
+    results -->|When the run ends| report["Final report with verification status and open findings"]
+    capture -->|No change or blocked input| report
+```
+
+Context packets are optional. Scoped checks and review can run in parallel. Harness skips review
+during removal-only rounds, when an isolated reviewer is unavailable, or when changed Python has
+a syntax error and another round remains.
+
 ## Links
 
 - Plugin install & usage: [plugins/myharness/README.md](plugins/myharness/README.md)
