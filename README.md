@@ -4,7 +4,102 @@ Harness implements a request with independent verification, at under twice the c
 model directly, and with a clearly better result.
 
 `/harness <request>` in **Claude Code**, **Codex**, **Antigravity (`agy`)**, or **Gemini CLI (`gemini`)**
-records the request, asks only what would change what gets built, and then runs the whole change in code:
+records the request as a task. The host asks only what would change what gets built, then hands
+the task to `harness run`.
+
+Harness also [learns from earlier tasks and proposes rule changes](#self-improvement).
+
+## How Harness runs a task
+
+```mermaid
+flowchart TD
+    run["harness run"] --> guide["Context graph and writer brief"]
+    guide --> writer(["Model · Writer"])
+    writer --> capture["Capture changes in Git"]
+    capture --> tests["Scoped tests on<br/>a frozen copy"]
+    capture --> packet["Diff, graph context<br/>and static checks"]
+    packet --> reviewer(["Model · Reviewer<br/>when available"])
+    tests --> decide{"Correct?"}
+    reviewer --> decide
+    decide -->|Another round| writer
+    decide -->|Finish| report["Report and save findings"]
+```
+
+Rounded nodes mark model calls. Rectangles and the diamond mark Harness steps that run in
+code without model calls. The writer gets its brief before the first edit. Scoped tests use
+a frozen copy of the Git capture and run alongside independent, tool-free review when both
+are available. Static checks supply cited questions for the reviewer. The executor decides
+whether to send findings back to the same writer for another round and reports the result,
+including when review is unavailable.
+
+In Birgitta Böckeler's terms, the brief provides *feedforward* guidance and verification
+provides *feedback* on the captured change. Harness code does the computational work of
+gathering evidence and running checks. The models do inferential work such as choosing a fix
+or judging its risks.
+[Harness engineering for coding agent users](https://martinfowler.com/articles/harness-engineering.html)
+
+## How the context graph feeds a run
+
+```mermaid
+flowchart TD
+    snapshot["Code and tests<br/>at a Git revision"] --> contextGraph["Context graph<br/>Imports, calls, test links"]
+    lessons["Prior decisions<br/>and findings"] --> memory["Task memory<br/>by file and package"]
+    contextGraph --> selectContext["Select related evidence"]
+    memory --> selectContext
+    selectContext --> initial["Request at start<br/>plus Git co-changes"]
+    selectContext --> captured["Diff at review<br/>plus callers and helpers"]
+    initial -->|Cited packet| writer(["Model · Writer"])
+    captured -->|Cited packet| reviewer(["Model · Reviewer"])
+```
+
+Harness builds the graph and ranks related evidence in code. For the writer, it matches the
+request against the starting snapshot, follows calls in both directions, and adds Git co-change
+history. For review, it starts from changed lines and uses the latest capture to find unchanged
+helpers, callers, and shared state. Each role gets a separate, bounded text packet with source
+citations, which can include sibling conventions, inferred test links, and relevant task memory.
+This repository-specific retrieval aligns with Joshua Noble's description at IBM of following
+and ranking connections to turn related nodes into prompt context.
+[What is a context graph?](https://www.ibm.com/think/topics/context-graph)
+
+For example, a request to reject quantity adjustments above 10 leads the writer packet to
+cite the `adjust` handler, its `_quantity` validator and two tests, `test_adjust_route` and
+`test_quantity_bounds`. [Context tests](tests/test_core_context.py)
+
+Static checks reuse the graph, and `--mutants` can use its test links to target mutation tests.
+Harness parses Python with `ast` and uses tree-sitter for TypeScript, JavaScript, and Go when
+installed, with a regex fallback.
+
+## Self-improvement
+
+Harness uses feedback within each run and learns across runs through task memory and on-demand
+rule proposals. These features map to Nixon Kurian's levels.
+[The Levels of Self-Improving Agent Harnesses](https://medium.com/@nixonkurian.nk/the-levels-of-self-improving-agent-harnesses-34dbac7ed10e)
+
+| Level | What Harness does |
+| --- | --- |
+| 1 · Within a run | Sends actionable findings back to the same writer if a correction round remains. |
+| 2 · Across tasks | Saves clarifications, decisions, and findings from captured changes for later tasks on the same file or package. Recalled entries indicate when the file has changed. |
+| 3 · Harness changes (partial) | Runs `harness evolve` offline in code to mine recurring reviewer findings and static checks with low reviewer agreement. It can replay candidate regex checks on captured diffs and record proposals. |
+
+`harness evolve` reports whether changes were kept, edited, reverted, or left uncommitted.
+It proposes changes to repository rules (`.myharness/rules.json` or `AGENTS.md`) or core checks.
+Kurian's full Level 3 also evaluates changes on held-out tasks and autonomously adopts successful
+rewrites. Harness runs its benchmark separately, and a person reviews and decides which proposals
+to adopt. The self-evolve design credits Böckeler's steering loop, where recurring problems
+guide improvements to a harness's guides and checks.
+[Self-evolve design](docs/superpowers/specs/2026-12-08-self-evolve-design.md)
+
+In the evolve test, repeated findings about `raw_sql` without a tenant filter lead to a
+proposed repository check. Replay finds the pattern in the three flagged diffs and finds
+no matches in the two clean diffs. [Evolve test](tests/test_core_tier4.py)
+
+```sh
+harness evolve --report            # Show outcomes and candidates
+harness evolve --propose           # Evaluate candidates and record proposals
+harness evolve --propose --branch  # Also create review branches for eligible repo proposals
+```
+
+## Run details
 
 - **Cause-first writer:** One least-privilege writer finds the cause first and makes the smallest
   change there, reusing existing code and keeping responsibilities cohesive within existing module
@@ -32,54 +127,13 @@ records the request, asks only what would change what gets built, and then runs 
   prioritized production-first and split into parallel batches; round-2 re-reviews send only the
   correction delta and whole-change summary; broken Python syntax fast-fails before spending a
   review call.
-- **Bounded corrections & cuts:** Findings return to the same writer (2 rounds by default; amended
-  re-runs preserve the task's original base snapshot). A removal-only round is not reviewed again
-  and must not grow the change or break tests (on `cut_failed`, the result gives a restore line).
+- **Bounded corrections & cuts:** The default budget is two rounds total, including the initial
+  write. Amended re-runs preserve the task's original base snapshot. A removal-only round skips
+  re-review and must not grow the change or break tests (on `cut_failed`, the result gives a
+  restore line).
 - **Results & opt-in mutants:** The result reports `+added/-removed` lines, test status, review
   verdict, and per-category token usage (`input`, `cache_write`, `cache_read`, `output`). Fast
   worker-reused, test-targeted mutation testing runs when asked (`--mutants`).
-
-A governed, import-aware **context graph** gives the writer and reviewer cited code, sibling
-conventions, tests, decisions, and file/package-level memory from earlier tasks—all built in code
-with zero model calls (with an optional `tree-sitter` AST backend for TypeScript/JavaScript/Go
-when installed, cleanly falling back to stdlib Python `ast` + regexes). `harness evolve` mines
-recurring findings, rule agreement rates, and developer keep/edit/revert outcomes offline, replays
-candidate rules against captured diffs, and proposes repo-local (`.myharness/rules.json` /
-`AGENTS.md`) or core rules for human approval.
-
-## How Harness runs a task
-
-```text
-harness run
-    |
-    v
-[CODE] Snapshot and prep context packets
-    |
-    v
-[MODEL] Writer <-----------------------+
-    |                                  |
-    v                                  |
-[CODE] Git capture and static checks   |
-    |                                  |
-    +-----------------+                |
-    v                 v                |
-[CODE] Scoped     [MODEL] Independent  |
-       tests              reviewer     |
-    |                     (optional)   |
-    |                 |                |
-    +-----------------+                |
-    |                                  |
-    v                                  |
-[CODE] Correction decision ------------+
-    |
-    v
-[CODE] Final report
-```
-
-The host clarifies the request if needed before `harness run`. During the run, `[MODEL]`
-marks model calls and `[CODE]` marks deterministic orchestration. Tests and review run
-in parallel when available. Actionable findings can return to the same writer if a
-correction round remains.
 
 ## Links
 
