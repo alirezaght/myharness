@@ -135,7 +135,9 @@ example adds prompt and response text to the existing writer turn.
   A new run opens the pane even when Claude stores the launcher in a shell variable first.
   Waiting for the same run leaves a manually closed pane closed.
 - Codex uses the MCP Apps widget. Antigravity uses the harness_progress sidecar.
-  Both support keyboard selection, expandable citations and a static file graph in Mermaid format.
+  Both support keyboard selection and expandable citations. **How it works** draws the file
+  graph as soon as file data arrives. Hover over a file to highlight its connections, or
+  expand **View source** below the diagram to copy the Mermaid code.
 - Gemini CLI uses harness watch or harness diagram with a task ID. The wrapped text lists all cases.
   Use --flow for file relationships, --mermaid for their export and --json for the snapshot.
 - The local harness view page uses the Codex renderer. Progress and Summary remain separate.

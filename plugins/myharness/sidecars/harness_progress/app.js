@@ -86,8 +86,51 @@
     $('lines').innerHTML = rows.join('') || '<div class="row-muted">Waiting for the run to start…</div>';
   }
 
+  let behaviorKey = '', graphKey = '', selectedCase = 0, rendered = '';
+
+  // Draw the same graph as the Mermaid export. A vertical list with arcs keeps
+  // filenames readable even in a narrow pane and needs no external scripts.
+  function fileGraph(nodes, edges) {
+    const positions = new Map();
+    const rows = [];
+    for (const [layer, title] of [['callers', 'Callers'], ['tests', 'Tests'], ['changed', 'Changed'], ['dependencies', 'Dependencies']]) {
+      const group = nodes.filter(n => n.layer === layer);
+      if (!group.length) continue;
+      rows.push('<b>' + title + '</b>');
+      for (const node of group) {
+        const label = node.label || node.path;
+        if (node.id) positions.set(node.id, { row: rows.length, label });
+        const delta = node.added || node.removed ? ' +' + (node.added || 0) + '/−' + (node.removed || 0) : '';
+        const status = layer === 'tests' ? (node.status === 'pass' ? ' ✓' : node.status === 'fail' ? ' ✗' : '') : '';
+        rows.push('<div data-row="' + rows.length + '" class="' + layer + '" title="' + esc(node.path || label) + '">' +
+          '<code>' + (node.owner ? '★ ' : '') + esc(label) + '</code>' + esc(delta + status) + '</div>');
+      }
+    }
+    const arcs = [];
+    const kinds = new Set();
+    for (const edge of edges) {
+      const from = positions.get(edge?.from), to = positions.get(edge?.to);
+      if (!from || !to || from === to) continue;
+      const kind = ['covers', 'warning'].includes(edge.kind) ? edge.kind : 'calls';
+      kinds.add(kind);
+      // One SVG unit per row. Offset the arrowheads so coverage and warnings
+      // stay visible when the same file also receives calls.
+      const start = from.row + 0.8;
+      const end = to.row + {calls: 0.2, covers: 0.4, warning: 0.6}[kind];
+      const bend = 94 - 122 * Math.sqrt(Math.abs(start - end) / rows.length);
+      const description = esc(from.label) + ' ' + kind + ' → ' + esc(to.label);
+      arcs.push(`<g role="img" class="${kind}" data-from="${from.row}" data-to="${to.row}"><title>${description}</title>
+        <ellipse cx="97" cy="${start}" rx="3" ry="0.095"/>
+        <path d="M97 ${start} C${bend} ${start} ${bend} ${end} 90 ${end}"/>
+        <polygon points="90,${end - 0.1} 100,${end} 90,${end + 0.1}"/></g>`);
+    }
+    const legend = [...kinds].map(kind => '<span class="' + kind + '">' + kind + '</span>').join('');
+    const lines = arcs.length ? `<svg role="group" aria-label="File connections" viewBox="0 0 100 ${rows.length}" preserveAspectRatio="none">${arcs.join('')}</svg>` : '';
+    return '<h4>File relationships</h4><div class="graph-key">' + legend + '</div>' +
+      '<div class="file-map">' + lines + '<div class="file-rows">' + rows.join('') + '</div></div>';
+  }
+
   // The writer describes the decision. Checks below it come from the captured run.
-  let behaviorKey = '', selectedCase = 0, rendered = '';
   function renderSolution(sol, diagram) {
     const nodes = Array.isArray(diagram?.nodes) ? diagram.nodes.filter(n => n?.layer && (n.label || n.path)) : [];
     const mermaid = nodes.length ? diagram.mermaid : null;
@@ -99,11 +142,13 @@
     const keep = behaviorKey === key;
     if (!keep) selectedCase = 0;
     const expanded = keep && root.querySelector('details.evidence')?.open;
-    const graphOpen = keep && root.querySelector('details.graph')?.open;
+    const run = JSON.stringify([sol?.task, sol?.attempt, sol?.revision]);
+    const graphOpen = graphKey === run && root.querySelector('details.graph')?.open;
     const focused = keep ? root.ownerDocument?.activeElement : null;
     const caseFocus = Array.from(root.querySelectorAll('button.case')).indexOf(focused);
     const detailsFocus = focused && focused === root.querySelector('details.evidence summary');
-    const graphFocus = focused && focused === root.querySelector('details.graph summary');
+    const graphFocus = graphKey === run && root.ownerDocument?.activeElement === root.querySelector('details.graph summary');
+    graphKey = run;
     behaviorKey = key;
     root.className = 'behavior';
     if (!sol?.ready && !nodes.length) {
@@ -163,20 +208,10 @@
       if (sol.place || sol.owner) html += '<p>' + esc(sol.place || sol.owner) + '</p>';
     }
     if (nodes.length) {
-      html += '<h4>File relationships</h4><div class="file-map">';
-      const labels = new Map(nodes.map(n => [n.id, n.label || n.path]));
-      for (const [layer, title] of [['callers', 'Callers'], ['changed', 'Changed'], ['dependencies', 'Dependencies'], ['tests', 'Tests']]) {
-        const group = nodes.filter(n => n.layer === layer);
-        if (!group.length) continue;
-        html += '<div><b>' + title + '</b><div class="files">' + group.map(n =>
-          '<code title="' + esc(n.path) + '">' + esc(n.label || n.path) + '</code>').join('') + '</div></div>';
-      }
-      html += '</div>';
-      const edges = Array.isArray(diagram.edges) ? diagram.edges : [];
-      for (const edge of edges.slice(0, 4)) {
-        if (!edge || !labels.has(edge.from) || !labels.has(edge.to)) continue;
-        html += '<div class="edge">' + esc(labels.get(edge.from)) + ' <span>' + esc(edge.kind) +
-          ' →</span> ' + esc(labels.get(edge.to)) + '</div>';
+      html += fileGraph(nodes, Array.isArray(diagram.edges) ? diagram.edges : []);
+      if (mermaid) {
+        html += '<details class="graph"' + (graphOpen ? ' open' : '') +
+          '><summary>View source</summary><pre>' + esc(mermaid) + '</pre></details>';
       }
     }
     const proof = sol.ready ? sol.proof || [] : [];
@@ -200,11 +235,15 @@
       for (const f of sol.files || []) html += '<div><code>' + esc(f.name) + '</code> +' + esc(String(f.added)) + ' −' + esc(String(f.removed)) + '</div>';
       html += '</details>';
     }
-    if (mermaid) {
-      html += '<details class="graph"' + (graphOpen ? ' open' : '') +
-        '><summary>Full graph · Mermaid</summary><pre>' + esc(mermaid) + '</pre></details>';
-    }
     root.innerHTML = html;
+    const arcs = root.querySelectorAll('.file-map g');
+    root.querySelectorAll('.file-rows [data-row]').forEach(file => {
+      file.addEventListener('mouseenter', () => {
+        const row = file.dataset.row;
+        arcs.forEach(arc => arc.classList.toggle('dim', arc.dataset.from !== row && arc.dataset.to !== row));
+      });
+      file.addEventListener('mouseleave', () => arcs.forEach(arc => arc.classList.remove('dim')));
+    });
     const buttons = root.querySelectorAll('button.case');
     if (caseFocus >= 0) buttons[caseFocus]?.focus();
     if (detailsFocus) root.querySelector('details.evidence summary')?.focus();

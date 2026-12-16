@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import textwrap
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -513,10 +514,20 @@ def test_both_browser_views_render_the_same_untrusted_cases_and_all_files():
 const root={querySelector:()=>null,querySelectorAll:()=>[]}
 const $=()=>root
 renderSolution({ready:false,phase:"updating"}, {
-  nodes:[{id:"a",label:"<api>.py",layer:"callers"},{id:"b",label:"worker.py",layer:"changed"}],
-  edges:[{from:"a",to:"b",kind:"calls"}], mermaid:"flowchart LR"
+  nodes:[
+    {id:"a",label:"<api>.py",layer:"callers"},
+    {id:"b",label:"worker.py",layer:"changed",owner:true,added:3,removed:1},
+    {id:"c",label:"io.py",layer:"dependencies"},
+    {id:"d",label:"test.py",layer:"tests",status:"pass"}
+  ],
+  edges:[
+    {from:"a",to:"b",kind:"calls"}, {from:"b",to:"c",kind:"calls"},
+    {from:"c",to:"b",kind:"warning"}, {from:"b",to:"a",kind:"calls"},
+    {from:"d",to:"b",kind:"covers"}, {from:"unknown",to:"b",kind:"calls"}
+  ],
+  mermaid:'flowchart LR\\n  A["</pre><img src=x>"] --> B'
 })
-console.log(root.innerHTML)
+console.log(JSON.stringify(root.innerHTML))
 renderSolution(JSON.parse(process.argv[1]))
 console.log(root.innerHTML)
 renderSummary({summary:{possible_concurrent_files:["<i>version.txt"]}})
@@ -524,16 +535,36 @@ console.log(root.innerHTML)
 """
         )
         html = subprocess.check_output(["node", "-e", js, json.dumps(fixture)], text=True)
-        assert "Updating explanation" in html and "File relationships" in html
-        assert "&lt;api&gt;.py" in html and "calls →" in html and "worker.py" in html
-        assert "<api>" not in html and "flowchart LR" in html
+        graph, html = html.split("\n", 1)
+        view = ET.fromstring("<root>" + json.loads(graph) + "</root>")
+        assert "Updating explanation" in view.findtext("p")
+        assert view.findtext("h4") == "File relationships"
+        assert [node.text for node in view.findall(".//code")] == [
+            "<api>.py",
+            "test.py",
+            "★ worker.py",
+            "io.py",
+        ]
+        arrows = view.findall("./div/svg/g")
+        assert all(g.find("path") is not None and g.find("polygon") is not None for g in arrows)
+        assert [g.findtext("title") for g in arrows] == [
+            "<api>.py calls → worker.py",
+            "worker.py calls → io.py",
+            "io.py warning → worker.py",
+            "worker.py calls → <api>.py",
+            "test.py covers → worker.py",
+        ]
+        source = view.find("details")
+        assert "open" not in source.attrib and source.findtext("summary") == "View source"
+        assert source.findtext("pre") == 'flowchart LR\n  A["</pre><img src=x>"] --> B'
+        assert view.find(".//img") is None
         assert "Send &lt;b&gt;" in html and "20 changed files" in html
         assert "When is the filter sent?" in html and "Changed" in html
         assert "Shared link without access" in html and "Save without the filter" in html
         assert "src/19/same.py" in html
         assert "aria-pressed" in html and "Tests pending" in html
         assert "Possible concurrent edits" in html and "&lt;i&gt;version.txt" in html
-        output.append(html)
+        output.append((graph, html))
     assert output[0] == output[1]
 
 
