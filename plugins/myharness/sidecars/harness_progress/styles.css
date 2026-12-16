@@ -106,12 +106,29 @@ html, body { margin: 0; padding: 0; background: var(--h-bg); color: var(--h-fg);
   .behavior details, .behavior h4 { border-top:1px solid var(--h-border); padding-top:10px; margin:14px 0 4px; }
   .behavior .bad { color:var(--h-err); } .behavior .ok { color:var(--h-ok); }
   .behavior summary { font-weight:600; }
-  .file-map { display:grid; gap:8px; margin:8px 0 12px; }
-  .file-map > div { border-left:2px solid var(--h-border); padding-left:8px; }
-  .file-map b, .edge span { font-size:12px; color:var(--h-muted); }
-  .files { display:flex; flex-wrap:wrap; gap:4px; }
-  .files code { background:var(--h-surface); padding:2px 6px; border-radius:4px; color:var(--h-fg); }
-  .edge { margin-top:3px; }
+  .file-map { display:flex; max-width:540px; margin:4px 0 10px; }
+  .file-map svg { width:26%; align-self:stretch; height:auto; flex:none; }
+  .file-map path { fill:none; stroke:currentColor; stroke-width:1.5; vector-effect:non-scaling-stroke; }
+  .file-map g { fill:currentColor; }
+  .file-map svg:has(g:hover) g:not(:hover), .file-map .dim { opacity:0.14; }
+  .file-map g:hover path { stroke-width:3; }
+  .file-rows { flex:1; min-width:0; display:grid; grid-template-columns:minmax(0,1fr); grid-auto-rows:30px; align-items:center; }
+  .file-rows b { color:var(--h-muted); font-size:12px; }
+  .file-rows div { display:flex; align-items:center; justify-content:space-between; gap:5px; height:26px;
+      padding:0 7px; border:1px solid var(--h-border); border-radius:5px; background:var(--h-surface);
+      white-space:nowrap; font:11px var(--h-mono); }
+  .file-rows .changed { border-color:var(--h-primary); background:color-mix(in srgb,var(--h-primary) 8%,transparent); }
+  .file-rows code { overflow:hidden; text-overflow:ellipsis; color:var(--h-fg); font:12px var(--h-mono); }
+  .graph-key { display:flex; gap:12px; flex-wrap:wrap; font-size:12px; }
+  .graph-key span::before { content:""; display:inline-block; width:17px; margin-right:4px;
+      vertical-align:middle; border-top:2px solid; }
+  .behavior .calls { color:var(--h-primary); }
+  .behavior .covers { color:var(--h-ok); }
+  .behavior .warning { color:var(--h-err); }
+  .covers path { stroke-dasharray:5 3; }
+  .warning path { stroke-dasharray:2 2; }
+  .graph-key .covers::before { border-top-style:dashed; }
+  .graph-key .warning::before { border-top-style:dotted; }
   .behavior pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .behavior output { display:block; font-weight:600; margin-top:12px; }
   .behavior table { table-layout:fixed; width:100%; border-collapse:collapse; text-align:left; }
