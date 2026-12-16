@@ -4,10 +4,27 @@ Harness implements a request with independent verification, at under twice the c
 model directly, and with a clearly better result.
 
 `/harness <request>` in **Claude Code**, **Codex**, **Antigravity (`agy`)**, or **Gemini CLI (`gemini`)**
-records the request as a task. The host asks only what would change what gets built, then hands
-the task to `harness run`.
+records the request as a task. The host uses the [interview before a run](#interview-before-a-run)
+to clarify open choices before handing the task to `harness run`.
 
 Harness also [learns from earlier tasks and proposes rule changes](#self-improvement).
+
+## Interview before a run
+
+Ask for an interview in your request.
+
+> Interview me before you run Harness. Add a CSV export to the orders table that respects the current filters.
+
+The host reads the context you supplied, checks repository conventions, and considers a typical
+case and an edge case. If that settles what should happen, it starts the run without questions.
+When a choice would change what users see or which data is affected, the host asks one question
+at a time, starting with the most consequential choice and offering a recommended default.
+
+> Export all 230 matching orders (recommended) or only the 20 visible rows?
+
+The host waits for your answers and appends each question and answer to the same task with
+`harness amend`. `harness run` passes the original request and any recorded answers to the writer
+and to the reviewer when review is available.
 
 ## How Harness runs a task
 
