@@ -2147,18 +2147,39 @@ def test_non_test_command_with_no_suite_reports_tests_not_run(repo, monkeypatch,
         )
 
 
-def test_failed_build_goes_back_to_the_writer_even_when_the_suite_passes(repo, monkeypatch):
+@pytest.mark.parametrize(
+    ("reports_pytest", "fixed"),
+    [(False, False), (True, False), (True, True)],
+    ids=["same-command", "pytest-only", "pytest-after-fix"],
+)
+def test_failed_build_goes_back_to_the_writer_even_when_the_suite_passes(
+    repo, monkeypatch, reports_pytest, fixed
+):
+    if fixed:
+        contract = "from server import handle\nif handle({}, {}) != {'done': True}:\n"
+        monkeypatch.setenv("FAKE_SCENARIO", "flag")
+    else:
+        contract = "from calc import fee\nif fee(11) != 7:\n"
+        monkeypatch.setenv("FAKE_SCENARIO", "strong")
     (repo["repo"] / "build.py").write_text(
-        "from calc import fee\nif fee(11) != 7:\n    raise SystemExit('build contract failed')\n"
+        contract + "    raise SystemExit('build contract failed')\n"
     )
-    monkeypatch.setenv("FAKE_SCENARIO", "strong")
-    monkeypatch.setenv("FAKE_TEST_COMMAND", f"{PY} build.py")
+    build = f"{PY} build.py"
+    monkeypatch.setenv("FAKE_TEST_COMMAND", build)
+    if reports_pytest:
+        monkeypatch.setenv("FAKE_CORRECTION_TEST_COMMAND", f"{PY} -m pytest -q -p no:cacheprovider")
     _, _, run = execute(repo)
 
     result = run.execute()
 
-    assert result["status"] == "needs_attention" and result["rounds"] == 2
-    assert result["tests"]["passed"] and not result["verification"]["passed"]
+    assert result["rounds"] == 2 and result["tests"]["passed"]
+    assert result["status"] == ("approved" if fixed else "needs_attention")
+    assert result["verification"]["command"] == build
+    assert result["verification"]["passed"] is fixed
+    if fixed:
+        assert result["open_findings"] == []
+    else:
+        assert any("build contract failed" in f for f in result["open_findings"])
     writer = [c for c in calls(repo) if c["role"] == "writer"][-1]
     assert "verification command fails" in writer["prompt"]
     assert "build contract failed" in writer["prompt"]

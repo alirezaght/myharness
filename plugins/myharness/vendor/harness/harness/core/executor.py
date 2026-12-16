@@ -873,6 +873,7 @@ class Run:
         prompt = brief(self.spec, packet, bool(coordination.DEFECT.search(self.spec)))
         outside = None
         findings, commit, checked, verdict = [], base, None, None
+        pending_verification = None
         claims = {}
         last_survivors = []
         cut = False
@@ -992,7 +993,7 @@ class Run:
             if not changed:
                 self.note(Stop("no_changes"))
                 break
-            command = verification = None
+            command, verification = None, pending_verification
             verified = False
             reported = checks.reported_command(reply)
             if reported:
@@ -1005,15 +1006,15 @@ class Run:
                     )
                 elif (kind := checks.command_kind(reported)) == "ambiguous":
                     self.note(Stop("check_command_ambiguous", reported[:200]))
-                elif kind == "verification":
+                elif kind != "verification":
+                    command = reported
+                elif not verification:
                     verification = reported
                     verified = checks.already_verified(
                         turn.ran, turn._edit_seq, reported, self.repo
                     )
                     if verified:
                         self.note(Stop("heavy_build_not_rerun", reported[:200]))
-                else:
-                    command = reported
             detected = checks.detect_for_change(self.repo, changed)
             fallbacks = checks.writer_test_commands(turn.ran, turn._edit_seq, self.repo)
             command = command or detected or next(iter(fallbacks), None)
@@ -1152,6 +1153,8 @@ class Run:
                 self.note(Stop("no_test_command"))
             sent, findings, sources, kinds = findings, [], [], []
             failed_check = None
+            if evidence and evidence["passed"]:
+                pending_verification = None
             for source, label, outcome in (
                 ("tests", "test suite", tests),
                 ("verification", "verification command", evidence),
@@ -1175,6 +1178,8 @@ class Run:
                     )
                 else:
                     code = "tests_failed" if source == "tests" else "verification_failed"
+                    if source == "verification":
+                        pending_verification = verification
                     failed_check = failed_check or label
                     findings.append(
                         f"The {label} fails on your change (`{outcome['command']}`):\n"
