@@ -165,6 +165,16 @@ def _worker(store, task):
     return pid if is_worker(pid, task) else None
 
 
+def _wait_launcher_hint(as_json):
+    if as_json or not os.environ.get("MYHARNESS_PLUGIN_ROOT"):
+        return ""
+    return (
+        "\nIf the launcher path is missing, find `scripts/harness` in the current myharness "
+        "plugin installation and retry the same wait from the original checkout with the "
+        "original launch permissions."
+    )
+
+
 def _restricted_wait(task, seconds, plugin_wait=False, as_json=False):
     flags = " --plugin-wait" if plugin_wait else ""
     if as_json:
@@ -173,7 +183,7 @@ def _restricted_wait(task, seconds, plugin_wait=False, as_json=False):
     print(
         f"Cannot verify worker status with current permissions. Retry "
         f"`harness wait{target} --wait {seconds}{flags}` with the same permissions used to "
-        "launch the worker. Do not start a new run.",
+        f"launch the worker. Do not start a new run.{_wait_launcher_hint(as_json)}",
         file=sys.stderr,
     )
     return 3
@@ -291,6 +301,7 @@ def wait_for(store, task, seconds, as_json=False, offset=None, plugin_wait=False
             print(
                 f"task {task}: still running (last stage: {last}); run "
                 f"`harness wait {task} --wait {seconds}{suffix}` the same way to keep waiting"
+                f"{_wait_launcher_hint(as_json)}"
             )
             return 0 if pending else 4
         time.sleep(1.0)

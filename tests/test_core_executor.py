@@ -1155,6 +1155,14 @@ def test_docker_reaches_agents_only_when_the_developer_opts_in(monkeypatch):
     assert hosts.agent_env({"PATH": "/bin"})["DOCKER_HOST"] != opted["DOCKER_HOST"]
 
 
+def test_docker_opt_in_without_a_discovered_endpoint_leaves_docker_host_unset(monkeypatch):
+    from harness.core import hosts
+
+    monkeypatch.setattr(hosts, "_docker_endpoint", lambda: None)
+    env = hosts.agent_env({"PATH": "/bin", hosts.DOCKER_OPT_IN: "1"})
+    assert "DOCKER_HOST" not in env
+
+
 # -- the lean loop: the run's own budget, one cut round, opt-in mutants -------------------------
 def clock(monkeypatch, run, write=0.0, review=0.0):
     """Run `run` on a clock that moves only while the writer writes (`write` s per turn) and while
@@ -2056,6 +2064,9 @@ def test_docker_flag_opts_the_run_in_to_the_local_daemon(repo, monkeypatch):
 
     from harness.core import hosts
 
+    endpoint = "unix:///tmp/myharness-test-docker.sock"
+    monkeypatch.setattr(hosts, "_docker_endpoint", lambda: endpoint)
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
     monkeypatch.setenv(hosts.DOCKER_OPT_IN, "0")
     monkeypatch.setenv("FAKE_SCENARIO", "strong")
     monkeypatch.chdir(repo["repo"])
@@ -2063,10 +2074,7 @@ def test_docker_flag_opts_the_run_in_to_the_local_daemon(repo, monkeypatch):
     code = cli.main(["run", "--spec-file", "-", "--docker", "--executable", str(repo["fake"])])
     assert code == 0
     assert os.environ[hosts.DOCKER_OPT_IN] == "1"
-    assert (
-        hosts.agent_env({"PATH": "/bin", hosts.DOCKER_OPT_IN: "1"})["DOCKER_HOST"]
-        != (hosts.agent_env({"PATH": "/bin"})["DOCKER_HOST"])
-    )
+    assert hosts.agent_env()["DOCKER_HOST"] == endpoint
 
 
 def test_a_finding_the_writer_answered_is_shown_answered_to_the_next_review(repo, monkeypatch):
@@ -2334,12 +2342,16 @@ def test_plugin_wait_only_normalizes_a_live_poll(repo, monkeypatch, capsys):
     monkeypatch.setattr(cli, "_worker", lambda *_: 1234)
     assert cli.main(argv) == 4
     capsys.readouterr()
+    monkeypatch.setenv("MYHARNESS_PLUGIN_ROOT", str(repo["repo"] / "evicted-plugin"))
     assert cli.main(argv + ["--plugin-wait"]) == 0
     out = capsys.readouterr().out
     assert "still running" in out and "wait " + task + " --wait 0 --plugin-wait" in out
     assert "last stage: capturing the change, round 2" in out
+    assert "`scripts/harness` in the current myharness plugin installation" in out
+    assert "original checkout" in out and "original launch permissions" in out
     assert "APPROVED" not in out
     assert cli.main(argv + ["--json", "--plugin-wait"]) == 4
+    assert "`scripts/harness`" not in capsys.readouterr().out
     monkeypatch.setattr(cli, "_worker", lambda *_: None)
     assert cli.main(argv + ["--plugin-wait"]) == 3
     store.finish(
@@ -2402,6 +2414,7 @@ def test_restricted_wait_reads_the_shared_store_and_lock_without_writes(
 def test_inaccessible_worker_is_never_reported_dead_or_relaunched(
     repo, monkeypatch, capsys, blocked
 ):
+    monkeypatch.setenv("MYHARNESS_PLUGIN_ROOT", str(repo["repo"] / "evicted-plugin"))
     store = Store(repo["repo"])
     task = store.create("Already running")
     folder = store.folder(task)
@@ -2441,6 +2454,8 @@ def test_inaccessible_worker_is_never_reported_dead_or_relaunched(
         assert (
             "same permissions" in error and f"harness wait {task} --wait 19 --plugin-wait" in error
         )
+        assert "`scripts/harness` in the current myharness plugin installation" in error
+        assert "original checkout" in error
     assert not repo["calls"].exists()
 
 

@@ -156,9 +156,20 @@ def test_skills_relay_the_result_without_investigating():
         assert "read no files or diffs and run no commands." in report, skill
 
 
-def test_vendored_package_is_current():
+def test_vendored_package_is_current(tmp_path):
+    root = ROOT
+    if not (ROOT / ".git").exists():
+        # A frozen capture contains the tracked files but has no Git index for the builder.
+        root = tmp_path / "checkout"
+        shutil.copytree(ROOT / "harness", root / "harness", symlinks=True)
+        shutil.copytree(PLUGIN, root / PLUGIN.relative_to(ROOT), symlinks=True)
+        (root / "scripts").mkdir()
+        shutil.copy2(ROOT / "scripts/build_plugin.py", root / "scripts/build_plugin.py")
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "add", "--force", "--", "harness"], cwd=root, check=True)
+
     check = subprocess.run(
-        [sys.executable, str(ROOT / "scripts/build_plugin.py"), "--check"],
+        [sys.executable, str(root / "scripts/build_plugin.py"), "--check"],
         capture_output=True,
         text=True,
     )
