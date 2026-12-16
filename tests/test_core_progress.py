@@ -224,7 +224,15 @@ def test_output_with_no_test_result_gives_no_tests_line(output):
     assert progress.tests(output, True, known=True) is None
 
 
-def test_a_command_that_only_mentions_a_test_runner_reports_no_test_result(log):
+@pytest.mark.parametrize(
+    ("command", "output", "shown"),
+    [
+        ("grep -rn pytest .", "pyproject.toml:9:pytest = '*'", "grep -rn pytest ."),
+        ("pytest -q | tail -3", "1 failed in 0.01s", "pytest -q | tail -3"),
+        ("bash -lc 'pytest -q\ntrue'", "1 failed in 0.01s", "pytest -q true"),
+    ],
+)
+def test_a_command_that_does_not_establish_a_test_result_reports_none(log, command, output, shown):
     p, _ = log
     turn = p.turn("codex", "/repo")
     turn(
@@ -233,13 +241,13 @@ def test_a_command_that_only_mentions_a_test_runner_reports_no_test_result(log):
             "item": {
                 "id": "c",
                 "type": "command_execution",
-                "command": "grep -rn pytest .",
+                "command": command,
                 "exit_code": 0,
-                "aggregated_output": "pyproject.toml:9:pytest = '*'",
+                "aggregated_output": output,
             },
         }
     )
-    assert texts(p) == ["run grep -rn pytest ."]
+    assert texts(p) == [f"run {shown}"]
 
 
 def test_a_record_whose_data_names_a_record_field_is_still_logged(tmp_path):

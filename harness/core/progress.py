@@ -12,6 +12,7 @@ and a progress failure never affects the run.
 import json
 import os
 import re
+import shlex
 import shutil
 import textwrap
 import threading
@@ -19,6 +20,7 @@ import time
 from pathlib import Path
 
 from . import diagram
+from .checks import is_test_command
 
 LOG = "progress.log"
 VIEW = "progress.view.json"  # the step list as of the last line, for a client that draws it
@@ -28,12 +30,6 @@ WIDTH = 100  # a printed line's text is cut here, so the run's output stays smal
 
 READS = {"Read", "Glob", "Grep", "LS", "NotebookRead"}
 EDITS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
-# A command that runs a test suite: a test runner, or a build tool's test target.
-TEST_RUN = re.compile(
-    r"\b(pytest|py\.test|unittest|nose2|tox|nox|jest|vitest|mocha|ava|karma|rspec|phpunit|"
-    r"ctest|bats)\b|\b(go|cargo|npm|pnpm|yarn|bun|deno|mix|swift|dotnet|make|mvn|gradle|"
-    r"gradlew|sbt|lein|rake|bundle)\b[^|;&]*\btest"
-)
 PLAN_ITEM = re.compile(r"^\s*(\d+)[.)]\s+(.+?)\s*$")
 STEP = re.compile(r"^\W*step\s+(\d+)\s*[:.)-]\s*(.*)", re.IGNORECASE)
 
@@ -243,13 +239,18 @@ class Turn:
                 self.emit("say", said)
 
     def command(self, key, command):
-        command = " ".join(str(command or "").split())
-        # Codex wraps commands as `bash -lc '…'`; show what runs.
-        inner = re.match(r"^(?:/bin/)?(?:ba|z)?sh\s+-l?c\s+(['\"])(.*)\1$", command)
-        command = inner[2] if inner else command
+        command = str(command or "").strip()
+        # Codex wraps commands as `bash -lc '…'`; retain the inner shell syntax in history.
+        if re.match(r"^(?:/bin/)?(?:ba|z)?sh\s+-l?c\s+", command):
+            try:
+                args = shlex.split(command)
+            except ValueError:
+                args = []
+            if len(args) == 3:
+                command = args[2]
         self.commands[key] = command
         self._cmd_started[key] = (time.monotonic(), self._edit_seq)
-        self.emit("run", f"run {command}")
+        self.emit("run", "run " + " ".join(command.split()))
 
     def result(self, key, output, failed):
         command = self.commands.pop(key, "")
@@ -265,7 +266,7 @@ class Turn:
                     edit_seq=edit_seq,
                 )
             )
-        if TEST_RUN.search(command) and (line := tests(output, failed, known=True)):
+        if is_test_command(command) and (line := tests(output, failed, known=True)):
             self.emit("tests", line)
 
     # -- Claude stream-json ----------------------------------------------------------------------
@@ -564,6 +565,7 @@ def result_summary(res):
         commit=res.get("commit"),
         round=res.get("round", res.get("rounds")),
         tests=res.get("tests"),
+        verification=res.get("verification"),
         review=res.get("review"),
         notes=res.get("notes"),
         rounds=res.get("rounds"),

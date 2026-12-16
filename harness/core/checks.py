@@ -68,12 +68,73 @@ _NO_COMMAND = re.compile(
     re.IGNORECASE,
 )
 TEST_COMMAND = re.compile(
-    r"(?i)"
-    r"\b(pytest|py\.test|unittest|nose2|tox|nox|jest|vitest|mocha|ava|karma|jasmine|rspec|"
-    r"phpunit|ctest|bats|playwright|cypress)\b"
-    r"|\b(go|cargo|npm|pnpm|yarn|bun|deno|mix|swift|dotnet|make|mvn|gradle|gradlew|sbt|lein|"
-    r"rake|bundle|flutter|xcodebuild|bazel|buck|zig|composer|poetry|uv)\b[^|;&]*\btests?\b"
-    r"|-runtests\b"
+    r"(?i)^(?:"
+    r"(?:\S+\s+-m\s+|node\s+(?:\S*/)?|bundle\s+exec\s+)?"
+    r"(?:pytest|py\.test|unittest|nose2|tox|nox|jest|vitest|mocha|ava|karma|jasmine|rspec|"
+    r"phpunit|ctest|bats|playwright|cypress)(?=\s|$)"
+    r"|(?:go|cargo|npm|pnpm|yarn|bun|deno|mix|swift|dotnet|make|mvn|gradle|gradlew|sbt|lein|"
+    r"rake|bundle|flutter|xcodebuild|bazel|buck|zig|composer|poetry|uv)\s+.*"
+    r"(?<![\w/.-])tests?(?=[:\s]|$)"
+    r"|Unity(?:\.exe)?\s+.*(?<!\S)-runtests(?=\s|$)"
+    r")"
+)
+SHELL_PART = re.compile(
+    r"""((?:[^'"\\;&|()`#\n]|'[^']*'|"(?:\\.|[^"\\])*"|\\[^\n]|(?<=>)&|&(?=>)|(?<=>)\|)+)"""
+)
+PIPEFAIL = re.compile(r"^set[ \t]+-o[ \t]+pipefail[ \t]*(?:&&|[;\n])\s*")
+SHELL_CONTROL = re.compile(
+    r"^(?:(?:builtin|command)\s+)?"
+    r"(?:!|[{}]|if|then|else|elif|fi|for|while|until|case|do|done|function|"
+    r"set|exit|return|eval|exec|trap)(?=\s|$)"
+)
+SHELL_SETUP = re.compile(r"^(?:cd|export|source|\.|true|:)(?=\s|$)")
+INFORMATIONAL_FLAGS = {"-h", "--help", "--version"}
+UV_RUN_VALUE_OPTIONS = frozenset(
+    """
+    --extra --no-extra --group --no-group --only-group --env-file -w --with
+    --with-editable --with-requirements --package --python-platform -p --python
+    --index --default-index -i --index-url --extra-index-url -f --find-links
+    --index-strategy --keyring-provider -P --upgrade-package --resolution --prerelease
+    --fork-strategy --exclude-newer --exclude-newer-package --no-sources-package
+    --reinstall-package --link-mode -C --config-setting --config-settings-package
+    --no-build-isolation-package --no-build-package --no-binary-package --cache-dir
+    --refresh-package --color --allow-insecure-host --directory --project --config-file
+    """.split()
+)
+UV_RUN_FLAGS = frozenset(
+    """
+    --all-extras --no-dev --no-default-groups --all-groups -m --module --only-dev
+    --no-editable --exact --no-env-file --isolated --active --no-sync --locked --frozen
+    -s --script --gui-script --all-packages --no-project --no-index -U --upgrade
+    --no-sources --reinstall --compile-bytecode --no-build-isolation --no-build
+    --no-binary -n --no-cache --refresh --managed-python --no-managed-python
+    --no-python-downloads --quiet --verbose --native-tls --system-certs --offline
+    --no-progress --no-config
+    """.split()
+)
+# Match the tool and its action. Unknown scripts can be custom test runners.
+VERIFICATION_COMMAND = re.compile(
+    r"(?ix)^"
+    r"(?:"
+    r"(?:compileall|py_compile|ruff|mypy|pyright|pylint|flake8|black)\b"
+    r"|build(?=\s|$)"
+    r"|(?:(?:python(?:\d+(?:\.\d+)?)?|bash|sh)\s+(?:\S*/)?)?"
+    r"build(?![-\w]*[-_]tests?(?:[-_.]|\s|$))(?:[-_][\w-]+)?\.(?:py|sh)\b"
+    r"|(?:bash|sh|zsh)\s+-n\b|(?:node|ruby)\s+(?:-c|--check)\b"
+    r"|(?:cmake|ninja)\b(?!.*\b(?:tests?|check)\b)"
+    r"|(?:tsc|eslint|prettier|gcc|g\+\+|clang\+\+|clang|javac|msbuild)(?=\s|$)"
+    r"|(?:go|cargo|deno|bun|dotnet|swift|flutter|bazel|buck)\s+"
+    r"(?:build|check|vet|fmt|clippy|analyze|format)\b"
+    r"|(?:npm|pnpm|yarn|bun)\s+(?:--\S+\s+\S+\s+)*(?:run(?:-script)?\s+)?"
+    r"(?:build|compile|lint|typecheck|format)(?=[:\s]|$)"
+    r"|(?:make|mvn|gradlew?)\s+(?!.*\btests?\b)(?:-\S+\s+)*"
+    r"(?:build|compile\w*|lint\w*|assemble\w*|bundle\w*|checkstyle\w*)(?=[:\s]|$)"
+    r"|Unity(?:\.exe)?\b(?!.*-runTests\b).*(?:-buildTarget|-executeMethod)\b"
+    r"|cargo\s+test\b.*--no-run\b|go\s+test\b.*\s-c(?:\s|$)"
+    r"|ctest\b.*\s(?:-N|--show-only)(?:[\s=]|$)|(?:jest|vitest)\b.*\s--listTests\b"
+    r"|git\s+(?:diff|status)\b|command\s+-[vV](?=\s|$)"
+    r"|(?:echo|printf|grep|cat|tee|tail|head|ls|which|type|test)(?=\s|$)"
+    r")"
 )
 ENV_FAILURE = re.compile(
     r"(?i)"
@@ -129,12 +190,147 @@ def reported_command(reply):
 
 def is_test_command(command):
     """Whether `command` invokes a recognized test runner or test target (#332)."""
-    return bool(TEST_COMMAND.search(command or ""))
+    return command_kind(command) == "tests"
+
+
+def _status_parts(command):
+    """Split commands only where a zero exit status vouches for each part."""
+    command = (command or "").strip()
+    pipefail = PIPEFAIL.match(command)
+    if pipefail:
+        command = command[pipefail.end() :]
+    split = SHELL_PART.split(command)
+    parts = [part.strip() for part in split[1::2]]
+    allowed = {"&&", "|", "|&"} if pipefail else {"&&"}
+    if (
+        not parts
+        or split[0]
+        or split[-1]
+        or any(op.strip() not in allowed for op in split[2:-1:2])
+        or any(not part or SHELL_CONTROL.match(part) for part in parts)
+    ):
+        return []
+    return parts
+
+
+def _invocation(part):
+    """Unwrap common launchers for classification while preserving the original shell command."""
+    lexer = shlex.shlex(part, posix=True, punctuation_chars="<>&")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        words = list(lexer)
+    except ValueError:
+        return None
+    while words:
+        launcher, *args = words
+        name = os.path.basename(launcher)
+        if (
+            re.match(r"^\w+=", launcher)
+            or name in {"env", "npx"}
+            or (name == "command" and args and not args[0].startswith("-"))
+        ):
+            words = args
+            continue
+        if (name in {"uv", "poetry"} and args[:1] == ["run"]) or (
+            name in {"npm", "pnpm"} and args[:1] == ["exec"]
+        ):
+            words = args[1:]
+            while words and words[0].startswith("-"):
+                option = words.pop(0)
+                if name == "uv":
+                    if option == "--":
+                        break
+                    if option in INFORMATIONAL_FLAGS:
+                        return [name, option]
+                    flag, equals, _ = option.partition("=")
+                    if flag in UV_RUN_VALUE_OPTIONS:
+                        if not equals:
+                            if not words:
+                                return None
+                            words.pop(0)
+                    elif option not in UV_RUN_FLAGS and not re.fullmatch(
+                        r"-[qv]+|-[qv]*[wipfPC].+", option
+                    ):
+                        return None
+                elif option in {"--directory", "--project", "--python", "--with"} and words:
+                    words.pop(0)
+            continue
+        if re.fullmatch(r"python(?:\d+(?:\.\d+)?)?", name):
+            options = iter(args)
+            for option in options:
+                if option == "--check-hash-based-pycs":
+                    if next(options, None) is None:
+                        return None
+                    continue
+                flag = re.fullmatch(r"-(?=[A-Za-z])[bBdEiIOPqRsSuvx]*(?:([mWX])(.*))?", option)
+                if not flag:
+                    return [name, *args]
+                mode, value = flag.groups()
+                if mode:
+                    value = value or next(options, None)
+                    if value is None:
+                        return None
+                    if mode == "m":
+                        if not value:
+                            return None
+                        words = [value, *options]
+                        break
+            else:
+                return [name, *args]
+            continue
+        elif name in {"bash", "sh", "zsh", "dash", "ksh", "fish"}:
+            options = iter(args)
+            for option in options:
+                if option in {"--", "-"} or not option.startswith(("-", "+")):
+                    break
+                if option == "--command" or re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", option):
+                    return None
+                if option in {"-o", "+o", "-O", "+O"}:
+                    next(options, None)
+        return [name, *args]
+    return []
+
+
+def command_kind(command):
+    """Recognize test and verification commands, leaving custom commands unclassified."""
+    parts = _status_parts(command)
+    if not parts:
+        return "ambiguous"
+    kinds = set()
+    for part in parts:
+        if re.match(r"^(?:\d*[<>]|&>)", part):
+            return "ambiguous"
+        argv = _invocation(part)
+        if argv is None:
+            return "ambiguous"
+        if not argv:
+            continue
+        invocation = shlex.join(argv)
+        if SHELL_CONTROL.match(invocation):
+            return "ambiguous"
+        if SHELL_SETUP.match(invocation):
+            continue
+        flags = set(argv[1:])
+        collect_only = argv[0].lower() in {"pytest", "py.test"} and bool(
+            flags & {"--collect-only", "--co"}
+        )
+        if VERIFICATION_COMMAND.match(invocation) or flags & INFORMATIONAL_FLAGS or collect_only:
+            kinds.add("verification")
+        elif TEST_COMMAND.match(invocation):
+            kinds.add("tests")
+        else:
+            kinds.add("custom")
+    if "tests" in kinds:
+        return "tests"
+    if "verification" in kinds or not kinds:
+        return "verification"
+    return None
 
 
 def normalize_command(command, repo=None):
     """Normalize a shell command so a writer's run can be matched against `TEST_COMMAND` (#332)."""
-    text = " ".join(str(command or "").split())
+    text = str(command or "").strip()
     if repo:
         roots = sorted(
             {str(Path(repo).resolve()).rstrip("/"), str(Path(repo)).rstrip("/")},
@@ -152,7 +348,7 @@ def normalize_command(command, repo=None):
     text = re.sub(r"^cd\s+\.\s*&&\s*", "", text)
     while True:
         trimmed = re.sub(
-            r"\s*(?:\|\s*(?:tee|tail|head|cat)\b[^|]*|\d?>&?\d+|\d?>\s*\S+)$",
+            r"\s*(?:\d?>&?\d+|\d?>\s*\S+)$",
             "",
             text,
         ).strip()
@@ -168,19 +364,30 @@ def already_verified(ran, edit_seq, command, repo, min_seconds=None):
     if min_seconds is None:
         min_seconds = HEAVY_BUILD_SECONDS
     target = normalize_command(command, repo)
-    if not target or not ran:
+    if not target or not ran or not _status_parts(command):
         return False
-    for entry in ran:
-        if not entry.get("passed") or entry.get("edit_seq") != edit_seq:
-            continue
-        if (entry.get("seconds") or 0) < min_seconds:
+    for entry in reversed(ran):
+        if entry.get("edit_seq") != edit_seq:
             continue
         raw = entry.get("command") or ""
-        if normalize_command(raw, repo) == target:
-            return True
-        for part in re.split(r"\s*(?:&&|;)\s*", raw):
-            if normalize_command(part, repo) == target:
-                return True
+        if command_kind(raw) == "ambiguous":
+            continue
+        comparable = raw
+        if pipefail := PIPEFAIL.match(raw):
+            comparable = re.sub(
+                r"\s*\|&?\s*(?:tee|tail|head|cat)\b[^|]*$", "", raw[pipefail.end() :]
+            )
+        if target in (normalize_command(raw, repo), normalize_command(comparable, repo)):
+            return bool(entry.get("passed") and (entry.get("seconds") or 0) >= min_seconds)
+        # A successful && chain also establishes each command's result in its directory.
+        cwd = []
+        parts = _status_parts(comparable) if command_kind(comparable) != "ambiguous" else []
+        for part in parts:
+            invocation = _invocation(part)
+            if invocation and invocation[0] in {"cd", "pushd", "popd"}:
+                cwd.append(part)
+            elif normalize_command(" && ".join([*cwd, part]), repo) == target:
+                return bool(entry.get("passed") and (entry.get("seconds") or 0) >= min_seconds)
     return False
 
 
@@ -190,7 +397,10 @@ def writer_test_commands(ran, edit_seq, repo):
     for entry in reversed(ran or []):
         if not entry.get("passed") or entry.get("edit_seq") != edit_seq:
             continue
-        command = normalize_command(entry.get("command"), repo)
+        raw = entry.get("command")
+        if not is_test_command(raw):
+            continue
+        command = normalize_command(raw, repo)
         if (
             command
             and command not in found
@@ -226,18 +436,19 @@ def safe_test_command(command):
     return True, ""
 
 
-def environment_failure(tail, exit_code):
+def environment_failure(output, exit_code):
     """Whether a test failure came from missing runner/deps in the frozen copy (#316)."""
-    if exit_code == 127:
-        return True
-    return bool(ENV_FAILURE.search(tail or ""))
+    output = output or ""
+    return (
+        exit_code == 127 or bool(ENV_FAILURE.search(output[-TAIL:]))
+    ) and not REAL_FAILURE.search(output)
 
 
-def container_unreachable(tail):
+def container_unreachable(output):
     """Whether the failure is tests that need a container runtime this run cannot reach (#333):
     the signal is in the output and no test failed on its own."""
-    tail = tail or ""
-    return bool(CONTAINER_UNREACHABLE.search(tail)) and not REAL_FAILURE.search(tail)
+    output = output or ""
+    return bool(CONTAINER_UNREACHABLE.search(output[-TAIL:])) and not REAL_FAILURE.search(output)
 
 
 def _package_root(repo, rel_path):
@@ -518,16 +729,15 @@ def run_tests(command, tree, repo, timeout=900):
             rest = ""
         partial = (exc.stdout or "") + (rest or "")
         code, output = -1, f"timed out after {timeout}s\n" + partial[-TAIL:]
-    tail = output[-TAIL:]
-    container = code != 0 and container_unreachable(tail)
+    container = code != 0 and container_unreachable(output)
     return dict(
         command=command,
         exit=code,
         passed=code == 0,
-        env_error=code != 0 and (container or environment_failure(tail, code)),
+        env_error=code != 0 and (container or environment_failure(output, code)),
         container=container,
         seconds=round(time.time() - start, 1),
-        tail=tail,
+        tail=output[-TAIL:],
     )
 
 

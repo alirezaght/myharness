@@ -41,8 +41,22 @@ CATALOGUE = {
         "The writer committed its work; the review covers it and the commits stay in your history.",
     ),
     "no_changes": (ADVISORY, "The writer changed nothing; the result reports it."),
-    "no_test_command": (ADVISORY, "No test command was found; checks were skipped."),
+    "no_test_command": (ADVISORY, "No behavioral test command was found; tests did not run."),
+    "check_command_ambiguous": (
+        ADVISORY,
+        "The reported shell command can hide a check failure. Harness skipped it and looked "
+        "for a test command it could verify independently.",
+    ),
     "tests_failed": (ADVISORY, "Delivered tests fail; findings go back to the writer."),
+    "verification_failed": (ADVISORY, "The verification command fails on the captured change."),
+    "verification_environment_failed": (
+        ADVISORY,
+        "The verification command could not run in the frozen check copy. Run it locally.",
+    ),
+    "preexisting_verification_failure": (
+        ADVISORY,
+        "The verification command failed identically on the base commit in an untouched package.",
+    ),
     "reviewer_unparsed": (
         ADVISORY,
         "The reviewer reply had no verdict; the change is reported unreviewed (needs attention).",
@@ -115,8 +129,8 @@ CATALOGUE = {
     ),
     "check_command_replaced": (
         ADVISORY,
-        "The reported test command does not exist on this machine (exit 127); the checks ran a "
-        "test command the writer had already run successfully instead.",
+        "The selected test command could not run in the frozen check copy; the checks ran a "
+        "different test command.",
     ),
     "coordination_patch": (
         ADVISORY,

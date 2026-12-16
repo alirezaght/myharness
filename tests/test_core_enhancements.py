@@ -696,6 +696,27 @@ def test_reported_command_ignores_none_and_classifies_heavy_builds(tmp_path):
     assert checks.is_test_command("python3 -m pytest -q")
     assert checks.is_test_command("pnpm --dir apps/web test")
     assert checks.is_test_command("Unity -batchmode -quit -projectPath . -runTests")
+    assert checks.is_test_command("python -m compileall -q src && pytest -q")
+    assert checks.is_test_command("pytest -k 'unit || integration'")
+    for command in (
+        "sh -n scripts/run-tests.sh",
+        "uv run ruff check tests",
+        "npm --prefix apps/web run build",
+        "cargo test --no-run",
+        "python -m unittest -h",
+        "tox --version",
+        "pytest --collect-only",
+        "pytest --co",
+        "uv run --frozen python -m compileall",
+        "uv run --extra dev --frozen python -m py_compile calc.py",
+        "uv run --group test --frozen python -m py_compile calc.py",
+        "python -m compileall>build.log",
+        "mvn -q compile",
+        "g++ -c a.cpp",
+    ):
+        assert checks.command_kind(command) == "verification"
+    assert checks.command_kind("uv run --unknown value python -m py_compile calc.py") == "ambiguous"
+    assert checks.command_kind("uv run --group=test --frozen ./scripts/run-checks.sh") is None
     assert not checks.is_test_command(
         "/Applications/Unity/Unity -batchmode -quit -projectPath . -buildTarget Android "
         "-executeMethod Build.AndroidBundle -logFile -"
@@ -711,7 +732,7 @@ def test_reported_command_ignores_none_and_classifies_heavy_builds(tmp_path):
     ran = [
         dict(
             command=(
-                f"cd {repo} && /Applications/Unity/Unity -batchmode -quit "
+                f"set -o pipefail; cd {repo} && /Applications/Unity/Unity -batchmode -quit "
                 f"-projectPath {repo} -buildTarget Android "
                 "-executeMethod Build.AndroidBundle -logFile - 2>&1 | tee /tmp/build.log"
             ),
@@ -725,6 +746,9 @@ def test_reported_command_ignores_none_and_classifies_heavy_builds(tmp_path):
     assert not checks.already_verified(ran, 3, unity_reported, repo)
     assert not checks.already_verified([{**ran[0], "seconds": 12.0}], 2, unity_reported, repo)
     assert not checks.already_verified([{**ran[0], "passed": False}], 2, unity_reported, repo)
+    assert not checks.already_verified(
+        [ran[0], {**ran[0], "passed": False}], 2, unity_reported, repo
+    )
     assert not checks.already_verified(
         ran, 2, unity_reported.replace("AndroidBundle", "IOSBuild"), repo
     )

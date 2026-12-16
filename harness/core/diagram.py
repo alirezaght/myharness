@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 from . import context, parsing
 from . import files as classify
 from .capture import git
+from .report import verification_status
 
 FILE = "progress.diagram.json"
 MAX_NEIGHBORS = 6
@@ -316,6 +317,17 @@ def evidence(tests, result=None):
     rows = [dict(text=label + (f" · {command}" if command else ""), tone=tone)]
     if not done:
         return rows + [dict(text="Review pending", tone="wait")]
+    if verification := res.get("verification"):
+        label = verification_status(verification).capitalize()
+        command = _first(verification.get("command"))
+        tone = (
+            "ok"
+            if verification.get("passed")
+            else "wait"
+            if verification.get("env_error")
+            else "bad"
+        )
+        rows.append(dict(text=label + (f" · {command}" if command else ""), tone=tone))
     verdict = res.get("review")
     if res.get("pending_revision"):
         rows.append(dict(text=res.get("pending_message") or "Amendment pending", tone="wait"))

@@ -70,7 +70,7 @@ from .prompts import (
     brief,
     correction,
 )
-from .report import compact, killed_of
+from .report import compact, killed_of, verification_status
 from .stops import ADVISORY, Stop
 
 __all__ = [
@@ -399,36 +399,52 @@ class Run:
             return False
         return _normalize_tail(on_base["tail"]) == _normalize_tail(tests["tail"])
 
-    def check(self, base, commit, command, changed=None, fallbacks=()):
-        """Run the tests on the capture. A command that does not exist here (exit 127, e.g. a
-        `py -3.14` copied from the repo's docs) is replaced by the first of `fallbacks` that
-        exists: a test command the writer already ran and passed (#337)."""
+    def check(
+        self, base, commit, command, changed=None, fallbacks=(), verification=None, verified=False
+    ):
+        """Check the capture, keeping verification-only commands out of test evidence."""
         started = time.monotonic()
-        with checks.frozen_copy(self.repo, commit, changed=changed) as tree:
-            tests = checks.run_tests(command, tree, self.repo)
-            if tests["exit"] == 127:
-                for alternative in fallbacks:
-                    if alternative == command:
-                        continue
-                    alt_tests = checks.run_tests(alternative, tree, self.repo)
-                    if alt_tests["exit"] == 127:
-                        continue
-                    self.note(
-                        Stop(
-                            "check_command_replaced",
-                            f"`{command[:120]}` not found; ran `{alternative[:120]}`",
-                        )
+        tests = evidence = None
+        if verified:
+            evidence = dict(command=verification, exit=0, passed=True, source="writer")
+        if command or (verification and not verified):
+            with checks.frozen_copy(self.repo, commit, changed=changed) as tree:
+                if verification and not verified:
+                    evidence = checks.run_tests(verification, tree, self.repo)
+                if command:
+                    tests = checks.run_tests(command, tree, self.repo)
+                    if tests.get("env_error") and not tests.get("container"):
+                        for alternative in fallbacks:
+                            if alternative == command:
+                                continue
+                            alt_tests = checks.run_tests(alternative, tree, self.repo)
+                            if alt_tests.get("env_error") and not alt_tests.get("container"):
+                                continue
+                            self.note(
+                                Stop(
+                                    "check_command_replaced",
+                                    f"`{command[:120]}` unavailable; ran `{alternative[:120]}`",
+                                )
+                            )
+                            command, tests = alternative, alt_tests
+                            break
+        result = dict(
+            tests=tests, verification=evidence, mutants=None, unverified=[], command=command
+        )
+        if commit != base and changed:
+            for actual, outcome in ((command, tests), (verification, evidence)):
+                if (
+                    outcome
+                    and not outcome["passed"]
+                    and self.safely(
+                        "preexisting",
+                        lambda c=actual, o=outcome: self._is_preexisting_failure(
+                            base, c, o, changed
+                        ),
                     )
-                    command, tests = alternative, alt_tests
-                    break
-        result = dict(tests=tests, mutants=None, unverified=[], preexisting=False, command=command)
-        if not tests["passed"] and not tests.get("env_error") and commit != base and changed:
-            if self.safely(
-                "preexisting",
-                lambda: self._is_preexisting_failure(base, command, tests, changed),
-            ):
-                result["preexisting"] = True
-        if self.use_mutants and tests["passed"]:
+                ):
+                    outcome["preexisting"] = True
+        if self.use_mutants and tests and tests["passed"]:
             generated = mutants.generate(self.repo, base, commit)
             if generated:
                 targeted = self._targeted_tests(commit, generated)
@@ -455,13 +471,19 @@ class Run:
         self.stage(
             "checks",
             started,
-            tests=tests["passed"],
+            tests=tests["passed"] if tests and not tests.get("env_error") else None,
+            verification=evidence and evidence["passed"],
             mutants=(result["mutants"] or {}).get("killed"),
             total=(result["mutants"] or {}).get("total"),
         )
         killed = result["mutants"] and f", mutants killed {killed_of(result['mutants'])}"
+        if not tests or tests.get("env_error"):
+            test_line = "tests: not run" + (" (check environment)" if tests else "")
+        else:
+            test_line = progress.tests(tests["tail"], not tests["passed"])
+        verification_line = f", {verification_status(evidence)}" if evidence else ""
         self.progress.outcome(
-            f"checks: {progress.tests(tests['tail'], not tests['passed'])}{killed or ''}"
+            f"checks: {test_line}{verification_line}{killed or ''}"
             f" ({progress.clock(time.monotonic() - started)})"
         )
         return result
@@ -850,7 +872,7 @@ class Run:
             self.note(Stop("request_needs_inline_content", ", ".join(unreadable)[:300]))
         prompt = brief(self.spec, packet, bool(coordination.DEFECT.search(self.spec)))
         outside = None
-        findings, command, commit, checked, verdict = [], None, base, None, None
+        findings, commit, checked, verdict = [], base, None, None
         claims = {}
         last_survivors = []
         cut = False
@@ -940,7 +962,7 @@ class Run:
                 )
             capture_started = time.monotonic()
             previous = commit
-            previous_passed = bool(checked) and checked["tests"]["passed"]
+            previous_passed = bool(checked and checked["tests"] and checked["tests"]["passed"])
             commit = capture.snapshot(
                 self.repo,
                 start_head,
@@ -950,6 +972,7 @@ class Run:
                 hidden_before=hidden,
                 withheld=withheld,
             )
+            checked = None
             self.round_one = self.round_one or commit
             if withheld:
                 self.note(Stop("hidden_edit_withheld", ", ".join(sorted(set(withheld)))[:300]))
@@ -969,7 +992,8 @@ class Run:
             if not changed:
                 self.note(Stop("no_changes"))
                 break
-            skipped_heavy = False
+            command = verification = None
+            verified = False
             reported = checks.reported_command(reply)
             if reported:
                 ok_cmd, bad_reason = checks.safe_test_command(reported)
@@ -979,17 +1003,20 @@ class Run:
                     self.note(
                         Stop("test_command_placeholder", f"{placeholder} in {reported[:160]}")
                     )
-                elif not checks.is_test_command(reported) and checks.already_verified(
-                    turn.ran, turn._edit_seq, reported, self.repo
-                ):
-                    skipped_heavy = True
-                    self.note(Stop("heavy_build_not_rerun", reported[:200]))
+                elif (kind := checks.command_kind(reported)) == "ambiguous":
+                    self.note(Stop("check_command_ambiguous", reported[:200]))
+                elif kind == "verification":
+                    verification = reported
+                    verified = checks.already_verified(
+                        turn.ran, turn._edit_seq, reported, self.repo
+                    )
+                    if verified:
+                        self.note(Stop("heavy_build_not_rerun", reported[:200]))
                 else:
                     command = reported
             detected = checks.detect_for_change(self.repo, changed)
-            if not command:
-                command = detected
             fallbacks = checks.writer_test_commands(turn.ran, turn._edit_seq, self.repo)
+            command = command or detected or next(iter(fallbacks), None)
             if detected:
                 fallbacks.append(detected)
             recent = analysis(reply)
@@ -1038,12 +1065,13 @@ class Run:
                 self.progress.outcome("review unavailable · " + self.review_limitation)
                 skip_review = True
             self.log(f"harness: round {round_}: checks" + ("" if skip_review else " and review"))
+            has_checks = bool(command or verification)
             self.progress.stage(
-                ("checks" if command else "no test command")
+                ("checks" if has_checks else "no test command")
                 + (
                     ""
                     if skip_review
-                    else f"{' and ' if command else '; '}review ({self.reviewer_model})"
+                    else f"{' and ' if has_checks else '; '}review ({self.reviewer_model})"
                 )
             )
             with ThreadPoolExecutor(2) as pool:
@@ -1063,13 +1091,24 @@ class Run:
                         answered,
                     )
                 checked = (
-                    self.check(base, commit, command, changed=changed, fallbacks=fallbacks)
-                    if command
+                    self.check(
+                        base,
+                        commit,
+                        command,
+                        changed=changed,
+                        fallbacks=fallbacks,
+                        verification=verification,
+                        verified=verified,
+                    )
+                    if has_checks
                     else None
                 )
+                tests = checked and checked["tests"]
+                evidence = checked and checked["verification"]
+                diagram_tests = self._check_summary(tests) or dict(skipped=True)
                 if checked and provisional:
                     try:
-                        provisional["tests"] = self._test_summary(checked)
+                        provisional["tests"] = diagram_tests
                         provisional["solution"] = diagram.solution(provisional)
                         diagram.write(self.folder, provisional)
                     except Exception:  # noqa: BLE001, S110 - continue to the real review
@@ -1101,7 +1140,7 @@ class Run:
                         graph=self.graph(commit),
                         review=verdict,
                         arch=arch,
-                        tests=checked and self._test_summary(checked),
+                        tests=diagram_tests,
                         findings=review_findings,
                         stage="verified",
                     ),
@@ -1109,24 +1148,40 @@ class Run:
             except Exception:  # noqa: BLE001, S110 - diagram never affects the run
                 pass
             last_survivors = (checked and checked["mutants"] or {}).get("survivors", [])
-            if not command and not skipped_heavy:
+            if not command:
                 self.note(Stop("no_test_command"))
             sent, findings, sources, kinds = findings, [], [], []
-            if checked and not checked["tests"]["passed"]:
-                if checked["tests"].get("container"):
-                    self.note(Stop("checks_container_unreachable", checked["tests"]["tail"][-300:]))
-                elif checked["tests"].get("env_error"):
-                    self.note(Stop("checks_environment_failed", checked["tests"]["tail"][-300:]))
-                elif checked.get("preexisting"):
-                    self.note(Stop("preexisting_test_failure", checked["tests"]["tail"][-300:]))
-                else:
-                    self.note(Stop("tests_failed", checked["tests"]["tail"][-300:]))
-                    findings.append(
-                        "The test suite fails on your change (`{}`):\n{}".format(
-                            checked["tests"]["command"], checked["tests"]["tail"][-2000:]
-                        )
+            failed_check = None
+            for source, label, outcome in (
+                ("tests", "test suite", tests),
+                ("verification", "verification command", evidence),
+            ):
+                if not outcome or outcome["passed"]:
+                    continue
+                tail = outcome["tail"]
+                if source == "tests" and outcome.get("container"):
+                    code = "checks_container_unreachable"
+                elif outcome.get("env_error"):
+                    code = (
+                        "checks_environment_failed"
+                        if source == "tests"
+                        else "verification_environment_failed"
                     )
-                    sources.append("tests")
+                elif outcome.get("preexisting"):
+                    code = (
+                        "preexisting_test_failure"
+                        if source == "tests"
+                        else "preexisting_verification_failure"
+                    )
+                else:
+                    code = "tests_failed" if source == "tests" else "verification_failed"
+                    failed_check = failed_check or label
+                    findings.append(
+                        f"The {label} fails on your change (`{outcome['command']}`):\n"
+                        f"{tail[-2000:]}"
+                    )
+                    sources.append(source)
+                self.note(Stop(code, tail[-300:]))
             if checked and checked["mutants"]:
                 findings += [
                     f
@@ -1165,19 +1220,13 @@ class Run:
                 sources.append("coordination")
                 kinds.append("cause")
             self.raised += [
-                (source, text, None if source in ("tests", "mutants") else kind)
+                (source, text, None if source in ("tests", "verification", "mutants") else kind)
                 for source, text, kind in zip(sources, findings, kinds, strict=True)
             ]
             settled = cut and not findings
             if cut:
-                failed = (
-                    bool(checked)
-                    and not checked["tests"]["passed"]
-                    and not checked["tests"].get("env_error")
-                    and not checked.get("preexisting")
-                )
                 sizes = None
-                if not failed:
+                if not failed_check:
                     sizes = self.safely(
                         "growth",
                         lambda p=previous, c=commit: (
@@ -1186,7 +1235,7 @@ class Run:
                             not capture.changed_files(self.repo, p, c),
                         ),
                     )
-                if failed or (sizes and sizes[1] > sizes[0]):
+                if failed_check or (sizes and sizes[1] > sizes[0]):
                     to = "the last passing change" if previous_passed else "the previous capture"
                     ref = f"refs/myharness/{self.task}/round-{round_ - 1}"
                     self.restore = self.safely(
@@ -1194,8 +1243,8 @@ class Run:
                         lambda r=ref, p=previous, c=commit, t=to: restore(self.repo, r, p, c, t),
                     )
                     why = (
-                        "the suite fails"
-                        if failed
+                        f"the {failed_check} fails"
+                        if failed_check
                         else f"the net non-test lines (added minus removed) grew from "
                         f"{sizes[0]} to {sizes[1]}"
                     )
@@ -1233,7 +1282,9 @@ class Run:
             if commit != base
             and not findings
             and checked
+            and checked["tests"]
             and checked["tests"]["passed"]
+            and (not checked["verification"] or checked["verification"]["passed"])
             and (verdict == "APPROVE" or settled)
             and not checked["unverified"]
             and not self.review_partial
@@ -1249,15 +1300,17 @@ class Run:
         return self.result(status, base, commit, checked, verdict, findings, captured_edits, prior)
 
     @staticmethod
-    def _test_summary(checked):
-        tests = checked["tests"]
-        return dict(
-            {
-                k: tests.get(k)
-                for k in ("command", "exit", "passed", "env_error", "seconds", "container")
-            },
-            preexisting=checked.get("preexisting", False),
-        )
+    def _check_summary(outcome):
+        if outcome is None:
+            return None
+        summary = {
+            k: outcome.get(k)
+            for k in ("command", "exit", "passed", "env_error", "seconds", "container")
+        }
+        summary["preexisting"] = outcome.get("preexisting", False)
+        if "source" in outcome:
+            summary["source"] = outcome["source"]
+        return summary
 
     def result(self, status, base, commit, checked, verdict, findings, edits, prior):
         finalizing = time.monotonic()
@@ -1282,7 +1335,8 @@ class Run:
             ),
             size=size,
             rounds=len(self.writer.turns),
-            tests=checked and self._test_summary(checked),
+            tests=self._check_summary(checked and checked["tests"]),
+            verification=self._check_summary(checked and checked["verification"]),
             mutants=checked
             and checked["mutants"]
             and {k: checked["mutants"][k] for k in ("total", "killed", "survivors")},

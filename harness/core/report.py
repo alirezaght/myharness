@@ -9,6 +9,15 @@ def killed_of(m):
     return f"{m['killed']}/{m['total']}"
 
 
+def verification_status(verification):
+    if verification["passed"]:
+        return "verification pass" + (" (writer)" if verification.get("source") == "writer" else "")
+    if verification.get("env_error"):
+        return "verification not run (check environment)"
+    suffix = " (also failed on base)" if verification.get("preexisting") else ""
+    return "verification failed" + suffix
+
+
 def compact(result):
     """The one line the conversation sees."""
     m = result.get("mutants") or {}
@@ -25,6 +34,8 @@ def compact(result):
     else:
         tests = f"tests {'pass' if t.get('passed') else 'FAIL' if t else 'not run'}"
     parts.append(tests)
+    if verification := result.get("verification"):
+        parts.append(verification_status(verification))
     if m:
         parts.append(f"mutants killed {m['killed']}/{m['total']}")
     review = result["review"] or "none"

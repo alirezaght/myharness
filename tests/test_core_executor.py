@@ -36,6 +36,8 @@ FAKE = textwrap.dedent(f'''\
     writes = [c for c in calls if c["role"] == "writer"]
     if role == "writer":
         scenario = os.environ.get("FAKE_SCENARIO", "weak-then-strong")
+        if write_dir := os.environ.get("FAKE_WRITE_DIR"):
+            os.chdir(write_dir)
         if os.environ.get("FAKE_WRITER_FAIL_ON") == str(len(writes)):
             print(json.dumps(dict(type="result", subtype="error_during_execution", is_error=True,
                                   result="overloaded")))
@@ -46,6 +48,8 @@ FAKE = textwrap.dedent(f'''\
             os.system("git checkout -q -b elsewhere")
         reply = "Done.\\nTEST_COMMAND: " + os.environ.get(
             "FAKE_TEST_COMMAND", "{PY} -m pytest -q -p no:cacheprovider")
+        if len(writes) > 1 and "FAKE_CORRECTION_TEST_COMMAND" in os.environ:
+            reply = "Done.\\nTEST_COMMAND: " + os.environ["FAKE_CORRECTION_TEST_COMMAND"]
         if scenario == "missing-runner":  # the launcher the repo's docs name is not installed here
             reply = "Done.\\nTEST_COMMAND: no-such-launcher-3.14 -m pytest -q"
         if os.environ.get("FAKE_ANSWER") and len(writes) > 1:
@@ -185,7 +189,7 @@ FAKE = textwrap.dedent(f'''\
             tests = ["from calc import fee", "def test_small():", "    assert fee(3) == 0"]
             if len(writes) > 1 or scenario in ("strong", "missing-runner"):
                 tests += ["def test_edges():", "    assert fee(10) == 0", "    assert fee(11) == 5"]
-        if tests:
+        if tests and scenario != "code-only":
             Path("test_calc.py").write_text("\\n".join(tests) + "\\n")
         if os.environ.get("FAKE_COMMIT") and len(writes) == 1:  # the writer commits its own work
             os.system("git add -A && git -c user.name=w -c user.email=w@w commit -q -m 'writer commit'")
@@ -198,13 +202,18 @@ FAKE = textwrap.dedent(f'''\
             tool = lambda i, name, **kw: dict(type="tool_use", id=i, name=name, input=kw)
             if scenario == "missing-runner":
                 say(tool("w1", "Write", file_path=os.getcwd() + "/calc.py"))
-                say(tool("b1", "Bash", command="{PY} -m pytest -q -p no:cacheprovider 2>&1 | tail -3"))
+                say(tool("b1", "Bash", command=(
+                    "set -o pipefail && {PY} -m pytest -q -p no:cacheprovider 2>&1 | tail -3"
+                )))
                 print(json.dumps(dict(type="user", message=dict(content=[dict(
                     type="tool_result", tool_use_id="b1", is_error=False,
                     content="2 passed in 0.01s")]))))
             elif scenario == "heavy-build-verified":
                 say(tool("w1", "Write", file_path=os.getcwd() + "/ProjectSettings/ProjectSettings.asset"))
-                cmd = f"{PY} build_release.py -projectPath {{os.getcwd()}} 2>&1 | tee /tmp/b.log"
+                build = f"{PY} build_release.py -projectPath {{os.getcwd()}}"
+                cmd = os.environ.get(
+                    "FAKE_BUILD_HISTORY", "set -o pipefail && {{build}} 2>&1 | tee /tmp/b.log"
+                ).format(build=build)
                 say(tool("b1", "Bash", command=cmd))
                 print(json.dumps(dict(type="user", message=dict(content=[dict(
                     type="tool_result", tool_use_id="b1", is_error=False, content="Build succeeded")]))))
@@ -2066,8 +2075,128 @@ def test_real_config_regression_still_fails_checks_and_triggers_correction(repo,
     assert "tests_failed" in {n["code"] for n in result["notes"]}
 
 
+@pytest.mark.parametrize(
+    ("reported", "verification"),
+    [
+        (f"{PY} -m compileall -q calc.py", True),
+        (f'"{PY}" -m compileall -q calc.py', True),
+        (f"{PY} -B -m compileall -q calc.py", True),
+        (f"{PY} -m pytest -q | tail -n 2", False),
+        (f"{PY} -m compileall -q calc.py || {PY} -m pytest -q", False),
+        (f"{PY} -m compileall -q calc.py && ls", True),
+        pytest.param(f"bash -lc '{PY} -m compileall -q calc.py'", False, id="shell-wrapper"),
+        pytest.param(f"{PY} -X dev -m py_compile calc.py", True, id="python-option-value"),
+        pytest.param(f"{PY} -m pytest -h", True, id="pytest-help"),
+        pytest.param(f"{PY} -m unittest -h", True, id="unittest-help"),
+        pytest.param(f"{PY} -X dev -m", False, id="missing-python-module"),
+    ],
+)
+def test_non_test_command_cannot_hide_a_regression_in_the_existing_suite(
+    repo, monkeypatch, reported, verification
+):
+    r = repo["repo"]
+    package = r / "services" / "billing"
+    package.mkdir(parents=True)
+    (package / "pytest.ini").write_text("[pytest]\n")
+    (package / "calc.py").write_text("def fee(x):\n    return 7 if x > 10 else 0\n")
+    (package / "test_legacy.py").write_text(
+        "from calc import fee\n\ndef test_legacy_fee():\n    assert fee(11) == 7\n"
+    )
+    subprocess.run(["git", "add", "services"], cwd=r, check=True)
+    subprocess.run(["git", "commit", "-qm", "existing fee rule"], cwd=r, check=True)
+    subprocess.run([PY, "-m", "pytest", "-q"], cwd=package, check=True)
+    command = f"cd services/billing && {reported}"
+    monkeypatch.setenv("FAKE_TEST_COMMAND", command)
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_WRITE_DIR", "services/billing")
+    _, _, run = execute(repo, rounds=1)
+
+    result = run.execute()
+
+    assert result["review"] == "APPROVE" and result["status"] == "needs_attention"
+    if verification:
+        assert result["verification"]["passed"] and result["verification"]["command"] == command
+    else:
+        assert result["verification"] is None
+        assert "check_command_ambiguous" in {n["code"] for n in result["notes"]}
+    assert not result["tests"]["passed"]
+    assert result["tests"]["command"].startswith("cd services/billing && ")
+    assert any("test_legacy_fee" in f for f in result["open_findings"])
+
+
+@pytest.mark.parametrize("masked", [False, True])
+def test_non_test_command_with_no_suite_reports_tests_not_run(repo, monkeypatch, masked):
+    monkeypatch.setenv("FAKE_SCENARIO", "code-only")
+    command = f"{PY} -m py_compile calc.py" + (" | tail -n 2" if masked else "")
+    monkeypatch.setenv("FAKE_TEST_COMMAND", command)
+    store, task, run = execute(repo, use_mutants=True)
+
+    result = run.execute()
+
+    assert result["status"] == "needs_attention" and result["tests"] is None
+    assert result["mutants"] is None and "tests not run" in compact(result)
+    if masked:
+        assert result["verification"] is None
+        assert "check_command_ambiguous" in {n["code"] for n in result["notes"]}
+    else:
+        assert result["verification"]["passed"]
+        assert "verification pass" in compact(result)
+        assert any(
+            "checks: tests: not run, verification pass" in r["text"]
+            for r in progress_records(store, task)
+        )
+
+
+def test_failed_build_goes_back_to_the_writer_even_when_the_suite_passes(repo, monkeypatch):
+    (repo["repo"] / "build.py").write_text(
+        "from calc import fee\nif fee(11) != 7:\n    raise SystemExit('build contract failed')\n"
+    )
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_TEST_COMMAND", f"{PY} build.py")
+    _, _, run = execute(repo)
+
+    result = run.execute()
+
+    assert result["status"] == "needs_attention" and result["rounds"] == 2
+    assert result["tests"]["passed"] and not result["verification"]["passed"]
+    writer = [c for c in calls(repo) if c["role"] == "writer"][-1]
+    assert "verification command fails" in writer["prompt"]
+    assert "build contract failed" in writer["prompt"]
+    codes = {n["code"] for n in result["notes"]}
+    assert "verification_failed" in codes and "tests_failed" not in codes
+
+
+@pytest.mark.parametrize("correction", [False, True])
+def test_quiet_custom_runner_is_test_evidence_only_for_the_capture_it_ran_on(
+    repo, monkeypatch, correction
+):
+    (repo["repo"] / "verify.py").write_text("from calc import fee\nassert fee(11) == 5\n")
+    command = f"{PY} verify.py"
+    monkeypatch.setenv("FAKE_SCENARIO", "code-only")
+    monkeypatch.setenv("FAKE_TEST_COMMAND", command)
+    if correction:
+        monkeypatch.setenv("FAKE_REVIEW", "risk")
+        monkeypatch.setenv("FAKE_CORRECTION_TEST_COMMAND", f"{PY} -m compileall -q calc.py")
+    store, task, run = execute(repo)
+
+    result = run.execute()
+
+    if correction:
+        assert result["rounds"] == 2 and result["status"] == "needs_attention"
+        assert result["tests"] is None and result["verification"]["passed"]
+        assert sum("checks: tests: pass" in r["text"] for r in progress_records(store, task)) == 1
+    else:
+        assert result["status"] == "approved"
+        assert result["tests"]["passed"] and result["tests"]["command"] == command
+        assert result.get("verification") is None
+
+
+@pytest.mark.parametrize(
+    "masked_history",
+    [None, "true || {build}", "{build} | tee /tmp/b.log", "{build}; true"],
+)
 def test_heavy_build_already_verified_by_writer_is_not_rerun_or_sent_to_reviewer(
-    repo, tmp_path, monkeypatch
+    repo, tmp_path, monkeypatch, masked_history
 ):
     r = repo["repo"]
     _seed_asset_project(r)
@@ -2079,16 +2208,24 @@ def test_heavy_build_already_verified_by_writer_is_not_rerun_or_sent_to_reviewer
     subprocess.run(["git", "commit", "-qm", "build script"], cwd=r, check=True)
     monkeypatch.setenv("FAKE_SCENARIO", "heavy-build-verified")
     monkeypatch.setattr(checks, "HEAVY_BUILD_SECONDS", 0)
+    if masked_history:
+        monkeypatch.setenv("FAKE_BUILD_HISTORY", masked_history)
     store = Store(r)
     task = store.create("Bump versionCode and build release artifact.")
-    result = Run(store, task, r, executable=str(repo["fake"]), home=repo["home"]).execute()
-    assert not sentinel.exists(), "checks must not re-run a heavy build the writer already verified"
+    result = Run(
+        store, task, r, executable=str(repo["fake"]), home=repo["home"], rounds=1
+    ).execute()
     assert result["rounds"] == 1
     assert result["tests"] is None
-    assert result["open_findings"] == []
     codes = {n["code"] for n in result["notes"]}
-    assert "heavy_build_not_rerun" in codes
-    assert "no_test_command" not in codes
+    if masked_history:
+        assert sentinel.exists() and not result["verification"]["passed"]
+        assert "verification_failed" in codes and "heavy_build_not_rerun" not in codes
+    else:
+        assert not sentinel.exists(), "checks must not re-run a heavy build the writer verified"
+        assert result["verification"]["passed"] and result["verification"]["source"] == "writer"
+        assert result["open_findings"] == [] and "heavy_build_not_rerun" in codes
+    assert "no_test_command" in codes
     calls = json.loads(repo["calls"].read_text())
     reviewer_prompts = [c["prompt"] for c in calls if c["role"] == "reviewer"]
     assert len(reviewer_prompts) == 1
@@ -2219,11 +2356,34 @@ def test_a_check_command_missing_on_this_machine_falls_back_to_the_writers_passi
     assert result["tests"]["passed"] and result["tests"]["exit"] == 0
     assert (
         "pytest" in result["tests"]["command"]
-        and "no-such-launcher" not in result["tests"]["command"]
+        and "-p no:cacheprovider" in result["tests"]["command"]
     )
     codes = {n["code"] for n in result["notes"]}
     assert "check_command_replaced" in codes and "checks_environment_failed" not in codes
     assert "tests pass" in compact(result)
+
+
+def test_a_failing_explicit_suite_with_a_missing_command_message_is_not_replaced(repo, monkeypatch):
+    r = repo["repo"]
+    (r / "legacy_contract.py").write_text(
+        "from calc import fee\n\ndef test_legacy_fee():\n"
+        "    assert fee(11) == 7, 'command not found'\n"
+    )
+    (r / "calc.py").write_text("def fee(x):\n    return 7 if x > 10 else 0\n")
+    subprocess.run(["git", "add", "calc.py", "legacy_contract.py"], cwd=r, check=True)
+    subprocess.run(["git", "commit", "-qm", "existing fee contract"], cwd=r, check=True)
+    command = f"{PY} -m pytest -q legacy_contract.py"
+    monkeypatch.setenv("FAKE_TEST_COMMAND", command)
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    _, _, run = execute(repo, rounds=1)
+
+    result = run.execute()
+
+    assert result["status"] == "needs_attention" and result["review"] == "APPROVE"
+    tests = result["tests"]
+    assert tests["command"] == command and not tests["passed"] and not tests["env_error"]
+    assert any("test_legacy_fee" in finding for finding in result["open_findings"])
+    assert "check_command_replaced" not in {note["code"] for note in result["notes"]}
 
 
 def test_a_check_command_that_cannot_run_is_reported_as_not_run_never_as_a_failing_suite(repo):
