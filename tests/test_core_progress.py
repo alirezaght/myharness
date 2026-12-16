@@ -20,6 +20,24 @@ def texts(p):
     return [r["text"] for r in progress.read(p.path.parent)[0]]
 
 
+def test_worker_clock_ignores_wall_adjustment_and_publication_latency(tmp_path):
+    wall = [2000]
+    elapsed = [0.5]
+    run = Progress(tmp_path, clock=lambda: wall[0], elapsed=lambda: elapsed[0])
+    assert run.started == 1999.5
+    run.stage("capture")
+    wall[0] -= 3600
+    elapsed[0] = 5
+    run.stage("checks and review")
+    elapsed[0] = 26
+    run.emit("final", "INCOMPLETE", elapsed=25)
+    records = progress.read(tmp_path)[0]
+    assert [r["t"] for r in records] == [0.5, 5, 25]
+    lines = progress.render_box("task", records, color=False)
+    assert "0:25 · INCOMPLETE" in "".join(lines)
+    assert progress.status_of(progress.view(records)) == "unknown"
+
+
 CODEX_TURN = [
     {"type": "thread.started", "thread_id": "th"},
     {"type": "item.completed", "item": {"id": "e", "type": "error", "message": "deprecated"}},

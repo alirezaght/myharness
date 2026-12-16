@@ -249,6 +249,7 @@ class Run:
         writer_adapter = hosts.get_adapter(host)
         rev_host = reviewer_host or host
         reviewer_adapter = hosts.get_adapter(rev_host)
+        self.review_limitation = reviewer_adapter.review_limitation
         default_model, default_effort = writer_adapter.writer_model
         self._explicit_writer_model = bool(writer_model)
         resolved_writer_effort = (
@@ -298,13 +299,15 @@ class Run:
         self.round_one = None
         self.scans = {}
         self._graphs = {}  # commit -> Graph, cached per run (#321)
+        self._fingerprints = {}  # Git blob and line range, shared across corrections
         self.context_stats = dict(writer=None, reviewers=[], remembered=0)
         self.progress_meta = dict(
             host=host,
             writer_model=self.writer.model or host,
             writer_effort=self.writer.effort,
             reviewer_host=rev_host,
-            reviewer_model=self.reviewer_model,
+            reviewer_model=None if self.review_limitation else self.reviewer_model,
+            review_unavailable=bool(self.review_limitation),
             reviewer_effort=reviewer_effort,
         )
 
@@ -321,11 +324,13 @@ class Run:
             start = time.monotonic()
             self._graphs[commit] = context.Graph(self.store, self.repo, commit)
             graph = self._graphs[commit]
+            graph.duplicate_fingerprints = self._fingerprints
             self.stage(
                 "graph",
                 start,
                 parsed=graph.parsed,
-                cached=len(graph.blobs) - graph.parsed,
+                cached=graph.cached,
+                shared=graph.shared,
                 retained=len(self._graphs),
                 commit=commit,
             )
@@ -333,6 +338,7 @@ class Run:
 
     def stage(self, name, started, **extra):
         end = time.monotonic()
+        extra.setdefault("round", getattr(self, "current_round", 0))
         self.stages.append(
             dict(
                 stage=name,
@@ -758,10 +764,13 @@ class Run:
         self.identity = dict(attempt=row["attempt"], revision=row["revision"], intake=self.intake)
         self.store.event(self.task, "intake", **self.identity)
         self._progress = progress.Progress(
-            self.folder, meta={**self.progress_meta, **self.identity}
+            self.folder,
+            meta={**self.progress_meta, **self.identity},
+            elapsed=lambda: time.monotonic() - self.started,
         )
         try:
             try:
+                self.stage("prepare", self.started)
                 return self._execute()
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
                 cmd = exc.cmd if isinstance(exc.cmd, list) else [exc.cmd]
@@ -778,6 +787,9 @@ class Run:
                 (self.folder / "error.txt").write_text(traceback.format_exc())
                 raise Stop("internal_error", f"{type(exc).__name__}: {exc}"[:300]) from exc
         except Stop as stop:
+            finalizing = time.monotonic()
+            self.progress.stage("recording why the run stopped")
+            self.stage("finalize", finalizing)
             self.store.finish(
                 self.task,
                 dict(
@@ -789,12 +801,15 @@ class Run:
                     stages=self.stages,
                     notes=self.notes,
                 ),
-                notify=lambda r: self.progress.emit("final", "STOPPED: " + r["stop"]["code"]),
+                notify=lambda r: self.progress.emit(
+                    "final", "STOPPED: " + r["stop"]["code"], elapsed=r["seconds"], receipt=r
+                ),
             )
             raise
 
     def _execute(self):
         start = time.monotonic()
+        self.progress.stage("capturing the starting revision")
         try:
             start_head = capture.head(self.repo)
         except subprocess.CalledProcessError:
@@ -841,23 +856,22 @@ class Run:
         def on_live_edit(rel_path):
             if rel_path and rel_path not in live_edited:
                 live_edited.append(rel_path)
-                diagram.write(
+                diagram.publish(
                     self.folder,
-                    diagram.build(
-                        self.repo,
-                        edited_paths=live_edited,
-                        graph=base_graph,
-                        identity=identity,
-                        stage="live" if round_ == 1 else "updating",
-                    ),
+                    self.repo,
+                    edited_paths=live_edited,
+                    graph=base_graph,
+                    identity=identity,
+                    stage="live" if round_ == 1 else "updating",
                 )
 
         for round_ in range(1, self.rounds + 1):
+            self.current_round = round_
             started = time.monotonic()
-            identity = dict(self.identity, round=round_)
+            identity = dict(self.identity, task=self.task, round=round_)
             if round_ > 1:
                 last_diagram = diagram.read(self.folder)
-                diagram.write(self.folder, diagram.build(identity=identity, stage="updating"))
+                diagram.publish(self.folder, identity=identity, stage="updating")
             self.log(f"harness: round {round_}: writer")
             why = ""
             if round_ > 1:
@@ -898,6 +912,7 @@ class Run:
             self.progress.outcome(
                 f"writer, round {round_}: done ({progress.clock(time.monotonic() - started)})"
             )
+            self.progress.stage(f"capturing the change, round {round_}")
             # the findings it answered without a code change: the next review reads the answers
             answered = [
                 (findings[n - 1], why)
@@ -969,7 +984,10 @@ class Run:
                 fallbacks.append(detected)
             recent = analysis(reply)
             self.analysis = merged(self.analysis, recent)
-            flow = diagram.explanation(reply, self.repo, commit)
+            try:
+                flow = diagram.explanation(reply, self.repo, commit)
+            except Exception:  # noqa: BLE001 - a malformed example cannot veto the change
+                flow = None
             # Publish the writer's account before graph building or verification.
             view_args = dict(
                 base=base,
@@ -979,8 +997,7 @@ class Run:
                 flow=flow,
                 analysis=recent,
             )
-            provisional = diagram.build(self.repo, **view_args, stage="provisional")
-            diagram.write(self.folder, provisional)
+            provisional = diagram.publish(self.folder, self.repo, **view_args, stage="provisional")
             self.progress.stage("analysing the captured change")
             verdict = None
             outside = self.outside = out_of_scope(reply)
@@ -1004,6 +1021,13 @@ class Run:
             skip_review = cut or (
                 round_ < self.rounds and _syntax_broken(self.repo, commit, changed)
             )
+            if not skip_review and self.review_limitation:
+                # The adapter cannot consume a packet. Avoid computing and storing
+                # a diff, context and reviewer prompts that will never be sent.
+                self.note(Stop("reviewer_failed", self.review_limitation))
+                self.stage("review", time.monotonic(), verdict=None, findings=0, skipped=True)
+                self.progress.outcome("review unavailable · " + self.review_limitation)
+                skip_review = True
             self.log(f"harness: round {round_}: checks" + ("" if skip_review else " and review"))
             self.progress.stage(
                 ("checks" if command else "no test command")
@@ -1034,10 +1058,13 @@ class Run:
                     if command
                     else None
                 )
-                if checked:
-                    provisional["tests"] = self._test_summary(checked)
-                    provisional["solution"] = diagram.solution(provisional)
-                    diagram.write(self.folder, provisional)
+                if checked and provisional:
+                    try:
+                        provisional["tests"] = self._test_summary(checked)
+                        provisional["solution"] = diagram.solution(provisional)
+                        diagram.write(self.folder, provisional)
+                    except Exception:  # noqa: BLE001, S110 - continue to the real review
+                        pass
                 review_findings = []
                 if review_job:
                     verdict, review_findings = review_job.result()
@@ -1224,6 +1251,8 @@ class Run:
         )
 
     def result(self, status, base, commit, checked, verdict, findings):
+        finalizing = time.monotonic()
+        self.progress.stage("preparing the final result")
         sessions = [self.writer, *self.reviewers]
         files = capture.changed_files(self.repo, base, commit) if commit != base else []
         size = self.safely("size", lambda: self.size(base, commit))
@@ -1290,8 +1319,14 @@ class Run:
             message = receipt.get("pending_message") or (
                 f"{receipt['rounds']} round(s) · {receipt['usage']['tokens']:,} tokens"
             )
-            self.progress.emit("final", f"{receipt['status'].upper()} · {message}")
+            self.progress.emit(
+                "final",
+                f"{receipt['status'].upper()} · {message}",
+                elapsed=receipt["seconds"],
+                receipt=receipt,
+            )
 
+        self.stage("finalize", finalizing)
         result["seconds"] = round(time.monotonic() - self.started, 3)
         self.store.finish(self.task, result, notify=notify)
         return result

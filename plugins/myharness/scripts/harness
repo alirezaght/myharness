@@ -93,6 +93,7 @@ def main(argv):
         PYTHONPATH=vendored + (os.pathsep + existing if existing else ""),
         PYTHONDONTWRITEBYTECODE="1",  # never write into the installed plugin
         HARNESS_PLUGIN="1",
+        MYHARNESS_PLUGIN_ROOT=str(ROOT),
     )
     os.execve(python, [python, "-m", module, *argv], environment)
     return 127  # pragma: no cover

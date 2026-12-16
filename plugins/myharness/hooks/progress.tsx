@@ -14,6 +14,7 @@ const TASK = /^t\d{8}-\d{6}-[0-9a-f]{6}$/
 function harnessCommand(command: string) {
   if (!command.includes('harness')) return
   const launchers = new Set<string>()
+  const taskVars = new Map<string, string>()
   const isLauncher = (word: string) => /(?:^|\/)harness$/.test(word)
   const unquote = (word: string) => word.replace(/^(['"])(.*)\1$/, '$2')
   let delimiter = ''
@@ -39,6 +40,9 @@ function harnessCommand(command: string) {
       const binding = /^([a-zA-Z_]\w*)=(.*)$/.exec(word)
       if (binding) {
         const name = binding[1]!
+        const literal = unquote(binding[2]!)
+        if (TASK.test(literal)) taskVars.set(name, literal)
+        else taskVars.delete(name)
         if (isLauncher(unquote(binding[2]!))) launchers.add(name)
         else launchers.delete(name)
         continue
@@ -55,6 +59,8 @@ function harnessCommand(command: string) {
         if (/^[;&|()#]|^<</.test(arg)) break
         const task = unquote(arg)
         if (TASK.test(task)) return { verb, task }
+        const ref = !arg.startsWith("'") && /^\$(?:([a-zA-Z_]\w*)|\{([a-zA-Z_]\w*)\})$/.exec(task)
+        if (ref && taskVars.has(ref[1] || ref[2]!)) return { verb, task: taskVars.get(ref[1] || ref[2]!) }
       }
       return { verb, task: undefined }
     }
@@ -64,6 +70,7 @@ function harnessCommand(command: string) {
 const ENTRY = /^\s*[/$](?:myharness:)?harness(?:\s|$)/ // a `/harness <request>` prompt
 const PANE = 'harness'
 const POLL_MS = 1000
+const RESULT_WAIT_MS = 15000
 const STALE_MS = 5000 // a note or result older than the call is an earlier run's
 const FOLLOW_MS = 3 * 60 * 60 * 1000 // the longest a run is followed
 const IDLE_MS = 2 * 60 * 1000 // how long after its command a run with no step list is waited for
@@ -80,6 +87,7 @@ const TABS = [
 
 type View = {
   task: string
+  receipt?: Result
   started: number
   head: string
   done: string[]
@@ -94,13 +102,16 @@ type View = {
     host?: string
     writer_model?: string
     reviewer_model?: string
+    review_unavailable?: boolean
   }
 }
 type DiagramNode = { label: string; layer: string; added?: number; removed?: number; status?: string }
-type Shared = Pick<Card, 'proof' | 'files' | 'attempt' | 'phase' | 'round' | 'flow' | 'counts'>
+type Shared = Pick<Card, 'proof' | 'files' | 'attempt' | 'revision' | 'phase' | 'round' | 'flow' | 'counts'>
 type Diagram = { solution?: Shared; change?: Record<string, string>; nodes?: DiagramNode[] }
 type Result = {
   attempt?: string
+  revision?: number
+  task?: string
   solution?: Shared
   status?: string
   rounds?: number
@@ -113,6 +124,12 @@ type Result = {
   stop?: { code?: string; detail?: string; remedy?: string }
 }
 type Note = { task: string; view: string; at: number }
+
+const matches = (view: View, data?: Result | Shared) =>
+  !view.meta?.attempt ||
+  (view.meta.attempt === data?.attempt &&
+    (view.meta.revision == null || data.revision == null || data.revision === view.meta.revision) &&
+    (!('task' in data) || data.task == null || data.task === view.task))
 
 const firstLine = (text: string, max = 88): string | undefined => {
   for (const raw of text.split(/\r?\n/)) {
@@ -129,17 +146,19 @@ const clock = (seconds: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
+const outcome = (head: string) => String(head || '').split(/[\s:]/, 1)[0].toLowerCase()
+
 const headColor = (card: Card): string | undefined => {
   if (!card.final) {
     return undefined
   }
-  if (card.head.includes('APPROVED')) {
+  if (card.outcome === 'approved') {
     return 'green'
   }
-  if (card.head.includes('NEEDS_ATTENTION')) {
+  if (card.outcome === 'needs_attention') {
     return 'yellow'
   }
-  if (card.head.includes('STOPPED')) {
+  if (card.outcome === 'stopped') {
     return 'red'
   }
   return undefined
@@ -303,6 +322,13 @@ const diagramTab = (
   if (value.phase)
     rows.push(<Text dimColor>{value.phase + (value.round ? ' · round ' + value.round : '')}</Text>)
   if (flow) {
+    if (flow.kind === 'sequence' && flow.before?.length) {
+      rows.push(<Text bold>Before</Text>)
+      flow.before.forEach(([actor, action], i) => {
+        rows.push(<Text>{i + 1 + '. ' + actor + ' → ' + action}</Text>)
+      })
+      rows.push(<Text bold>After</Text>)
+    }
     if (Svg) {
       if (flow.kind === 'branch' && flow.cases.length > 1) {
         const fit = flow.cases.reduce((n, [label]) => n + label.length + 5, 0) <= columns
@@ -387,10 +413,10 @@ const summaryTab = (Text: any, value: Card) => {
   const r = value.result
   const kv = r
     ? [
-        r.added !== undefined ? `+${r.added}/-${r.removed ?? 0} lines` : '',
+        r.added != null ? `+${r.added}/-${r.removed ?? 0} lines` : '',
         r.files !== undefined ? `${r.files} file(s)` : '',
-        r.rounds !== undefined ? `${r.rounds} round(s)` : '',
-        r.tokens !== undefined ? `${r.tokens.toLocaleString()} tokens` : '',
+        r.rounds != null ? `${r.rounds} round(s)` : '',
+        r.tokens != null ? `${r.tokens.toLocaleString()} tokens` : '',
       ].filter(Boolean)
     : []
   return [
@@ -418,11 +444,89 @@ const summaryTab = (Text: any, value: Card) => {
 }
 
 const runLabel = (v: Card, current: boolean) => {
+  if (v.outcome === 'unavailable') return 'Result unavailable'
+  if (v.outcome === 'finalizing') return 'Finalizing'
   if (!v.final) return current ? 'Live' : 'Last seen'
-  if (v.head.includes('APPROVED')) return 'Approved'
-  if (v.head.includes('STOPPED')) return 'Stopped'
-  if (v.head.includes('NEEDS_ATTENTION')) return 'Needs attention'
+  if (v.outcome === 'approved') return 'Approved'
+  if (v.outcome === 'stopped') return 'Stopped'
+  if (v.outcome === 'needs_attention') return 'Needs attention'
   return 'Finished'
+}
+
+// The disk index is scoped by Harness at the start of a named command. Keep only
+// titles in state until a user chooses an older run after reopening the chat.
+async function previousRuns($: any, view: string, task: string): Promise<RunLink[]> {
+  const suffix = '/tasks/' + task + '/progress.view.json'
+  if (!view.endsWith('/myharness' + suffix)) return []
+  try {
+    const scope = JSON.parse(await $.fs.read(view.replace(/progress\.view\.json$/, 'scope.json')))
+    if (typeof scope !== 'string' || !/^[0-9a-f]{64}$/.test(scope)) return []
+    const dir = view.slice(0, -suffix.length) + '/history/' + scope
+    const entries = JSON.parse(await $.fs.read(dir + '/index.json'))
+    if (!Array.isArray(entries)) return []
+    const links: RunLink[] = []
+    for (const entry of entries.reverse()) {
+      if (!TASK.test(entry?.task) || !/^[0-9a-f]{32}$/.test(entry?.attempt)) continue
+      const run = entry.task + ':' + entry.attempt
+      links.push({
+        run,
+        card: 'saved-' + entry.attempt,
+        archive: {
+          file: dir + '/' + entry.attempt + '.json',
+          title: entry.title || entry.task,
+          label: String(entry.status || 'finished').replace('_', ' '),
+          elapsed: clock(entry.elapsed),
+          revision: entry.revision,
+        },
+      })
+    }
+    return links
+  } catch {
+    return []
+  }
+}
+
+async function restoreCard($: any, link: RunLink) {
+  if (!link.archive) return
+  try {
+    const saved = JSON.parse(await $.fs.read(link.archive.file))
+    const result = saved.summary
+    if (!saved.final || saved.task + ':' + saved.meta?.attempt !== link.run || !matches(saved, result)) return
+    if (result?.status !== saved.status || saved.status !== outcome(saved.head)) return
+    const solution = result.solution ?? {}
+    const [request, ...answers] = String(saved.spec || '').split('\n\nClarified with the developer:\n')
+    const value: Card = {
+      run: link.run,
+      attempt: result.attempt,
+      revision: saved.meta.revision,
+      elapsed: link.archive.elapsed,
+      final: true,
+      status: saved.status,
+      outcome: saved.status,
+      head: 'harness ' + saved.task + ' · ' + link.archive.elapsed + ' · ' + saved.head,
+      task: link.archive.title,
+      request,
+      clarified: answers.join('\n'),
+      steps: saved.plan ?? [],
+      lines: [...saved.done, ...saved.rest],
+      change: result.change ?? { CHANGE: solution.fix },
+      files: solution.files,
+      proof: solution.proof,
+      flow: solution.flow,
+      counts: solution.counts,
+      phase: solution.phase,
+      round: solution.round,
+      result: summarize({
+        ...result,
+        size: { added: result.added, removed: result.removed },
+        usage: { tokens: result.tokens },
+        open_findings: result.findings,
+      }),
+    }
+    await $.state.set({ plugin: 'myharness', key: 'cards', id: link.card } as const, value)
+  } catch {
+    // The pane shows an unavailable snapshot if the saved file was removed.
+  }
 }
 
 // Load only the visible page, from the same session state as the inline cards.
@@ -434,21 +538,26 @@ async function historyPage($: any, ui: any, links: RunLink[], choice: Browse, li
   for (let n = end; n > Math.max(0, end - PAGE_SIZE); n--) {
     const link = links[n - 1]!
     const { value: saved } = await $.state.get({ plugin: 'myharness', key: 'cards', id: link.card } as const)
-    if (!saved) {
+    if (!saved && !link.archive) {
       rows.push(<Text dimColor>{`Run ${n} · snapshot unavailable`}</Text>)
       continue
     }
     const current = live?.run === link.run
-    const revision = saved.revision ? ' · rev ' + saved.revision : ''
+    const item = link.archive ?? saved
+    const revision = item.revision ? ' · rev ' + item.revision : ''
+    const label = link.archive?.label ?? runLabel(saved, current)
     rows.push(
       <Button
         key={'run-' + n}
         variant={(choice.pinned ?? live?.run) === link.run ? 'primary' : 'secondary'}
-        onPress={() => $.state.set(browse, current ? {} : { pinned: link.run })}
+        onPress={async () => {
+          if (!current && !saved) await restoreCard($, link)
+          await $.state.set(browse, current ? {} : { pinned: link.run })
+        }}
       >
-        {`Run ${n} · ${runLabel(saved, current)} · ${saved.elapsed}${revision}`}
+        {`Run ${n} · ${label} · ${item.elapsed}${revision}`}
       </Button>,
-      <Text>{saved.task || link.run.split(':')[0]}</Text>,
+      <Text>{link.archive?.title || saved?.task || link.run.split(':')[0]}</Text>,
     )
   }
   return (
@@ -463,6 +572,7 @@ async function historyPage($: any, ui: any, links: RunLink[], choice: Browse, li
         </Button>
         <Text bold>{`This session · ${links.length} ${links.length === 1 ? 'run' : 'runs'}`}</Text>
       </Box>
+      {links.length ? null : <Text dimColor>No recorded runs in this session yet.</Text>}
       {rows}
       <Box flexDirection="row" gap={1}>
         {page > 0 ? (
@@ -548,6 +658,8 @@ export const register: Register = on => {
     // The task this call follows: named in the command, or else the first fresh `latest` note,
     // then kept, so a later run elsewhere never takes over this card.
     let task = match.task
+    let source = ''
+    let awaitingResult: number | undefined
 
     const look = async (): Promise<Card | null> => {
       try {
@@ -563,6 +675,7 @@ export const register: Register = on => {
         }
         const v: View = JSON.parse(await $.fs.read(found.view))
         if (v.task !== task) return null
+        source = found.view
         // A stopped attempt can still be on disk during the first poll of a quick retry.
         const grace = v.meta?.attempt ? 0 : STALE_MS
         if (isRun && v.final && (v.started + v.t) * 1000 < since - grace) {
@@ -583,14 +696,15 @@ export const register: Register = on => {
           const diagramPath = found.view.replace(/progress\.view\.json$/, 'progress.diagram.json')
           if (diagramPath !== found.view) {
             const parsed: Diagram = JSON.parse(await $.fs.read(diagramPath))
-            if (v.meta?.attempt && v.meta.attempt !== parsed.solution?.attempt) return null
-            shared = parsed.solution
-            change = parsed.change
-            const nodes = Array.isArray(parsed.nodes) ? parsed.nodes : []
-            files = nodes
-              .filter(n => n.layer === 'changed')
-              .map(n => ({ name: n.label, added: n.added ?? 0, removed: n.removed ?? 0 }))
-            if (parsed.change?.CHANGE) planSummary = firstLine(parsed.change.CHANGE)
+            if (matches(v, parsed.solution)) {
+              shared = parsed.solution
+              change = parsed.change
+              const nodes = Array.isArray(parsed.nodes) ? parsed.nodes : []
+              files = nodes
+                .filter(n => n.layer === 'changed')
+                .map(n => ({ name: n.label, added: n.added ?? 0, removed: n.removed ?? 0 }))
+              if (parsed.change?.CHANGE) planSummary = firstLine(parsed.change.CHANGE)
+            }
           }
         } catch {
           change = undefined
@@ -610,17 +724,37 @@ export const register: Register = on => {
         let result: Result | undefined
         if (v.final) {
           try {
-            result = JSON.parse(await $.fs.read(found.view.replace(/progress\.view\.json$/, 'result.json')))
+            result = v.receipt ??
+              JSON.parse(await $.fs.read(found.view.replace(/progress\.view\.json$/, 'result.json')))
           } catch {
             result = undefined
           }
         }
-        if (v.final && v.meta?.attempt && result?.attempt !== v.meta.attempt) return null
+        if (v.final && v.meta?.attempt && (!matches(v, result) || result?.status !== outcome(v.head))) {
+          const at = await $.clock.now()
+          awaitingResult ??= at
+          const expired = at - awaitingResult >= RESULT_WAIT_MS
+          const message = expired ? 'Matching result unavailable' : 'Finalizing · waiting for the matching result'
+          return {
+            run: v.task + ':' + v.meta.attempt,
+            attempt: v.meta.attempt,
+            revision: v.meta.revision,
+            elapsed: clock(elapsed),
+            task: taskSummary,
+            final: false,
+            outcome: expired ? 'unavailable' : 'finalizing',
+            head: `harness ${v.task} · ${message}`,
+            status: message,
+            lines: expired ? [`Run harness status ${v.task} to check the stored result.`] : [],
+          }
+        }
+        awaitingResult = undefined
         const marker = '\n\nClarified with the developer:\n'
         const cut = spec.indexOf(marker)
+        const reviewer = v.meta?.review_unavailable ? 'Review unavailable' : v.meta?.reviewer_model
         const models =
-          v.meta?.writer_model && v.meta?.reviewer_model
-            ? `${v.meta.writer_model} → ${v.meta.reviewer_model}`
+          v.meta?.writer_model && reviewer
+            ? `${v.meta.writer_model} → ${reviewer}`
             : undefined
         return {
           run: v.task + ':' + (v.meta?.attempt || v.started),
@@ -630,6 +764,7 @@ export const register: Register = on => {
           lines,
           status: `harness · ${now ? `${now} · ` : ''}${clock(elapsed)}`,
           final: v.final,
+          outcome: v.final ? outcome(v.head) : undefined,
           models,
           task: taskSummary,
           plan: planSummary,
@@ -665,13 +800,16 @@ export const register: Register = on => {
         await $.state.set(card, seen)
         if (active === generation) {
           await $.state.set(panel, seen)
-          $.ui.status(seen.final ? undefined : seen.status)
+          $.ui.status(seen.final || seen.outcome === 'unavailable' ? undefined : seen.status)
         }
         // Only a task named in this chat is proof of membership. The global latest
         // note may come from another window. Index once per command, never per tick.
         if (!observed && match.task && active === generation) {
           const { value: links = [] } = await $.state.get(runs)
-          const updated = links.slice()
+          const disk = await previousRuns($, source, match.task)
+          if (active !== generation || mine !== written) return seen
+          const known = new Set(links.map(link => link.run))
+          const updated = [...disk.filter(link => !known.has(link.run)), ...links]
           const index = updated.findIndex(link => link.run === seen.run)
           updated[index < 0 ? updated.length : index] = { run: seen.run, card: e.tool_use_id }
           await $.state.set(runs, updated)
@@ -703,7 +841,7 @@ export const register: Register = on => {
       void watch()
         .then(async seen => {
           const at = await $.clock.now()
-          if (seen?.final || at - startedAt > FOLLOW_MS || (endedAt && !seen && at - endedAt > IDLE_MS)) {
+          if (seen?.final || seen?.outcome === 'unavailable' || at - startedAt > FOLLOW_MS || (endedAt && !seen && at - endedAt > IDLE_MS)) {
             timer.cancel()
           }
         })
@@ -731,17 +869,6 @@ export const register: Register = on => {
     const { Box, Text, Button, Svg } = $.ui.resolve(e) as any
     const { value: live } = await $.state.get(panel)
     const waiting = <Text dimColor>harness: waiting for the run to start…</Text>
-    if (e.props.placement === 'widget') {
-      if (!live) return <Box>{waiting}</Box>
-      return (
-        <Box flexDirection="column">
-          <Text bold color={headColor(live)}>
-            {live.head}
-          </Text>
-          {live.final ? null : <Text dimColor>{live.status}</Text>}
-        </Box>
-      )
-    }
     const { value: links = [] } = await $.state.get(runs)
     const { value: choice = {} } = await $.state.get(browse)
     if (choice.page !== undefined) return historyPage($, { Box, Button, Text }, links, choice, live)
@@ -750,7 +877,7 @@ export const register: Register = on => {
       choice.pinned && index >= 0
         ? (await $.state.get({ plugin: 'myharness', key: 'cards', id: links[index]!.card } as const)).value
         : live
-    const picker = links.length ? (
+    const picker = (
       <Box flexDirection="row" gap={1}>
         <Button key="history" variant="secondary" onPress={() => $.state.set(browse, { ...choice, page: 0 })}>
           {`History (${links.length})`}
@@ -762,7 +889,7 @@ export const register: Register = on => {
           </Button>
         ) : null}
       </Box>
-    ) : null
+    )
     if (!value)
       return (
         <Box flexDirection="column">
@@ -771,6 +898,14 @@ export const register: Register = on => {
         </Box>
       )
     const color = headColor(value)
+    if (e.props.placement === 'widget' && !choice.pinned)
+      return (
+        <Box flexDirection="column">
+          {picker}
+          <Text bold color={color}>{value.head}</Text>
+          {value.final ? null : <Text dimColor>{value.status}</Text>}
+        </Box>
+      )
     const { value: current = 'progress' } = await $.state.get(tab)
     const shown = current.split(':')[0]
     return (
@@ -817,7 +952,7 @@ export const register: Register = on => {
     if (!value) {
       return next(e)
     }
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
 
     return (
       <Box flexDirection="column">
@@ -827,6 +962,17 @@ export const register: Register = on => {
             {value.head}
           </Text>
           {stepRows(Text, value)}
+          <Button
+            key="open-history"
+            variant="secondary"
+            onPress={async () => {
+              const { value: choice } = await $.state.get(browse)
+              await $.state.set(browse, { ...choice, page: 0 })
+              opened = await openPane($)
+            }}
+          >
+            History
+          </Button>
         </Box>
       </Box>
     )

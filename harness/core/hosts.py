@@ -119,6 +119,28 @@ def _empty_breakdown():
     return dict(input=0, cache_write=0, cache_read=0, output=0)
 
 
+def _count(usage, *names):
+    """Keep unknown, negative and malformed counters out of the measured volume."""
+    for key in names:
+        value = usage.get(key) if isinstance(usage, dict) else None
+        if type(value) is int:
+            return max(0, value)
+        if isinstance(value, str) and value.isdecimal() and len(value) <= 20:
+            return int(value)
+    return 0
+
+
+def _reported_usage(usage, fresh, cached, written, output):
+    # Older events report separate categories with no total. Only subtract
+    # cache hits when the event itself establishes that input includes them.
+    total = _count(usage, "total_tokens", "total")
+    if total and total == fresh + output:
+        cached = min(cached, fresh)
+        written = min(written, fresh - cached)
+        fresh -= cached + written
+    return dict(input=fresh, cache_read=cached, cache_write=written, output=output)
+
+
 @functools.cache
 def _docker_endpoint():
     """The active Docker context's local socket (colima, Docker Desktop), or None. Never a remote
@@ -201,6 +223,15 @@ class HostAdapter:
 
     packet_only: bool = False
 
+    @property
+    def review_limitation(self):
+        if not self.packet_only:
+            return (
+                f"{self.name} cannot guarantee tool-free review. "
+                "Use --reviewer-host claude for a packet-only review."
+            )
+        return None
+
 
 def _claude_argv(session):
     posture = claude_posture(session.home)
@@ -254,10 +285,10 @@ def _claude_parse(session, text, log, code):
         session.thread = event["session_id"]
     u = event.get("usage") or {}
     bd = dict(
-        input=int(u.get("input_tokens") or 0),
-        cache_write=int(u.get("cache_creation_input_tokens") or 0),
-        cache_read=int(u.get("cache_read_input_tokens") or 0),
-        output=int(u.get("output_tokens") or 0),
+        input=_count(u, "input_tokens"),
+        cache_write=_count(u, "cache_creation_input_tokens"),
+        cache_read=_count(u, "cache_read_input_tokens"),
+        output=_count(u, "output_tokens"),
     )
     return event.get("result") or "", sum(bd.values()), bd
 
@@ -312,15 +343,11 @@ def _codex_parse(session, text, log, code):
             u = e.get("usage") or {}
 
             # Codex includes cached input in input_tokens and reasoning in output_tokens.
-            def count(key, usage=u):
-                value = usage.get(key) if isinstance(usage, dict) else None
-                return max(0, value) if type(value) is int else 0
-
-            total = count("input_tokens")
-            cached = min(total, count("cached_input_tokens"))
+            total = _count(u, "input_tokens")
+            cached = min(total, _count(u, "cached_input_tokens"))
             bd["input"] += total - cached
             bd["cache_read"] += cached
-            bd["output"] += count("output_tokens")
+            bd["output"] += _count(u, "output_tokens")
     return reply, sum(bd.values()), bd
 
 
@@ -378,12 +405,13 @@ def _gemini_parse(session, text, log, code):
             chunks.append(str(e["content"]))
     reply = result_event.get("response") or result_event.get("result") or "".join(chunks)
     stats = result_event.get("stats") or result_event.get("usage") or {}
-    toks = stats.get("tokens") if isinstance(stats.get("tokens"), dict) else stats
-    bd = dict(
-        input=int(toks.get("input") or toks.get("input_tokens") or 0),
-        cache_write=int(toks.get("cache_write") or toks.get("cache_creation_input_tokens") or 0),
-        cache_read=int(toks.get("cached") or toks.get("cache_read_input_tokens") or 0),
-        output=int(toks.get("output") or toks.get("output_tokens") or 0),
+    toks = stats.get("tokens", stats) if isinstance(stats, dict) else {}
+    bd = _reported_usage(
+        toks,
+        _count(toks, "input", "input_tokens"),
+        _count(toks, "cached", "cache_read_input_tokens"),
+        _count(toks, "cache_write", "cache_creation_input_tokens"),
+        _count(toks, "output", "output_tokens"),
     )
     return reply, sum(bd.values()), bd
 
@@ -518,13 +546,12 @@ def _agy_parse(session, text, log, code):
             chunks.append(str(e.get("content") or e.get("text") or ""))
     reply = reply_text or "".join(chunks)
     u = payload.get("usage") or {}
-    bd = dict(
-        input=int(u.get("input_tokens") or u.get("input") or 0),
-        cache_write=int(u.get("cache_creation_input_tokens") or u.get("cache_write") or 0),
-        cache_read=int(
-            u.get("cache_read_tokens") or u.get("cache_read_input_tokens") or u.get("cached") or 0
-        ),
-        output=int(u.get("output_tokens") or u.get("output") or 0),
+    bd = _reported_usage(
+        u,
+        _count(u, "input_tokens", "input"),
+        _count(u, "cache_read_tokens", "cache_read_input_tokens", "cached"),
+        _count(u, "cache_creation_input_tokens", "cache_write"),
+        _count(u, "output_tokens", "output"),
     )
     return reply, sum(bd.values()), bd
 
@@ -577,16 +604,12 @@ class Session:
     def send(self, prompt, timeout=1800, listener=None):
         """Run one turn. The host streams its events into the turn's log as they arrive, and each
         one is passed, parsed, to `listener` (live progress); the reply is read from the log."""
-        if self.role != "writer" and not self.adapter.packet_only:
-            raise Stop(
-                "writer_failed",
-                f"{self.host} cannot guarantee tool-free review. "
-                "Use --reviewer-host claude for a packet-only review.",
-            )
+        if self.role != "writer" and (limitation := self.adapter.review_limitation):
+            raise Stop("writer_failed", limitation)
         n = len(self.turns) + 1
         log = self.folder / f"{self.role}-{n}.log"
         argv = self.adapter.build_argv(self)
-        start = time.time()
+        start = time.monotonic()
         with log.open("w") as out, (self.folder / f"{self.role}-{n}.err").open("w") as err:
             try:
                 proc = subprocess.Popen(
@@ -621,7 +644,7 @@ class Session:
         self.turns.append(
             dict(
                 n=n,
-                seconds=round(time.time() - start, 1),
+                seconds=round(time.monotonic() - start, 1),
                 tokens=usage,
                 breakdown=breakdown,
                 log=str(log),

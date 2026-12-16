@@ -4,6 +4,7 @@ launcher, and the vendored Harness package, all current with the source tree."""
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -11,6 +12,31 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins/myharness"
+
+
+def test_codex_intake_reports_readable_paths_from_the_actual_marketplace_install(tmp_path):
+    repo = tmp_path / "work"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    plugin = tmp_path / "Codex Home/plugins/cache/myharness/myharness/1.2.3"
+    shutil.copytree(PLUGIN, plugin)
+
+    def intake(prompt):
+        return subprocess.run(
+            [sys.executable, str(plugin / "scripts/intake.py"), "--plain"],
+            cwd=repo,
+            env=dict(os.environ, XDG_STATE_HOME=str(tmp_path / "state")),
+            input=json.dumps(dict(prompt=prompt, session_id="codex-test", cwd=str(repo))),
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+
+    assert not intake("hello")
+    note = intake("$harness Show invoices")
+    skill = plugin.resolve() / "codex-skills/harness/SKILL.md"
+    launcher = plugin.resolve() / "scripts/harness"
+    assert f"Harness skill: {skill}" in note and skill.is_file()
+    assert f"Harness launcher: {launcher}" in note and os.access(launcher, os.X_OK)
 
 
 def test_plugin_carries_only_the_request_path():

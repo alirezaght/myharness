@@ -6,6 +6,7 @@ export type Card = {
   head: string
   lines: string[]
   status: string
+  outcome?: string
   final: boolean
   models?: string
   task?: string
@@ -21,6 +22,7 @@ export type Card = {
     input: string
     rule: string
     cases: [string, string][]
+    before?: [string, string][]
     same: string
     refs: string[]
   }
@@ -43,7 +45,11 @@ export type Card = {
 }
 
 /** References to the existing tool cards, scoped to this conversation. */
-export type RunLink = { run: string; card: string }
+export type RunLink = {
+  run: string
+  card: string
+  archive?: { file: string; title: string; label: string; elapsed: string; revision: number }
+}
 export type Browse = { pinned?: string; page?: number }
 
 declare module 'claude-code' {

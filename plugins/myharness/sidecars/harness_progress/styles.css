@@ -55,6 +55,7 @@ html, body { margin: 0; padding: 0; background: var(--h-bg); color: var(--h-fg);
 .clock { font: 600 12px/1.3 var(--h-mono); color: var(--h-muted); }
 .controls { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .select { background: var(--h-card); color: var(--h-fg); border: 1px solid var(--h-border); border-radius: 6px; padding: 3px 8px; font: 12px/1.4 var(--h-mono); min-width: 0; flex: 1; text-overflow: ellipsis; cursor: pointer; }
+.select:disabled { opacity: 1; cursor: default; }
 .tabs { display: flex; gap: 16px; margin-top: 8px; }
 .tab { background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 2px; cursor: pointer; color: var(--h-muted); font: 600 12px/1.3 var(--h-font); }
 .tab.active { color: var(--h-fg); border-bottom-color: var(--h-primary); }
@@ -105,3 +106,13 @@ html, body { margin: 0; padding: 0; background: var(--h-bg); color: var(--h-fg);
   .behavior details, .behavior h4 { border-top:1px solid var(--h-border); padding-top:10px; margin:14px 0 4px; }
   .behavior .bad { color:var(--h-err); } .behavior .ok { color:var(--h-ok); }
   .behavior summary { font-weight:600; }
+  .behavior output { display:block; font-weight:600; margin-top:12px; }
+  .behavior table { table-layout:fixed; width:100%; border-collapse:collapse; text-align:left; }
+  .behavior caption { text-align:left; font-weight:700; margin:14px 0 4px; }
+  .behavior th, .behavior td { vertical-align:top; padding:6px; border-bottom:1px solid var(--h-border); }
+  .behavior tr th:first-child { width:48px; }
+  .behavior td:not(:empty) { background:var(--h-surface); }
+  @media (max-width:440px) {
+    .behavior .case { grid-template-columns:minmax(0,1fr); gap:3px; }
+    .behavior .case [aria-hidden] { display:none; }
+  }

@@ -211,6 +211,10 @@ FAKE = textwrap.dedent(f'''\
                             "1 failed, 1 passed in 0.01s")]))))
     else:
         review = os.environ.get("FAKE_REVIEW", "approve")
+        if calls[-1]["settings"].get("model") == "unavailable":
+            print(json.dumps(dict(type="result", subtype="error_during_execution", is_error=True,
+                                  result="model unavailable")))
+            sys.exit(1)
         if review == "fail":
             print(json.dumps(dict(type="result", subtype="error_during_execution", is_error=True,
                                   result="overloaded")))
@@ -587,6 +591,8 @@ def test_a_repository_without_commits_stops_and_records_why(tmp_path, monkeypatc
     assert stop.value.code == "no_commits"
     stored = json.loads(store.get(task)["result"])
     assert stored["status"] == "stopped" and stored["stop"]["code"] == "no_commits"
+    view = json.loads((store.folder(task) / "progress.view.json").read_text())
+    assert view["final"] and view["t"] == stored["seconds"]
 
 
 def test_an_unexpected_error_is_recorded_with_its_traceback(repo, monkeypatch):
@@ -1227,6 +1233,8 @@ def test_a_risk_finding_gets_its_correction_round_and_a_re_review(repo, monkeypa
     reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
     assert len(reviewers) == 2
     assert "read once per item" in reviewers[1]["prompt"], "the re-review checks the finding"
+    assert "Current code near the prior findings and correction:" in reviewers[1]["prompt"]
+    assert "1 def fee(x):\n2     if x <= 10:" in reviewers[1]["prompt"]
     # the re-review asks about the finding and the correction's own diff, not the whole change
     assert "\n1. Cause" in reviewers[0]["prompt"] and "re-review" not in reviewers[0]["prompt"]
     assert "re-review of a correction" in reviewers[1]["prompt"]
@@ -1723,7 +1731,8 @@ def test_a_run_records_its_progress_live_from_the_writers_stream(repo, monkeypat
     assert "numbered plan" not in writer["prompt"] and "Step N" not in writer["prompt"]
     # timings vary; checks and review run at the same time, so either may finish first
     texts = [re.sub(r" \(\d+:\d\d\)$", "", r["text"]) for r in progress_records(store, task)]
-    assert texts[:13] == [
+    assert texts[:15] == [
+        "capturing the starting revision",
         "preparing the writer's context",
         "writer, round 1",
         "plan: 3 steps",
@@ -1735,14 +1744,15 @@ def test_a_run_records_its_progress_live_from_the_writers_stream(repo, monkeypat
         "run python3 -m pytest -q",
         "tests: 1 failed, 1 passed — test_edges: assert 5 == 0",
         "writer, round 1: done",
+        "capturing the change, round 1",
         "analysing the captured change",
         "checks and review (fable)",
     ]
-    assert set(texts[13:15]) == {
+    assert set(texts[15:17]) == {
         "checks: tests: pass (2 passed)",
         "review (fable): APPROVE, 0 finding(s)",
     }
-    assert texts[15:] == ["APPROVED · 1 round(s) · 2,220 tokens"]
+    assert texts[17:] == ["preparing the final result", "APPROVED · 1 round(s) · 2,220 tokens"]
     plan = next(r for r in progress_records(store, task) if r["kind"] == "plan")
     assert plan["steps"] == ["Find the fee rule", "Change calc.py", "Run the tests"]
 
@@ -2201,7 +2211,7 @@ def test_amendments_do_not_inherit_approval(repo, monkeypatch, barrier):
 @pytest.mark.parametrize("host", ["codex", "gemini", "agy"])
 def test_unsupported_reviewer_never_launches(repo, monkeypatch, host):
     monkeypatch.setenv("FAKE_SCENARIO", "strong")
-    _, _, run = execute(
+    store, task, run = execute(
         repo, reviewer_host=host, reviewer_executable=str(repo["fake"]), reviewer_model="override"
     )
     result = run.execute()
@@ -2209,6 +2219,31 @@ def test_unsupported_reviewer_never_launches(repo, monkeypatch, host):
     assert "calc.py" in result["files"] and not result["review"]
     assert any("tool-free" in note["detail"] for note in result["notes"])
     assert [c["role"] for c in calls(repo)] == ["writer"]
+    assert not run.context_stats["reviewers"] and len(result["usage"]["sessions"]) == 1
+    folder = store.folder(task)
+    meta = json.loads((folder / "progress.view.json").read_text())["meta"]
+    assert meta["review_unavailable"] and not meta["reviewer_model"]
+    log = (folder / "progress.log").read_text()
+    assert "review unavailable" in log and "review (override)" not in log
+
+
+def test_reviewer_fallback_preserves_the_packet_and_isolation(repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    _, _, run = execute(repo, reviewer_model="unavailable")
+    result = run.execute()
+    assert result["status"] == "approved"
+    assert any(n["code"] == "reviewer_fallback" for n in result["notes"])
+    first, second = [c for c in calls(repo) if c["role"] == "reviewer"]
+    assert first["settings"]["model"] == "unavailable" and "model" not in second["settings"]
+    assert first["prompt"] == second["prompt"]
+    assert "Add clamp(x)" in first["prompt"] and "calc.py" in first["prompt"]
+    for call in (first, second):
+        args = call["args"]
+        assert not call["env_gh"] and "hooks" not in call["settings"]
+        assert "--resume" not in args and "--safe-mode" in args
+        assert "--disable-slash-commands" in args and "--strict-mcp-config" in args
+        assert args[args.index("--tools") + 1] == args[args.index("--setting-sources") + 1] == ""
+        assert json.loads(args[args.index("--mcp-config") + 1]) == {"mcpServers": {}}
 
 
 def test_receipt_precedes_final_view_and_intervals_overlap(repo, monkeypatch):
@@ -2230,6 +2265,9 @@ def test_receipt_precedes_final_view_and_intervals_overlap(repo, monkeypatch):
     result = run.execute()
     assert observations == [(result["attempt"], result["attempt"])]
     assert result["seconds"] == 30
+    view = json.loads((store.folder(task) / "progress.view.json").read_text())
+    assert view["final"] and view["t"] == result["seconds"]
+    assert {"prepare", "finalize"} <= {s["stage"] for s in result["stages"]}
     assert all(0 <= s["start"] <= s["end"] <= result["seconds"] for s in result["stages"])
     assert {"capture", "graph", "slop", "review", "write"} <= {s["stage"] for s in result["stages"]}
     assert result["solution"]["commit"] == result["commit"]
@@ -2241,12 +2279,14 @@ def test_plugin_wait_only_normalizes_a_live_poll(repo, monkeypatch, capsys):
     store = Store(repo["repo"])
     task = store.create("Update clamp")
     argv = ["wait", task, "--repository", str(repo["repo"]), "--wait", "0"]
+    cli.progress.Progress(store.folder(task)).stage("capturing the change, round 2")
     monkeypatch.setattr(cli, "_worker", lambda *_: 1234)
     assert cli.main(argv) == 4
     capsys.readouterr()
     assert cli.main(argv + ["--plugin-wait"]) == 0
     out = capsys.readouterr().out
     assert "still running" in out and "wait " + task + " --wait 0 --plugin-wait" in out
+    assert "last stage: capturing the change, round 2" in out
     assert "APPROVED" not in out
     assert cli.main(argv + ["--json", "--plugin-wait"]) == 4
     monkeypatch.setattr(cli, "_worker", lambda *_: None)
@@ -2293,3 +2333,189 @@ def test_recorded_interview_reaches_both_agents_for_the_same_task(repo, monkeypa
     assert {c["role"] for c in calls(repo)} == {"writer", "reviewer"}
     for c in calls(repo):
         assert decision in c["prompt"] and "Clamp the amount." in c["prompt"]
+
+
+@pytest.mark.parametrize("outcome", ["approved", "needs_attention", "stopped"])
+def test_foreground_worker_survives_repeat_launch_and_two_plugin_waits(
+    repo, monkeypatch, capsys, outcome
+):
+    fake = "switch-branch" if outcome == "stopped" else "strong"
+    monkeypatch.setenv("FAKE_SCENARIO", fake)
+    if outcome == "needs_attention":
+        monkeypatch.setenv("FAKE_REVIEW", "fail")
+    store, task, run = execute(repo)
+    send = run.writer.send
+    args = [task, "--repository", str(repo["repo"]), "--wait", "0", "--plugin-wait"]
+    log = store.folder(task) / "progress.log"
+
+    def while_writing(*a, **kw):
+        raw = log.read_bytes()
+        capsys.readouterr()
+        for verb in ("run", "wait"):
+            assert cli.main([verb, *args]) == 0
+            text = capsys.readouterr().out
+            assert "still running (last stage: writer, round 1)" in text
+            assert "APPROVED" not in text and log.read_bytes() == raw
+            assert store.get(task)["status"] == "running"
+        return send(*a, **kw)
+
+    monkeypatch.setattr(run.writer, "send", while_writing)
+    if outcome == "stopped":
+        with pytest.raises(Stop, match="checkout_moved"):
+            run.execute()
+    else:
+        assert run.execute()["status"] == outcome
+    assert cli.main(["wait", *args]) == cli.EXIT[outcome]
+    text = capsys.readouterr().out
+    assert outcome.upper() in text and "still running" not in text
+    assert [c["role"] for c in calls(repo)].count("writer") == 1
+    assert "capturing the starting revision" not in text
+
+
+def test_amendment_after_completion_is_visible_to_wait_watch_and_widget(repo, monkeypatch, capsys):
+    from harness.core import widget
+
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store, task, run = execute(repo)
+    cli.announce(task, store.folder(task))
+    assert run.execute()["status"] == "approved"
+    store.amend(task, "Include the threshold")
+    for command in ("watch", "wait"):
+        assert cli.main([command, task, "--repository", str(repo["repo"])]) == 2
+        assert "revision 2 pending" in capsys.readouterr().err
+    shot = widget.snapshot(task, since=0)
+    assert shot["final"] and shot["status"] == "needs_attention"
+    assert shot["solution"]["phase"] == "amendment pending"
+    assert "revision 2 pending" in shot["lines"][0]
+
+
+@pytest.mark.parametrize("component", ["build", "explanation", "solution"])
+def test_drawing_failure_cannot_stop_a_verified_change(repo, monkeypatch, component):
+    from harness.core import diagram
+
+    def broken(*args, **kwargs):
+        raise ValueError("unrenderable diagram")
+
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setattr(diagram, component, broken)
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert result["status"] == "approved" and result["tests"]["passed"]
+    assert json.loads((store.folder(task) / "result.json").read_text())["review"] == "APPROVE"
+    assert [c["role"] for c in calls(repo)] == ["writer", "reviewer"]
+
+
+def test_failed_receipt_file_uses_sqlite_and_matching_final_view(repo, monkeypatch, capsys):
+    from harness.core import widget
+
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store, task, run = execute(repo)
+    cli.announce(task, store.folder(task))
+    replace = store._replace
+
+    def fail_receipt(path, data):
+        if path.name == "result.json":
+            raise OSError("file is read-only")
+        replace(path, data)
+
+    monkeypatch.setattr(store, "_replace", fail_receipt)
+    result = run.execute()
+    assert result["receipt_unavailable"] and not (store.folder(task) / "result.json").exists()
+    assert json.loads(store.get(task)["result"])["attempt"] == result["attempt"]
+    shot = widget.snapshot(task, since=0)
+    assert shot["final"] and shot["summary"]["attempt"] == result["attempt"]
+    assert cli.wait_for(store, task, 0) == 0
+    assert "harness status " + task in capsys.readouterr().out
+
+
+def test_correction_replaces_the_example_before_verification(repo, monkeypatch):
+    from harness.core import diagram
+
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_REVIEW", "risk")
+    store, task, run = execute(repo)
+    send, signals = run.writer.send, run.signals
+    stages = []
+    example = dict(
+        kind="branch",
+        input="Submit 11",
+        rule="Check the fee threshold",
+        cases=[["Up to 10", "Pay 0"], ["Over 10", "Pay 5"]],
+        refs=["calc.py:1-4"],
+    )
+
+    def respond(*args, **kwargs):
+        reply = send(*args, **kwargs)
+        if len(run.writer.turns) == 1:
+            block = "PLACE: calc.py\nOWNER: fee\nCHANGE: Add a fee.\nFLOW: " + json.dumps(example)
+        else:
+            block = "CHANGE: Apply the corrected fee."
+        return reply.replace("TEST_COMMAND:", block + "\nTEST_COMMAND:")
+
+    def verify(*args, **kwargs):
+        stages.append(diagram.read(store.folder(task))["solution"])
+        return signals(*args, **kwargs)
+
+    monkeypatch.setattr(run.writer, "send", respond)
+    monkeypatch.setattr(run, "signals", verify)
+    result = run.execute()
+    assert [s["phase"] for s in stages] == ["provisional", "provisional"]
+    assert stages[0]["flow"]["refs"] == ["calc.py:1-4"] and stages[0]["task"] == task
+    assert stages[1]["flow"] is None and stages[1]["round"] == 2
+    assert result["solution"]["fix"] == "Apply the corrected fee."
+    assert result["solution"]["flow"] is None
+    reviewers = [c["prompt"] for c in calls(repo) if c["role"] == "reviewer"]
+    assert len(reviewers) == 2 and "OWNER: fee" in reviewers[0]
+    assert "FLOW:" not in reviewers[0] and "Apply the corrected fee." in reviewers[1]
+
+
+def test_elapsed_time_counts_overlapping_checks_and_review_once(repo, monkeypatch):
+    import threading
+    from types import SimpleNamespace
+
+    from harness.core import executor
+
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    store, task, run = execute(repo)
+    now = [0]
+    capture = executor.capture.snapshot
+    gate = threading.Barrier(2, timeout=15)
+    checked = threading.Event()
+    real_tests = checks.run_tests
+    real_review = run._send_review
+
+    def snapshot(*args, **kwargs):
+        revision = capture(*args, **kwargs)
+        if "round-1" in args[3]:
+            now[0] += 5
+        return revision
+
+    def tests(*args, **kwargs):
+        result = real_tests(*args, **kwargs)
+        gate.wait()
+        now[0] += 10
+        return result
+
+    def review(*args, **kwargs):
+        gate.wait()
+        assert checked.wait(15)
+        now[0] += 10
+        return real_review(*args, **kwargs)
+
+    stage = run.stage
+
+    def mark(name, *args, **kwargs):
+        stage(name, *args, **kwargs)
+        if name == "checks":
+            checked.set()
+
+    monkeypatch.setattr(executor, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(executor.capture, "snapshot", snapshot)
+    monkeypatch.setattr(checks, "run_tests", tests)
+    monkeypatch.setattr(run, "_send_review", review)
+    monkeypatch.setattr(run, "stage", mark)
+    result = run.execute()
+    durations = {s["stage"]: s["seconds"] for s in result["stages"] if s["round"] == 1}
+    assert [durations[k] for k in ("capture", "checks", "review")] == [5, 10, 20]
+    assert result["seconds"] == 25 and result["status"] == "approved"
+    assert json.loads((store.folder(task) / "progress.view.json").read_text())["t"] == 25

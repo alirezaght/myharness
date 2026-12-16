@@ -36,9 +36,16 @@
   .pill.running .dot { animation:pulse 1.4s ease-in-out infinite; }
   @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.35; } }
   .clock { font:600 12px/1.3 var(--mono); color:var(--muted); }
-  #history:not([hidden]) { display:flex; align-items:center; gap:8px; margin-top:8px; color:var(--muted); font:12px var(--font); }
+  #history { display:flex; align-items:center; gap:8px; margin-top:8px; color:var(--muted); font:12px var(--font); }
   #history select, #history button { padding:5px 8px; background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:6px; font:inherit; cursor:pointer; }
   #history select { min-width:0; flex:1; text-overflow:ellipsis; }
+  #history select:disabled { opacity:1; color:var(--muted); cursor:default; }
+  @media (max-width:440px) {
+    #history { flex-wrap:wrap; }
+    #history select { flex-basis:calc(100% - 65px); }
+    .stepper { flex-wrap:wrap; }
+    .title, .models, .rows { overflow-wrap:anywhere; }
+  }
   #history button { color:var(--primary); }
   .tabs { display:flex; gap:14px; margin:8px 0 6px; border-bottom:1px solid var(--border); }
   .tab { background:none; border:0; border-bottom:2px solid transparent; padding:4px 2px 6px; cursor:pointer;
@@ -72,6 +79,16 @@
   .behavior details, .behavior h4 { border-top:1px solid var(--border); padding-top:10px; margin:14px 0 4px; }
   .behavior .bad { color:var(--err); } .behavior .ok { color:var(--ok); }
   .behavior summary { font-weight:600; }
+  .behavior output { display:block; font-weight:600; margin-top:12px; }
+  .behavior table { table-layout:fixed; width:100%; border-collapse:collapse; text-align:left; }
+  .behavior caption { text-align:left; font-weight:700; margin:14px 0 4px; }
+  .behavior th, .behavior td { vertical-align:top; padding:6px; border-bottom:1px solid var(--border); }
+  .behavior tr th:first-child { width:48px; }
+  .behavior td:not(:empty) { background:var(--surface); }
+  @media (max-width:440px) {
+    .behavior .case { grid-template-columns:minmax(0,1fr); gap:3px; }
+    .behavior .case [aria-hidden] { display:none; }
+  }
   .kv { display:flex; gap:12px; flex-wrap:wrap; margin:4px 0 8px; font:12px/1.4 var(--mono); }
   .list { margin:4px 0 0; padding-left:16px; font:12px/1.45 var(--font); }
   .restore { margin-top:8px; padding:6px 8px; border-radius:6px; border:1px solid color-mix(in srgb, var(--err) 40%, transparent);
@@ -95,15 +112,18 @@
   <span id="pill" class="pill"><span class="dot"></span><span id="pill-text">Waiting</span></span>
   <span id="clock" class="clock">0:00</span>
 </div>
-<div id="history" hidden>
+<div id="history">
   <label for="task-select">History</label>
-  <select id="task-select" aria-label="Runs in this session"></select>
+  <select id="task-select" aria-label="Runs in this session" disabled>
+    <option value="">Looking for runs in this session…</option>
+  </select>
   <button type="button" id="latest" hidden>Back to live</button>
+  <button type="button" id="expand" hidden>Open side panel</button>
 </div>
-<div class="tabs" role="tablist">
-  <button class="tab active" data-tab="progress" role="tab">Progress</button>
-  <button class="tab" data-tab="diagram" role="tab">How it works</button>
-  <button class="tab" data-tab="summary" role="tab">Summary</button>
+<div class="tabs" role="tablist" aria-label="Harness views">
+  <button class="tab active" data-tab="progress" role="tab" aria-selected="true">Progress</button>
+  <button class="tab" data-tab="diagram" role="tab" aria-selected="false">How it works</button>
+  <button class="tab" data-tab="summary" role="tab" aria-selected="false">Summary</button>
 </div>
 <div id="tab-progress" class="pane active">
   <div id="stepper" class="stepper"></div>
@@ -128,8 +148,8 @@
   const pending = new Map();
   let nextId = 1, bridge = "none", pollTimer = null, clockTimer = null, over = false, busy = false;
   let task = null, since = Date.now() / 1000, seen = "", changed = Date.now(), opened = Date.now();
-  let selected = "", menu = "", selectionNo = 0, named = false;
-  let latest = null, activeTab = "progress";
+  let selected = "", menu = "", selectionNo = 0, named = false, ready = false;
+  let latest = null, activeTab = "progress", finalizingSince = 0;
 
   const fmtClock = (sec) => {
     const s = Math.max(0, Math.floor(sec || 0));
@@ -139,7 +159,8 @@
 
   let shownHeight = -1;
   function size() {
-    const height = document.documentElement.scrollHeight;
+    // Measure the content, even when the previous inline frame is much taller.
+    const height = Math.ceil(document.body.getBoundingClientRect().height);
     if (height === shownHeight) return;
     shownHeight = height;
     if (bridge === "mcp-apps") notify("ui/notifications/size-changed", { width: document.documentElement.scrollWidth, height });
@@ -148,7 +169,10 @@
 
   function switchTab(name) {
     activeTab = name;
-    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+    document.querySelectorAll(".tab").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tab === name);
+      b.setAttribute("aria-selected", String(b.dataset.tab === name));
+    });
     document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("active", p.id === "tab-" + name));
     size();
   }
@@ -215,42 +239,71 @@
       root.textContent = sol?.phase === 'updating' ? 'Updating explanation…' : 'Waiting for the writer’s explanation…';
       return;
     }
-    const flow = sol.flow;
+    const pairs = rows => Array.isArray(rows) && rows.length > 0 && rows.every(pair =>
+      Array.isArray(pair) && pair.length === 2 && pair.every(s => typeof s === 'string'));
+    const flow = pairs(sol.flow?.cases) ? sol.flow : null;
     const phase = [sol.phase, sol.round && 'round ' + sol.round, sol.revision && 'request ' + sol.revision].filter(Boolean).join(' · ');
     let html = '<div class="phase">' + esc(phase) + '</div>';
-    if (flow && Array.isArray(flow.cases)) {
+    if (flow) {
       html += '<h3>' + esc(flow.input) + '</h3><div class="rule">' + esc(flow.rule) + '</div>';
-      html += '<div class="cases">';
-      flow.cases.forEach(([label, outcome], i) => {
-        const name = flow.kind === 'sequence' ? (i + 1) + '. ' + label : label;
-        const row = '<b>' + esc(name) + '</b><span aria-hidden="true">→</span><span>' + esc(outcome) + '</span>';
-        html += flow.kind === 'branch'
-          ? '<button type="button" class="case" aria-pressed="' + (i === selectedCase) + '">' + row + '</button>'
-          : '<div class="case">' + row + '</div>';
-      });
-      html += '</div>';
+      if (flow.kind === 'sequence') {
+        const before = pairs(flow.before) ? flow.before : [];
+        const actors = [...new Set([...before, ...flow.cases].map(pair => pair[0]))];
+        const timeline = (heading, steps) => {
+          if (actors.length > 3) {
+            return '<h4>' + heading + '</h4><ol>' + steps.map(([actor, action]) =>
+              '<li><b>' + esc(actor) + '</b> · ' + esc(action) + '</li>').join('') + '</ol>';
+          }
+          return '<table><caption>' + heading + '</caption><thead><tr><th scope="col">Step</th>' +
+            actors.map(actor => '<th scope="col">' + esc(actor) + '</th>').join('') +
+            '</tr></thead><tbody>' + steps.map(([who, action], i) =>
+              '<tr><th scope="row">' + (i + 1) + '</th>' + actors.map(actor =>
+                '<td>' + (actor === who ? esc(action) : '') + '</td>').join('') + '</tr>'
+            ).join('') + '</tbody></table>';
+        };
+        if (before.length) html += timeline('Before', before);
+        html += timeline(before.length ? 'After' : 'Steps', flow.cases);
+      } else {
+        if (flow.kind === 'branch') {
+          html += '<output aria-live="polite">' + esc(flow.cases[selectedCase].join(' → ')) + '</output>';
+        }
+        html += '<div class="cases">';
+        flow.cases.forEach(([label, outcome], i) => {
+          const row = '<b>' + esc(label) + '</b><span aria-hidden="true">→</span><span>' + esc(outcome) + '</span>';
+          html += flow.kind === 'branch'
+            ? '<button type="button" class="case" aria-pressed="' + (i === selectedCase) + '">' + row + '</button>'
+            : '<div class="case">' + row + '</div>';
+        });
+        html += '</div>';
+      }
       if (flow.same) html += '<p>Unchanged · ' + esc(flow.same) + '</p>';
-      if (flow.refs?.length) html += '<code>' + esc(flow.refs.join(' · ')) + '</code>';
     } else {
       html += '<h3>' + esc(sol.fix || sol.cause || 'No explanation supplied') + '</h3>';
       html += '<p>' + esc(sol.place || sol.owner || '') + '</p>';
     }
     html += '<h4>Checks</h4>';
+    const details = [];
+    if (Array.isArray(flow?.refs)) details.push(...flow.refs);
     for (const p of sol.proof || []) {
       const tone = p.tone === 'ok' ? 'ok' : p.tone === 'bad' ? 'bad' : 'wait';
-      html += '<div class="' + tone + '">' + (tone === 'ok' ? '✓ ' : tone === 'bad' ? '× ' : '· ') + esc(p.text) + '</div>';
+      const parts = /^Tests (?:pass|fail|also failed on base|skipped) · /.test(p.text) ? p.text.split(' · ') : [p.text];
+      if (parts.length > 1) details.push(parts.slice(1).join(' · '));
+      html += '<div class="' + tone + '">' + (tone === 'ok' ? '✓ ' : tone === 'bad' ? '× ' : '· ') + esc(parts[0]) + '</div>';
     }
-    if (sol.files?.length) {
+    if (sol.files?.length || details.length) {
       const counts = sol.counts;
       const split = counts ? ' · ' + counts.source + ' source · ' + counts.tests + ' tests' : '';
-      html += '<details' + (expanded ? ' open' : '') + '><summary>' + sol.files.length + ' changed files' + esc(split) + '</summary>';
-      for (const f of sol.files) html += '<div><code>' + esc(f.name) + '</code> +' + esc(String(f.added)) + ' −' + esc(String(f.removed)) + '</div>';
+      const title = sol.files?.length ? sol.files.length + ' changed files' + split : '';
+      html += '<details' + (expanded ? ' open' : '') + '><summary>' + esc(['Details', title].filter(Boolean).join(' · ')) + '</summary>';
+      for (const detail of details) html += '<div><code>' + esc(detail) + '</code></div>';
+      for (const f of sol.files || []) html += '<div><code>' + esc(f.name) + '</code> +' + esc(String(f.added)) + ' −' + esc(String(f.removed)) + '</div>';
       html += '</details>';
     }
     root.innerHTML = html;
     const buttons = root.querySelectorAll('button.case');
     buttons.forEach((button, i) => button.addEventListener('click', () => {
       selectedCase = i;
+      root.querySelector('output').textContent = flow.cases[i].join(' → ');
       buttons.forEach((el, n) => el.setAttribute('aria-pressed', String(n === i)));
     }));
   }
@@ -313,10 +366,11 @@
 
   function updateHistory() {
     const runs = latest.recent || [];
-    $("history").hidden = !runs.length && !selected;
-    const label = latest.final ? "Current run" : latest.waiting ? "Waiting for run" : "Live run";
+    const current = latest.final ? "Current run" : latest.waiting ? "Waiting for run" : "Live run";
+    const label = runs.length ? current + " · " + runs.length + " earlier" : "No earlier runs in this session";
     const key = JSON.stringify([runs, label]);
     const select = $("task-select");
+    select.disabled = !runs.length;
     if (key !== menu) {
       menu = key;
       select.replaceChildren(new Option(label, ""));
@@ -354,10 +408,10 @@
 
   function show(shot) {
     if (shot.waiting) {
-      $("head").textContent = "harness · waiting for the run to start…";
+      $("head").textContent = shot.finalizing ? "harness · waiting for the matching result…" : "harness · waiting for the run to start…";
       $("models").textContent = $("lines").textContent = $("stepper").textContent = "";
       $("pill").className = "pill";
-      $("pill-text").textContent = "Waiting";
+      $("pill-text").textContent = shot.finalizing ? "Finalizing" : "Waiting";
       $("clock").textContent = "0:00";
       renderSolution(null);
       renderSummary(shot);
@@ -366,7 +420,8 @@
       const st = shot.status || (shot.final ? "unknown" : "running");
       $("head").textContent = "harness " + (shot.task || "");
       const m = shot.meta || {};
-      $("models").textContent = m.writer_model && m.reviewer_model ? (m.writer_model + " → " + m.reviewer_model) : "";
+      const reviewer = m.review_unavailable ? "Review unavailable" : m.reviewer_model;
+      $("models").textContent = m.writer_model && reviewer ? (m.writer_model + " → " + reviewer) : "";
       $("pill").className = "pill " + st;
       $("pill-text").textContent = st.replace("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
       $("clock").textContent = fmtClock(elapsed);
@@ -380,13 +435,20 @@
 
   function draw(shot) {
     if (!shot || typeof shot !== "object") return;
+    if (task && shot.task && task !== shot.task) return;
+    ready = true;
     if (typeof shot.since === "number") since = shot.since;
     if (shot.named) named = true;
     if (shot.task && !task && !shot.earlier) task = shot.task;
     if (shot.error) { $("err").textContent = shot.error; stop(); return; }
     latest = shot;
-    if (Array.isArray(shot.recent)) updateHistory();
+    updateHistory();
     if (!selected) show(shot);
+    finalizingSince = shot.finalizing ? finalizingSince || Date.now() : 0;
+    if (finalizingSince && Date.now() - finalizingSince >= 15000) {
+      $("err").textContent = "Matching result unavailable. Reopen Harness to try again.";
+      stop();
+    }
     if (!shot.waiting && Array.isArray(shot.lines) && shot.lines.length) {
       const body = shot.lines.slice(1).join("\n") + JSON.stringify([shot.spec || "", shot.plan || [], shot.solution || {}, shot.summary || {}]);
       if (body !== seen) { seen = body; changed = Date.now(); }
@@ -403,6 +465,7 @@
     over = true;
     if (pollTimer) clearInterval(pollTimer);
     if (clockTimer) clearInterval(clockTimer);
+    pollTimer = clockTimer = null;
   }
   function shotOf(res) {
     if (!res) return null;
@@ -411,6 +474,31 @@
 
   function send(msg) { window.parent.postMessage(msg, "*"); }
   function notify(method, params) { send({ jsonrpc: "2.0", method, params: params || {} }); }
+  function displayMode(context) {
+    if (context?.displayMode) $("expand").hidden = context.displayMode !== "inline";
+    else if (window.openai?.requestDisplayMode || context?.availableDisplayModes?.includes("fullscreen")) {
+      $("expand").hidden = false;
+    }
+    if (context?.availableDisplayModes && !context.availableDisplayModes.includes("fullscreen")) {
+      $("expand").hidden = true;
+    }
+  }
+  $("expand").addEventListener("click", async () => {
+    $("expand").disabled = true;
+    try {
+      const request = { mode: "fullscreen" };
+      const reply = window.openai?.requestDisplayMode
+        ? await window.openai.requestDisplayMode(request)
+        : await rpc("ui/request-display-mode", request);
+      if (reply?.mode === "inline") throw new Error();
+      if (reply?.mode === "fullscreen") $("expand").hidden = true;
+    } catch {
+      $("err").textContent = "This host kept Harness inline. Progress will continue here.";
+    } finally {
+      $("expand").disabled = false;
+      size();
+    }
+  });
   function rpc(method, params, ms = 5000) {
     const id = nextId++;
     return new Promise((resolve, reject) => {
@@ -427,11 +515,30 @@
       m.error ? p.reject(new Error(m.error.message || "error")) : p.resolve(m.result);
       return;
     }
-    if (m.method === "ui/notifications/tool-input") {
+    if (m.method === "ui/notifications/host-context-changed") {
+      displayMode(m.params);
+      size();
+    } else if (m.method === "ui/notifications/tool-input") {
       const args = (m.params && m.params.arguments) || {};
+      // The desktop may reuse an open panel for the next command in the chat.
+      const replace = args.task && task && (args.task !== task || over);
       if (args.task) { task = args.task; named = true; }
+      if (replace) {
+        selectionNo++;
+        selected = seen = "";
+        latest = null;
+        opened = changed = Date.now();
+        since = opened / 1000;
+        over = false;
+        $("err").textContent = "";
+        draw({task, waiting: true});
+      }
+      ready = true;
+      if (greeted) follow();
     } else if (m.method === "ui/notifications/tool-result") {
-      draw(shotOf(m.params));
+      const shot = shotOf(m.params);
+      if (!latest || (!task && shot?.task) || (shot?.since !== undefined && !latest.recent)) draw(shot);
+      if (greeted && !latest?.recent) follow();
     } else if (m.method === "ui/resource-teardown") {
       stop();
       if (m.id !== undefined) send({ jsonrpc: "2.0", id: m.id, result: {} });
@@ -449,7 +556,7 @@
   }
   async function view(attempt) {
     const args = task ? { task, since } : { since };
-    if (named) args.history = true;
+    if (named || !paged) args.history = true;
     if (attempt) args.attempt = attempt;
     if (paged) {
       const answer = await fetch("view?" + new URLSearchParams(args), { cache: "no-store" });
@@ -464,9 +571,15 @@
     throw new Error("this host gives the widget no way to call its tool");
   }
   async function tick() {
-    if (over || busy) return;
+    // The host can finish initialization before sending the named task. Never
+    // poll the previous completed run and stop before that input arrives.
+    if (over || busy || (!paged && !ready)) return;
     busy = true;
-    try { draw(shotOf(await view())); }
+    const anchor = task;
+    try {
+      const shot = shotOf(await view());
+      if (task === anchor) draw(shot);
+    }
     catch (e) {
       $("err").textContent = "progress not refreshed: " + (e && e.message ? e.message : e);
       size();
@@ -479,25 +592,25 @@
   async function greet() {
     if (paged) { greeted = true; bridge = "page"; return; }
     try {
-      await rpc("ui/initialize", {
+      const init = await rpc("ui/initialize", {
         protocolVersion: "2026-01-26",
         appInfo: { name: "myharness-progress", version: "1" },
-        appCapabilities: { availableDisplayModes: ["inline"] },
+        appCapabilities: { availableDisplayModes: ["fullscreen", "inline"] },
       }, 4000);
       notify("ui/notifications/initialized", {});
       greeted = true;
       bridge = "mcp-apps";
+      displayMode(init?.hostContext || window.openai);
     } catch (_) {
       if (!greeted) bridge = window.openai && window.openai.callTool ? "openai" : "mcp-apps";
+      displayMode(window.openai);
     }
   }
 
-  async function start() {
-    if (window.openai && window.openai.toolOutput) draw(window.openai.toolOutput);
-    await greet();
-    size();
-    await tick();
-    if (!over) {
+  function follow() {
+    if (over) return;
+    tick();
+    if (!pollTimer) {
       pollTimer = setInterval(tick, POLL_MS);
       clockTimer = setInterval(() => {
         if (!selected && latest && !latest.final && !latest.waiting) {
@@ -507,6 +620,13 @@
         }
       }, 1000);
     }
+  }
+  async function start() {
+    if (window.openai?.toolOutput) draw(window.openai.toolOutput);
+    await greet();
+    shownHeight = -1;
+    size();
+    follow();
   }
   start();
 })();

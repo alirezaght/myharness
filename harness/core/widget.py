@@ -11,6 +11,7 @@ after it opened, or the one still working when it opened (#335).
 Run it from the plugin: `scripts/harness -m harness.core.widget`.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -26,14 +27,15 @@ MIME = "text/html;profile=mcp-app"
 TASK = re.compile(r"t\d{8}-\d{6}-[0-9a-f]{6}")
 STALE = 5.0  # seconds: a note or a result older than the widget is an earlier run's
 UI = {"csp": {"connectDomains": [], "resourceDomains": []}, "prefersBorder": True}
-TASK_ARG = {"type": "string", "description": "Task id (t…), or omit for the next/current run."}
+TASK_ARG = {"type": "string", "description": "Task ID (t…). Omit to reopen this thread."}
 
 TOOLS = [
     {
         "name": "harness_progress",
         "title": "Harness progress",
         "description": (
-            "Show live Harness progress and logical diagram widget. Call once before `harness run`."
+            "Open Harness progress and session history beside the chat. "
+            "Call once with the recorded task ID before `harness run`."
         ),
         "inputSchema": {
             "type": "object",
@@ -43,6 +45,10 @@ TOOLS = [
         "annotations": {"readOnlyHint": True, "openWorldHint": False},
         "_meta": {
             "ui": {"resourceUri": URI, "visibility": ["model", "app"]},
+            "openai/ui": {
+                "preferredModelDisplayMode": "fullscreen",
+                "entrypoints": [{"type": "thread"}],
+            },
             "openai/outputTemplate": URI,
             "openai/widgetAccessible": True,
             "openai/toolInvocation/invoking": "Opening Harness progress",
@@ -166,8 +172,12 @@ def _history(folder, attempt):
                 and isinstance(saved.get("meta"), dict)
                 and saved["meta"].get("attempt") == attempt
                 and isinstance(saved.get("summary"), dict)
-                and saved["summary"].get("attempt") == attempt
+                and diagram.matches_attempt(saved["meta"], saved["summary"])
+                and saved["summary"].get("task") in (None, entry["task"])
                 and saved.get("final")
+                and saved["summary"].get("status")
+                == saved.get("status")
+                == progress.status_of(saved)
             ):
                 return runs, dict(
                     saved,
@@ -208,7 +218,7 @@ def snapshot(task=None, since=None, now=None, *, history=False, attempt=None):
         waiting["recent"], _ = _history(folder, None)
     if earlier and not (isinstance(view, dict) and _current(view, since)):
         return waiting  # an earlier run's result, or a dead run: wait for this one to start
-    if not isinstance(view, dict):
+    if not isinstance(view, dict) or view.get("task") != task:
         return dict(waiting, task=task)
     started = float(view.get("started") or now)
     # The named widget opens before the command. Even a very recent stopped attempt
@@ -222,15 +232,21 @@ def snapshot(task=None, since=None, now=None, *, history=False, attempt=None):
     diag = _safe_json(folder, diagram.FILE)
     spec = _safe_text(folder, "spec.md")
     summary = (
-        progress.result_summary(_safe_json(folder, "result.json")) if view.get("final") else None
+        progress.result_summary(view.get("receipt") or _safe_json(folder, "result.json"))
+        if view.get("final")
+        else None
     )
     attempt = (view.get("meta") or {}).get("attempt")
     if attempt:
         spec = _safe_text(folder, "attempt.md") or spec
-        if diag and diag.get("attempt") != attempt:
+        if not diagram.matches_attempt(view["meta"], diag):
             diag = None
-        if view.get("final") and (summary or {}).get("attempt") != attempt:
-            return dict(waiting, task=task)
+        if view.get("final") and (
+            not diagram.matches_attempt(view["meta"], summary)
+            or summary.get("task") not in (None, task)
+            or summary.get("status") != progress.status_of(view)
+        ):
+            return dict(waiting, task=task, finalizing=True)
     plan = view.get("plan") if isinstance(view.get("plan"), list) else []
     shot = dict(
         task=task,
@@ -242,7 +258,7 @@ def snapshot(task=None, since=None, now=None, *, history=False, attempt=None):
         waiting=False,
         status=progress.status_of(view),
         started=started,
-        elapsed=round(elapsed, 1),
+        elapsed=elapsed if view.get("final") else round(elapsed, 1),
         meta=view.get("meta"),
         done=view.get("done") or [],
         stage=view.get("stage"),
@@ -264,23 +280,48 @@ def _summary(shot):
     return f"Harness progress widget: {shot['lines'][0] if shot['lines'] else shot['task']}."
 
 
-def call(name, args, now=None):
+def _thread_task(thread):
+    """Manual panel opens have empty arguments. Never guess from another chat's latest run."""
+    if not isinstance(thread, str) or not thread:
+        return None
+    key = hashlib.sha256(thread.encode()).hexdigest()
+    sessions = task_index().parent / "live" / "sessions"
+    note = _safe_json(sessions, key + ".json") if not sessions.is_symlink() else None
+    task = note.get("task") if isinstance(note, dict) else None
+    return task if isinstance(task, str) and TASK.fullmatch(task) else None
+
+
+def call(name, args, now=None, *, thread=None):
     now = time.time() if now is None else now
+    task = args.get("task")
+    # A model launch names the upcoming task. A thread entrypoint reopens the most
+    # recent attempt, including a run that finished before the pane was opened.
+    reopen = not task and (
+        bool(thread) or name == "harness_progress" or args.get("history") is True
+    )
+    if reopen:
+        task = _thread_task(thread)
+    idle = dict(task=None, lines=[], final=False, waiting=True, recent=[])
     if name == "harness_progress":
-        shot = dict(snapshot(args.get("task"), now, now), since=now, named=bool(args.get("task")))
+        since = 0 if reopen and task else now
+        shot = snapshot(task, since, now) if task else idle
+        shot.update(since=since, named=bool(task))
         return {
             "content": [{"type": "text", "text": _summary(shot)}],
             "structuredContent": shot,
             "_meta": {"ui": {"resourceUri": URI}, "openai/outputTemplate": URI},
         }
     if name == "harness_progress_view":
-        shot = snapshot(
-            args.get("task"),
-            args.get("since"),
-            now,
-            history=args.get("history") is True,
-            attempt=args.get("attempt"),
-        )
+        if reopen and not task:
+            shot = idle
+        else:
+            shot = snapshot(
+                task,
+                0 if reopen else args.get("since"),
+                now,
+                history=args.get("history") is True,
+                attempt=args.get("attempt"),
+            )
         return {"content": [{"type": "text", "text": _summary(shot)}], "structuredContent": shot}
     raise Unknown(f"unknown tool {name}")
 
@@ -313,10 +354,18 @@ def handle(request):
         if params.get("uri") != URI:
             raise Unknown(f"unknown resource {params.get('uri')}")
         html = (Path(__file__).parent / "widget.html").read_text(encoding="utf-8")
-        meta = {"ui": UI, "openai/widgetPrefersBorder": True}
+        meta = {
+            "ui": UI,
+            "openai/widgetPrefersBorder": True,
+            "openai/ui": {
+                "availableDisplayModes": ["fullscreen", "inline"],
+                "preferredDisplayMode": "fullscreen",
+            },
+        }
         return {"contents": [dict(uri=URI, mimeType=MIME, text=html, _meta=meta)]}
     if method == "tools/call":
-        return call(params.get("name"), params.get("arguments") or {})
+        meta = params.get("_meta") or {}
+        return call(params.get("name"), params.get("arguments") or {}, thread=meta.get("threadId"))
     raise NotImplementedError(method)
 
 

@@ -1,6 +1,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const POLL_MS = 1500;
+  const RESULT_WAIT_MS = 15000;
   let activeTab = 'progress';
   const anchor = window.sidecar?.conversationId
     ? { conversationId: window.sidecar.conversationId }
@@ -8,6 +9,7 @@
   let selected = '', menu = '', selectionNo = 0;
   let requestNo = 0;
   let latestSnap = null;
+  let finalizingRun = '', finalizingSince = 0;
 
   const esc = (s) => String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fmtClock = (sec) => {
@@ -94,42 +96,71 @@
       root.textContent = sol?.phase === 'updating' ? 'Updating explanation…' : 'Waiting for the writer’s explanation…';
       return;
     }
-    const flow = sol.flow;
+    const pairs = rows => Array.isArray(rows) && rows.length > 0 && rows.every(pair =>
+      Array.isArray(pair) && pair.length === 2 && pair.every(s => typeof s === 'string'));
+    const flow = pairs(sol.flow?.cases) ? sol.flow : null;
     const phase = [sol.phase, sol.round && 'round ' + sol.round, sol.revision && 'request ' + sol.revision].filter(Boolean).join(' · ');
     let html = '<div class="phase">' + esc(phase) + '</div>';
-    if (flow && Array.isArray(flow.cases)) {
+    if (flow) {
       html += '<h3>' + esc(flow.input) + '</h3><div class="rule">' + esc(flow.rule) + '</div>';
-      html += '<div class="cases">';
-      flow.cases.forEach(([label, outcome], i) => {
-        const name = flow.kind === 'sequence' ? (i + 1) + '. ' + label : label;
-        const row = '<b>' + esc(name) + '</b><span aria-hidden="true">→</span><span>' + esc(outcome) + '</span>';
-        html += flow.kind === 'branch'
-          ? '<button type="button" class="case" aria-pressed="' + (i === selectedCase) + '">' + row + '</button>'
-          : '<div class="case">' + row + '</div>';
-      });
-      html += '</div>';
+      if (flow.kind === 'sequence') {
+        const before = pairs(flow.before) ? flow.before : [];
+        const actors = [...new Set([...before, ...flow.cases].map(pair => pair[0]))];
+        const timeline = (heading, steps) => {
+          if (actors.length > 3) {
+            return '<h4>' + heading + '</h4><ol>' + steps.map(([actor, action]) =>
+              '<li><b>' + esc(actor) + '</b> · ' + esc(action) + '</li>').join('') + '</ol>';
+          }
+          return '<table><caption>' + heading + '</caption><thead><tr><th scope="col">Step</th>' +
+            actors.map(actor => '<th scope="col">' + esc(actor) + '</th>').join('') +
+            '</tr></thead><tbody>' + steps.map(([who, action], i) =>
+              '<tr><th scope="row">' + (i + 1) + '</th>' + actors.map(actor =>
+                '<td>' + (actor === who ? esc(action) : '') + '</td>').join('') + '</tr>'
+            ).join('') + '</tbody></table>';
+        };
+        if (before.length) html += timeline('Before', before);
+        html += timeline(before.length ? 'After' : 'Steps', flow.cases);
+      } else {
+        if (flow.kind === 'branch') {
+          html += '<output aria-live="polite">' + esc(flow.cases[selectedCase].join(' → ')) + '</output>';
+        }
+        html += '<div class="cases">';
+        flow.cases.forEach(([label, outcome], i) => {
+          const row = '<b>' + esc(label) + '</b><span aria-hidden="true">→</span><span>' + esc(outcome) + '</span>';
+          html += flow.kind === 'branch'
+            ? '<button type="button" class="case" aria-pressed="' + (i === selectedCase) + '">' + row + '</button>'
+            : '<div class="case">' + row + '</div>';
+        });
+        html += '</div>';
+      }
       if (flow.same) html += '<p>Unchanged · ' + esc(flow.same) + '</p>';
-      if (flow.refs?.length) html += '<code>' + esc(flow.refs.join(' · ')) + '</code>';
     } else {
       html += '<h3>' + esc(sol.fix || sol.cause || 'No explanation supplied') + '</h3>';
       html += '<p>' + esc(sol.place || sol.owner || '') + '</p>';
     }
     html += '<h4>Checks</h4>';
+    const details = [];
+    if (Array.isArray(flow?.refs)) details.push(...flow.refs);
     for (const p of sol.proof || []) {
       const tone = p.tone === 'ok' ? 'ok' : p.tone === 'bad' ? 'bad' : 'wait';
-      html += '<div class="' + tone + '">' + (tone === 'ok' ? '✓ ' : tone === 'bad' ? '× ' : '· ') + esc(p.text) + '</div>';
+      const parts = /^Tests (?:pass|fail|also failed on base|skipped) · /.test(p.text) ? p.text.split(' · ') : [p.text];
+      if (parts.length > 1) details.push(parts.slice(1).join(' · '));
+      html += '<div class="' + tone + '">' + (tone === 'ok' ? '✓ ' : tone === 'bad' ? '× ' : '· ') + esc(parts[0]) + '</div>';
     }
-    if (sol.files?.length) {
+    if (sol.files?.length || details.length) {
       const counts = sol.counts;
       const split = counts ? ' · ' + counts.source + ' source · ' + counts.tests + ' tests' : '';
-      html += '<details' + (expanded ? ' open' : '') + '><summary>' + sol.files.length + ' changed files' + esc(split) + '</summary>';
-      for (const f of sol.files) html += '<div><code>' + esc(f.name) + '</code> +' + esc(String(f.added)) + ' −' + esc(String(f.removed)) + '</div>';
+      const title = sol.files?.length ? sol.files.length + ' changed files' + split : '';
+      html += '<details' + (expanded ? ' open' : '') + '><summary>' + esc(['Details', title].filter(Boolean).join(' · ')) + '</summary>';
+      for (const detail of details) html += '<div><code>' + esc(detail) + '</code></div>';
+      for (const f of sol.files || []) html += '<div><code>' + esc(f.name) + '</code> +' + esc(String(f.added)) + ' −' + esc(String(f.removed)) + '</div>';
       html += '</details>';
     }
     root.innerHTML = html;
     const buttons = root.querySelectorAll('button.case');
     buttons.forEach((button, i) => button.addEventListener('click', () => {
       selectedCase = i;
+      root.querySelector('output').textContent = flow.cases[i].join(' → ');
       buttons.forEach((el, n) => el.setAttribute('aria-pressed', String(n === i)));
     }));
   }
@@ -185,10 +216,11 @@
   }
 
   function updateHistory(recent) {
-    $('history').classList.toggle('hidden', !recent.length && !selected);
-    const label = latestSnap?.final ? 'Current run' : latestSnap?.waiting ? 'Waiting for run' : 'Live run';
+    const current = latestSnap?.final ? 'Current run' : latestSnap?.waiting ? 'Waiting for run' : 'Live run';
+    const label = recent.length ? current + ' · ' + recent.length + ' earlier' : 'No earlier runs in this session';
     const key = JSON.stringify([recent, label]);
     const select = $('task-select');
+    select.disabled = !recent.length;
     if (key !== menu) {
       menu = key;
       select.replaceChildren(new Option(label, ''));
@@ -237,14 +269,17 @@
     document.querySelectorAll('.pane').forEach((p) => p.classList.remove('hidden'));
     switchTab(activeTab);
     const elapsed = currentElapsed(snap);
-    const st = snap.status || (snap.final ? 'unknown' : 'running');
+    const st = snap.finalizing ? 'finalizing' : snap.status || (snap.final ? 'unknown' : 'running');
     $('title').textContent = `harness ${snap.task}`;
     const m = snap.meta || {};
-    $('models').textContent = m.writer_model && m.reviewer_model ? `${m.writer_model} → ${m.reviewer_model}` : '';
+    const reviewer = m.review_unavailable ? 'Review unavailable' : m.reviewer_model;
+    $('models').textContent = m.writer_model && reviewer ? `${m.writer_model} → ${reviewer}` : '';
     $('pill').className = `pill ${st}`;
     $('pill-text').textContent = st.replace('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
     $('clock').textContent = fmtClock(elapsed);
     renderProgress(snap, elapsed);
+    if (snap.finalizing) $('lines').textContent = 'Waiting for the matching result…';
+    if (snap.status === 'unavailable') $('lines').textContent = `Matching result unavailable. Run harness status ${snap.task} to check the stored result.`;
     renderSolution(snap.summary?.solution || snap.diagram?.solution);
     renderSummary(snap);
   }
@@ -256,6 +291,15 @@
       if (mine !== requestNo) return;
       runs = data.recent || [];
       latestSnap = data.snapshot;
+      // The sidecar follows the conversation even after this attempt times out.
+      const run = latestSnap?.finalizing ? latestSnap.task + ':' + latestSnap.meta?.attempt : '';
+      if (run !== finalizingRun) {
+        finalizingRun = run;
+        finalizingSince = performance.now();
+      }
+      if (run && performance.now() - finalizingSince >= RESULT_WAIT_MS) {
+        latestSnap = { ...latestSnap, finalizing: false, status: 'unavailable' };
+      }
       updateHistory(runs);
       if (!selected) show(latestSnap);
     } catch {

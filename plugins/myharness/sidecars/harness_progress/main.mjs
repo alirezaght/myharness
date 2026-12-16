@@ -95,15 +95,12 @@ function taskFolder(note, task) {
 
 function statusOf(view) {
   if (!view || !view.final) return 'running';
-  const head = String(view.head || '').toUpperCase();
-  if (head.startsWith('APPROVED')) return 'approved';
-  if (head.startsWith('NEEDS_ATTENTION')) return 'needs_attention';
-  if (head.startsWith('STOPPED')) return 'stopped';
-  return 'unknown';
+  const status = String(view.head || '').split(/[\s:]/, 1)[0].toLowerCase();
+  return ['approved', 'needs_attention', 'stopped'].includes(status) ? status : 'unknown';
 }
 
-function summaryOf(folder) {
-  const res = readJson(join(folder, 'result.json'));
+function summaryOf(folder, fallback) {
+  const res = fallback || readJson(join(folder, 'result.json'));
   if (!res || typeof res !== 'object') return null;
   const usage = res.usage || {};
   const size = res.size || {};
@@ -113,7 +110,7 @@ function summaryOf(folder) {
       ? res.findings
       : [];
   return {
-    status: res.status, solution: res.solution, attempt: res.attempt,
+    status: res.status, solution: res.solution, attempt: res.attempt, revision: res.revision, task: res.task,
     rounds: res.rounds,
     added: size.added !== undefined ? size.added : res.added,
     removed: size.removed !== undefined ? size.removed : res.removed,
@@ -128,6 +125,13 @@ function summaryOf(folder) {
   };
 }
 
+function matches(view, data) {
+  const meta = view?.meta;
+  return !meta?.attempt || (meta.attempt === data?.attempt &&
+    (meta.revision == null || data.revision == null || data.revision === meta.revision) &&
+    (data.task == null || data.task === view.task));
+}
+
 function sessionHistory(folder, requestedAttempt) {
   const scope = readJson(join(folder, 'scope.json'));
   if (typeof scope !== 'string' || !/^[0-9a-f]{64}$/.test(scope)) return {};
@@ -140,7 +144,8 @@ function sessionHistory(folder, requestedAttempt) {
   if (!entry) return { runs };
   const saved = readJson(join(history, requestedAttempt + '.json'));
   if (saved?.final && saved.task === entry.task && saved.meta?.attempt === requestedAttempt &&
-      saved.summary?.attempt === requestedAttempt) return { runs, saved };
+      saved.status === statusOf(saved) && saved.summary?.status === saved.status &&
+      matches(saved, saved.summary)) return { runs, saved };
   return { runs };
 }
 
@@ -160,6 +165,7 @@ export function buildResponse(requestedTask, requestedAttempt, conversationId) {
   const folder = taskFolder(note, task);
   if (!folder) return idle;
   const view = readJson(join(folder, 'progress.view.json'));
+  if (view && view.task !== task) return idle;
   const attempt = view?.meta?.attempt;
   const { runs = [], saved } = sessionHistory(folder, requestedAttempt);
   const recent = runs.filter(r => r.attempt !== attempt);
@@ -168,8 +174,9 @@ export function buildResponse(requestedTask, requestedAttempt, conversationId) {
     return { activeTask: task, latestRunning, recent, snapshot: saved || null };
   }
   const diagram = readJson(join(folder, 'progress.diagram.json'));
-  const summary = view?.final ? summaryOf(folder) : null;
-  const finishing = attempt && view?.final && summary?.attempt !== attempt;
+  const summary = view?.final ? summaryOf(folder, view.receipt) : null;
+  const finishing = view?.final && (!matches(view, summary) ||
+    (attempt && summary?.status !== statusOf(view)));
   const spec = readText(join(folder, attempt ? 'attempt.md' : 'spec.md'));
   const now = Date.now() / 1000;
   const started = Number((view && view.started) || note.at || now);
@@ -182,24 +189,26 @@ export function buildResponse(requestedTask, requestedAttempt, conversationId) {
         status: statusOf(view),
         head: view.head || '',
         started,
-        elapsed: Math.round(elapsed * 10) / 10,
+        elapsed: view.final ? elapsed : Math.round(elapsed * 10) / 10,
         meta: view.meta || null,
         done: Array.isArray(view.done) ? view.done : [],
         stage: view.stage || null,
         rest: Array.isArray(view.rest) ? view.rest : [],
         spec,
         plan: Array.isArray(view.plan) ? view.plan : [],
-        diagram: attempt && diagram?.attempt !== attempt ? null : diagram || null,
+        diagram: matches(view, diagram) ? diagram || null : null,
         summary,
       }
     : {
         task,
         final: false,
         waiting: true,
+        finalizing: Boolean(finishing),
+        meta: view?.meta || null,
         status: 'waiting',
         spec,
         plan: [],
-        diagram: diagram || null,
+        diagram: null,
       };
   return { activeTask: task, latestRunning, recent, snapshot };
 }

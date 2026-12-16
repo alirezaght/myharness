@@ -416,6 +416,11 @@ def test_run_evidence_does_not_depend_on_the_graph():
     )
     assert [p["tone"] for p in proof] == ["wait", "ok", "wait", "wait"]
     assert "helper missing" in proof[2]["text"]
+    resolved = diagram.evidence(
+        dict(passed=True, exit=False), dict(open_findings=[], findings=["resolved"])
+    )
+    assert resolved[0]["tone"] != "ok"
+    assert not any("open finding" in row["text"] for row in resolved)
 
 
 def test_behavior_examples_are_optional_and_validate_the_captured_source(tmp_path):
@@ -450,6 +455,20 @@ def test_behavior_examples_are_optional_and_validate_the_captured_source(tmp_pat
         assert "Already paid → Return receipt" in "\\n".join(diagram.solution_lines(sol))
     for raw in ("", "{}", "[1]", "invalid", "x" * 3000):
         assert diagram.explanation("FLOW: " + raw, repo, "HEAD") is None
+
+
+def test_damaged_saved_examples_fall_back_to_the_change_and_available_paths():
+    data = dict(
+        flow=dict(kind="branch", input="Retry", rule="Check key", cases=[["Missing"]]),
+        nodes=5,
+        files=[None, {}, dict(name=[]), dict(name="app.py")],
+        change={"CHANGE": "Reuse the receipt"},
+    )
+    sol = diagram.solution(data, dict(root_cause=["legacy"], files=["app.py", "test_app.py"]))
+    lines = "\n".join(diagram.solution_lines(sol))
+    assert sol["flow"] is None and "Reuse the receipt" in lines and "Retry" not in lines
+    assert "2 changed" in lines and "test_app.py" in lines
+    assert progress.status_of({"final": True, "head": "APPROVEDISH"}) == "unknown"
 
 
 def test_both_browser_views_render_the_same_untrusted_cases_and_all_files():
@@ -526,6 +545,27 @@ def history(tmp_path, monkeypatch):
     return store, active, before, after, private
 
 
+def test_codex_thread_panel_reopens_only_the_latest_run_in_this_chat(history):
+    _, active, before, after, private = history
+
+    def panel(thread, name="harness_progress", **args):
+        params = dict(name=name, arguments=args, _meta={"threadId": thread})
+        return widget.handle(dict(method="tools/call", params=params))["structuredContent"]
+
+    assert panel("chat-a")["task"] == active
+    view = panel("chat-a", "harness_progress_view", history=True)
+    assert [run["attempt"] for run in view["recent"]] == [after, before]
+    saved = panel("chat-a", "harness_progress_view", history=True, attempt=before)
+    assert saved["spec"] == "Limit charges"
+    wrong = panel("chat-a", "harness_progress_view", history=True, attempt=private)
+    assert wrong["waiting"] and "unrelated" not in json.dumps(wrong)
+    finished = panel("chat-b")
+    assert finished["final"] and finished["meta"]["attempt"] == private
+    for unknown in (None, "other"):
+        assert panel(unknown)["task"] is None
+        assert panel(unknown, "harness_progress_view", history=True)["task"] is None
+
+
 def test_widget_and_local_page_use_the_current_tasks_session_and_preserve_attempts(history):
     store, active, before, after, private = history
 
@@ -587,6 +627,34 @@ def test_agy_follows_its_conversation_even_when_other_chats_and_waits_are_newer(
     assert sidecar(tmp_path, conversation="chat-a")["activeTask"] == current
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node to execute sidecar main.mjs")
+def test_stale_revision_stays_out_of_the_live_view_and_archived_history(tmp_path, history):
+    store, active, before, _, _ = history
+    prior = next((store.root / "history").glob(f"*/{before}.json"))
+    saved = json.loads(prior.read_text())
+    prior.write_text(json.dumps(dict(saved, head="APPROVED")))
+    assert not sidecar(tmp_path, active, before)["snapshot"]
+    assert widget.snapshot(active, attempt=before)["waiting"]
+    saved["summary"]["revision"] += 1
+    prior.write_text(json.dumps(saved))
+    assert not sidecar(tmp_path, active, before)["snapshot"]
+    assert widget.snapshot(active, attempt=before)["waiting"]
+
+    folder = store.folder(active)
+    view = json.loads((folder / progress.VIEW).read_text())
+    view.update(final=True, head="STOPPED")
+    (folder / progress.VIEW).write_text(json.dumps(view))
+    stale = dict(task=active, attempt=view["meta"]["attempt"], revision=0, status="approved")
+    (folder / "result.json").write_text(json.dumps(stale))
+    (folder / diagram.FILE).write_text(json.dumps(stale))
+    snap = sidecar(tmp_path, active)["snapshot"]
+    assert snap["waiting"] and not snap["diagram"] and not snap["final"]
+    fresh = dict(task=active, status="stopped", **view["meta"])
+    (folder / "result.json").write_text(json.dumps(fresh))
+    snap = sidecar(tmp_path, active)["snapshot"]
+    assert snap["final"] and snap["summary"]["status"] == "stopped" and not snap["diagram"]
+
+
 def test_an_unknown_session_is_private_to_one_task_and_history_is_optional(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     store = Store(_seed_graph_repo(tmp_path))
@@ -603,13 +671,16 @@ def test_an_unknown_session_is_private_to_one_task_and_history_is_optional(tmp_p
     assert widget.snapshot(second, since=0, history=True)["recent"] == []
 
 
-@pytest.mark.parametrize("env", ["CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID"])
+@pytest.mark.parametrize(
+    "env", ["CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "CLAUDE_CODE_SESSION_ID"]
+)
 def test_record_fallback_joins_hook_tasks_only_in_the_current_worktree(tmp_path, monkeypatch, env):
     from io import StringIO
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.delenv("ANTIGRAVITY_CONVERSATION_ID", raising=False)
     monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     monkeypatch.setenv(env, "conversation")
     repo = _seed_graph_repo(tmp_path)
     monkeypatch.chdir(repo)
@@ -617,10 +688,12 @@ def test_record_fallback_joins_hook_tasks_only_in_the_current_worktree(tmp_path,
         cli.intake(
             json.dumps(dict(prompt="$harness Original", session_id="conversation")), plain=True
         )
-    else:
+    elif env == "ANTIGRAVITY_CONVERSATION_ID":
         cli.intake(
             json.dumps(dict(lastUserInput="/harness Original", conversationId="conversation"))
         )
+    else:
+        cli.intake(json.dumps(dict(prompt="/harness Original", session_id="conversation")))
     store = Store(repo)
     previous = _complete(store, store.latest("conversation"), "saved")
     other = tmp_path / "other-worktree"
@@ -634,3 +707,63 @@ def test_record_fallback_joins_hook_tasks_only_in_the_current_worktree(tmp_path,
     shot = widget.snapshot(current, history=True)
     assert shot["spec"] == "Follow-up"
     assert [r["attempt"] for r in shot["recent"]] == [previous]
+
+
+def test_retry_timeline_validates_ranges_and_keeps_actor_order(tmp_path, monkeypatch):
+    repo = _seed_graph_repo(tmp_path)
+    payload = dict(
+        kind="sequence",
+        input="Two workers retry one payment",
+        rule="Lock the row until the first worker saves the receipt",
+        before=[["Worker A", "Calls gateway"], ["Worker B", "Calls gateway again"]],
+        cases=[
+            ["Worker A", "Locks payment"],
+            ["Worker B", "Waits"],
+            ["Worker A", "Saves receipt"],
+            ["Worker B", "Rechecks status and skips the gateway"],
+        ],
+        same="A second worker waits for the transaction.",
+        refs=["billing.py:1-2", "billing.py:1-2", "billing.py:2-1", "billing.py:1-999"],
+    )
+    flow = diagram.explanation("FLOW: " + json.dumps(payload), repo, "HEAD")
+    assert flow["refs"] == ["billing.py:1-2"]
+    data = diagram.build(flow=flow, stage="verified")
+    lines = diagram.solution_lines(data["solution"])
+    assert (
+        lines.index("Before")
+        < lines.index("2. Worker B → Calls gateway again")
+        < lines.index("After")
+    )
+    assert lines.index("2. Worker B → Waits") < lines.index(
+        "4. Worker B → Rechecks status and skips the gateway"
+    )
+    monkeypatch.setenv("COLUMNS", "36")
+    box = progress.render_box("task", [], diagram_data=data, color=False)
+    assert all(len(line) <= 36 for line in box)
+    assert "skips the gateway" in " ".join(" ".join(line.strip(" │") for line in box).split())
+
+
+def test_each_attempt_keeps_only_its_own_solution_and_test_scope():
+    old = diagram.build(
+        identity=dict(task="sample", attempt="a", revision=1),
+        commit="old",
+        analysis="CHANGE: obsolete",
+        tests=dict(passed=True, command="old-test"),
+    )
+    res = dict(
+        task="sample",
+        attempt="a",
+        revision=1,
+        commit="new",
+        status="needs_attention",
+        files=["tests/test_a.py", "tests/test_b.py"],
+        review="APPROVE",
+        tests=dict(passed=True, exit=0, command="new-test"),
+        notes=[dict(code="no_test_command")],
+    )
+    current = diagram.solution(old, res)
+    assert current["counts"] == dict(total=2, source=0, tests=2)
+    assert "obsolete" not in str(current) and "old-test" not in str(current)
+    assert current["proof"][0] == dict(text="Tests pass · new-test", tone="ok")
+    proof = diagram.evidence(None, dict(status="approved", review="APPROVE", removal_only=True))
+    assert all(row["tone"] != "ok" for row in proof)

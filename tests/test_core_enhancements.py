@@ -64,6 +64,34 @@ def test_graph_resolves_imported_symbol_beyond_ambiguous_threshold(tmp_path, mon
     assert callees == ["mod2/repo.py::save"]
 
 
+def test_common_names_keep_local_precedence_and_ambiguity_after_an_edit(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    repo = tmp_path / "r"
+    definition = "def save(item):\n    return item\n"
+    caller = "def submit(item):\n    return save(item)\n"
+    files = {f"app/mod{i}.py": definition for i in range(context.AMBIGUOUS)}
+    files.update(
+        {
+            "app/api.py": caller,
+            "other/service.py": definition + caller,
+            "other/model.py": definition,
+            "app/model.ts": "export function save(x) { return x }\n",
+        }
+    )
+    base = init_repo(repo, files)
+    store = Store(repo)
+    graph = context.Graph(store, repo, base)
+    assert {s.path for s in graph.callees["app/api.py::submit"]} == {
+        f"app/mod{i}.py" for i in range(context.AMBIGUOUS)
+    }
+    assert [s.path for s in graph.callees["other/service.py::submit"]] == ["other/service.py"]
+    _, changed = commit_files(repo, {"app/new.py": definition})
+    for _ in range(2):
+        updated = context.Graph(store, repo, changed)
+        assert not updated.callees["app/api.py::submit"]
+        assert [s.path for s in updated.callees["other/service.py::submit"]] == ["other/service.py"]
+
+
 def test_a_call_is_linked_by_name_only_within_the_callers_language(tmp_path, monkeypatch):
     # #334: a TypeScript module exporting `accept` was drawn as called by Python and Go files that
     # only have a function of that name, and as covered by their tests
@@ -786,4 +814,4 @@ def test_duplicate_comparisons_read_only_relevant_sources(tmp_path, monkeypatch)
     assert reads == [old.blobs["billing/a.py"], new.blobs["billing/b.py"]]
     reads.clear()
     assert slop._duplicates(new, old, fresh, {}) == found
-    assert reads == [new.blobs["billing/b.py"]]
+    assert not reads  # both sides are immutable, including the candidate

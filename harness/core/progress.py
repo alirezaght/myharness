@@ -12,6 +12,7 @@ and a progress failure never affects the run.
 import json
 import os
 import re
+import shutil
 import textwrap
 import threading
 import time
@@ -122,10 +123,12 @@ def tests(output, failed=None, known=False):
 class Progress:
     """Appends progress lines to the task's `progress.log`. Thread-safe; never raises."""
 
-    def __init__(self, folder, clock=time.time, meta=None):
+    def __init__(self, folder, clock=time.time, meta=None, *, elapsed=None):
         self.path = Path(folder) / LOG
-        self.clock = clock
-        self.started = clock()
+        # Wall time locates this run in another process. Worker durations use
+        # its monotonic clock, including the work done before this log opened.
+        self.started = clock() - (elapsed() if elapsed else 0)
+        self.elapsed = elapsed or (lambda: clock() - self.started)
         self.meta = dict(meta) if meta else None
         self.lock = threading.Lock()
         self.records = []
@@ -137,15 +140,18 @@ class Progress:
         except OSError:
             pass
 
-    def emit(self, kind, text, **data):
+    def emit(self, kind, text, *, elapsed=None, receipt=None, **data):
         try:
-            record = dict(t=round(self.clock() - self.started, 1), kind=kind, text=short(text))
+            seconds = round(self.elapsed(), 3) if elapsed is None else elapsed
+            record = dict(t=seconds, kind=kind, text=short(text))
             record.update((key, value) for key, value in data.items() if key not in record)
             with self.lock:
                 with self.path.open("a") as out:
                     out.write(json.dumps(record) + "\n")
                 self.records.append(record)
                 shown = dict(view(self.records), task=self.path.parent.name, started=self.started)
+                if receipt and receipt.get("receipt_unavailable"):
+                    shown["receipt"] = receipt
                 shown["pid"] = os.getpid()  # so a client can tell a run still working (#335)
                 if self.meta:
                     shown["meta"] = self.meta
@@ -549,6 +555,8 @@ def result_summary(res):
         status=res.get("status"),
         solution=res.get("solution"),
         attempt=res.get("attempt"),
+        revision=res.get("revision"),
+        task=res.get("task"),
         tests=res.get("tests"),
         review=res.get("review"),
         notes=res.get("notes"),
@@ -571,14 +579,8 @@ def status_of(v):
     `view()` dict."""
     if not v or not v.get("final"):
         return "running"
-    head = str(v.get("head") or "").upper()
-    if head.startswith("APPROVED"):
-        return "approved"
-    if head.startswith("NEEDS_ATTENTION"):
-        return "needs_attention"
-    if head.startswith("STOPPED"):
-        return "stopped"
-    return "unknown"
+    status = re.split(r"[\s:]", str(v.get("head") or ""), maxsplit=1)[0].lower()
+    return status if status in ("approved", "needs_attention", "stopped") else "unknown"
 
 
 def render_box(
@@ -610,13 +612,18 @@ def render_box(
         "approved": c_green,
         "needs_attention": c_yellow,
         "stopped": c_red,
+        "unknown": c_yellow,
     }[st]
     badge_label = st.replace("_", " ").upper()
 
     models = ""
     if isinstance(meta, dict) and (meta.get("writer_model") or meta.get("reviewer_model")):
         w = meta.get("writer_model") or meta.get("host") or ""
-        r = meta.get("reviewer_model") or ""
+        r = (
+            "Review unavailable"
+            if meta.get("review_unavailable")
+            else meta.get("reviewer_model") or ""
+        )
         models = f" · {w} → {r}" if w and r else f" · {w or r}"
 
     head_plain = short(
@@ -655,8 +662,12 @@ def render_box(
         else:
             body.append((item, f"{c_dim}{item}{c_reset}"))
 
-    if diagram_data:
-        sol = diagram.solution(
+    if diagram_data and not diagram.matches_attempt(meta, diagram_data):
+        diagram_data = None
+    if result and not diagram.matches_attempt(meta, result):
+        result = None
+    if diagram_data or result:
+        sol = (result or {}).get("solution") or diagram.solution(
             diagram_data, result or (dict(status=status_of(v)) if v["final"] else None)
         )
         if sol["ready"]:
@@ -664,8 +675,16 @@ def render_box(
                 for chunk in textwrap.wrap(row, WIDTH):
                     body.append((f"  {chunk}", f"{c_dim}  {chunk}{c_reset}"))
 
-    width = max((len(p) for p, _ in body), default=40)
-    width = max(44, min(width, WIDTH + 24))
+    available = max(16, min(shutil.get_terminal_size((WIDTH + 28, 24)).columns - 4, WIDTH + 24))
+    wrapped = []
+    for plain, styled in body:
+        if len(plain) <= available:
+            wrapped.append((plain, styled))
+        else:
+            for part in textwrap.wrap(plain, available, subsequent_indent="  "):
+                wrapped.append((part, part))
+    body = wrapped
+    width = min(available, max(44, max(len(p) for p, _ in body)))
     top = f"{c_dim}╭{'─' * (width + 2)}╮{c_reset}"
     bot = f"{c_dim}╰{'─' * (width + 2)}╯{c_reset}"
     rows = [top]

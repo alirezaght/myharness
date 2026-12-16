@@ -247,3 +247,28 @@ def test_correction_prioritizes_current_helper_and_template_within_budget(repo):
         store, repo, base, final, since=first, concerns=concerns, budget=80
     )
     assert len(tiny) <= 80
+
+
+def test_missing_or_ambiguous_correction_references_do_not_guess_a_package(repo):
+    store = Store(repo)
+    for package in ("orders", "billing"):
+        (repo / package).mkdir()
+        (repo / package / "rules.py").write_text(f"def apply_rule():\n    return '{package}'\n")
+    (repo / "unchanged.astro").write_text("<button>Recalculate</button>\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "helpers")
+    head = git(repo, "rev-parse", "HEAD")
+    text, stats = context.reviewer_packet(
+        store,
+        repo,
+        head,
+        head,
+        since=head,
+        budget=1200,
+        concerns=[
+            "Inspect `apply_rule` in absent.py:2, unchanged.astro:1 and secrets_quantity.py:1"
+        ],
+    )
+    assert "unverified" in text and "Recalculate" in text
+    assert "hunter2" not in text and "rules.py" not in text
+    assert 0 < stats["recheck_chars"] <= 480 and len(text) <= 1200

@@ -161,11 +161,15 @@ def _ast_shingles(code_lines):
 def _fingerprints(graph, symbols):
     if not symbols:
         return
-    paths = dict.fromkeys(s.path for s in symbols)
-    texts = context.read_blobs(graph.repo, dict.fromkeys(graph.blobs[p] for p in paths))
-    lines = {p: texts.get(graph.blobs[p], "").splitlines() for p in paths}
-    for s in symbols:
-        yield s, _ast_shingles(lines[s.path][s.line - 1 : s.end])
+    cache = graph.duplicate_fingerprints
+    keys = [(graph.blobs[s.path], s.line, s.end) for s in symbols]
+    missing = dict.fromkeys(key[0] for key in keys if key not in cache)
+    texts = context.read_blobs(graph.repo, missing) if missing else {}
+    lines = {sha: text.splitlines() for sha, text in texts.items()}
+    for s, key in zip(symbols, keys, strict=True):
+        if key not in cache and key[0] in lines:
+            cache[key] = _ast_shingles(lines[key[0]][s.line - 1 : s.end])
+        yield s, cache.get(key)
 
 
 def _duplicates(new, old, fresh, rows):
@@ -173,7 +177,8 @@ def _duplicates(new, old, fresh, rows):
 
     def eligible(symbol):
         return (
-            not symbol.test
+            symbol.path.endswith(".py")
+            and not symbol.test
             and symbol.kind == "function"
             and symbol.end - symbol.line + 1 >= DUP_MIN_LINES
         )
@@ -189,11 +194,7 @@ def _duplicates(new, old, fresh, rows):
     by_pkg = old.duplicate_index
     missing = packages - by_pkg.keys()
     if missing:
-        baseline = [
-            o
-            for o in old.symbols
-            if eligible(o) and o.path.endswith(".py") and package(o) in missing
-        ]
+        baseline = [o for o in old.symbols if eligible(o) and package(o) in missing]
         buckets = {pkg: [] for pkg in missing}
         for o, sh in _fingerprints(old, baseline):
             if sh:

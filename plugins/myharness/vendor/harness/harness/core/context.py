@@ -616,6 +616,7 @@ class Graph:
         started = time.time()
         self.blobs = _tree(repo, commit)
         self.duplicate_index = {}
+        self.duplicate_fingerprints = {}
         self._locations = {}
         for path in self.blobs:
             file = PurePosixPath(path)
@@ -641,6 +642,15 @@ class Graph:
         for s in self.symbols:
             if not s.test:
                 self.by_name[s.name].append(s)
+        # A common name can have thousands of declarations. A caller with no
+        # imports in a language with explicit imports can reach only its directory.
+        self._local_candidates = defaultdict(list)
+        for name, defs in self.by_name.items():
+            if len(defs) > AMBIGUOUS:
+                for sym in defs:
+                    lang = family(sym.path)
+                    if lang in _STATED:
+                        self._local_candidates[name, lang, self._locations[sym.path][0]].append(sym)
         self.by_path = defaultdict(list)
         for s in self.symbols:
             self.by_path[s.path].append(s)
@@ -718,6 +728,8 @@ class Graph:
             texts = read_blobs(self.repo, missing.values())
             new = {}
             for path, sha in missing.items():
+                if keys[path] in new:
+                    continue
                 text = texts.get(sha)
                 new[keys[path]] = (
                     facts_for(path, text)
@@ -730,11 +742,23 @@ class Graph:
                     [(k, json.dumps(v)) for k, v in new.items()],
                 )
             found.update(new)
-        self.parsed = len(missing)
+        self.parsed = len(new) if missing else 0
+        self.cached = len(keys) - len(missing)
+        self.shared = len(missing) - self.parsed
         return {path: found[k] for path, k in keys.items()}
 
     def _resolve(self, name, path):
         candidates = self.by_name.get(name, [])
+        if (
+            len(candidates) > AMBIGUOUS
+            and not self.import_edges.get(path)
+            and not any(self.import_names[path])
+            and family(path) in _STATED
+        ):
+            key = name, family(path), self._locations[path][0]
+            local = self._local_candidates.get(key, [])
+            same = [c for c in local if c.path == path]
+            return same or (local if len(local) <= AMBIGUOUS else [])
         same = [c for c in candidates if c.path == path]
         if same:
             return same
@@ -1112,16 +1136,21 @@ def _recheck_sources(g, changed, since, concerns):
     delta = changed_lines(g.repo, since, g.commit)
     candidates = []
     names = set()
+    unresolved = False
     for message in concerns[:24]:
         text = str(message)[:1200]
         for path, number in _REFERENCE.findall(text):
-            if path in changed or path in delta or path in g.blobs:
+            # A line citation can reference an unchanged template outside the
+            # symbol graph. cited_sources checks paths against the capture.
+            if number or path in changed or path in delta or path in g.blobs:
                 line = int(number) if number else min(delta.get(path) or changed.get(path) or {1})
                 candidates.append((path, line))
         for name in re.findall(r"\b[A-Za-z_]\w{2,}\b", text):
             matches = g.by_name.get(name, ())
             if len(matches) == 1:
                 names.add(name)
+            elif len(matches) > 1 and (f"`{name}`" in text or f"{name}(" in text):
+                unresolved = True
     for name in sorted(names):
         sym = g.by_name[name][0]
         if sym.path in changed or any(c.path in changed for c in g.callers.get(sym.id, ())):
@@ -1129,8 +1158,6 @@ def _recheck_sources(g, changed, since, concerns):
     for path, lines in delta.items():
         if lines:
             candidates.append((path, min(lines)))
-    if not candidates:
-        return []
     # Include the use of a cited control even when only its definition was corrected.
     for path, n in candidates[:6]:
         around = [s for s in g.by_path.get(path, ()) if s.line <= n <= s.end]
@@ -1143,6 +1170,7 @@ def _recheck_sources(g, changed, since, concerns):
     for path, n in locations:
         rows = sources.get(path)
         if not rows or n > len(rows):
+            unresolved = True
             continue
         around = [s for s in g.by_path.get(path, ()) if s.line <= n <= s.end]
         start, end = max(1, n - 4), min(len(rows), n + 5)
@@ -1157,6 +1185,11 @@ def _recheck_sources(g, changed, since, concerns):
         else:
             ranges[path].append([start, end])
     snippets = []
+    if unresolved:
+        snippets.append(
+            "Some prior references are ambiguous or unavailable in this capture. "
+            "Treat unsupported claims as unverified."
+        )
     for path, intervals in ranges.items():
         for start, end in intervals:
             body = "\n".join(f"{i} {sources[path][i - 1][:180]}" for i in range(start, end + 1))

@@ -17,9 +17,11 @@
         <span id="pill" class="pill"><span class="dot"></span><span id="pill-text">Idle</span></span>
         <span id="clock" class="clock">0:00</span>
       </div>
-      <div id="history" class="controls hidden">
+      <div id="history" class="controls">
         <label for="task-select" class="muted">History</label>
-        <select id="task-select" class="select" aria-label="Runs in this session"></select>
+        <select id="task-select" class="select" aria-label="Runs in this session" disabled>
+          <option value="">Looking for runs in this session…</option>
+        </select>
         <button id="latest" type="button" class="btn hidden">Back to live</button>
       </div>
       <nav class="tabs" role="tablist" aria-label="Harness views">

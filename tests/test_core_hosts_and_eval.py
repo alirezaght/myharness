@@ -653,8 +653,8 @@ def test_agy_cli_flags_permissions_and_real_stream_json_parsing(tmp_path):
     reply, total, bd = hosts._agy_parse(sess, stream, log, 0)
     assert reply == "Hello world\n"
     assert sess.thread == "conv-real-1"
-    assert bd == {"input": 1000, "cache_write": 0, "cache_read": 800, "output": 50}
-    assert total == 1850
+    assert bd == {"input": 200, "cache_write": 0, "cache_read": 800, "output": 50}
+    assert total == 1050
 
     # Denied action with empty response raises writer_failed rather than silent empty success
     denied_stream = json.dumps(
@@ -774,3 +774,43 @@ def test_codex_usage_excludes_cache_from_fresh_input(tmp_path):
     _, total, bd = hosts._codex_parse(None, raw, tmp_path / "unknown", 0)
     assert bd == dict(input=60, cache_read=85, output=19, cache_write=0)
     assert total == 164
+
+
+@pytest.mark.parametrize("host", ["gemini", "agy"])
+@pytest.mark.parametrize("reported,expected", [(None, 195), (195, 195), (110, 110)])
+def test_host_totals_disambiguate_inclusive_and_legacy_cache_counts(
+    tmp_path, host, reported, expected
+):
+    session = hosts.Session(host, "writer", tmp_path, tmp_path)
+    if host == "agy":
+        usage = dict(
+            input_tokens=100,
+            output_tokens=10,
+            cache_read_tokens=80,
+            cache_creation_input_tokens=5,
+            total_tokens=reported,
+        )
+        event = dict(event="result", result=dict(status="SUCCESS", response="done", usage=usage))
+    else:
+        usage = dict(input=100, output=10, cached=80, cache_write=5, total=reported)
+        event = dict(type="result", status="success", response="done", stats=dict(tokens=usage))
+    _, total, breakdown = session.adapter.parse_log(session, json.dumps(event), tmp_path / "log", 0)
+    assert total == sum(breakdown.values()) == expected
+    assert breakdown["cache_read"] == 80 and breakdown["cache_write"] == 5
+
+
+def test_codex_two_identical_turns_keep_original_usage_without_double_counting(tmp_path):
+    payload = dict(
+        input_tokens=100, cached_input_tokens=80, output_tokens=10, reasoning_output_tokens=4
+    )
+    event = json.dumps(dict(type="turn.completed", usage=payload))
+    fake = tmp_path / "fake"
+    fake.write_text(f"#!{sys.executable}\nimport sys\nsys.stdin.read()\nprint({event!r})\n")
+    fake.chmod(0o700)
+    session = hosts.Session("codex", "writer", tmp_path, tmp_path, executable=str(fake))
+    for _ in range(2):
+        session.send("work")
+        turn = session.turns[-1]
+        assert turn["tokens"] == 110 and turn["breakdown"]["input"] == 20
+        assert json.loads(Path(turn["log"]).read_text())["usage"] == payload
+    assert session.tokens == sum(session.breakdown.values()) == 220

@@ -516,6 +516,7 @@ test('a narrow pane keeps long labels, orders sequence steps and shows states wi
     kind: 'sequence',
     input: 'Save a draft',
     rule: 'Save before publishing',
+    before: [['Publish', 'Read an outdated draft']],
     cases: [
       ['Save', 'Store the draft'],
       ['Publish', 'x'.repeat(170) + ' complete'],
@@ -532,6 +533,8 @@ test('a narrow pane keeps long labels, orders sequence steps and shows states wi
   await ui.press({ key: 'tab-diagram' })
   const svg = async () => ((await ui.find({ type: 'Svg' }))?.props as { source: string }).source
   const steps = await svg()
+  expect(await ui.find({ type: 'Text', text: /Read an outdated draft/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'After' })).toBeDefined()
   expect(steps).toContain('1. Save')
   expect(steps).toContain('2. Publish')
   expect(steps.replace(/<[^>]+>/g, '')).toContain('x'.repeat(170) + ' complete')
@@ -542,6 +545,7 @@ test('a narrow pane keeps long labels, orders sequence steps and shows states wi
   ]
   await w.clock.advance(2000)
   const states = await svg()
+  expect(await ui.find({ type: 'Text', text: /Read an outdated draft/ })).toBeUndefined()
   expect(states).toContain('Can edit')
   expect(states).toContain('Read only')
   expect(states.includes('1. Draft')).toBe(false)
@@ -741,4 +745,123 @@ test('history pages across tasks and can return from the oldest run', async ($, 
   await ui.press({ key: 'latest' })
   expect(await ui.find({ type: 'Text', text: /Request 6/ })).toBeDefined()
   await ui.unmount()
+})
+
+test('the compact widget can open history before the first run', async ($, on) => {
+  world(on, {})
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, placement: 'widget' } })
+  expect(await ui.find({ type: 'Button', text: 'History (0)' })).toBeDefined()
+  await ui.press({ key: 'history' })
+  expect(await ui.find({ type: 'Text', text: /No recorded runs/ })).toBeDefined()
+  await ui.press({ key: 'history' })
+  expect(await ui.find({ type: 'Text', text: /waiting for the run/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the inline card can reopen a closed pane directly on this chat’s history', async ($, on) => {
+  const w = world(on, {
+    [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 1000 },
+    [VIEW]: finished,
+  })
+  const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
+  await w.clock.advance(6000)
+  await call
+  const row = await $.ui.mount({ ...ROW, surface: 'desktop', props: { ...ROW.props, tool_use_id: w.id() } })
+  await row.press({ key: 'open-history' })
+  expect(w.opened).toEqual(['harness', 'harness'])
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await pane.find({ type: 'Text', text: 'This session · 1 run' })).toBeDefined()
+  await pane.unmount()
+  await row.unmount()
+})
+
+test('a stale diagram does not hide a stopped result and a wrong revision cannot finish it', async ($, on) => {
+  const folder = VIEW.slice(0, VIEW.lastIndexOf('/') + 1)
+  const files: Record<string, unknown> = {
+    [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 1000 },
+    [VIEW]: { ...finished, head: 'STOPPED', meta: { attempt: 'a', revision: 2 } },
+    [folder + 'result.json']: { status: 'approved', attempt: 'a', revision: 1 },
+    [folder + 'progress.diagram.json']: {
+      solution: { attempt: 'a', revision: 1 },
+      change: { CHANGE: 'stale' },
+    },
+  }
+  const w = world(on, files)
+  const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
+  await w.clock.advance(1500)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /waiting for the matching result/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /APPROVED/ })).toBeUndefined()
+  files[folder + 'result.json'] = { status: 'stopped', attempt: 'a', revision: 2 }
+  await w.clock.advance(1500)
+  expect(await ui.find({ type: 'Text', text: /STOPPED/ })).toBeDefined()
+  await ui.press({ key: 'tab-diagram' })
+  expect(await ui.find({ type: 'Text', text: /stale/ })).toBeUndefined()
+  await ui.unmount()
+  await w.clock.advance(3000)
+  await call
+})
+
+test('a permanently missing result stops polling without displaying approval', async ($, on) => {
+  const w = world(on, {
+    [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 1000 },
+    [VIEW]: { ...finished, meta: { attempt: 'missing', revision: 1 } },
+  })
+  const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
+  await w.clock.advance(20000)
+  await call
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /Matching result unavailable/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /APPROVED/ })).toBeUndefined()
+  const before = w.reads()
+  await w.clock.advance(6000)
+  expect(w.reads()).toBe(before)
+  await ui.unmount()
+})
+
+test('a fresh pane recovers previous attempts from a named run, including a literal shell binding', async ($, on) => {
+  const prior = 't20261208-100000-abcdef'
+  const scope = 'd'.repeat(64)
+  const attempt = 'e'.repeat(32)
+  const dir = '/repo/.git/myharness/history/' + scope
+  const files: Record<string, unknown> = {
+    [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 1000 },
+    [VIEW]: { ...running, meta: { attempt: 'a'.repeat(32), revision: 1 } },
+    [VIEW.replace('progress.view', 'scope')]: JSON.stringify(scope),
+    [dir + '/index.json']: [
+      { attempt, task: prior, title: 'Earlier limit', status: 'approved', revision: 1, elapsed: 75 },
+      { attempt: '../untrusted', task: prior, title: 'Invalid entry' },
+    ],
+    [dir + '/' + attempt + '.json']: {
+      task: prior,
+      final: true,
+      elapsed: 75,
+      done: ['Prior step'],
+      rest: [],
+      status: 'approved',
+      head: 'APPROVED',
+      meta: { attempt, revision: 1 },
+      spec: 'Earlier limit',
+      summary: { attempt, tokens: 321, status: 'approved', solution: { fix: 'Allow at most 50' } },
+    },
+  }
+  const w = world(on, files)
+  const call = $.tool.call({ tool: 'Bash', command: `task='${TASK}'; harness run "$task"` })
+  await w.clock.advance(1500)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, placement: 'widget' } })
+  expect(await ui.find({ type: 'Button', text: 'History (2)' })).toBeDefined()
+  await ui.press({ key: 'history' })
+  expect(await ui.find({ type: 'Text', text: 'Earlier limit' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Invalid entry/ })).toBeUndefined()
+  await ui.press({ key: 'run-1' })
+  expect(await ui.find({ type: 'Text', text: /Prior step/ })).toBeDefined()
+  await ui.press({ key: 'tab-summary' })
+  expect(await ui.find({ type: 'Text', text: /321 tokens/ })).toBeDefined()
+  await ui.press({ key: 'tab-diagram' })
+  expect(await ui.find({ type: 'Text', text: 'Allow at most 50' })).toBeDefined()
+  await ui.press({ key: 'latest' })
+  expect(await ui.find({ type: 'Text', text: /checks and review/ })).toBeDefined()
+  await ui.unmount()
+  await w.clock.advance(4500)
+  await call
 })

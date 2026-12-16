@@ -77,6 +77,9 @@ def test_codex_lists_reads_and_calls_the_widget_and_each_refresh_shows_the_run_f
         shown, refresh = tools["harness_progress"], tools["harness_progress_view"]
         assert shown["_meta"]["ui"]["resourceUri"] == widget.URI
         assert shown["_meta"]["openai/outputTemplate"] == widget.URI
+        ui = shown["_meta"]["openai/ui"]
+        assert ui["preferredModelDisplayMode"] == "fullscreen"
+        assert {"type": "thread"} in ui["entrypoints"]
         # the widget calls it through the host: the app must see it (as the Codex spike did)
         assert "app" in refresh["_meta"]["ui"]["visibility"]
 
@@ -84,6 +87,9 @@ def test_codex_lists_reads_and_calls_the_widget_and_each_refresh_shows_the_run_f
         assert (resource["uri"], resource["mimeType"]) == (widget.URI, "text/html;profile=mcp-app")
         (page,) = server.ask("resources/read", uri=widget.URI)["result"]["contents"]
         assert page["mimeType"] == "text/html;profile=mcp-app"
+        modes = page["_meta"]["openai/ui"]
+        assert modes["preferredDisplayMode"] == ui["preferredModelDisplayMode"]
+        assert set(modes["availableDisplayModes"]) == {"fullscreen", "inline"}
         assert "harness_progress_view" in page["text"] and "setInterval" in page["text"]
 
         # the widget opens before the run starts: it waits
@@ -357,7 +363,7 @@ def test_the_server_starts_when_the_client_gives_it_a_minimal_path(tmp_path):
 
 def test_final_requires_matching_receipt_and_drops_previous_diagram(state):
     folder = task_folder(state)
-    run = Progress(folder, clock=lambda: 1000, meta=dict(attempt="new"))
+    run = Progress(folder, clock=lambda: 1000, meta=dict(attempt="new", revision=2))
     cli.announce(TASK, folder)
     run.emit("final", "NEEDS_ATTENTION")
     (folder / "progress.diagram.json").write_text(
@@ -367,7 +373,12 @@ def test_final_requires_matching_receipt_and_drops_previous_diagram(state):
     def snap():
         return widget.snapshot(TASK, since=1000, now=1001)
 
-    for partial in ("{", json.dumps(dict(status="approved", attempt="old"))):
+    for partial in (
+        "{",
+        json.dumps(dict(status="approved", attempt="old")),
+        json.dumps(dict(status="approved", attempt="new", revision=1)),
+        json.dumps(dict(status="approved", attempt="new", task="other")),
+    ):
         (folder / "result.json").write_text(partial)
         assert not snap()["final"] and snap()["waiting"]
     (folder / "result.json").write_text(json.dumps(dict(status="needs_attention", attempt="new")))

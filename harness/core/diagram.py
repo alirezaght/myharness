@@ -48,7 +48,9 @@ def _numstat(repo, base, commit):
 
 def _parse_change(analysis):
     info = {}
-    for line in (analysis or "").splitlines():
+    if not isinstance(analysis, str):
+        return info
+    for line in analysis.splitlines():
         if ": " in line:
             key, value = line.split(": ", 1)
             if key in parsing.FIELDS and value.strip():
@@ -204,48 +206,73 @@ def _first(text):
     return re.sub(r"^[-\s]+", "", " ".join(str(text or "").split()))
 
 
-def explanation(reply, repo, commit):
-    """Optional writer account. Check locations against the immutable capture only."""
-    match = re.search(r"(?m)^[ \t]*(?:- )?FLOW:[ \t]*(.{1,2400})$", reply or "")
-    if not match:
-        return None
+def _flow(raw):
+    """Keep the same shape and text bounds for fresh and previously saved examples."""
 
     def plain(value):
         if not isinstance(value, str) or len(value) > 220 or any(ord(c) < 32 for c in value):
             return ""
         return " ".join(value.split())
 
-    try:
-        raw = json.loads(match[1])
-    except (ValueError, RecursionError):
-        return None
+    def pairs(rows):
+        if (
+            isinstance(rows, list)
+            and 1 <= len(rows) <= 4
+            and all(
+                isinstance(pair, list) and len(pair) == 2 and all(map(plain, pair)) for pair in rows
+            )
+        ):
+            return [[plain(a), plain(b)] for a, b in rows]
+        return []
+
     if not isinstance(raw, dict) or raw.get("kind") not in ("branch", "sequence", "state"):
         return None
-    cases = raw.get("cases")
+    cases = pairs(raw.get("cases"))
     trigger, rule = plain(raw.get("input")), plain(raw.get("rule"))
-    if not trigger or not rule or not isinstance(cases, list) or not 1 <= len(cases) <= 4:
+    if not trigger or not rule or not cases:
         return None
-    if not all(
-        isinstance(pair, list) and len(pair) == 2 and all(map(plain, pair)) for pair in cases
-    ):
-        return None
-    refs = []
-    if isinstance(raw.get("refs"), list):
-        for ref in raw["refs"][:6]:
-            if found := re.fullmatch(r"(.{1,180}):([1-9]\d{0,6})", plain(ref)):
-                refs.append((found[1], int(found[2])))
-    try:
-        files = context.cited_sources(repo, commit, [path for path, _ in refs]) if refs else {}
-    except (OSError, ValueError, subprocess.SubprocessError):
-        files = {}
-    return dict(
+    flow = dict(
         kind=raw["kind"],
         input=trigger,
         rule=rule,
         same=plain(raw.get("same")),
-        cases=[[plain(a), plain(b)] for a, b in cases],
-        refs=[f"{p}:{n}" for p, n in refs if n <= len(files.get(p, ()))],
+        cases=cases,
+        refs=[],
     )
+    if raw["kind"] == "sequence" and (before := pairs(raw.get("before"))):
+        flow["before"] = before
+    if isinstance(raw.get("refs"), list):
+        flow["refs"] = [s for ref in raw["refs"][:6] if (s := plain(ref))]
+    return flow
+
+
+def explanation(reply, repo, commit):
+    """Optional writer account. Check locations against the immutable capture only."""
+    match = re.search(r"(?m)^[ \t]*(?:- )?FLOW:[ \t]*(.{1,2400})$", reply or "")
+    if not match:
+        return None
+    try:
+        flow = _flow(json.loads(match[1]))
+    except (ValueError, RecursionError):
+        return None
+    if not flow:
+        return None
+    refs = []
+    for ref in flow["refs"]:
+        if found := re.fullmatch(r"(.{1,180}):([1-9]\d{0,6})(?:-([1-9]\d{0,6}))?", ref):
+            refs.append((found[1], int(found[2]), int(found[3] or found[2])))
+    try:
+        files = context.cited_sources(repo, commit, [path for path, _, _ in refs]) if refs else {}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        files = {}
+    flow["refs"] = list(
+        dict.fromkeys(
+            f"{p}:{n}" if n == end else f"{p}:{n}-{end}"
+            for p, n, end in refs
+            if n <= end <= len(files.get(p, ()))
+        )
+    )
+    return flow
 
 
 def evidence(tests, result=None):
@@ -264,9 +291,13 @@ def evidence(tests, result=None):
         )
     elif t.get("preexisting"):
         label = "Tests also failed on base"
-    elif t.get("skipped") or "no_test_command" in notes:
+    elif t.get("skipped") or (
+        not t and ("no_test_command" in notes or "heavy_build_not_rerun" in notes)
+    ):
         label = "Tests skipped"
-    elif t.get("passed") is True and t.get("exit") in (None, 0):
+    elif t.get("passed") is True and (
+        t.get("exit") is None or type(t["exit"]) is int and t["exit"] == 0
+    ):
         label = "Tests pass"
     elif t.get("passed") is False:
         label = "Tests fail"
@@ -282,7 +313,7 @@ def evidence(tests, result=None):
     verdict = res.get("review")
     if res.get("pending_revision"):
         rows.append(dict(text=res.get("pending_message") or "Amendment pending", tone="wait"))
-    if verdict == "APPROVE":
+    if verdict == "APPROVE" and not res.get("removal_only"):
         rows.append(dict(text="Review: approved", tone="ok"))
     elif verdict == "REQUEST_CHANGES":
         rows.append(dict(text="Review: changes requested", tone="bad"))
@@ -304,7 +335,9 @@ def evidence(tests, result=None):
             rows.append(
                 dict(text=f"{n['code'].replace('_', ' ')} · {_first(n.get('detail'))}", tone="wait")
             )
-    findings = res.get("open_findings") or res.get("findings")
+    findings = res.get("open_findings")
+    if not isinstance(findings, list):
+        findings = res.get("findings")
     if isinstance(findings, list) and findings:
         rows.append(dict(text=f"{len(findings)} open finding(s)", tone="bad"))
     status = "stopped" if res.get("stop") else res.get("status")
@@ -322,20 +355,48 @@ def evidence(tests, result=None):
     return rows
 
 
+def matches_attempt(meta, artifact):
+    """A missing revision is allowed for older views. An explicit conflict never is."""
+    if not isinstance(meta, dict) or not meta.get("attempt"):
+        return True
+    return (
+        isinstance(artifact, dict)
+        and artifact.get("attempt") == meta["attempt"]
+        and (
+            meta.get("revision") is None
+            or artifact.get("revision") is None
+            or meta["revision"] == artifact["revision"]
+        )
+    )
+
+
 def solution(data, result=None):
     data = data if isinstance(data, dict) else {}
     res = result if isinstance(result, dict) else {}
+    if (
+        not matches_attempt(res, data)
+        or (res.get("commit") and data.get("commit") and data["commit"] != res["commit"])
+        or (res.get("task") and data.get("task") and data["task"] != res["task"])
+    ):
+        data = {}
     change = data.get("change") if isinstance(data.get("change"), dict) else {}
     if not data.get("attempt"):
         change = change or _parse_change(res.get("root_cause") or "")
-    files = data.get("files") or [
+    nodes = data["nodes"] if isinstance(data.get("nodes"), list) else []
+    files = data["files"] if isinstance(data.get("files"), list) else []
+    files = files or [
         dict(
             name=n.get("path") or n.get("label", ""),
             added=n.get("added") or 0,
             removed=n.get("removed") or 0,
         )
-        for n in data.get("nodes") or []
+        for n in nodes
         if isinstance(n, dict) and n.get("layer") == "changed"
+    ]
+    files = [
+        dict(name=f["name"], added=f.get("added") or 0, removed=f.get("removed") or 0)
+        for f in files
+        if isinstance(f, dict) and isinstance(f.get("name"), str) and f["name"]
     ]
     if isinstance(res.get("files"), list):
         by_name = {f["name"]: f for f in files}
@@ -348,7 +409,9 @@ def solution(data, result=None):
     proof = evidence(res.get("tests", data.get("tests")), result)
     if not res and data.get("review"):
         proof = proof[:-1] + evidence(None, dict(review=data["review"]))[1:2]
-    identity = {k: res.get(k, data.get(k)) for k in ("attempt", "revision", "commit", "round")}
+    identity = {
+        k: res.get(k, data.get(k)) for k in ("task", "attempt", "revision", "commit", "round")
+    }
     if res.get("rounds") is not None:
         identity["round"] = res["rounds"]
     if res.get("pending_revision"):
@@ -367,12 +430,13 @@ def solution(data, result=None):
     stats = res.get("size") or res
     if isinstance(stats, dict) and stats.get("added") is not None:
         size = f"+{stats['added']} −{stats.get('removed') or 0} lines"
+    flow = _flow(data.get("flow"))
     return dict(
         version=1,
         **identity,
         phase=phase,
-        flow=data.get("flow"),
-        ready=bool(cause or fix or res or data.get("flow")),
+        flow=flow,
+        ready=bool(cause or fix or res or flow),
         counts=dict(total=len(files), source=len(files) - test_count, tests=test_count),
         cause=cause,
         owner=_first(change.get("OWNER")),
@@ -397,6 +461,11 @@ def solution_lines(sol):
     flow = sol.get("flow")
     if flow:
         out.extend([flow["input"], flow["rule"]])
+        if flow.get("before"):
+            out.append("Before")
+            for i, (actor, action) in enumerate(flow["before"], 1):
+                out.append(f"{i}. {actor} → {action}")
+            out.append("After")
         for i, (label, outcome) in enumerate(flow["cases"], 1):
             prefix = f"{i}. " if flow["kind"] == "sequence" else "• "
             out.append(f"{prefix}{label} → {outcome}")
@@ -573,6 +642,16 @@ def build(
     return data
 
 
+def publish(folder, repo=None, **options):
+    """Keep optional presentation work outside the worker's failure path."""
+    try:
+        data = build(repo, **options)
+        write(folder, data)
+        return data
+    except Exception:  # noqa: BLE001 - checks and review do not depend on the diagram
+        return None
+
+
 def write(folder, data):
     """Atomically save `progress.diagram.json` in `folder`. Never raises."""
     try:
@@ -587,7 +666,10 @@ def write(folder, data):
 def read(folder):
     """Read `progress.diagram.json` from `folder`, or None."""
     try:
-        data = json.loads((Path(folder) / FILE).read_text(encoding="utf-8"))
+        path = Path(folder) / FILE
+        if path.is_symlink():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else None
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None

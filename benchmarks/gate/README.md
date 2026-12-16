@@ -1,5 +1,45 @@
 # Benchmark gate (#303)
 
+## Offline graph and detector comparison
+
+Run these commands from the repository root with the same copy of `profile_core.py`
+in each checkout. This exercise uses temporary Git repositories and makes no model calls.
+
+```sh
+export PYTHONHASHSEED=0
+export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z
+mkdir -p benchmarks/gate/runs/profile
+uv run python benchmarks/gate/profile_core.py --exercise > benchmarks/gate/runs/profile/exercise.jsonl
+for run in 1 2 3; do
+  uv run python benchmarks/gate/profile_core.py --packages 300 > "benchmarks/gate/runs/profile/timing-$run.jsonl"
+done
+```
+
+Compare the exercise output byte for byte. It covers route and import edits, repeated
+names, language boundaries, exclusions, renames, deletions and duplicate candidates.
+It hashes the complete edge tables, per-symbol test selection, both context packets
+and detector results. Only the duplicate findings include their synthetic source paths.
+
+On December 16, 2026 the exercise output matched for `f9799a20`, `f0774311` and the
+working tree. The 900-file profile also produced identical edge and finding digests.
+These are functional checks. Timing varies by machine and is never a CI threshold.
+
+| Stage | v0.5.22 median | Updated median | Updated cache hits | Graphs retained | Updated peak RSS |
+|---|---:|---:|---:|---:|---:|
+| Cold | 156.4 ms | 140.3 ms | 0 | 1 | 39.0 MiB |
+| Warm | 64.5 ms | 48.9 ms | 900 | 1 | 42.0 MiB |
+| One-file correction | 76.0 ms | 63.3 ms | 899 | 2 | 42.3 MiB |
+| Detector scan | 49.2 ms | 52.5 ms | — | 2 | — |
+
+These are three local trials per version. RSS is the maximum process high-water mark
+through each graph stage. The cold build shared 299 identical inputs and parsed 601.
+On the no-candidate edit both versions used four subprocesses and one batch read across
+all detectors. The duplicate detector itself read zero baseline blobs. A separate
+`f9799a20` replay used 304 subprocesses and 301 batch reads before that optimization.
+Keep the raw JSONL in the ignored `runs/` directory, separate from model benchmarks.
+
+## End-to-end gate
+
 The release gate for Harness. It compares plain direct use of the model with `/harness`, run through
 the real entry point, on reference tasks with external graders.
 

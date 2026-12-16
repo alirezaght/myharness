@@ -26,6 +26,12 @@ codex plugin add myharness@myharness
 ```
 
 In Codex, review and trust the plugin's UserPromptSubmit hook once (`/hooks`).
+For a marketplace install the skill lives at
+`$CODEX_HOME/plugins/cache/myharness/myharness/<version>/codex-skills/harness/SKILL.md`
+(`CODEX_HOME` defaults to `~/.codex`). If Desktop's skill catalog omits the second
+`myharness` and reports a missing file, use the absolute skill and launcher paths
+printed by the hook on a `$harness` request. Both come from the running plugin.
+The launcher is `scripts/harness` under that same version directory.
 
 Antigravity (`agy`):
 
@@ -92,16 +98,19 @@ The receipt stores this outcome and the request revision. Direct runs default to
 The CLI does not start a conversation. An amendment can also contain issue context or a later
 correction, so amendment counts alone cannot measure interview quality.
 
-The ordinary run and wait commands return 4 if a worker is still running at the deadline.
-Plugin launchers pass --plugin-wait to both commands. In text mode a successful poll then
-returns 0 with “still running” and the next wait command. Continue waiting until a final result.
-JSON keeps exit 4. Needs attention returns 2, and stopped or missing workers return 3.
+For scripts, `run` and `wait` return 0 for approved, 2 for needs attention, 3 for
+a stop, missing worker or setup failure, and 4 for a worker still running at the deadline.
+Plugin launchers pass `--plugin-wait` to both commands. A pending text poll then returns 0
+with “still running”, the active stage and the next wait command. Only the final receipt
+can confirm approval. Continue waiting on the same task. JSON keeps exit 4.
 
 ## How it works
 
 The writer can include a compact example in its existing reply. The How it works tab shows
-the trigger, the rule and both outcomes. Select a case to highlight it. Ordered interactions
-appear as numbered steps, state changes as a table. Without a usable example, the reader
+the trigger, the rule and alternative outcomes. Select a case to see its outcome.
+For ordered interactions the writer can supply **Before** and **After** steps.
+The browser views group up to three participants in columns and use a numbered list
+for larger groups. State changes appear as labelled rows. Without a usable example, the reader
 gets the writer's change in plain language. The stage and round distinguish a draft from
 a completed capture. Checks show the command, reviewer verdict and remaining uncertainty
 separately. A source location is checked against the capture for existence and line range.
@@ -117,22 +126,57 @@ It does not prove a claim. This adds a small prompt and response cost, with no n
   Use --flow for file relationships, --mermaid for their export and --json for the snapshot.
 - The local harness view page uses the Codex renderer. Progress and Summary remain separate.
 
-In result.json, seconds is monotonic elapsed run time. Each stage has start and end offsets
+In result.json, seconds counts monotonic time from acquiring the worker lock through
+preparing the receipt, before publishing it. The final progress clock uses the same
+value, including on stops. The benchmark separately measures the whole session,
+including the interview and startup. Each stage has start and end offsets
 in seconds relative to the run. Context can contain graph construction and review can overlap
 checks. Adding durations overstates elapsed time. Cache statistics describe the current graph.
 
+Token totals measure volume. Prices depend on the provider and cache rates. Codex input
+includes cache reads, so Harness splits off those reads before adding the output. Claude
+reports fresh input, cache reads and cache writes separately. For Gemini CLI and agy, when
+the event total equals input plus output, cache tokens are already part of input. Legacy
+events without a total retain their separate counters. The original host events remain
+in the task logs.
+
 ## Run history
 
-Open **History** in the Claude Code pane, Codex widget, Antigravity sidecar or a local
+Codex requests a side panel. If the host keeps the card inline and supports expanding
+it, choose **Open side panel**. Reopening Harness from the thread uses its latest run
+when the host supplies a thread ID.
+
+Open **History** on the inline Claude Code card to reopen the pane directly at the
+run list. You can also use **History** in the Claude pane or compact widget,
+Codex widget, Antigravity sidecar or a local
 `harness view <task>` page to revisit a run. Progress, How it works and Summary follow
 your selection. **Back to live** returns to the current run. A retry gets a separate entry.
 Waiting on the same attempt updates a single entry.
 
-Claude uses the named run cards in this chat. Codex and Antigravity use snapshots saved
+On a first run, Codex and Antigravity show **No earlier runs in this session**.
+Claude counts the current run in **History**. Claude keeps the
+named run cards in this chat and loads saved attempts when a named run starts.
+Claude, Codex and Antigravity use snapshots saved
 when each attempt finishes, including stopped attempts. These snapshots are local to the
 conversation and Git worktree. If the host supplies no conversation ID, only attempts of
-the named task are available. History starts with runs captured by this version. Opening
+the named task are available. Earlier tasks recorded without a session ID stay separate. Opening
 an entry reads the saved result and never runs the writer or changes the working tree.
+
+### Checking a native installation
+
+Use two completed or running attempts in the same conversation and worktree. Record the
+host and plugin versions. Check a second conversation separately for isolation.
+
+| Host | What to check in the app |
+|---|---|
+| Codex Desktop | Check the panel on launch, or **Open side panel** on hosts that offer expansion. Reopen Harness from the thread and select the older run. |
+| Claude Code | Check **History** on the inline card and compact pane. Close the pane, wait on the current task, then start a new task. Only the new task should reopen it. |
+| Antigravity | Pin an earlier run in the sidecar. A new task should leave the selected run in place until **Back to live**. |
+| Gemini CLI | Compare `harness watch <task>` and `harness diagram <task>` at a narrow terminal width. Check every outcome and the command in Checks. |
+
+Switch tabs after selecting a saved run and verify the request, example and result agree.
+The offline fixtures exercise the adapters and views. Native pane placement also depends
+on the installed app.
 
 ## Context graph
 
@@ -153,20 +197,26 @@ store, so only changed files are read again.
 
 ## What spawned agents see
 
-The writer and the reviewer run in your repository with its own instructions: `CLAUDE.md`,
-`AGENTS.md`, `GEMINI.md` and `.claude/rules`. The writer can also use the repository's skills and
-agents. Your global user instructions, user plugins, hooks, MCP servers and credentials (including
-pattern-matched `*_API_KEY`, `*_SECRET`, `*_TOKEN`, `*_PASSWORD`, `DATABASE_URL`) are left out:
-they belong to your own session. Set `MYHARNESS_TEST_SANDBOX=1` to additionally run `run_tests`
+The writer works in the repository using the selected host's project instructions.
+Harness filters credentials from the child environment, including values matching
+`*_API_KEY`, `*_SECRET`, `*_TOKEN`, `*_PASSWORD` and `DATABASE_URL`. Host sign-in is separate.
+Set `MYHARNESS_TEST_SANDBOX=1` to additionally run `run_tests`
 under macOS `sandbox-exec` or Linux `bwrap` (denying credential directories and non-loopback
 network).
 
-Models (explicit defaults—not inherited from user settings):
-- **Claude (`--host claude`)**: `opus` (`high`) writes, `fable` (`medium`) reviews.
-- **Codex (`--host codex`)**: `gpt-6.2-sol` (`high`) writes, `gpt-6.3-astra` (`medium`) reviews.
-- **Antigravity (`--host agy`) & Gemini CLI (`--host gemini`)**: `gemini-4-neon-medium` writes, `gemini-4-neon-xhigh` reviews.
+Only a reviewer that can be restricted to the supplied packet may run. The same check
+applies to retries, model overrides and cross-host review.
 
-Override for any session via CLI flags or chat (`--host`, `--reviewer-host`, `--writer-model`, `--writer-effort`, `--reviewer-model`, `--reviewer-effort`). Any unavailable default falls back cleanly to the host CLI's default model.
+| Host | Default writer | Reviewer policy |
+|---|---|---|
+| Claude Code | `opus` (high) | `fable` (medium) with empty tools and settings sources, safe mode, disabled slash commands and strict empty MCP configuration |
+| Codex | `gpt-6.2-sol` (high) | Unavailable. Read-only mode still allows actions. |
+| Gemini CLI | `gemini-4-neon-medium` | Unavailable. An approval allowlist cannot remove all tools. |
+| Antigravity | `gemini-4-neon-medium` | Unavailable. Deny rules have no verified coverage for every integration. |
+
+Choose a host or model via `--host`, `--reviewer-host`, `--writer-model`, `--writer-effort`,
+`--reviewer-model` and `--reviewer-effort`. A reviewer model fallback retains every
+restriction. An unavailable review leaves the edits and test results available.
 
 ## Commands
 
@@ -179,8 +229,8 @@ the Codex skill's launcher:
 | `harness amend <task>` | append clarifications (stdin) to a task's request |
 | `harness wait [task]` / `harness watch [task]` | wait for or watch a running task's live card & diagram |
 | `harness record` | record the request on stdin as a task and print its id (what the prompt hook does) |
-| `harness view [task]` | print the address of the run's live page (Progress, Diagram, Summary) for a browser pane |
-| `harness diagram [task] [--mermaid]` | print a task's zero-token logical architecture diagram |
+| `harness view [task]` | print the address of the live page (Progress, How it works, Summary) |
+| `harness diagram [task]` | explain behavior and verification. Use `--flow` for file relationships, `--mermaid` for the graph export or `--json` for the snapshot |
 | `harness evolve [--report\|--propose [--branch]\|--reject ID]` | mine recurring findings & noisy checks; propose verified repo-local or core rules |
 | `harness status [task]` | the stored result of a task |
 | `harness context [task]` | the context packet a writer would get (request on stdin without a task) |

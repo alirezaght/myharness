@@ -13,8 +13,10 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import textwrap
 import threading
 import time
 from pathlib import Path
@@ -29,7 +31,11 @@ ENTRY = re.compile(r"^\s*[/$](?:myharness:)?harness(?:\s+|$)(.*)\Z", re.DOTALL)
 
 
 def _session():
-    return os.environ.get("ANTIGRAVITY_CONVERSATION_ID") or os.environ.get("CODEX_THREAD_ID")
+    return (
+        os.environ.get("ANTIGRAVITY_CONVERSATION_ID")
+        or os.environ.get("CODEX_THREAD_ID")
+        or os.environ.get("CLAUDE_CODE_SESSION_ID")
+    )
 
 
 def intake(stdin, plain=False, antigravity=False):
@@ -49,7 +55,7 @@ def intake(stdin, plain=False, antigravity=False):
             return 0
         cwd = event.get("cwd") or (event.get("workspacePaths") or ["."])[0]
         session = event.get("conversationId") if is_agy else event.get("session_id")
-        if (plain or is_agy) and not session:
+        if not session:
             session = _session()
         store = Store(cwd)
         task = store.create(match[1].strip(), session=session)
@@ -66,6 +72,11 @@ def intake(stdin, plain=False, antigravity=False):
             )
         elif plain:  # Codex adds a hook's plain standard output to the context
             print(note)
+            root = os.environ.get("MYHARNESS_PLUGIN_ROOT")
+            if root:
+                # The desktop skill catalog can omit the plugin component of the cache path.
+                print(f"Harness skill: {Path(root) / 'codex-skills/harness/SKILL.md'}")
+                print(f"Harness launcher: {Path(root) / 'scripts/harness'}")
         else:
             print(
                 json.dumps(
@@ -82,7 +93,7 @@ def intake(stdin, plain=False, antigravity=False):
     return 0
 
 
-FINAL = ("approved", "needs_attention", "stopped")
+FINAL = ("approved", "needs_attention", "stopped", "amended")
 DECIDED = ("approved", "needs_attention")
 WAIT = 540  # under the 10-minute limit of an agent's shell command
 EXIT = {"approved": 0, "needs_attention": 2, "stopped": 3}
@@ -112,13 +123,24 @@ def is_worker(pid, task=None):
 
 
 def _worker(store, task):
-    try:
-        pid = int((store.folder(task) / "worker.pid").read_text())
-    except (OSError, ValueError):
+    import fcntl
+
+    folder = store.folder(task)
+    status = store.get(task)["status"]
+    if status == "running":
+        # A foreground run has no launcher pid. Its worker lock is also
+        # authoritative when process inspection is unavailable or a pid was reused.
+        with (folder / "worker.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
         return None
-    # A worker is queued before its pid is published. A stale live pid alone
-    # cannot prove ownership when the platform does not allow process inspection.
-    if store.get(task)["status"] not in ("queued", "running"):
+    if status != "queued":
+        return None
+    try:
+        pid = int((folder / "worker.pid").read_text())
+    except (OSError, ValueError):
         return None
     return pid if is_worker(pid, task) else None
 
@@ -130,7 +152,10 @@ def _report(result, as_json, store):
         print(stop["remedy"], file=sys.stderr)
     else:
         print(json.dumps(result, indent=2) if as_json else compact(result))
-    print(f"details: {store.folder(result['task']) / 'result.json'}")
+    if result.get("receipt_unavailable"):
+        print(f"Result file unavailable. Use `harness status {result['task']}`.")
+    else:
+        print(f"details: {store.folder(result['task']) / 'result.json'}")
     if result.get("pending_message"):
         print(result["pending_message"], file=sys.stderr)
     return EXIT[result["status"]]
@@ -194,7 +219,7 @@ def announce(task, folder):
 def wait_for(store, task, seconds, as_json=False, offset=None, plugin_wait=False):
     """Wait for the task's result, printing its progress lines from `offset` (default: where the
     last wait stopped) as they arrive."""
-    deadline = time.time() + seconds
+    deadline = time.monotonic() + seconds
     folder = store.folder(task)
     announce(task, folder)
     printer = _Printer(folder, _seen(folder) if offset is None else offset)
@@ -212,11 +237,13 @@ def wait_for(store, task, seconds, as_json=False, offset=None, plugin_wait=False
             log = store.folder(task) / "worker.log"
             print(f"task {task}: not running and no result; see {log}", file=sys.stderr)
             return 3
-        if time.time() >= deadline:
+        if time.monotonic() >= deadline:
             pending = plugin_wait and not as_json
             suffix = " --plugin-wait" if pending else ""
-            stages = store.events(task)
-            last = stages[-1]["stage"] if stages else "starting"
+            last = printer.stage
+            if not last:
+                stages = store.events(task)
+                last = stages[-1]["stage"] if stages else "starting"
             print(
                 f"task {task}: still running (last stage: {last}); run "
                 f"`harness wait {task} --wait {seconds}{suffix}` the same way to keep waiting"
@@ -265,9 +292,12 @@ def watch(store, task, interval=1.0):
                 for record in new:
                     print(progress.line(record), flush=True)
             if final:
-                status = json.loads(row["result"])["status"]
+                result = json.loads(row["result"])
+                status = result["status"]
                 if not tty:
                     print(f"task {task}: {status.upper()}", flush=True)
+                if result.get("pending_message"):
+                    print(result["pending_message"], file=sys.stderr)
                 return EXIT[status]
             running = row["status"] in ("queued", "running")
             idle = idle + 1 if running and not _worker(store, task) else 0
@@ -286,8 +316,10 @@ def start_worker(store, task, repo, args):
 
     with (store.folder(task) / "start.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if _worker(store, task):
+            return False
         row = store.get(task)
-        if _worker(store, task) or (
+        if (
             row["status"] in DECIDED
             and row["result"]
             and not json.loads(row["result"]).get("pending_revision")
@@ -408,10 +440,10 @@ def main(argv=None):
     c = sub.add_parser("context", help="print the context packet a writer would get")
     c.add_argument("task", nargs="?", help="task id (default: the request on stdin)")
     c.add_argument("--repository", type=Path)
-    d = sub.add_parser("diagram", help="print a task's solution: cause, fix, proof, files")
+    d = sub.add_parser("diagram", help="explain behavior, examples, verification and changed files")
     d.add_argument("task", nargs="?", help="task id (default: the latest task)")
     d.add_argument("--repository", type=Path)
-    d.add_argument("--mermaid", action="store_true", help="output Mermaid flowchart syntax")
+    d.add_argument("--mermaid", action="store_true", help="export the static file graph as Mermaid")
     d.add_argument("--json", action="store_true", help="output structured diagram JSON")
     d.add_argument("--flow", action="store_true", help="print the file-level flow instead")
     ev = sub.add_parser(
@@ -500,23 +532,23 @@ def main(argv=None):
             if not task:
                 raise Stop("unknown_task", "no tasks yet")
             folder = store.folder(task)
+            row = store.get(task)
+            res = json.loads(row["result"]) if row.get("result") else {}
             data = diagram.read(folder)
-            if data is None:
-                row = store.get(task)
-                res = json.loads(row["result"]) if row.get("result") else {}
+            identity = {key: (res or row).get(key) for key in ("attempt", "revision")}
+            if data is None or not diagram.matches_attempt(identity, data):
                 data = diagram.build(
                     repo,
+                    identity=identity,
                     base=res.get("base"),
                     commit=res.get("commit"),
                     changed=res.get("files"),
                     analysis=res.get("root_cause") or res.get("analysis") or "",
                     tests=res.get("tests"),
-                    findings=res.get("open_findings") or res.get("findings"),
+                    findings=res.get("open_findings", res.get("findings")),
                     stage="verified" if res else "live",
                 )
-            row = store.get(task)
-            done = json.loads(row["result"]) if row.get("result") else {}
-            data["solution"] = done.get("solution") or diagram.solution(data, done or None)
+            data["solution"] = res.get("solution") or diagram.solution(data, res or None)
             if args.json:
                 print(json.dumps(data, indent=2))
             elif args.mermaid:
@@ -524,7 +556,11 @@ def main(argv=None):
             elif args.flow:
                 print("\n".join(data.get("ascii") or ["(no modified files yet)"]))
             else:
-                print("\n".join(diagram.solution_lines(data["solution"])))
+                lines = diagram.solution_lines(data["solution"])
+                if sys.stdout.isatty():
+                    width = max(20, shutil.get_terminal_size().columns)
+                    lines = [textwrap.fill(line, width, subsequent_indent="  ") for line in lines]
+                print("\n".join(lines))
             return 0
         if args.cmd == "evolve":
             if args.reject:
@@ -610,7 +646,12 @@ def main(argv=None):
         try:
             result = run.execute()  # records a stopped result itself before raising
         finally:
-            (store.folder(task) / "worker.pid").unlink(missing_ok=True)
+            pid_file = store.folder(task) / "worker.pid"
+            try:
+                if pid_file.read_text().strip() == str(os.getpid()):
+                    pid_file.unlink(missing_ok=True)
+            except FileNotFoundError:
+                pass  # foreground runs have no launcher pid
         return _report(result, args.json, store)
     except Stop as stop:
         print(f"harness stopped ({stop.kind}): {stop}\n{stop.remedy}", file=sys.stderr)

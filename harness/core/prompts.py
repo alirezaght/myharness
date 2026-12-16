@@ -30,6 +30,8 @@ CHANGE:
 - REUSE: the existing code it uses instead of adding
 For a meaningful branch, sequence or state change, add one short line before TEST_COMMAND.
 Use real examples. Omit unsupported claims. Use up to four pairs, in order for a sequence.
+For competing actors, name each actor in order. If known, add "before" pairs for the old
+sequence and use "cases" for the actual new order, including waits and skipped work.
 FLOW: {{"kind":"branch|sequence|state","input":"trigger","rule":"decision",\
 "cases":[["condition or actor","outcome or action"]],"same":"unchanged behavior",\
 "refs":["path:line"]}}

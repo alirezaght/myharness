@@ -129,6 +129,7 @@ class Store:
                 row["spec"].rstrip() + "\n\nClarified with the developer:\n" + text.strip() + "\n"
             )
             db.execute("update tasks set spec=?,revision=revision+1 where id=?", (spec, task))
+            folder = self.folder(task)
             if row["result"] and row["status"] not in ("running", "queued"):
                 prior = json.loads(row["result"])
                 prior.setdefault("revision", row["revision"])
@@ -136,15 +137,25 @@ class Store:
                 self._pending(prior, row["revision"] + 1)
                 self._publish(db, task, prior, "amended")
                 # The finished progress view is the notification channel for native clients.
-                path = self.folder(task) / "progress.view.json"
+                path = folder / "progress.view.json"
                 if path.exists():
                     try:
                         view = json.loads(path.read_text())
-                        view.update(head="NEEDS_ATTENTION · amendment pending")
+                        view.update(head=f"{prior['status'].upper()} · {prior['pending_message']}")
+                        if prior.get("receipt_unavailable"):
+                            view["receipt"] = prior
+                        else:
+                            view.pop("receipt", None)
                         self._replace(path, view)
+                        # The terminal also follows the append-only log. Keep the
+                        # duration of the completed worker when announcing the edit.
+                        if (folder / "progress.log").is_symlink():
+                            raise OSError("invalid progress log")
+                        with (folder / "progress.log").open("a") as out:
+                            event = dict(kind="final", text=view["head"], t=view.get("t", 0))
+                            out.write(json.dumps(event) + "\n")
                     except (OSError, ValueError, AttributeError):
                         pass
-            folder = self.folder(task)
             tmp = folder / "spec.tmp"
             tmp.write_text(spec)
             tmp.replace(folder / "spec.md")
@@ -308,8 +319,17 @@ class Store:
         from . import diagram
 
         data = diagram.read(self.folder(task))
-        result["solution"] = diagram.solution(data, result)
-        self._replace(self.folder(task) / "result.json", result)
+        try:
+            result["solution"] = diagram.solution(data, result)
+        except Exception:  # noqa: BLE001 - a damaged optional view cannot invalidate a receipt
+            result["solution"] = None
+        result.pop("receipt_unavailable", None)
+        try:
+            self._replace(self.folder(task) / "result.json", result)
+        except OSError:
+            # Keep the authoritative receipt in SQLite. Notify file readers
+            # explicitly so they never wait indefinitely or show an old result.
+            result["receipt_unavailable"] = True
         db.execute(
             "update tasks set status=?, result=? where id=?", (status, json.dumps(result), task)
         )
