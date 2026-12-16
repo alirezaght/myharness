@@ -37,7 +37,13 @@ config:
     padding: 8
 ---
 flowchart TD
-    run["harness run"] --> guide["Context graph<br/>and writer brief"]
+    request["Record request<br/>and check context"] --> gap{"Any open choices?"}
+    gap -->|Yes| ask(["Host interview<br/>Ask one question"])
+    ask -->|Your answer| amend["harness amend<br/>Save question and answer"]
+    amend --> gap
+    gap ---->|No| run["harness run<br/>Load the original request<br/>and any recorded answers"]
+    run -.-> guide["Writer brief<br/>with graph context"]
+    run -.-> packet
     guide --> writer(["Model · Writer"])
     writer --> capture["Capture changes in Git"]
 
@@ -59,7 +65,8 @@ flowchart TD
     decide -->|Finish| report["Report and save findings"]
 ```
 
-Rounded nodes mark model calls. Rectangles and the diamond mark steps that run in code.
+Rounded nodes mark model calls. The dotted arrows show how the original request and any
+interview answers reach both the writer’s brief and the reviewer’s packet.
 The five static checks look for signals in the captured change. Their cited questions join the
 diff and graph context in the packet for the independent, tool-free reviewer. Scoped tests use a
 frozen copy of the capture and run alongside review when both are available. With `--mutants`,
