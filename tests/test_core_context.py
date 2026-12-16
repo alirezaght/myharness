@@ -1,7 +1,11 @@
 """The governed context graph: what it selects, what it never reads, how it stays fresh, and what
 earlier tasks teach later ones."""
 
+import json
+import os
+import re
 import subprocess
+import sys
 import textwrap
 
 import pytest
@@ -160,6 +164,146 @@ def test_facts_are_cached_by_blob_and_a_changed_file_is_read_again(repo):
     assert "restock" in second.by_name
 
 
+def test_route_candidates_match_request_methods_and_ignore_literals(repo):
+    routes = textwrap.dedent("""\
+        @app.get("/widgets/<int:item_id>")
+        def list_widgets(item_id):
+            return item_id
+
+        @app.delete("/widgets/<int:item_id>")
+        def delete(item_id):
+            return item_id
+    """)
+    (repo / "routes.py").write_text(routes)
+    (repo / "tests/test_routes.py").write_text(
+        textwrap.dedent("""\
+        from routes import delete
+
+        def test_get(client):
+            assert client.get("/widgets/42")
+
+        def test_literal():
+            assert "/widgets/42".startswith("/")
+
+        def test_map_lookup():
+            assert {"/widgets/42": True}.get("/widgets/42")
+
+        def test_remove_other(client):
+            assert client.delete("/totally-unrelated")
+
+        def test_unresolved_request(client, other_url):
+            assert client.delete(other_url)
+
+        def test_direct_call(client, other_url):
+            assert client.delete(other_url)
+            assert delete(42)
+
+        def test_delete(client):
+            assert client.delete(f"/widgets/{42}?purge=1")
+
+        def test_request(client):
+            assert client.request("DELETE", "/widgets/42?purge=1")
+    """)
+    )
+    (repo / "tests/widgets.test.js").write_text(
+        textwrap.dedent("""\
+        test("js_delete", () => client.delete("/widgets/42?purge=1"));
+        test("js_literal", () => 'client.delete("/widgets/42")');
+        test("js_comment", () => {
+            // client.delete("/widgets/42");
+            return true;
+        });
+    """)
+    )
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "routes")
+    base = git(repo, "rev-parse", "HEAD")
+    (repo / "routes.py").write_text(
+        routes.replace(
+            "delete(item_id):\n    return item_id",
+            "delete(item_id):\n    return None",
+        )
+    )
+    git(repo, "commit", "-qam", "change delete")
+    head = git(repo, "rev-parse", "HEAD")
+    store = Store(repo)
+    test_path = "tests/test_routes.py"
+    old_facts = context.python_facts((repo / test_path).read_text())
+    for symbol in old_facts["symbols"]:
+        symbol.pop("requests")
+        symbol.pop("unresolved_requests")
+        symbol["strings"] = ["/widgets/42"]
+    old_key = f"3:{git(repo, 'rev-parse', f'{head}:{test_path}')}:py"
+    with store._db() as db:
+        db.executescript(context.SCHEMA)
+        db.execute("insert into context_facts values (?, ?)", (old_key, json.dumps(old_facts)))
+        previous_facts = context.python_facts((repo / test_path).read_text())
+        for symbol in previous_facts["symbols"]:
+            symbol.pop("unresolved_requests")
+            if symbol["name"] == "test_remove_other":
+                symbol["calls"] = ["delete"]
+        previous_key = f"4:{git(repo, 'rev-parse', f'{head}:{test_path}')}:py"
+        db.execute(
+            "insert into context_facts values (?, ?)", (previous_key, json.dumps(previous_facts))
+        )
+    graph = context.Graph(store, repo, head)
+    for symbol, expected in (
+        ("delete", ["test_direct_call", "test_delete", "test_request", "js_delete"]),
+        ("list_widgets", ["test_get"]),
+    ):
+        assert [t.qual for t in graph.tests_for([f"routes.py::{symbol}"])] == expected
+    writer, _ = context.writer_packet(store, repo, head, "delete", graph=graph)
+    reviewer, _ = context.reviewer_packet(store, repo, base, head, graph=graph)
+    for packet in (writer, reviewer):
+        assert "Inferred test candidates" in packet
+        assert all(
+            name in packet
+            for name in ("test_direct_call", "test_delete", "test_request", "js_delete")
+        )
+        assert all(
+            name not in packet
+            for name in (
+                "test_get",
+                "test_literal",
+                "test_map_lookup",
+                "test_remove_other",
+                "test_unresolved_request",
+                "js_literal",
+                "js_comment",
+            )
+        )
+
+
+def test_writer_chooses_the_same_tied_tests_across_hash_seeds(repo):
+    (repo / "policy.py").write_text("def allowed(age):\n    return age >= 18\n")
+    (repo / "test_policy.py").write_text(
+        "from policy import allowed\n\n"
+        + "".join(
+            f"def test_adult_{age}():\n    assert allowed({age})\n\n" for age in range(18, 33)
+        )
+    )
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "policy")
+    head = git(repo, "rev-parse", "HEAD")
+    script = textwrap.dedent("""\
+        import sys
+        from pathlib import Path
+        from harness.core import context
+        from harness.core.store import Store
+        repo, head = Path(sys.argv[1]), sys.argv[2]
+        print(context.writer_packet(Store(repo), repo, head, "allowed")[0])
+    """)
+    for seed in ("1", "2"):
+        packet = subprocess.check_output(
+            [sys.executable, "-c", script, str(repo), head],
+            env={**os.environ, "PYTHONHASHSEED": seed},
+            text=True,
+        )
+        assert re.findall(r"\btest_adult_\d+", packet) == [
+            f"test_adult_{age}" for age in range(18, 28)
+        ]
+
+
 def test_packets_stay_within_their_budget(repo):
     store = Store(repo)
     many = "".join(f"def quantity_rule_{i}(item):\n    return item\n\n" for i in range(400))
@@ -227,7 +371,9 @@ def test_correction_prioritizes_current_helper_and_template_within_budget(repo):
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "first")
     first = git(repo, "rev-parse", "HEAD")
-    (repo / "helper.py").write_text("def apply_filter(value):\n    return value.strip()\n")
+    flags = ", ".join(f"k{i}=True" for i in range(20))
+    revised = f"    return dict({flags}, selected=value.strip())"
+    (repo / "helper.py").write_text(f"def apply_filter(value):\n{revised}\n")
     git(repo, "commit", "-qam", "correction")
     final = git(repo, "rev-parse", "HEAD")
     (repo / "view.astro").write_text("UNCOMMITTED")
@@ -239,7 +385,7 @@ def test_correction_prioritizes_current_helper_and_template_within_budget(repo):
     text, stats = context.reviewer_packet(
         store, repo, base, final, since=first, concerns=concerns, budget=1800
     )
-    assert text.count("<button>Apply</button>") == 1 and "return value.strip()" in text
+    assert text.count("<button>Apply</button>") == 1 and revised in text
     assert "def apply_filter(value)" in text and "view.astro:1-3" in text
     assert not any(token in text for token in ("UNCOMMITTED", "hunter2", "quantity_vendor"))
     assert 0 < stats["recheck_chars"] <= 720 and len(text) == stats["chars"] <= 1800
@@ -272,3 +418,56 @@ def test_missing_or_ambiguous_correction_references_do_not_guess_a_package(repo)
     assert "unverified" in text and "Recalculate" in text
     assert "hunter2" not in text and "rules.py" not in text
     assert 0 < stats["recheck_chars"] <= 480 and len(text) <= 1200
+
+
+def test_correction_keeps_secondary_definition_when_focus_does_not_fit(repo):
+    store = Store(repo)
+    (repo / "helper.py").write_text(
+        "# " + "x" * 300 + "\ndef keep_state(value):\n    return dict(value)\n"
+    )
+    (repo / "wide.astro").write_text("x" * 190 + "\n")
+    (repo / "template.astro").write_text("<button>Apply</button>\n")
+    (repo / "route.py").write_text(
+        "from helper import keep_state\n\ndef build_selected_widget_option(value):\n"
+        "    return keep_state({})\n"
+    )
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "first")
+    first = git(repo, "rev-parse", "HEAD")
+    (repo / "route.py").write_text(
+        "from helper import keep_state\n\ndef build_selected_widget_option(value):\n"
+        "    return keep_state(value)\n"
+    )
+    git(repo, "commit", "-qam", "correction")
+    final = git(repo, "rev-parse", "HEAD")
+    text, stats = context.reviewer_packet(
+        store,
+        repo,
+        first,
+        final,
+        since=first,
+        budget=500,
+        concerns=["Check wide.astro:1 and template.astro:1 and helper.py:1 and helper.py:3"],
+    )
+    assert "wide.astro" not in text
+    assert "template.astro:1-1" in text and "<button>Apply</button>" in text
+    assert text.count("return dict(value)") == 1
+    assert "Definitions the changed code calls" in text
+    assert 0 < stats["recheck_chars"] <= 200 and len(text) <= 500
+
+
+def test_correction_merges_a_citation_that_spans_two_source_ranges(repo):
+    (repo / "template.astro").write_text("".join(f"<p>item-{n:02}</p>\n" for n in range(1, 35)))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "template")
+    head = git(repo, "rev-parse", "HEAD")
+    text, _ = context.reviewer_packet(
+        Store(repo),
+        repo,
+        head,
+        head,
+        since=head,
+        concerns=["Inspect template.astro:5 and template.astro:20 and template.astro:12"],
+    )
+    assert "template.astro:1-25" in text
+    assert re.findall(r"<p>item-(\d+)</p>", text) == [f"{n:02}" for n in range(1, 26)]

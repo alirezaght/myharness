@@ -616,7 +616,7 @@ class Run:
                 commit,
                 self.task,
                 graph=self.graph(commit),
-                since=since if slim_recheck else None,
+                since=since,
                 concerns=[*(previous or []), *self.unverified, *[a[1] for a in answered or []]],
             ),
         )

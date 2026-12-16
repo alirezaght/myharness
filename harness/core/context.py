@@ -35,7 +35,7 @@ from . import files as classify
 from . import polyglot
 from .capture import git
 
-FACTS_VERSION = 3
+FACTS_VERSION = 5
 MAX_BYTES = 256_000
 MAX_FILES = 20_000
 WRITER_BUDGET = 6_000  # characters, about 1.5k tokens
@@ -196,11 +196,15 @@ _DEFS = [
     re.compile(r"^\s{2,}(?:async\s+)?(?:static\s+)?(\w+)\s*\([^)]*\)\s*\{\s*$"),
 ]
 _TEST_BLOCK = re.compile(r"""^\s*(?:it|test)(?:\.\w+)?\(\s*(['"`])(.+?)\1""")
-_ROUTE_CALL = re.compile(
-    r"""\.(get|post|put|patch|delete|route|all)\(\s*(['"`])(/[^'"`]*)\2""", re.IGNORECASE
+_ROUTE_VERBS = polyglot.HTTP_METHODS | {"route", "all"}
+_REQUEST_VERBS = polyglot.HTTP_METHODS | {"request"}
+_BODY_CALL = re.compile(
+    rf"""\.\s*(?P<verb>{"|".join(sorted(_ROUTE_VERBS))})\s*\("""
+    r"""\s*(?P<quote>['"`])(?P<path>/[^'"`\n]*)(?P=quote)"""
+    r"""|(?P<string>['"`])(?:\\.|(?!(?P=string))[^\\\n])*(?P=string)"""
+    r"""|//[^\n]*|\#[^\n]*|/\*[\s\S]*?\*/|(?P<call>\b[A-Za-z_]\w*)\s*\(""",
+    re.IGNORECASE,
 )
-_STRING = re.compile(r"""(['"`])((?:(?!\1)[^\\\n]){1,200})\1""")
-_CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
 
 
 # -- words --------------------------------------------------------------------------------------
@@ -250,6 +254,29 @@ def _fstring(node):
     )
 
 
+def _python_request(call, verb):
+    kwargs = {kw.arg: kw.value for kw in call.keywords}
+    position = 0
+    if verb == "request":
+        method = call.args[0] if call.args else kwargs.get("method")
+        if not isinstance(method, ast.Constant) or not isinstance(method.value, str):
+            return None
+        verb = method.value.lower()
+        position = 1
+    if verb not in polyglot.HTTP_METHODS:
+        return None
+    url = (
+        call.args[position] if len(call.args) > position else kwargs.get("url", kwargs.get("path"))
+    )
+    if isinstance(url, ast.JoinedStr):
+        path = _fstring(url)
+    elif isinstance(url, ast.Constant) and isinstance(url.value, str):
+        path = url.value
+    else:
+        return None
+    return (verb, path) if path.startswith("/") and len(path) <= 200 else None
+
+
 def python_facts(text):
     tree = ast.parse(text)
     lines = text.splitlines()
@@ -270,20 +297,23 @@ def python_facts(text):
                     if isinstance(t, ast.Name):
                         assigns.setdefault(t.id, child.lineno)
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                calls, loads, strings, local = set(), set(), set(), {}
+                calls, loads, requests, local = set(), set(), set(), {}
+                unresolved_requests = set()
                 for sub in _own(child):
                     if isinstance(sub, ast.Call):
                         f = sub.func
                         name = f.id if isinstance(f, ast.Name) else getattr(f, "attr", None)
-                        if name:
+                        if isinstance(f, ast.Attribute) and name.lower() in _REQUEST_VERBS:
+                            if isinstance(f.value, (ast.Dict, ast.DictComp)):
+                                continue
+                            if request := _python_request(sub, name.lower()):
+                                requests.add(request)
+                            else:
+                                unresolved_requests.add(name)
+                        elif name:
                             calls.add(name)
                     elif isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Load):
                         loads.add(sub.id)
-                    elif isinstance(sub, ast.Constant) and isinstance(sub.value, str):
-                        if 0 < len(sub.value) <= 200:
-                            strings.add(sub.value)
-                    elif isinstance(sub, ast.JoinedStr):
-                        strings.add(_fstring(sub))
                     elif isinstance(sub, (ast.Assign, ast.AnnAssign)):
                         targets = sub.targets if isinstance(sub, ast.Assign) else [sub.target]
                         for t in targets:
@@ -297,9 +327,24 @@ def python_facts(text):
                         decorators.append(dec_name)
                     if isinstance(d, ast.Call):
                         f = d.func
-                        verb = getattr(f, "attr", None) or getattr(f, "id", None) or ""
+                        verb = (getattr(f, "attr", None) or getattr(f, "id", None) or "").lower()
+                        verbs = [verb]
+                        if verb == "route":
+                            for kw in d.keywords:
+                                if kw.arg == "methods" and isinstance(
+                                    kw.value, (ast.List, ast.Tuple, ast.Set)
+                                ):
+                                    methods = [
+                                        el.value.lower()
+                                        for el in kw.value.elts
+                                        if isinstance(el, ast.Constant)
+                                        and isinstance(el.value, str)
+                                    ]
+                                    if methods and len(methods) == len(kw.value.elts):
+                                        verbs = methods
                         keys += [
-                            f"{verb} {a.value}"
+                            f"{method} {a.value}"
+                            for method in verbs
                             for a in d.args
                             if isinstance(a, ast.Constant) and isinstance(a.value, str)
                         ]
@@ -314,9 +359,10 @@ def python_facts(text):
                         end=child.end_lineno or child.lineno,
                         sig=lines[child.lineno - 1].strip()[:160],
                         doc=doc.strip().split("\n")[0][:160],
-                        calls=sorted(calls),
-                        loads=sorted(loads - calls)[:80],
-                        strings=sorted(strings)[:60],
+                        calls=sorted(calls | unresolved_requests),
+                        loads=sorted(loads - calls - unresolved_requests)[:80],
+                        requests=sorted(requests)[:60],
+                        unresolved_requests=sorted(unresolved_requests - calls),
                         keys=keys,
                         decorators=decorators,
                         assigns=local,
@@ -352,6 +398,12 @@ def generic_facts(text):
     for i, (n, name, kind, row) in enumerate(starts):
         end = (starts[i + 1][0] - 1) if i + 1 < len(starts) else len(lines)
         body = "\n".join(lines[n - 1 : end])
+        calls, routes = set(), []
+        for match in _BODY_CALL.finditer(body):
+            if match["verb"]:
+                routes.append((match["verb"].lower(), match["path"]))
+            elif match["call"] and match["call"] not in KEYWORDS:
+                calls.add(match["call"])
         symbols.append(
             dict(
                 name=name,
@@ -361,10 +413,12 @@ def generic_facts(text):
                 end=end,
                 sig=row.strip()[:160],
                 doc="",
-                calls=sorted({c for c in _CALL.findall(body) if c not in KEYWORDS} - {name}),
+                calls=sorted(calls - {name}),
                 loads=[],
-                strings=sorted({m[1] for m in _STRING.finditer(body)})[:60],
-                keys=[f"{m[1].lower()} {m[3]}" for m in _ROUTE_CALL.finditer(body)],
+                requests=sorted(
+                    {r for r in routes if r[0] in polyglot.HTTP_METHODS and len(r[1]) <= 200}
+                )[:60],
+                keys=[f"{verb} {path}" for verb, path in routes],
                 assigns={},
             )
         )
@@ -501,11 +555,12 @@ class Symbol:
     doc: str
     calls: list
     loads: list
-    strings: list
+    requests: list
     keys: list
     assigns: dict
     test: bool
     decorators: list = field(default_factory=list)
+    unresolved_requests: list = field(default_factory=list)
 
     @property
     def id(self):
@@ -513,9 +568,6 @@ class Symbol:
 
     def cite(self):
         return f"{self.path}:{self.line}"
-
-
-_ROUTE_VERBS = {"get", "post", "put", "patch", "delete", "route", "all", "head", "options"}
 
 
 def resolve_imports(path, raw_imports, blobs):
@@ -599,8 +651,7 @@ def resolve_imports(path, raw_imports, blobs):
     return targets
 
 
-def _route_pattern(key):
-    path = key.split(" ", 1)[-1]
+def _route_pattern(path):
     if not path.startswith("/"):
         return None
     parts = re.split(r"(<[^>]+>|\{[^}]+\}|:\w+)", path)
@@ -657,15 +708,18 @@ class Graph:
         self.callees, self.callers = defaultdict(list), defaultdict(list)
         self.covers, self.covered_by = defaultdict(set), defaultdict(set)
         routes = defaultdict(list)
+        route_ids = set()
         for target in self.symbols:
             if target.test:
                 continue
             for key in target.keys:
-                if pattern := _route_pattern(key):
-                    first = key.split(" ", 1)[-1][1:].partition("/")[0]
+                verb, _, path = key.partition(" ")
+                if verb in _ROUTE_VERBS and (pattern := _route_pattern(path)):
+                    first = path[1:].partition("/")[0]
                     # Non-literal first segments need the general matcher.
                     bucket = None if any(c in first for c in "<{:?") else first
-                    routes[bucket].append((target, pattern))
+                    routes[bucket].append((target, verb, pattern))
+                    route_ids.add(target.id)
         resolved = {}
         last_path = None
         for s in self.symbols:
@@ -680,19 +734,21 @@ class Graph:
                     if target is s:
                         continue
                     if s.test:
+                        if name in s.unresolved_requests and target.id in route_ids:
+                            continue
                         self.covers[s.id].add(target.id)
                         self.covered_by[target.id].add(s.id)
                     else:
                         self.callees[s.id].append(target)
                         self.callers[target.id].append(s)
             if s.test:
-                for text in s.strings:
-                    if not text.startswith("/"):
-                        continue
+                for method, text in s.requests:
                     first = text[1:].partition("?")[0].partition("/")[0]
                     for bucket in (first, None):
-                        for target, pattern in routes.get(bucket, ()):
-                            if pattern.fullmatch(text):
+                        for target, verb, pattern in routes.get(bucket, ()):
+                            if (verb == method or verb in ("route", "all")) and pattern.fullmatch(
+                                text
+                            ):
                                 self.covers[s.id].add(target.id)
                                 self.covered_by[target.id].add(s.id)
         self.by_id = {s.id: s for s in self.symbols}
@@ -798,7 +854,10 @@ class Graph:
         for sid in symbol_ids:
             for t in self.covered_by.get(sid, ()):
                 counts[t] += 1
-        return [self.by_id[t] for t, _ in counts.most_common()]
+        return sorted(
+            (self.by_id[t] for t in counts),
+            key=lambda t: (-counts[t.id], t.path, t.line, t.qual),
+        )
 
 
 # -- memory (written back after a run) ----------------------------------------------------------
@@ -976,18 +1035,20 @@ class _Budget:
         return True
 
     def section(self, title, lines, share=None):
-        if not lines:
-            return
+        heading = f"\n{title}"
         cap = self.left if share is None else min(self.left, share)
-        used, block = 0, []
+        cap -= len(heading) + 1
+        block = []
         for line in lines:
-            if used + len(line) + 1 > cap:
-                break
-            block.append(line)
-            used += len(line) + 1
-        if block and self.add(f"\n{title}"):
+            size = len(line) + 1
+            if size <= cap:
+                block.append(line)
+                cap -= size
+        if block:
+            self.add(heading)
             for line in block:
                 self.add(line)
+        return block
 
 
 HEADER = (
@@ -1085,7 +1146,7 @@ def writer_packet(store, repo, commit, request, task=None, budget=WRITER_BUDGET,
     b.add(HEADER.format(commit=commit[:10]))
     b.section("Most related code:", [_symbol_line(g, g.by_id[i]) for i in code], budget * 0.45)
     b.section("Sibling conventions:", sibling_conventions(g, files), budget * 0.1)
-    b.section("Tests that exercise it:", [f"- {t.cite()} {t.qual}" for t in tests], budget * 0.2)
+    b.section("Inferred test candidates:", [f"- {t.cite()} {t.qual}" for t in tests], budget * 0.2)
     b.section(
         "Decisions and findings from earlier tasks:",
         [_memory_line(m) for m in memory],
@@ -1178,22 +1239,28 @@ def _recheck_sources(g, changed, since, concerns):
             sym = min(around, key=lambda s: s.end - s.line)
             if sym.end - sym.line < EXCERPT_LINES:
                 start, end = sym.line, min(sym.end, len(rows))
-        for previous in ranges.setdefault(path, []):
-            if start <= previous[1] and end >= previous[0]:
-                previous[:] = [min(previous[0], start), max(previous[1], end)]
-                break
+        intervals = ranges.setdefault(path, [])
+        overlaps = [pair for pair in intervals if start <= pair[1] and end >= pair[0]]
+        if overlaps:
+            overlaps[0][:] = [
+                min(start, *(pair[0] for pair in overlaps)),
+                max(end, *(pair[1] for pair in overlaps)),
+            ]
+            for pair in overlaps[1:]:
+                intervals.remove(pair)
         else:
-            ranges[path].append([start, end])
-    snippets = []
+            intervals.append([start, end])
+    snippets = {}
     if unresolved:
-        snippets.append(
+        snippets[
             "Some prior references are ambiguous or unavailable in this capture. "
             "Treat unsupported claims as unverified."
-        )
+        ] = None
     for path, intervals in ranges.items():
         for start, end in intervals:
-            body = "\n".join(f"{i} {sources[path][i - 1][:180]}" for i in range(start, end + 1))
-            snippets.append(f"- {path}:{start}-{end}\n```\n{body}\n```")
+            rows = enumerate(sources[path][start - 1 : end], start)
+            body = "\n".join(f"{i} {row}" for i, row in rows)
+            snippets[f"- {path}:{start}-{end}\n```\n{body}\n```"] = (path, range(start, end + 1))
     return snippets
 
 
@@ -1287,14 +1354,19 @@ def reviewer_packet(
                 c.line,
             )
             callers.append(
-                f"- {c.path}:{hit} in {c.qual}: `{rows[hit - 1].strip()[:140]}` (calls {s.name})"
+                (
+                    c.path,
+                    hit,
+                    f"- {c.path}:{hit} in {c.qual}: "
+                    f"`{rows[hit - 1].strip()[:140]}` (calls {s.name})",
+                )
             )
     tests = g.tests_for([s.id for s in code])
     new_tests = {t.id for t in touched if t.test}
     files = set(changed)
     memory = recall(store, files, g.blobs, exclude_task=task)
     conventions = sibling_conventions(g, files)
-    focus = _recheck_sources(g, changed, since, concerns or []) if since else []
+    focus = _recheck_sources(g, changed, since, concerns or []) if since else {}
     if not (relied or shared or callers or tests or memory or conventions or focus):
         return "", dict(
             chars=0,
@@ -1308,21 +1380,37 @@ def reviewer_packet(
     b = _Budget(budget)
     b.add(HEADER.format(commit=commit[:10]))
     before = b.left
-    if focus:
-        b.section("Current code near the prior findings and correction:", focus, budget * 0.4)
+    shown = defaultdict(set)
+    for snippet in b.section(
+        "Current code near the prior findings and correction:", focus, budget * 0.4
+    ):
+        if focus[snippet] is not None:
+            path, lines = focus[snippet]
+            shown[path].update(lines)
     focus_chars = before - b.left
     b.section("Sibling conventions in changed files:", conventions, budget * 0.1)
     b.section(
         "Shared state the changed code uses (defined outside the diff):", shared[:10], budget * 0.15
     )
+    remaining = [
+        c
+        for c in relied
+        if not shown.get(c.path, set()).issuperset(
+            range(c.line, min(c.end + 1, c.line + EXCERPT_LINES))
+        )
+    ]
     b.section(
         "Definitions the changed code calls (not in the diff):",
-        [_excerpt(text_of(c.path), c) for c in relied[:8]],
+        [_excerpt(text_of(c.path), c) for c in remaining[:8]],
         budget * 0.4,
     )
-    b.section("Callers of changed code (outside the diff):", callers[:10], budget * 0.15)
     b.section(
-        "Tests that exercise the changed code:",
+        "Callers of changed code (outside the diff):",
+        [item for path, line, item in callers if line not in shown.get(path, ())][:10],
+        budget * 0.15,
+    )
+    b.section(
+        "Inferred test candidates for the changed code:",
         [
             f"- {t.cite()} {t.qual}{' (new or changed)' if t.id in new_tests else ''}"
             for t in tests[:15]

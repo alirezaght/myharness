@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from harness.core import checks, cli, mutants
+from harness.core import capture, checks, cli, context, mutants
 from harness.core.executor import Run, compact
 from harness.core.stops import Stop
 from harness.core.store import Store
@@ -76,6 +76,12 @@ FAKE = textwrap.dedent(f'''\
             if scenario == "flag-out-of-scope-kept" or (
                     scenario == "flag-out-of-scope" and len(writes) == 1):
                 reply += "\\nOUT_OF_SCOPE: the server should settle when its state changes"
+        elif scenario == "correction-context":
+            value = "{{}}" if len(writes) == 1 else "value"
+            Path("route.py").write_text(
+                f"from helper import keep_state\\n\\ndef option(value):\\n    return keep_state({{value}})\\n"
+            )
+            tests = None
         elif scenario.startswith("bloated"):
             # Round 1 adds a single-use helper and a comment that restates the code; round 2
             # removes them, breaks the suite (-break) or adds more (-grow).
@@ -225,7 +231,17 @@ FAKE = textwrap.dedent(f'''\
         rounds = review.split(",") if review in ("remove", "risk") or "," in review or "+" in review else []
         nth = len([c for c in calls if c["role"] == "reviewer"])
         owner = os.environ.get("FAKE_OWNERSHIP")
-        if nth <= len(rounds):
+        if review == "correction-context":
+            finding = dict(kind="risk", where="route.py:4",
+                           problem="Selected state is dropped.",
+                           fix="Preserve state using keep_state in helper.py:2 for template.astro:1.")
+            findings = [finding] if nth == 1 or "+    return keep_state(value)" not in prompt else []
+            unverified = [] if "<button data-selected={{option(value)}}>Apply</button>" in prompt else [
+                "Could not verify the consumer at template.astro:1."
+            ]
+            reply = json.dumps(dict(verdict="REQUEST_CHANGES" if findings else "APPROVE",
+                                    findings=findings, unverified=unverified))
+        elif nth <= len(rounds):
             problems = dict(remove="`_is_small` is a single-use helper and the comment restates the code.",
                             risk="the fee is read once per item in a loop.")
             reply = json.dumps(dict(verdict="REQUEST_CHANGES", findings=[dict(
@@ -512,7 +528,7 @@ def test_context_graph_feeds_both_roles_and_carries_findings_to_the_next_task(re
     assert result["status"] == "approved" and result["rounds"] == 2
     reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
     # the reviewer sees the tests that exercise the changed code, from the graph
-    assert "Tests that exercise the changed code:" in reviewers[0]["prompt"]
+    assert "Inferred test candidates for the changed code:" in reviewers[0]["prompt"]
     assert "test_calc.py:2 test_small (new or changed)" in reviewers[0]["prompt"]
     assert result["context"]["reviewers"] and result["context"]["remembered"] >= 2
     assert (store.folder(first) / "context-reviewer1.md").exists()
@@ -1287,6 +1303,57 @@ def test_a_re_review_gets_the_correction_diff(repo, monkeypatch):
     # only what round 2 changed: the edge tests it added, not round 1's whole change
     assert "+    assert fee(11) == 5" in delta and "+def fee(x):" not in delta
     assert "this diff decides" in second, "unrestated CHANGE lines are marked as older"
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_correction_reviewer_sees_current_helper_and_unchanged_consumer(repo, monkeypatch, partial):
+    root = repo["repo"]
+    (root / "route.py").write_text(
+        "from helper import keep_state\n\ndef option(value):\n    return {'selected': False}\n"
+    )
+    (root / "helper.py").write_text("def keep_state(value):\n    return dict(value)\n")
+    template = "<button data-selected={option(value)}>Apply</button>"
+    (root / "template.astro").write_text(template + "\n")
+    (root / "unrelated.astro").write_text("<button>Cancel</button>\n")
+    (root / "test_route.py").write_text(
+        "from route import option\n\ndef test_empty_option():\n    assert option({}) == {}\n"
+    )
+    capture.git(root, "add", "-A")
+    capture.git(root, "commit", "-qm", "consumer and helpers")
+    if partial:
+        review_diff_batches = capture.review_diff_batches
+
+        def first_review_truncated(*args):
+            reviewed = any(c["role"] == "reviewer" for c in calls(repo))
+            return review_diff_batches(*args, limit=60_000 if reviewed else 170)
+
+        monkeypatch.setattr(capture, "review_diff_batches", first_review_truncated)
+    monkeypatch.setenv("FAKE_SCENARIO", "correction-context")
+    monkeypatch.setenv("FAKE_REVIEW", "correction-context")
+    _, _, run = execute(repo)
+    result = run.execute()
+    assert result["rounds"] == 2 and result["status"] == "approved"
+    assert [c["role"] for c in calls(repo)] == ["writer", "reviewer", "writer", "reviewer"]
+    first, second = [c["prompt"] for c in calls(repo) if c["role"] == "reviewer"]
+    assert template not in first
+    assert ("## Diff\n" in second) is partial
+    assert ("## Whole change summary\n" in second) is not partial
+    assert ("-    return {'selected': False}" in second) is partial
+    assert "-    return keep_state({})\n+    return keep_state(value)" in second
+    assert "route.py:3-4\n```\n3 def option(value):\n4     return keep_state(value)" in second
+    assert "helper.py:1-2\n```\n1 def keep_state(value):\n2     return dict(value)" in second
+    assert f"template.astro:1-1\n```\n1 {template}" in second
+    assert second.count("return dict(value)") == 1
+    assert "<button>Cancel</button>" not in second
+    assert ("review_partial" in {n["code"] for n in result["notes"]}) is partial
+    initial, correction = result["context"]["reviewers"]
+    assert (
+        initial["recheck_chars"] == 0 < correction["recheck_chars"] <= context.REVIEWER_BUDGET * 0.4
+    )
+    assert correction["chars"] <= context.REVIEWER_BUDGET
+    reviews = [stage for stage in result["stages"] if stage["stage"] == "review"]
+    assert [stage["unverified"] for stage in reviews] == [1, 0]
+    assert [stage["repeated"] for stage in reviews] == [0, 0]
 
 
 @pytest.mark.parametrize(

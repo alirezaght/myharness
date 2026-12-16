@@ -24,6 +24,8 @@ EXT_TO_LANG = {
     ".go": "go",
 }
 
+HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
+
 _TS_KEYWORDS = {
     "if",
     "for",
@@ -200,26 +202,44 @@ def _full_call_expr(node, src):
 
 
 def _extract_body_details(body_node, src, own_name):
-    calls, loads, strings, local_assigns = set(), set(), set(), {}
+    calls, loads, requests, local_assigns = set(), set(), set(), {}
     for sub in _walk(body_node):
         t = sub.type
         if t == "call_expression":
             cname = _call_name(sub, src)
+            if cname and cname.lower() in HTTP_METHODS:
+                fn = _child_by_field(sub, "function")
+                args = _child_by_field(sub, "arguments")
+                if fn is not None and fn.type in ("member_expression", "selector_expression"):
+                    arg = next(
+                        (
+                            ch
+                            for ch in getattr(args, "children", ())
+                            if ch.type not in ("(", "comment")
+                        ),
+                        None,
+                    )
+                    if arg is not None and arg.type in (
+                        "string",
+                        "template_string",
+                        "interpreted_string_literal",
+                        "raw_string_literal",
+                    ):
+                        path = _strip_quotes(_node_text(arg, src))
+                        if path.startswith("/") and len(path) <= 200:
+                            requests.add((cname.lower(), path))
+                            continue
             if cname and cname not in _TS_KEYWORDS and cname != own_name:
                 calls.add(cname)
         elif t in ("identifier", "property_identifier", "field_identifier"):
             name = _node_text(sub, src)
             if name and name not in _TS_KEYWORDS and name != own_name:
                 loads.add(name)
-        elif t in ("string", "string_fragment", "interpreted_string_literal", "raw_string_literal"):
-            val = _strip_quotes(_node_text(sub, src))
-            if 0 < len(val) <= 200:
-                strings.add(val)
         elif t in ("variable_declarator", "short_var_declaration", "assignment_expression"):
             lhs = _child_by_field(sub, "name") or _child_by_field(sub, "left")
             if lhs is not None and lhs.type == "identifier":
                 local_assigns.setdefault(_node_text(lhs, src), sub.start_point[0] + 1)
-    return sorted(calls), sorted(loads - calls)[:80], sorted(strings)[:60], local_assigns
+    return sorted(calls), sorted(loads - calls)[:80], sorted(requests)[:60], local_assigns
 
 
 def _is_test_symbol(name, lang):
@@ -248,7 +268,7 @@ def extract_facts(path, text, parser=None):
         line = node.start_point[0] + 1
         end = max(line, node.end_point[0] + 1)
         sig = lines[line - 1].strip()[:160] if 1 <= line <= len(lines) else name
-        calls, loads, strings, local = _extract_body_details(body_node or node, src, name)
+        calls, loads, requests, local = _extract_body_details(body_node or node, src, name)
         symbols.append(
             dict(
                 name=name,
@@ -260,7 +280,7 @@ def extract_facts(path, text, parser=None):
                 doc="",
                 calls=calls,
                 loads=loads,
-                strings=strings,
+                requests=requests,
                 keys=[],
                 decorators=[],
                 assigns=local,
