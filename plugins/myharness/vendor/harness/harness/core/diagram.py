@@ -19,6 +19,7 @@ from .capture import git
 FILE = "progress.diagram.json"
 MAX_NEIGHBORS = 6
 MAX_CHANGED = 12
+SOLUTION_VERSION = 1
 
 
 def _short_label(path):
@@ -203,7 +204,9 @@ def to_ascii(nodes, edges, change_info):
 
 
 def _first(text):
-    return re.sub(r"^[-\s]+", "", " ".join(str(text or "").split()))
+    if not isinstance(text, str):
+        return ""
+    return re.sub(r"^[-\s]+", "", " ".join(text.split()))[:1600]
 
 
 def _flow(raw):
@@ -239,6 +242,9 @@ def _flow(raw):
         cases=cases,
         refs=[],
     )
+    for key in ("question", "answer", "changed", "tradeoff"):
+        if value := plain(raw.get(key)):
+            flow[key] = value
     if raw["kind"] == "sequence" and (before := pairs(raw.get("before"))):
         flow["before"] = before
     if isinstance(raw.get("refs"), list):
@@ -358,34 +364,49 @@ def evidence(tests, result=None):
 
 
 def matches_attempt(meta, artifact):
-    """A missing revision is allowed for older views. An explicit conflict never is."""
-    if not isinstance(meta, dict) or not meta.get("attempt"):
-        return True
-    return (
-        isinstance(artifact, dict)
-        and artifact.get("attempt") == meta["attempt"]
-        and (
-            meta.get("revision") is None
-            or artifact.get("revision") is None
-            or meta["revision"] == artifact["revision"]
-        )
+    """A legacy view can omit task or revision. Reject an explicit conflict."""
+    meta = meta if isinstance(meta, dict) else {}
+    artifact = artifact if isinstance(artifact, dict) else {}
+    return (not meta.get("attempt") or artifact.get("attempt") == meta["attempt"]) and all(
+        meta.get(k) is None or artifact.get(k) is None or meta[k] == artifact[k]
+        for k in ("task", "revision")
+    )
+
+
+def matches_capture(expected, artifact):
+    if not isinstance(artifact, dict) or not matches_attempt(expected, artifact):
+        return False
+    expected_round = expected.get("round", expected.get("rounds"))
+    artifact_round = artifact.get("round", artifact.get("rounds"))
+    return (expected_round is None or artifact_round == expected_round) and (
+        expected.get("commit") is None or artifact.get("commit") == expected["commit"]
     )
 
 
 def solution(data, result=None):
+    """Normalize the current capture or a saved explanation into the shared view."""
     data = data if isinstance(data, dict) else {}
     res = result if isinstance(result, dict) else {}
-    if (
-        not matches_attempt(res, data)
-        or (res.get("commit") and data.get("commit") and data["commit"] != res["commit"])
-        or (res.get("task") and data.get("task") and data["task"] != res["task"])
-    ):
+    if not matches_capture(res, data):
         data = {}
-    change = data.get("change") if isinstance(data.get("change"), dict) else {}
-    if not data.get("attempt"):
-        change = change or _parse_change(res.get("root_cause") or "")
+    source = res if "solution" in res else data
+    saved = source.get("solution")
+    if (
+        not isinstance(saved, dict)
+        or type(saved.get("version")) is not int
+        or saved["version"] != SOLUTION_VERSION
+        or not matches_capture(source, saved)
+        or not matches_capture(res, saved)
+    ):
+        saved = {}
+    change = res.get("change")
+    if not isinstance(change, dict):
+        change = _parse_change(res.get("root_cause"))
+    if not change and isinstance(data.get("change"), dict):
+        change = data["change"]
     nodes = data["nodes"] if isinstance(data.get("nodes"), list) else []
-    files = data["files"] if isinstance(data.get("files"), list) else []
+    files = saved.get("files", data.get("files"))
+    files = files if isinstance(files, list) else []
     files = files or [
         dict(
             name=n.get("path") or n.get("label", ""),
@@ -412,10 +433,9 @@ def solution(data, result=None):
     if not res and data.get("review"):
         proof = proof[:-1] + evidence(None, dict(review=data["review"]))[1:2]
     identity = {
-        k: res.get(k, data.get(k)) for k in ("task", "attempt", "revision", "commit", "round")
+        k: res.get(k, saved.get(k, data.get(k))) for k in ("task", "attempt", "revision", "commit")
     }
-    if res.get("rounds") is not None:
-        identity["round"] = res["rounds"]
+    identity["round"] = res.get("round", res.get("rounds", saved.get("round", data.get("round"))))
     if res.get("pending_revision"):
         phase = "amendment pending"
     elif any(
@@ -425,26 +445,27 @@ def solution(data, result=None):
     elif res.get("stop"):
         phase = "stopped"
     else:
-        phase = "complete" if res else data.get("stage", "live")
-    fix = _first(change.get("CHANGE")) or _first(change.get("CHOICE"))
-    cause = _first(change.get("CAUSE"))
+        phase = "complete" if res else _first(data.get("stage")) or "live"
+    fix = _first(saved.get("fix")) or _first(change.get("CHANGE")) or _first(change.get("CHOICE"))
+    cause = _first(saved.get("cause")) or _first(change.get("CAUSE"))
     size = ""
     stats = res.get("size") or res
     if isinstance(stats, dict) and stats.get("added") is not None:
         size = f"+{stats['added']} −{stats.get('removed') or 0} lines"
-    flow = _flow(data.get("flow"))
+    flow = _flow(saved.get("flow") if "solution" in source else data.get("flow"))
     return dict(
-        version=1,
+        version=SOLUTION_VERSION,
         **identity,
         phase=phase,
+        provisional=not res,
         flow=flow,
         ready=bool(cause or fix or res or flow),
         counts=dict(total=len(files), source=len(files) - test_count, tests=test_count),
         cause=cause,
-        owner=_first(change.get("OWNER")),
+        owner=_first(saved.get("owner")) or _first(change.get("OWNER")),
         fix=fix,
-        place=_first(change.get("PLACE")),
-        reuse=_first(change.get("REUSE")),
+        place=_first(saved.get("place")) or _first(change.get("PLACE")),
+        reuse=_first(saved.get("reuse")) or _first(change.get("REUSE")),
         proof=proof,
         files=files,
         size=size,
@@ -453,33 +474,46 @@ def solution(data, result=None):
 
 def solution_lines(sol):
     """The compact explanation shared with the terminal hosts."""
-    if not sol["ready"]:
+    if not sol.get("ready"):
         return [
             "Updating explanation…"
             if sol.get("phase") == "updating"
             else "Waiting for the writer’s explanation…"
         ]
-    out = [f"How it works · {sol.get('phase', 'live')}"]
+    phase = sol.get("phase", "live")
+    if sol.get("round"):
+        phase += f" · round {sol['round']}"
+    out = [f"How it works · {phase}"]
     flow = sol.get("flow")
     if flow:
-        out.extend([flow["input"], flow["rule"]])
+        if flow.get("question"):
+            out.append(flow["question"])
+        out.extend([flow.get("answer") or flow["rule"], "Example · " + flow["input"]])
+        if flow.get("answer") and flow["answer"] != flow["rule"]:
+            out.append("Decision · " + flow["rule"])
         if flow.get("before"):
             out.append("Before")
             for i, (actor, action) in enumerate(flow["before"], 1):
                 out.append(f"{i}. {actor} → {action}")
             out.append("After")
         for i, (label, outcome) in enumerate(flow["cases"], 1):
-            prefix = f"{i}. " if flow["kind"] == "sequence" else "• "
-            out.append(f"{prefix}{label} → {outcome}")
+            out.append(f"{i}. {label} → {outcome}")
+        if flow.get("changed"):
+            out.append("Changed · " + flow["changed"])
         if flow["same"]:
             out.append("Unchanged · " + flow["same"])
+        if flow.get("tradeoff"):
+            out.append("Trade-off · " + flow["tradeoff"])
         if flow["refs"]:
             out.append("Source · " + ", ".join(flow["refs"]))
     else:
         out.append(sol["fix"] or sol["cause"] or "No explanation supplied.")
         if sol["place"] or sol["owner"]:
             out.append(sol["place"] or sol["owner"])
-    out.append("Checks · " + " · ".join(p["text"] for p in sol["proof"]))
+    if sol["proof"]:
+        first, *rest = sol["proof"]
+        out.append("Checks · " + first["text"])
+        out.extend(p["text"] for p in rest)
     if sol["files"]:
         counts = sol["counts"]
         out.append(

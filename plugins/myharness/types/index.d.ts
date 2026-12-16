@@ -13,6 +13,7 @@ export type Card = {
   plan?: string
   proof?: { text: string; tone: 'ok' | 'bad' | 'wait' }[]
   files?: { name: string; added: number; removed: number }[]
+  mermaid?: string
   attempt?: string
   round?: number
   phase?: string
@@ -21,6 +22,10 @@ export type Card = {
     kind: 'branch' | 'sequence' | 'state'
     input: string
     rule: string
+    question?: string
+    answer?: string
+    changed?: string
+    tradeoff?: string
     cases: [string, string][]
     before?: [string, string][]
     same: string

@@ -151,6 +151,11 @@ def test_before_the_writer_states_a_cause_there_is_no_solution_to_draw():
     assert diagram.solution(None)["ready"] is False
 
 
+def test_terminal_explanation_uses_live_phase_for_malformed_stage():
+    sol = diagram.solution(dict(stage={}, round=1, change={"CHANGE": "Rename the label"}))
+    assert diagram.solution_lines(sol)[:2] == ["How it works · live · round 1", "Rename the label"]
+
+
 def test_progress_generic_tools_on_edit_and_render_box(tmp_path):
     edited = []
     p = progress.Progress(tmp_path, meta={"writer_model": "opus", "reviewer_model": "fable"})
@@ -192,7 +197,8 @@ def test_progress_generic_tools_on_edit_and_render_box(tmp_path):
     assert box[0].startswith("╭") and box[-1].startswith("╰")
     assert "opus → fable" in joined
     assert "How it works" in joined and "cap the amount" in joined
-    assert "billing.py +2 −0" in joined and "Tests pass · Review pending" in joined
+    assert "billing.py +2 −0" in joined
+    assert "Checks · Tests pass" in joined and "Review pending" in joined
 
 
 def test_foreground_run_announces_live_writes_diagram_and_cli_diagram_works(
@@ -483,7 +489,14 @@ def test_both_browser_views_render_the_same_untrusted_cases_and_all_files():
             kind="branch",
             input="Send <b>again</b>",
             rule="Check ID",
-            cases=[["First", "Send"], ["Seen", "Skip"]],
+            question="When is the filter sent?",
+            cases=[
+                ["On", "Send the filter"],
+                ["Off", "Omit the filter"],
+                ["Shared link without access", "Omit the filter"],
+                ["Save an alert", "Save without the filter"],
+            ],
+            changed="The filter depends on recipient access",
             same="Amount",
             refs=["src/0/same.py:1"],
         ),
@@ -507,7 +520,9 @@ console.log(root.innerHTML)
         )
         html = subprocess.check_output(["node", "-e", js, json.dumps(fixture)], text=True)
         assert "Send &lt;b&gt;" in html and "20 changed files" in html
-        assert "First" in html and "Skip" in html and "src/19/same.py" in html
+        assert "When is the filter sent?" in html and "Changed" in html
+        assert "Shared link without access" in html and "Save without the filter" in html
+        assert "src/19/same.py" in html
         assert "aria-pressed" in html and "Tests pending" in html
         assert "Possible concurrent edits" in html and "&lt;i&gt;version.txt" in html
         output.append(html)
@@ -660,6 +675,16 @@ def test_stale_revision_stays_out_of_the_live_view_and_archived_history(tmp_path
     assert snap["final"] and snap["summary"]["status"] == "stopped" and not snap["diagram"]
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node to execute sidecar main.mjs")
+def test_agy_without_a_diagram_distinguishes_the_first_round_from_a_correction(tmp_path, history):
+    store, task, _, _, _ = history
+    path = store.folder(task) / progress.VIEW
+    view = json.loads(path.read_text())
+    for round_, phase in [(1, "live"), (2, "updating")]:
+        path.write_text(json.dumps(dict(view, round=round_)))
+        assert sidecar(tmp_path, task)["snapshot"]["solution"]["phase"] == phase
+
+
 def test_an_unknown_session_is_private_to_one_task_and_history_is_optional(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     store = Store(_seed_graph_repo(tmp_path))
@@ -772,3 +797,80 @@ def test_each_attempt_keeps_only_its_own_solution_and_test_scope():
     assert current["proof"][0] == dict(text="Tests pass · new-test", tone="ok")
     proof = diagram.evidence(None, dict(status="approved", review="APPROVE", removal_only=True))
     assert all(row["tone"] != "ok" for row in proof)
+
+
+def test_legacy_and_unsupported_snapshots_use_the_change_sentence(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    repo = _seed_graph_repo(tmp_path)
+    store = Store(repo)
+    task = store.create("Rename a label")
+    run, identity = _start(store, task)
+    receipt = dict(
+        task=task,
+        status="approved",
+        solution={"version": 99},
+        root_cause="CHANGE: Rename",
+        **identity,
+    )
+    run.emit("final", "APPROVED")
+    (store.folder(task) / "result.json").write_text(json.dumps(receipt))
+    for result in (receipt, progress.result_summary(receipt)):
+        box = progress.render_box(task, [], result=result, color=False)
+        assert any("Rename" in row for row in box)
+    shot = widget.snapshot(task, since=0)
+    assert shot["solution"]["fix"] == "Rename" and shot["solution"]["flow"] is None
+
+    # A task created before snapshots still has its ordinary change block.
+    legacy = dict(status="approved", change={"CHANGE": "Rename"})
+    old = store.create("Older request")
+    store.finish(old, dict(legacy, task=old))
+    assert cli.main(["diagram", old, "--repository", str(repo)]) == 0
+    assert "Rename" in capsys.readouterr().out
+
+
+def test_same_commit_cannot_relabel_an_old_rounds_branches_or_evidence():
+    identity = dict(task="sample", attempt="a", revision=1)
+    old = diagram.build(
+        identity=dict(identity, round=1),
+        commit="same",
+        flow=dict(
+            kind="branch", input="Example", rule="Old rule", cases=[["Old case", "Old result"]]
+        ),
+        tests=dict(passed=True, command="old-test"),
+    )
+    corrected = dict(
+        identity, rounds=2, commit="same", status="approved", root_cause="CHANGE: Rename"
+    )
+    for receipt in (corrected, dict(corrected, solution=old["solution"])):
+        sol = diagram.solution(old, receipt)
+        assert sol["flow"] is None and sol["fix"] == "Rename" and sol["round"] == 2
+        assert "old-test" not in str(sol)
+    with_final = dict(corrected, rounds=1, solution=dict(old["solution"], flow=None))
+    assert diagram.solution(old, with_final)["flow"] is None
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node to execute sidecar main.mjs")
+def test_agy_reads_the_same_final_explanation_when_a_snapshot_is_unsupported(tmp_path, history):
+    store, task, _, _, _ = history
+    run, identity = _start(store, task)
+    folder = store.folder(task)
+    previous = diagram.build(
+        identity=dict(identity, task=task, round=1),
+        commit="same",
+        flow=dict(kind="branch", input="Example", rule="Old rule", cases=[["Yes", "Old result"]]),
+    )
+    diagram.write(folder, previous)
+    receipt = dict(
+        identity,
+        task=task,
+        commit="same",
+        rounds=2,
+        status="approved",
+        root_cause="CHANGE: Rename",
+        solution=dict(previous["solution"], version=99),
+    )
+    run.emit("final", "APPROVED")
+    (folder / "result.json").write_text(json.dumps(receipt))
+    for snap in (sidecar(tmp_path, task)["snapshot"], widget.snapshot(task, since=0)):
+        assert snap["final"] and snap["solution"]["fix"] == "Rename" and not snap["diagram"]
+        assert "Old rule" not in json.dumps(snap["solution"])

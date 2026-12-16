@@ -79,6 +79,7 @@
   .behavior details, .behavior h4 { border-top:1px solid var(--border); padding-top:10px; margin:14px 0 4px; }
   .behavior .bad { color:var(--err); } .behavior .ok { color:var(--ok); }
   .behavior summary { font-weight:600; }
+  .behavior pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .behavior output { display:block; font-weight:600; margin-top:12px; }
   .behavior table { table-layout:fixed; width:100%; border-collapse:collapse; text-align:left; }
   .behavior caption { text-align:left; font-weight:700; margin:14px 0 4px; }
@@ -224,15 +225,20 @@
 
   // The writer describes the decision. Checks below it come from the captured run.
   let behaviorKey = '', selectedCase = 0, rendered = '';
-  function renderSolution(sol) {
+  function renderSolution(sol, mermaid) {
     const root = $('solution');
-    const key = JSON.stringify([sol?.attempt, sol?.round, sol?.commit, sol?.flow]);
-    const version = JSON.stringify(sol);
+    const key = JSON.stringify([sol?.task, sol?.attempt, sol?.revision, sol?.round, sol?.commit, sol?.flow]);
+    const version = JSON.stringify([sol, mermaid]);
     if (rendered === version) return;
     rendered = version;
     const keep = behaviorKey === key;
     if (!keep) selectedCase = 0;
-    const expanded = keep && root.querySelector('details')?.open;
+    const expanded = keep && root.querySelector('details.evidence')?.open;
+    const graphOpen = keep && root.querySelector('details.graph')?.open;
+    const focused = keep ? root.ownerDocument?.activeElement : null;
+    const caseFocus = Array.from(root.querySelectorAll('button.case')).indexOf(focused);
+    const detailsFocus = focused && focused === root.querySelector('details.evidence summary');
+    const graphFocus = focused && focused === root.querySelector('details.graph summary');
     behaviorKey = key;
     root.className = 'behavior';
     if (!sol?.ready) {
@@ -243,9 +249,14 @@
       Array.isArray(pair) && pair.length === 2 && pair.every(s => typeof s === 'string'));
     const flow = pairs(sol.flow?.cases) ? sol.flow : null;
     const phase = [sol.phase, sol.round && 'round ' + sol.round, sol.revision && 'request ' + sol.revision].filter(Boolean).join(' · ');
-    let html = '<div class="phase">' + esc(phase) + '</div>';
+    let html = phase ? '<div class="phase">' + esc(phase) + '</div>' : '';
     if (flow) {
-      html += '<h3>' + esc(flow.input) + '</h3><div class="rule">' + esc(flow.rule) + '</div>';
+      if (flow.question) html += '<h3>' + esc(flow.question) + '</h3>';
+      html += '<p><strong>' + esc(flow.answer || flow.rule) + '</strong></p>';
+      html += '<p><b>Example</b> · ' + esc(flow.input) + '</p>';
+      if (flow.answer && flow.answer !== flow.rule) {
+        html += '<div class="rule"><b>Decision</b> · ' + esc(flow.rule) + '</div>';
+      }
       if (flow.kind === 'sequence') {
         const before = pairs(flow.before) ? flow.before : [];
         const actors = [...new Set([...before, ...flow.cases].map(pair => pair[0]))];
@@ -265,7 +276,7 @@
         html += timeline(before.length ? 'After' : 'Steps', flow.cases);
       } else {
         if (flow.kind === 'branch') {
-          html += '<output aria-live="polite">' + esc(flow.cases[selectedCase].join(' → ')) + '</output>';
+          html += '<output aria-live="polite">' + esc('Selected outcome · ' + flow.cases[selectedCase].join(' → ')) + '</output>';
         }
         html += '<div class="cases">';
         flow.cases.forEach(([label, outcome], i) => {
@@ -276,34 +287,45 @@
         });
         html += '</div>';
       }
-      if (flow.same) html += '<p>Unchanged · ' + esc(flow.same) + '</p>';
+      if (flow.changed) html += '<p><b>Changed</b> · ' + esc(flow.changed) + '</p>';
+      if (flow.same) html += '<p><b>Unchanged</b> · ' + esc(flow.same) + '</p>';
+      if (flow.tradeoff) html += '<p><b>Trade-off</b> · ' + esc(flow.tradeoff) + '</p>';
     } else {
       html += '<h3>' + esc(sol.fix || sol.cause || 'No explanation supplied') + '</h3>';
-      html += '<p>' + esc(sol.place || sol.owner || '') + '</p>';
+      if (sol.place || sol.owner) html += '<p>' + esc(sol.place || sol.owner) + '</p>';
     }
-    html += '<h4>Checks</h4>';
+    if (sol.proof?.length) html += '<h4>Checks</h4>';
     const details = [];
-    if (Array.isArray(flow?.refs)) details.push(...flow.refs);
+    if (Array.isArray(flow?.refs)) details.push(...flow.refs.map(ref => ['Source', ref]));
     for (const p of sol.proof || []) {
       const tone = p.tone === 'ok' ? 'ok' : p.tone === 'bad' ? 'bad' : 'wait';
       const parts = /^Tests (?:pass|fail|also failed on base|skipped) · /.test(p.text) ? p.text.split(' · ') : [p.text];
-      if (parts.length > 1) details.push(parts.slice(1).join(' · '));
+      if (parts.length > 1) details.push(['Test command', parts.slice(1).join(' · ')]);
       html += '<div class="' + tone + '">' + (tone === 'ok' ? '✓ ' : tone === 'bad' ? '× ' : '· ') + esc(parts[0]) + '</div>';
     }
     if (sol.files?.length || details.length) {
       const counts = sol.counts;
       const split = counts ? ' · ' + counts.source + ' source · ' + counts.tests + ' tests' : '';
       const title = sol.files?.length ? sol.files.length + ' changed files' + split : '';
-      html += '<details' + (expanded ? ' open' : '') + '><summary>' + esc(['Details', title].filter(Boolean).join(' · ')) + '</summary>';
-      for (const detail of details) html += '<div><code>' + esc(detail) + '</code></div>';
+      html += '<details class="evidence"' + (expanded ? ' open' : '') + '><summary>' + esc(['Details', title].filter(Boolean).join(' · ')) + '</summary>';
+      for (const [label, detail] of details) {
+        html += '<div>' + esc(label) + ' · <code>' + esc(detail) + '</code></div>';
+      }
       for (const f of sol.files || []) html += '<div><code>' + esc(f.name) + '</code> +' + esc(String(f.added)) + ' −' + esc(String(f.removed)) + '</div>';
       html += '</details>';
     }
+    if (mermaid) {
+      html += '<details class="graph"' + (graphOpen ? ' open' : '') +
+        '><summary>File relationships · Mermaid</summary><pre>' + esc(mermaid) + '</pre></details>';
+    }
     root.innerHTML = html;
     const buttons = root.querySelectorAll('button.case');
+    if (caseFocus >= 0) buttons[caseFocus]?.focus();
+    if (detailsFocus) root.querySelector('details.evidence summary')?.focus();
+    if (graphFocus) root.querySelector('details.graph summary')?.focus();
     buttons.forEach((button, i) => button.addEventListener('click', () => {
       selectedCase = i;
-      root.querySelector('output').textContent = flow.cases[i].join(' → ');
+      root.querySelector('output').textContent = 'Selected outcome · ' + flow.cases[i].join(' → ');
       buttons.forEach((el, n) => el.setAttribute('aria-pressed', String(n === i)));
     }));
   }
@@ -431,7 +453,7 @@
       $("clock").textContent = fmtClock(elapsed);
       $("err").textContent = "";
       renderProgress(shot, elapsed);
-      renderSolution(shot.solution);
+      renderSolution(shot.solution, shot.diagram?.nodes?.length ? shot.diagram.mermaid : null);
       renderSummary(shot);
     }
     size();

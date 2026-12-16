@@ -456,10 +456,14 @@ test('the desktop diagram connects the rule to both outcomes and separates suppo
       size: { added: 12, removed: 3 },
       files: ['billing.py'],
       solution: {
+        version: 1,
+        round: 1,
         flow: {
           kind: 'branch',
           input: 'Charge <150> & fees',
           rule: 'Cap at 100',
+          question: 'How much is charged?',
+          changed: 'Amounts over 100 use the cap',
           cases: [
             ['Above 100', 'Pay 100'],
             ['Otherwise', 'Pay the original amount'],
@@ -487,6 +491,8 @@ test('the desktop diagram connects the rule to both outcomes and separates suppo
   expect(before.source).toContain('Pay 100')
   expect(before.source).toContain('Pay the original amount')
   expect(before.alt).toContain('Above 100 → Pay 100')
+  expect(await desktop.find({ type: 'Text', text: 'How much is charged?' })).toBeDefined()
+  expect(await desktop.find({ type: 'Text', text: /Amounts over 100 use the cap/ })).toBeDefined()
   expect(await desktop.find({ type: 'Text', text: /Refunds still work/ })).toBeDefined()
   expect(await desktop.find({ type: 'Text', text: /billing.py|pytest/ })).toBeUndefined()
   await desktop.press({ key: 'case-1' })
@@ -527,16 +533,17 @@ test('a narrow pane keeps long labels, orders sequence steps and shows states wi
   const w = world(on, {
     [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 1000 },
     [VIEW]: running,
-    [diagram]: { solution: { flow } },
+    [diagram]: { solution: { version: 1, flow } },
   })
   const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
   await w.clock.advance(1000)
   const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 40 }, surface: 'desktop' })
   await ui.press({ key: 'tab-diagram' })
-  const svg = async () => ((await ui.find({ type: 'Svg' }))?.props as { source: string }).source
-  const steps = await svg()
-  expect(await ui.find({ type: 'Text', text: /Read an outdated draft/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: 'After' })).toBeDefined()
+  const svg = async () => (await ui.find({ type: 'Svg' }))?.props as { source: string; alt: string }
+  const steps = (await svg()).source
+  expect((await svg()).alt).toContain('Read an outdated draft')
+  expect(steps).toContain('Before')
+  expect(steps).toContain('After')
   expect(steps).toContain('1. Save')
   expect(steps).toContain('2. Publish')
   expect(steps.replace(/<[^>]+>/g, '')).toContain('x'.repeat(170) + ' complete')
@@ -546,7 +553,7 @@ test('a narrow pane keeps long labels, orders sequence steps and shows states wi
     ['Published', 'Read only'],
   ]
   await w.clock.advance(2000)
-  const states = await svg()
+  const states = (await svg()).source
   expect(await ui.find({ type: 'Text', text: /Read an outdated draft/ })).toBeUndefined()
   expect(states).toContain('Can edit')
   expect(states).toContain('Read only')
@@ -557,10 +564,48 @@ test('a narrow pane keeps long labels, orders sequence steps and shows states wi
   await call
 })
 
+test('a final receipt with no flow replaces the old round even at the same commit', async ($, on) => {
+  const diagram = VIEW.replace('progress.view', 'progress.diagram')
+  const result = VIEW.replace('progress.view.json', 'result.json')
+  const identity = { task: TASK, attempt: 'a', revision: 1, commit: 'same' }
+  const files: Record<string, unknown> = {
+    [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 1000 },
+    [VIEW]: { ...running, meta: identity, round: 1 },
+    [diagram]: {
+      ...identity,
+      round: 1,
+      solution: {
+        ...identity, version: 1, round: 1, phase: 'provisional',
+        flow: {
+          kind: 'branch', input: 'Open shared search', rule: 'Check the filter',
+          cases: [['Old case', 'Send the filter']],
+        },
+      },
+    },
+  }
+  const w = world(on, files)
+  const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
+  await w.clock.advance(1500)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'tab-diagram' })
+  expect(await ui.find({ type: 'Svg' })).toBeDefined()
+  files[VIEW] = { ...finished, meta: identity, round: 2 }
+  files[result] = {
+    ...identity, status: 'approved', rounds: 2,
+    solution: { ...identity, version: 1, round: 2, phase: 'complete', fix: 'Rename the filter', flow: null },
+  }
+  await w.clock.advance(1500)
+  expect(await ui.find({ type: 'Text', text: 'Rename the filter' })).toBeDefined()
+  expect(await ui.find({ type: 'Svg' })).toBeUndefined()
+  await ui.unmount()
+  await w.clock.advance(3000)
+  await call
+})
+
 test('the diagram distinguishes a first draft from a revision and hides the previous explanation', async ($, on) => {
   const files: Record<string, unknown> = {
     [`${LIVE}/${TASK}.json`]: { task: TASK, view: VIEW, at: 999 },
-    [VIEW]: { ...finished, final: false },
+    [VIEW]: { ...finished, final: false, round: 1 },
   }
   const w = world(on, files)
   const call = $.tool.call({ tool: 'Bash', command: `harness run ${TASK}` })
@@ -569,9 +614,10 @@ test('the diagram distinguishes a first draft from a revision and hides the prev
   await ui.press({ key: 'tab-diagram' })
   expect(await ui.find({ type: 'Text', text: /Waiting for the writer/ })).toBeDefined()
   expect(await ui.find({ type: 'Svg' })).toBeUndefined()
+  files[VIEW] = { ...finished, final: false, round: 2 }
   files[VIEW.replace('progress.view', 'progress.diagram')] = {
+    round: 1,
     change: { CHANGE: 'Old draft' },
-    solution: { round: 2, phase: 'updating' },
   }
   await w.clock.advance(1000)
   expect(await ui.find({ type: 'Text', text: /Waiting for the revised explanation/ })).toBeDefined()
@@ -595,6 +641,10 @@ test('session history keeps distinct attempts and stays on a saved result while 
       attempt: 'a',
       files: ['billing.py'],
       solution: {
+        version: 1,
+        attempt: 'a',
+        revision: 1,
+        round: 1,
         flow: {
           kind: 'branch',
           input: 'Charge 150',
@@ -844,7 +894,12 @@ test('a fresh pane recovers previous attempts from a named run, including a lite
       head: 'APPROVED',
       meta: { attempt, revision: 1 },
       spec: 'Earlier limit',
-      summary: { attempt, tokens: 321, status: 'approved', solution: { fix: 'Allow at most 50' } },
+      summary: {
+        attempt,
+        tokens: 321,
+        status: 'approved',
+        solution: { version: 1, attempt, revision: 1, fix: 'Allow at most 50' },
+      },
     },
   }
   const w = world(on, files)

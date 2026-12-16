@@ -337,10 +337,10 @@ def watch(store, task, interval=1.0):
                     now,
                     diagram_data=diagram.read(folder),
                     meta=view_meta,
-                    color=True,
+                    color=not os.environ.get("NO_COLOR"),
                     waiting=row["status"] if not records and not final else None,
                     spec=row.get("spec"),
-                    result=json.loads(row["result"]) if row.get("result") else None,
+                    result=json.loads(row["result"]) if final else None,
                 )
                 print("\x1b[H\x1b[2J" + "\n".join(lines), flush=True)
             else:
@@ -507,7 +507,7 @@ def main(argv=None):
     c = sub.add_parser("context", help="print the context packet a writer would get")
     c.add_argument("task", nargs="?", help="task id (default: the request on stdin)")
     c.add_argument("--repository", type=Path)
-    d = sub.add_parser("diagram", help="explain behavior, examples, verification and changed files")
+    d = sub.add_parser("diagram", help="show How it works, cases and verification")
     d.add_argument("task", nargs="?", help="task id (default: the latest task)")
     d.add_argument("--repository", type=Path)
     d.add_argument("--mermaid", action="store_true", help="export the static file graph as Mermaid")
@@ -601,23 +601,38 @@ def main(argv=None):
                 raise Stop("unknown_task", "no tasks yet")
             folder = store.folder(task)
             row = store.get(task)
-            res = json.loads(row["result"]) if row.get("result") else {}
+            res = json.loads(row["result"]) if row.get("result") and row["status"] in FINAL else {}
             data = diagram.read(folder)
             identity = {key: (res or row).get(key) for key in ("attempt", "revision")}
-            if data is None or not diagram.matches_attempt(identity, data):
+            identity.update(
+                task=task, commit=res.get("commit"), round=res.get("round", res.get("rounds"))
+            )
+            if not res:
+                try:
+                    view = json.loads((folder / progress.VIEW).read_text())
+                    if diagram.matches_attempt({"attempt": identity["attempt"]}, view.get("meta")):
+                        identity["revision"] = (view.get("meta") or {}).get(
+                            "revision", identity["revision"]
+                        )
+                        identity["round"] = view.get("round")
+                except (OSError, ValueError, AttributeError):
+                    pass
+            if data is None or not diagram.matches_capture(identity, data):
+                commit = identity.pop("commit")
                 data = diagram.build(
                     repo,
                     identity=identity,
                     base=res.get("base"),
-                    commit=res.get("commit"),
+                    commit=commit,
                     changed=res.get("files"),
                     analysis=res.get("root_cause") or res.get("analysis") or "",
                     tests=res.get("tests"),
                     findings=res.get("open_findings", res.get("findings")),
                     stage="verified" if res else "live",
                 )
-            data["solution"] = res.get("solution") or diagram.solution(data, res or None)
+            data["solution"] = diagram.solution(data, res or None)
             if args.json:
+                data["flow"] = data["solution"]["flow"]
                 print(json.dumps(data, indent=2))
             elif args.mermaid:
                 print(data.get("mermaid") or "")
@@ -625,9 +640,8 @@ def main(argv=None):
                 print("\n".join(data.get("ascii") or ["(no modified files yet)"]))
             else:
                 lines = diagram.solution_lines(data["solution"])
-                if sys.stdout.isatty():
-                    width = max(20, shutil.get_terminal_size().columns)
-                    lines = [textwrap.fill(line, width, subsequent_indent="  ") for line in lines]
+                width = max(20, shutil.get_terminal_size().columns)
+                lines = [textwrap.fill(line, width, subsequent_indent="  ") for line in lines]
                 print("\n".join(lines))
             return 0
         if args.cmd == "evolve":

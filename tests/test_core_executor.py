@@ -739,6 +739,8 @@ def test_a_failed_correction_reports_the_last_checked_change(repo, monkeypatch):
     assert "correction_failed" in {n["code"] for n in result["notes"]}
     assert result["open_findings"] and "still pass" in result["open_findings"][0]
     assert result["tests"]["passed"], "round 1's checks are kept, not thrown away"
+    assert result["solution"]["phase"] == "previous capture · correction failed"
+    assert result["solution"]["round"] == 1
 
 
 def test_a_run_started_in_a_subdirectory_captures_the_whole_repository(repo, monkeypatch, capsys):
@@ -2697,12 +2699,17 @@ def test_failed_receipt_file_uses_sqlite_and_matching_final_view(repo, monkeypat
     assert "harness status " + task in capsys.readouterr().out
 
 
-def test_correction_replaces_the_example_before_verification(repo, monkeypatch):
+@pytest.mark.parametrize(("review_type", "scenario"), [("risk", "strong"), ("remove", "bloated")])
+def test_correction_replaces_the_example_before_verification(
+    repo, monkeypatch, review_type, scenario
+):
     from harness.core import diagram
 
-    monkeypatch.setenv("FAKE_SCENARIO", "strong")
-    monkeypatch.setenv("FAKE_REVIEW", "risk")
+    monkeypatch.setenv("FAKE_SCENARIO", scenario)
+    monkeypatch.setenv("FAKE_REVIEW", review_type)
     store, task, run = execute(repo)
+    if review_type == "remove":
+        clock(monkeypatch, run)
     send, signals = run.writer.send, run.signals
     stages = []
     example = dict(
@@ -2734,8 +2741,169 @@ def test_correction_replaces_the_example_before_verification(repo, monkeypatch):
     assert result["solution"]["fix"] == "Apply the corrected fee."
     assert result["solution"]["flow"] is None
     reviewers = [c["prompt"] for c in calls(repo) if c["role"] == "reviewer"]
-    assert len(reviewers) == 2 and "OWNER: fee" in reviewers[0]
-    assert "FLOW:" not in reviewers[0] and "Apply the corrected fee." in reviewers[1]
+    assert "OWNER: fee" in reviewers[0] and "PLACE: calc.py" in reviewers[0]
+    assert "FLOW:" not in reviewers[0]
+    if review_type == "risk":
+        assert len(reviewers) == 2 and "Apply the corrected fee." in reviewers[1]
+    else:
+        assert len(reviewers) == 1 and result["removal_only"]
+
+
+@pytest.mark.parametrize("fixture", ["feature", "retry", "rename", "interrupted"])
+def test_fake_writer_publishes_the_explanation_for_its_capture(repo, monkeypatch, fixture):
+    from harness.core import diagram, widget
+
+    monkeypatch.setenv("FAKE_SCENARIO", "nothing")
+    flow = None
+    work = repo["repo"]
+    if fixture == "retry":
+        benchmark = Path(__file__).resolve().parents[1] / "benchmarks/gate/tasks/double-process"
+        work = work.with_name("retry")
+        subprocess.run(["git", "clone", "-q", benchmark / "seed.bundle", work], check=True)
+        flow = dict(
+            kind="sequence",
+            question="Can both workers charge ord_1001?",
+            input="Two checkout deliveries for ord_1001",
+            rule="Only the worker that claims the order calls the gateway.",
+            before=[["Worker A", "Calls gateway"], ["Worker B", "Calls gateway again"]],
+            cases=[
+                ["Worker A", "Atomically claims the order as charging and commits"],
+                ["Worker A", "Calls gateway after releasing the write lock"],
+                ["Worker B", "Reads charging and skips the gateway"],
+                ["Worker A", "Records the charge and marks the order paid"],
+            ],
+            tradeoff="A process crash can leave the order charging.",
+            refs=["billing/orders.py:76-95", "billing/orders.py:126-138"],
+        )
+        change = "Claim the order before calling the gateway."
+        source = "billing/orders.py"
+        test = """
+            import sys
+            from types import ModuleType
+
+            def test_retry_while_gateway_is_busy(tmp_path, monkeypatch):
+                billing = ModuleType("billing")
+                billing.__path__ = ["billing"]
+                monkeypatch.setitem(sys.modules, "billing", billing)
+                from billing.db import Database
+                from billing.orders import OrderBook
+
+                class Gateway:
+                    def charge(self, **args):
+                        with second_db.transaction() as cursor:
+                            cursor.execute("SELECT id FROM orders")
+                        assert second.capture(args["reference"]).status == "charging"
+                        return "charge_1"
+
+                db = tmp_path / "orders.db"
+                first = OrderBook(Database(db), Gateway())
+                second_db = Database(db, timeout=0.1)
+                second = OrderBook(second_db, None)
+                first.create("ord_1001", "customer", 4900, "USD")
+                assert len(first.capture("ord_1001").charges) == 1
+        """
+    elif fixture == "rename":
+        source = "labels.py"
+        (work / source).write_text('archive = "Archive"\n')
+        subprocess.run(["git", "add", source], cwd=work, check=True)
+        subprocess.run(["git", "commit", "-qm", "seed label"], cwd=work, check=True)
+        change = "Rename the Archive label to Move to archive."
+        test = """
+            from labels import archive
+
+            def test_label():
+                assert archive == "Move to archive"
+        """
+    else:
+        source = "search.py"
+        change = "Use the recipient session to scope the outgoing search query."
+        flow = dict(
+            kind="branch",
+            question="Which searches include the restricted filter?",
+            input="A member shares /search?restricted=on",
+            rule="Include the filter only for an authorized search.",
+            cases=[
+                ["On and authorized", "Query has restricted=true"],
+                ["Off", "Query omits restricted"],
+                ["Shared link without access", "Query omits restricted"],
+                ["Save an alert", "Stored query omits restricted"],
+            ],
+            changed="Restricted filter depends on the recipient session.",
+            same="Results are still sorted newest first.",
+            refs=["search.py:1-5", "view.astro:1", "view.astro:9"],
+        )
+        test = """
+            from search import query
+
+            def test_outgoing_query():
+                assert query(True, True) == {"sort": "newest", "restricted": True}
+                assert query(True, False) == query(False, True) == {"sort": "newest"}
+                assert query(True, True, alert=True) == {"sort": "newest"}
+        """
+    store, task, run = execute(dict(repo, repo=work))
+    cli.announce(task, store.folder(task))
+    send, signals = run.writer.send, run.signals
+    publications = []
+
+    def respond(*args, **kwargs):
+        reply = send(*args, **kwargs)
+        if fixture == "retry":
+            subprocess.run(["git", "apply", benchmark / "reference.patch"], cwd=work, check=True)
+        elif fixture == "rename":
+            (work / source).write_text('archive = "Move to archive"\n')
+        else:
+            (work / "view.astro").write_text('<form action="/search"></form>\n')
+            (work / source).write_text(
+                "def query(enabled, allowed, alert=False):\n"
+                "    query = {'sort': 'newest'}\n"
+                "    if enabled and allowed and not alert:\n"
+                "        query['restricted'] = True\n"
+                "    return query\n"
+            )
+        (work / "test_story.py").write_text(textwrap.dedent(test))
+        block = f"PLACE: {source}\nOWNER: {source}\nCHANGE: {change}\n"
+        if flow:
+            block += "FLOW: " + json.dumps(flow) + "\n"
+        return (
+            reply.partition("TEST_COMMAND:")[0]
+            + block
+            + (f"TEST_COMMAND: {PY} -m pytest -q -p no:cacheprovider test_story.py")
+        )
+
+    def verify(*args, **kwargs):
+        publications.append(widget.snapshot(task, since=0)["solution"])
+        if fixture == "interrupted":
+            raise KeyboardInterrupt
+        return signals(*args, **kwargs)
+
+    monkeypatch.setattr(run.writer, "send", respond)
+    monkeypatch.setattr(run, "signals", verify)
+    if fixture == "interrupted":
+        with pytest.raises(KeyboardInterrupt):
+            run.execute()
+        assert widget.snapshot(task, since=0)["solution"] == publications[0]
+        assert len(calls(repo)) == 1
+    else:
+        result = run.execute()
+        assert result["status"] == "approved"
+        assert not result["solution"]["provisional"]
+        assert result["solution"]["flow"] == publications[0]["flow"]
+        assert result["solution"]["proof"][0]["text"].startswith("Tests pass")
+        reviewer = next(c["prompt"] for c in calls(repo) if c["role"] == "reviewer")
+        assert f"PLACE: {source}" in reviewer and f"OWNER: {source}" in reviewer
+        assert f"CHANGE: {change}" in reviewer and "FLOW:" not in reviewer
+    (provisional,) = publications
+    assert provisional["provisional"] and provisional["phase"] == "provisional"
+    assert provisional["task"] == task and provisional["attempt"] and provisional["revision"] == 1
+    assert provisional["round"] == 1 and provisional["commit"]
+    assert provisional["proof"][0]["text"] == "Tests pending"
+    if flow:
+        assert provisional["flow"]["cases"] == flow["cases"]
+        assert provisional["flow"]["refs"] == flow["refs"][:2]
+        assert flow["question"] in diagram.solution_lines(provisional)
+    else:
+        assert provisional["flow"] is None
+        assert change in diagram.solution_lines(provisional)
 
 
 def test_elapsed_time_counts_overlapping_checks_and_review_once(repo, monkeypatch):

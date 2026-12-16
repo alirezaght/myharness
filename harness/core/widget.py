@@ -179,9 +179,11 @@ def _history(folder, attempt):
                 == saved.get("status")
                 == progress.status_of(saved)
             ):
+                sol = diagram.solution(None, saved["summary"])
                 return runs, dict(
                     saved,
-                    solution=saved["summary"].get("solution"),
+                    solution=sol,
+                    summary=dict(saved["summary"], solution=sol),
                     lines=[saved.get("head", ""), *saved.get("done", []), *saved.get("rest", [])],
                 )
     return runs, None
@@ -237,16 +239,27 @@ def snapshot(task=None, since=None, now=None, *, history=False, attempt=None):
         else None
     )
     attempt = (view.get("meta") or {}).get("attempt")
+    identity = {**(view.get("meta") or {}), "task": task}
+    if not view.get("final"):
+        identity["round"] = view.get("round")
+    if not diagram.matches_capture(identity, diag or {}):
+        diag = None
     if attempt:
         spec = _safe_text(folder, "attempt.md") or spec
-        if not diagram.matches_attempt(view["meta"], diag):
-            diag = None
         if view.get("final") and (
             not diagram.matches_attempt(view["meta"], summary)
             or summary.get("task") not in (None, task)
             or summary.get("status") != progress.status_of(view)
         ):
             return dict(waiting, task=task, finalizing=True)
+    if summary and diag and not diagram.matches_capture(summary, diag):
+        diag = None
+    sol = diagram.solution(diag, summary)
+    if summary:
+        summary["solution"] = sol
+    if diag:
+        diag.pop("solution", None)
+        diag.pop("flow", None)
     plan = view.get("plan") if isinstance(view.get("plan"), list) else []
     shot = dict(
         task=task,
@@ -266,7 +279,7 @@ def snapshot(task=None, since=None, now=None, *, history=False, attempt=None):
         spec=spec,
         plan=plan,
         diagram=diag,
-        solution=(summary or {}).get("solution") or diagram.solution(diag, summary),
+        solution=sol,
         summary=summary,
     )
     if "recent" in waiting:

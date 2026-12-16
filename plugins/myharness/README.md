@@ -117,25 +117,34 @@ checkout, checks and review unchanged.
 
 ## How it works
 
-The writer can include a compact example in its existing reply. The How it works tab shows
-the trigger, the rule and alternative outcomes. Select a case to see its outcome.
-For ordered interactions the writer can supply **Before** and **After** steps.
-The browser views group up to three participants in columns and use a numbered list
-for larger groups. State changes appear as labelled rows. Without a usable example, the reader
-gets the writer's change in plain language. The stage and round distinguish a draft from
-a completed capture. Checks show the command, reviewer verdict and remaining uncertainty
-separately. A source location is checked against the capture for existence and line range.
-It does not prove a claim. This adds a small prompt and response cost, with no new model turn.
+The writer can include a compact example in its existing reply. How it works shows the question,
+the decision and a concrete input when supplied. Select a case to see its outcome. The explanation
+can call out changed values, preserved behavior and trade-offs. Ordered interactions can include
+**Before** and **After** steps with actor columns where space permits. State changes appear as
+labelled rows. Simple edits and older runs can use the writer's change sentence.
+
+The versioned snapshot identifies the task, attempt, request revision, round and captured commit.
+A provisional explanation appears before checks finish. Checks report the scoped command and
+reviewer verdict as they become available. Source locations are checked against the capture for
+existence and line range. Execution evidence comes from checks. A correction supplies a fresh
+explanation for its capture, and a pending amendment labels the earlier request. The optional
+example adds prompt and response text to the existing writer turn.
 
 - Claude Code draws a connected flow on desktop and shows text rows in the terminal.
-  Select a branch to highlight it. Show details expands commands, sources and changed files.
+  Select a branch to highlight it. Show details expands commands, sources and the static file graph.
   A new run opens the pane even when Claude stores the launcher in a shell variable first.
   Waiting for the same run leaves a manually closed pane closed.
 - Codex uses the MCP Apps widget. Antigravity uses the harness_progress sidecar.
-  Both support keyboard selection and expandable file lists.
-- Gemini CLI uses harness watch or harness diagram with a task ID. All cases remain visible.
+  Both support keyboard selection, expandable citations and a static file graph in Mermaid format.
+- Gemini CLI uses harness watch or harness diagram with a task ID. The wrapped text lists all cases.
   Use --flow for file relationships, --mermaid for their export and --json for the snapshot.
 - The local harness view page uses the Codex renderer. Progress and Summary remain separate.
+
+For native smoke checks, open the Claude Code pane on desktop and in the terminal, the Codex
+MCP Apps widget, and the Antigravity sidecar. While checks are still running, switch cases and
+expand details. Verify the controls stay selected as evidence updates. Check that the recently
+viewed run stays selected in the sidecar while a different task starts. In Gemini CLI, check
+`harness diagram <task>` and the live view in a narrow terminal with color disabled.
 
 In result.json, seconds counts monotonic time from acquiring the worker lock through
 preparing the receipt, before publishing it. The final progress clock uses the same

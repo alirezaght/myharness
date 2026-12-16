@@ -475,6 +475,7 @@ def view(records):
     with the current step and its latest action, and the last test result (`rest`); `t` is the
     last record's time. `render` draws it, and so does a client that adds a live clock."""
     stages, plan, latest_plan, step, action, tested, final = [], [], [], None, None, None, None
+    current_round = None
     for r in records:
         kind = r.get("kind")
         if kind == "stage":
@@ -482,6 +483,7 @@ def view(records):
             action, tested = None, None  # the last stage's; its outcome line says how it ended
             if r.get("writer"):
                 plan, step = [], None
+                current_round = r.get("round")
         elif kind == "outcome":
             stages.append([r["text"], r["t"], r["t"]])
         elif kind == "final":
@@ -524,6 +526,8 @@ def view(records):
     )
     if latest_plan:
         out["plan"] = latest_plan
+    if current_round is not None:
+        out["round"] = current_round
     return out
 
 
@@ -550,13 +554,15 @@ def result_summary(res):
         if isinstance(res.get("open_findings"), list)
         else (res.get("findings") or [])
     )
-    change = diagram._parse_change(res.get("root_cause") or "")
+    change = res.get("change") or diagram._parse_change(res.get("root_cause"))
     return dict(
         status=res.get("status"),
         solution=res.get("solution"),
         attempt=res.get("attempt"),
         revision=res.get("revision"),
         task=res.get("task"),
+        commit=res.get("commit"),
+        round=res.get("round", res.get("rounds")),
         tests=res.get("tests"),
         review=res.get("review"),
         notes=res.get("notes"),
@@ -571,6 +577,9 @@ def result_summary(res):
         removal_candidates=res.get("removal_candidates") or [],
         restore=res.get("restore"),
         stop=res.get("stop"),
+        removal_only=res.get("removal_only"),
+        pending_revision=res.get("pending_revision"),
+        pending_message=res.get("pending_message"),
         change=change or None,
     )
 
@@ -663,20 +672,26 @@ def render_box(
         else:
             body.append((item, f"{c_dim}{item}{c_reset}"))
 
-    if diagram_data and not diagram.matches_attempt(meta, diagram_data):
-        diagram_data = None
-    if result and not diagram.matches_attempt(meta, result):
+    available = max(16, min(shutil.get_terminal_size((WIDTH + 28, 24)).columns - 4, WIDTH + 24))
+    identity = dict(meta) if isinstance(meta, dict) else {}
+    identity["task"] = task
+    if result and not diagram.matches_attempt(identity, result):
         result = None
+    if not v["final"]:
+        identity["round"] = v.get("round")
+    if diagram_data and not diagram.matches_capture(identity, diagram_data):
+        diagram_data = None
     if diagram_data or result:
-        sol = (result or {}).get("solution") or diagram.solution(
+        sol = diagram.solution(
             diagram_data, result or (dict(status=status_of(v)) if v["final"] else None)
         )
         if sol["ready"]:
             for row in diagram.solution_lines(sol):
-                for chunk in textwrap.wrap(row, WIDTH):
-                    body.append((f"  {chunk}", f"{c_dim}  {chunk}{c_reset}"))
+                for chunk in textwrap.wrap(
+                    row, available, initial_indent="  ", subsequent_indent="    "
+                ):
+                    body.append((chunk, f"{c_dim}{chunk}{c_reset}"))
 
-    available = max(16, min(shutil.get_terminal_size((WIDTH + 28, 24)).columns - 4, WIDTH + 24))
     wrapped = []
     for plain, styled in body:
         if len(plain) <= available:

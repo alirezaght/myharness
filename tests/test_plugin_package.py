@@ -71,6 +71,7 @@ def test_plugin_carries_only_the_request_path():
         "sidecars/harness_progress/sidecar.json",
         "sidecars/harness_progress/styles.css",
         "skills/harness/SKILL.md",
+        "solution.mjs",
         "tests/progress.test.tsx",
         "types/index.d.ts",
     ]

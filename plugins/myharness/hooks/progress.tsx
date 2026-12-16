@@ -1,5 +1,6 @@
 import type { Register } from 'claude-code'
 
+import { matchesCapture, matchesRun, readChange, readSolution } from '../solution.mjs'
 import type { Browse, Card, RunLink } from '../types'
 
 // Harness's live step list (#318): a pane beside the chat that opens by itself when a `/harness`
@@ -94,6 +95,7 @@ type View = {
   stage: { text: string; t: number } | null
   rest: string[]
   plan?: string[]
+  round?: number
   final: boolean
   t: number
   meta?: {
@@ -106,8 +108,13 @@ type View = {
   }
 }
 type DiagramNode = { label: string; layer: string; added?: number; removed?: number; status?: string }
-type Shared = Pick<Card, 'proof' | 'files' | 'attempt' | 'revision' | 'phase' | 'round' | 'flow' | 'counts'>
-type Diagram = { solution?: Shared; change?: Record<string, string>; nodes?: DiagramNode[] }
+type Shared = Pick<Card, 'proof' | 'files' | 'attempt' | 'revision' | 'phase' | 'round' | 'flow' | 'counts'> & {
+  fix?: string
+  cause?: string
+  place?: string
+  owner?: string
+}
+type Diagram = { solution?: Shared; change?: Record<string, string>; nodes?: DiagramNode[]; mermaid?: string; round?: number }
 type Result = {
   attempt?: string
   revision?: number
@@ -126,11 +133,7 @@ type Result = {
 }
 type Note = { task: string; view: string; at: number }
 
-const matches = (view: View, data?: Result | Shared) =>
-  !view.meta?.attempt ||
-  (view.meta.attempt === data?.attempt &&
-    (view.meta.revision == null || data.revision == null || data.revision === view.meta.revision) &&
-    (!('task' in data) || data.task == null || data.task === view.task))
+const matches = (view: View, data?: Result) => matchesRun({ ...view.meta, task: view.task }, data)
 
 const firstLine = (text: string, max = 88): string | undefined => {
   for (const raw of text.split(/\r?\n/)) {
@@ -242,7 +245,7 @@ function linesFor(text: string, pixels: number) {
 // A decision forks. Only an ordered sequence links one outcome to the next.
 // Narrow panes and larger sets of alternatives share a vertical branch on the left.
 function flowDiagram(flow: Flow, selected: number, columns: number) {
-  const width = Math.max(340, Math.min(780, (columns || 70) * 8))
+  const width = Math.max(200, Math.min(780, (columns || 70) * 8))
   const mid = width / 2
   const sequence = flow.kind === 'sequence'
   const split = !sequence && flow.cases.length === 2 && width >= 480
@@ -274,23 +277,39 @@ function flowDiagram(flow: Flow, selected: number, columns: number) {
   let bottom = box(10, 10, width - 20, 'Input', flow.input)
   down(mid, bottom)
   bottom = box(10, bottom + 24, width - 20, 'Rule', flow.rule, true)
+  const actors = [...new Set([...(flow.before ?? []), ...flow.cases].map(([actor]) => actor))]
+  const timeline = (heading: string, steps: Flow['cases']) => {
+    bottom = box(10, bottom + 14, width - 20, heading, '')
+    const columnWidth = (width - 20) / actors.length
+    const lanes = actors.length > 1 && columnWidth >= 100
+    if (lanes) {
+      const top = bottom + 6
+      bottom = Math.max(...actors.map((actor, i) =>
+        box(10 + i * columnWidth, top, columnWidth - 4, actor, '')))
+    }
+    steps.forEach(([actor, action], i) => {
+      const x = lanes ? 10 + actors.indexOf(actor) * columnWidth : 10
+      bottom = box(x, bottom + 6, lanes ? columnWidth - 4 : width - 20, `${i + 1}. ${actor}`, action)
+    })
+  }
+  if (sequence) {
+    if (flow.before?.length) timeline('Before', flow.before)
+    timeline(flow.before?.length ? 'After' : 'Steps', flow.cases)
+  }
   const fork = bottom + 16
   let spine = fork
   const branch = flow.kind === 'branch'
   if (!sequence && !split) path(`M${mid} ${bottom}V${fork}H20`, branch ? accent : edge)
   if (split) path(`M${mid} ${bottom}V${fork}`, branch ? accent : edge)
-  flow.cases.forEach(([label, outcome], i) => {
+  if (!sequence) flow.cases.forEach(([label, outcome], i) => {
     const active = branch && selected === i
     const color = active ? accent : edge
-    const title = sequence ? `${i + 1}. ${label}` : branch ? `Case ${i + 1} · ${label}` : label
+    const title = branch ? `${active ? 'Selected' : 'Case ' + (i + 1)} · ${label}` : label
     if (split) {
       const center = i ? mid * 1.5 : mid * 0.5
       path(`M${mid} ${fork}H${center}`, color)
       down(center, fork, color)
       bottom = Math.max(bottom, box(i * mid + 10, fork + 24, mid - 20, title, outcome, active))
-    } else if (sequence) {
-      down(mid, bottom)
-      bottom = box(10, bottom + 24, width - 20, title, outcome)
     } else {
       const y = bottom + (i ? 12 : 32)
       path(`M20 ${spine}V${y + 28}`, branch && i <= selected ? accent : edge)
@@ -301,7 +320,9 @@ function flowDiagram(flow: Flow, selected: number, columns: number) {
   })
   const height = bottom + 10
   const source = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="Helvetica,Arial,sans-serif"><rect width="${width}" height="${height}" rx="12" fill="#f3f7f7"/>${parts.join('')}</svg>`
-  const alt = [flow.input, flow.rule, ...flow.cases.map(pair => pair.join(' → '))]
+  const alt = [flow.input, flow.rule]
+  if (flow.before?.length) alt.push('Before', ...flow.before.map(pair => pair.join(' → ')), 'After')
+  alt.push(...flow.cases.map(pair => pair.join(' → ')))
   if (flow.kind === 'branch') alt.push('Selected: ' + flow.cases[selected]?.[0])
   return { source, alt: alt.join('. ') }
 }
@@ -324,18 +345,13 @@ const diagramTab = (
   if (value.phase)
     rows.push(<Text dimColor>{value.phase + (value.round ? ' · round ' + value.round : '')}</Text>)
   if (flow) {
-    if (flow.kind === 'sequence' && flow.before?.length) {
-      rows.push(<Text bold>Before</Text>)
-      flow.before.forEach(([actor, action], i) => {
-        rows.push(<Text>{i + 1 + '. ' + actor + ' → ' + action}</Text>)
-      })
-      rows.push(<Text bold>After</Text>)
-    }
+    if (flow.question) rows.push(<Text bold>{flow.question}</Text>)
+    rows.push(<Text bold>{flow.answer || flow.rule}</Text>)
     if (Svg) {
       if (flow.kind === 'branch' && flow.cases.length > 1) {
         const fit = flow.cases.reduce((n, [label]) => n + label.length + 5, 0) <= columns
         rows.push(
-          <Box flexDirection="row" gap={1}>
+          <Box flexDirection={!fit && columns < 50 ? 'column' : 'row'} gap={1}>
             {flow.cases.map(([label], i) => (
               <Button
                 key={'case-' + i}
@@ -351,7 +367,15 @@ const diagramTab = (
       const diagram = flowDiagram(flow, selected, columns)
       rows.push(<Svg source={diagram.source} alt={diagram.alt} />)
     } else {
-      rows.push(<Text bold>{flow.input}</Text>, <Text color="cyan">{flow.rule}</Text>)
+      rows.push(<Text>{'Example · ' + flow.input}</Text>)
+      if (flow.answer && flow.answer !== flow.rule) rows.push(<Text>{'Decision · ' + flow.rule}</Text>)
+      if (flow.kind === 'sequence' && flow.before?.length) {
+        rows.push(<Text bold>Before</Text>)
+        flow.before.forEach(([actor, action], i) => {
+          rows.push(<Text>{i + 1 + '. ' + actor + ' → ' + action}</Text>)
+        })
+        rows.push(<Text bold>After</Text>)
+      }
       flow.cases.forEach(([label, outcome], i) => {
         if (flow.kind === 'branch') {
           rows.push(
@@ -360,7 +384,7 @@ const diagramTab = (
               variant={i === selected ? 'primary' : 'secondary'}
               onPress={() => show(i, expanded)}
             >
-              {label}
+              {i + 1 + '. ' + label}
             </Button>,
             <Text bold={i === selected}>{'  → ' + outcome}</Text>,
           )
@@ -370,7 +394,9 @@ const diagramTab = (
         }
       })
     }
+    if (flow.changed) rows.push(<Text>{'Changed · ' + flow.changed}</Text>)
     if (flow.same) rows.push(<Text>{'Unchanged · ' + flow.same}</Text>)
+    if (flow.tradeoff) rows.push(<Text>{'Trade-off · ' + flow.tradeoff}</Text>)
   } else if (value.phase === 'updating' && !value.final) {
     rows.push(<Text bold>Waiting for the revised explanation…</Text>)
   } else {
@@ -391,7 +417,7 @@ const diagramTab = (
     rows.push(<Text color={color}>{split >= 0 ? p.text.slice(0, split) : p.text}</Text>)
   }
   const files = value.files ?? []
-  if (files.length || flow?.refs?.length || commands.length) {
+  if (files.length || flow?.refs?.length || commands.length || value.mermaid) {
     const counts = value.counts
     const total = files.length
       ? ' · ' + files.length + (files.length === 1 ? ' changed file' : ' changed files')
@@ -402,10 +428,13 @@ const diagramTab = (
       </Button>,
     )
     if (expanded) {
-      for (const command of commands) rows.push(<Text dimColor>{command}</Text>)
-      for (const ref of flow?.refs ?? []) rows.push(<Text>{ref}</Text>)
+      for (const command of commands) rows.push(<Text dimColor>{'Test command · ' + command}</Text>)
+      for (const ref of flow?.refs ?? []) rows.push(<Text>{'Source · ' + ref}</Text>)
       if (counts) rows.push(<Text bold>{counts.source + ' source · ' + counts.tests + ' tests'}</Text>)
       for (const f of files) rows.push(<Text dimColor>{f.name + ' +' + f.added + ' −' + f.removed}</Text>)
+      if (value.mermaid) {
+        rows.push(<Text bold>File relationships · Mermaid</Text>, <Text dimColor>{value.mermaid}</Text>)
+      }
     }
   }
   return rows
@@ -496,7 +525,7 @@ async function restoreCard($: any, link: RunLink) {
     const result = saved.summary
     if (!saved.final || saved.task + ':' + saved.meta?.attempt !== link.run || !matches(saved, result)) return
     if (result?.status !== saved.status || saved.status !== outcome(saved.head)) return
-    const solution = result.solution ?? {}
+    const solution: Shared = readSolution(saved, result) ?? {}
     const [request, ...answers] = String(saved.spec || '').split('\n\nClarified with the developer:\n')
     const value: Card = {
       run: link.run,
@@ -512,7 +541,7 @@ async function restoreCard($: any, link: RunLink) {
       clarified: answers.join('\n'),
       steps: saved.plan ?? [],
       lines: [...saved.done, ...saved.rest],
-      change: result.change ?? { CHANGE: solution.fix },
+      change: solution.fix ? { CHANGE: solution.fix, PLACE: solution.place ?? '' } : readChange(result),
       files: solution.files,
       proof: solution.proof,
       flow: solution.flow,
@@ -691,26 +720,17 @@ export const register: Register = on => {
         }
         lines.push(...v.rest)
         const now = v.stage?.text ?? v.head
-        let planSummary: string | undefined
-        let change: Record<string, string> | undefined
-        let shared: Shared | undefined
-        let files: Card['files']
+        let captured: Diagram | undefined
         try {
           const diagramPath = found.view.replace(/progress\.view\.json$/, 'progress.diagram.json')
           if (diagramPath !== found.view) {
             const parsed: Diagram = JSON.parse(await $.fs.read(diagramPath))
-            if (matches(v, parsed.solution)) {
-              shared = parsed.solution
-              change = parsed.change
-              const nodes = Array.isArray(parsed.nodes) ? parsed.nodes : []
-              files = nodes
-                .filter(n => n.layer === 'changed')
-                .map(n => ({ name: n.label, added: n.added ?? 0, removed: n.removed ?? 0 }))
-              if (parsed.change?.CHANGE) planSummary = firstLine(parsed.change.CHANGE)
+            if (matchesCapture({ ...v.meta, task: v.task, round: v.final ? undefined : v.round }, parsed)) {
+              captured = parsed
             }
           }
         } catch {
-          change = undefined
+          captured = undefined
         }
         let taskSummary: string | undefined
         let spec = ''
@@ -752,6 +772,17 @@ export const register: Register = on => {
           }
         }
         awaitingResult = undefined
+        if (result && captured && (v.meta?.attempt || captured.round != null) &&
+            !matchesCapture(result, captured)) captured = undefined
+        const shared: Shared | null = readSolution(v, v.final ? result : captured)
+        const fromResult = readChange(result)
+        const change = shared?.fix || shared?.cause
+          ? { CHANGE: shared.fix || shared.cause, PLACE: shared.place || shared.owner }
+          : Object.keys(fromResult).length ? fromResult : readChange(captured)
+        const files = Array.isArray(captured?.nodes)
+          ? captured.nodes.filter(n => n?.layer === 'changed').map(n =>
+              ({ name: n.label, added: n.added ?? 0, removed: n.removed ?? 0 }))
+          : undefined
         const marker = '\n\nClarified with the developer:\n'
         const cut = spec.indexOf(marker)
         const reviewer = v.meta?.review_unavailable ? 'Review unavailable' : v.meta?.reviewer_model
@@ -770,17 +801,18 @@ export const register: Register = on => {
           outcome: v.final ? outcome(v.head) : undefined,
           models,
           task: taskSummary,
-          plan: planSummary,
+          plan: change.CHANGE ? firstLine(change.CHANGE) : undefined,
           request: cut === -1 ? spec : spec.slice(0, cut).trim(),
           clarified: cut === -1 ? '' : spec.slice(cut + marker.length).trim(),
           steps: Array.isArray(v.plan) ? v.plan.filter(Boolean) : [],
-          change: change ?? {},
-          files: result?.solution?.files ?? shared?.files ?? files,
-          proof: result?.solution?.proof ?? shared?.proof,
-          flow: result?.solution?.flow ?? shared?.flow,
-          counts: result?.solution?.counts ?? shared?.counts,
-          phase: result?.solution?.phase ?? shared?.phase,
-          round: result?.solution?.round ?? shared?.round,
+          change,
+          files: shared?.files ?? files,
+          mermaid: typeof captured?.mermaid === 'string' ? captured.mermaid : undefined,
+          proof: shared?.proof,
+          flow: shared?.flow,
+          counts: shared?.counts,
+          phase: shared?.phase ?? ((v.round ?? 0) > 1 && !v.final ? 'updating' : undefined),
+          round: shared?.round ?? v.round,
           attempt: v.meta?.attempt,
           result: result && summarize(result),
         }

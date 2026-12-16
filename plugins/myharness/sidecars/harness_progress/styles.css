@@ -106,6 +106,7 @@ html, body { margin: 0; padding: 0; background: var(--h-bg); color: var(--h-fg);
   .behavior details, .behavior h4 { border-top:1px solid var(--h-border); padding-top:10px; margin:14px 0 4px; }
   .behavior .bad { color:var(--h-err); } .behavior .ok { color:var(--h-ok); }
   .behavior summary { font-weight:600; }
+  .behavior pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .behavior output { display:block; font-weight:600; margin-top:12px; }
   .behavior table { table-layout:fixed; width:100%; border-collapse:collapse; text-align:left; }
   .behavior caption { text-align:left; font-weight:700; margin:14px 0 4px; }

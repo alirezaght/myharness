@@ -797,6 +797,7 @@ class Run:
                     task=self.task,
                     **self.identity,
                     status="stopped",
+                    round=getattr(self, "current_round", None),
                     seconds=round(time.monotonic() - self.started, 3),
                     stop=stop.record(),
                     stages=self.stages,
@@ -878,7 +879,7 @@ class Run:
             why = ""
             if round_ > 1:
                 why = f" ({'cut' if cut else 'correction'}: {len(findings)} finding(s))"
-            self.progress.stage(f"writer, round {round_}{why}", writer=True)
+            self.progress.stage(f"writer, round {round_}{why}", writer=True, round=round_)
             turn = self.progress.turn(self.writer.host, self.repo, on_edit=on_live_edit)
             try:
                 try:
