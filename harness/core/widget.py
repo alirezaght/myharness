@@ -2,7 +2,7 @@
 standard library only.
 
 `harness_progress(task?)` shows the widget (`widget.html`); the widget then calls the app-only
-`harness_progress_view` every 2 s and stops once the run is final. Both return the step list
+`harness_progress_view` every 2 s, slowing down between attempts. Both return the step list
 `harness watch` draws (`progress.render`). The server reads only Harness's live notes (the
 `live/` folder `harness run` and `wait` write) and the progress files of the task folders they
 name: no shell, no subprocess, no network, no writes. With no task it follows the run started
@@ -145,7 +145,7 @@ def _safe_text(folder, name, limit=16000):
 
 
 def _history(folder, attempt):
-    """Resolve a saved run only inside the named task's conversation and worktree."""
+    """Resolve a saved run only inside the named task's repository and conversation."""
     scope = _safe_json(folder, "scope.json") if folder else None
     if not isinstance(scope, str) or not re.fullmatch("[0-9a-f]{64}", scope):
         return [], None
@@ -180,6 +180,8 @@ def _history(folder, attempt):
                 == progress.status_of(saved)
             ):
                 sol = diagram.solution(None, saved["summary"])
+                if not diagram.matches_capture(saved["summary"], saved.get("diagram")):
+                    saved.pop("diagram", None)
                 return runs, dict(
                     saved,
                     solution=sol,
@@ -272,6 +274,7 @@ def snapshot(task=None, since=None, now=None, *, history=False, attempt=None):
         status=progress.status_of(view),
         started=started,
         elapsed=elapsed if view.get("final") else round(elapsed, 1),
+        stale=not view.get("final") and elapsed - float(view.get("t") or 0) >= 120,
         meta=view.get("meta"),
         done=view.get("done") or [],
         stage=view.get("stage"),

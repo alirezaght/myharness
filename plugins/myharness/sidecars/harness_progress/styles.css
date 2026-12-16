@@ -106,6 +106,12 @@ html, body { margin: 0; padding: 0; background: var(--h-bg); color: var(--h-fg);
   .behavior details, .behavior h4 { border-top:1px solid var(--h-border); padding-top:10px; margin:14px 0 4px; }
   .behavior .bad { color:var(--h-err); } .behavior .ok { color:var(--h-ok); }
   .behavior summary { font-weight:600; }
+  .file-map { display:grid; gap:8px; margin:8px 0 12px; }
+  .file-map > div { border-left:2px solid var(--h-border); padding-left:8px; }
+  .file-map b, .edge span { font-size:12px; color:var(--h-muted); }
+  .files { display:flex; flex-wrap:wrap; gap:4px; }
+  .files code { background:var(--h-surface); padding:2px 6px; border-radius:4px; color:var(--h-fg); }
+  .edge { margin-top:3px; }
   .behavior pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .behavior output { display:block; font-weight:600; margin-top:12px; }
   .behavior table { table-layout:fixed; width:100%; border-collapse:collapse; text-align:left; }
@@ -117,3 +123,11 @@ html, body { margin: 0; padding: 0; background: var(--h-bg); color: var(--h-fg);
     .behavior .case { grid-template-columns:minmax(0,1fr); gap:3px; }
     .behavior .case [aria-hidden] { display:none; }
   }
+
+body { overflow-wrap:anywhere; }
+#worktree:not(:empty) { font-size:12px; margin-top:4px; color:var(--h-muted); }
+#sync { color:var(--h-err); font-size:12px; }
+@media (max-width:440px) {
+  .controls { flex-wrap:wrap; }
+  .select { flex-basis:calc(100% - 65px); }
+}

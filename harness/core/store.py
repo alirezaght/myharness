@@ -8,6 +8,7 @@ logs and a `result.json` written when the run ends.
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import time
@@ -217,22 +218,77 @@ class Store:
                         json.dumps(dict(task=task, view=str(folder / "progress.view.json")))
                     )
                     tmp.replace(sessions / f"{key}.json")
-            except OSError:
+                    self._import_history(db, row)
+            except (OSError, ValueError, RecursionError, OverflowError):
                 pass  # the optional history must never prevent a run
             return row
 
     def _scope(self, row):
-        # A missing host session is private to this task. Worktrees share a Git directory.
+        # The common Git directory already isolates repositories. Keep the original
+        # private key for hosts without a conversation ID.
         identity = (
-            [str(self.repo), "session", row["session"]]
-            if row["session"]
-            else [str(self.repo), "task", row["id"]]
+            ["session", row["session"]] if row["session"] else [str(self.repo), "task", row["id"]]
         )
         return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
+    def worktree_label(self, repo):
+        path = Path(repo)
+        main = self.root.parent.parent
+        # Worktree managers often use <branch>/<repository> for every checkout.
+        if path != main and path.name == main.name:
+            return f"{path.parent.name}/{path.name}"
+        return path.name
+
+    def _import_history(self, db, row):
+        """Seed a conversation's first shared index from its pre-upgrade worktrees."""
+        history = self.root / "history" / self._scope(row)
+        index = history / "index.json"
+        if (
+            history.parent.is_symlink()
+            or history.is_symlink()
+            or index.is_symlink()
+            or index.exists()
+        ):
+            return
+        history.mkdir(parents=True, exist_ok=True)
+        session = row["session"]
+        tasks = dict(db.execute("select id, repo from tasks where session=?", (session,)))
+        runs = []
+        for repo in set(tasks.values()) - {None}:
+            key = hashlib.sha256(json.dumps([repo, "session", session]).encode()).hexdigest()
+            old = history.parent / key
+            source = old / "index.json"
+            if old.is_symlink() or source.is_symlink() or not source.is_file():
+                continue
+            try:
+                entries = json.loads(source.read_text())
+            except (OSError, ValueError):
+                continue
+            for entry in entries if isinstance(entries, list) else []:
+                if not isinstance(entry, dict) or tasks.get(str(entry.get("task"))) != repo:
+                    continue
+                attempt = entry.get("attempt")
+                if not isinstance(attempt, str) or not re.fullmatch("[0-9a-f]{32}", attempt):
+                    continue
+                saved = old / f"{attempt}.json"
+                if saved.is_symlink() or not saved.is_file():
+                    continue
+                try:
+                    snapshot = json.loads(saved.read_text())
+                    if snapshot["task"] != entry["task"] or snapshot["meta"]["attempt"] != attempt:
+                        continue
+                    run = dict(
+                        entry, worktree=self.worktree_label(repo), started=float(entry["started"])
+                    )
+                    self._replace(history / saved.name, snapshot)
+                    runs.append(run)
+                except (OSError, ValueError, KeyError, TypeError):
+                    continue
+        self._replace(index, sorted(runs, key=lambda run: run["started"], reverse=True))
+
     def _remember(self, row, result):
         """Freeze only the displayed fields. The SQLite write lock also serializes the index."""
-        from . import progress
+        from . import diagram, progress
 
         task, attempt = row["id"], row["attempt"]
         if not attempt or not attempt.isalnum():
@@ -269,6 +325,9 @@ class Store:
             spec=spec if len(spec) <= 16000 else spec[:15999].rstrip() + "…",
             summary=progress.result_summary(result),
         )
+        graph = diagram.read(folder)
+        if graph and diagram.matches_capture(result, graph):
+            saved["diagram"] = {k: v for k, v in graph.items() if k not in ("solution", "flow")}
         self._replace(history / f"{attempt}.json", saved)
         runs.insert(
             0,
@@ -278,6 +337,7 @@ class Store:
                 revision=result["revision"],
                 status=result["status"],
                 title=spec.partition("\n")[0][:80],
+                worktree=self.worktree_label(self.repo),
                 elapsed=view["t"],
                 started=view["started"],
             ),

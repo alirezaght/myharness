@@ -7,7 +7,7 @@
     ? { conversationId: window.sidecar.conversationId }
     : { task: new URLSearchParams(window.location.search).get('task') || '' };
   let selected = '', menu = '', selectionNo = 0;
-  let requestNo = 0;
+  let pending = false;
   let latestSnap = null;
   let finalizingRun = '', finalizingSince = 0;
 
@@ -19,9 +19,16 @@
 
   async function getJson(path) {
     const f = window.sidecar?.fetch ? window.sidecar.fetch.bind(window.sidecar) : fetch;
-    const res = await f(path, { method: 'GET' });
-    if (!res.ok) throw new Error(`${path}: ${res.status}`);
-    return res.json();
+    let timer;
+    try {
+      return await Promise.race([
+        f(path, { method: 'GET' }).then(res => {
+          if (!res.ok) throw new Error(`${path}: ${res.status}`);
+          return res.json();
+        }),
+        new Promise((_, reject) => { timer = setTimeout(reject, 8000); }),
+      ]);
+    } finally { clearTimeout(timer); }
   }
 
   function switchTab(name) {
@@ -81,10 +88,12 @@
 
   // The writer describes the decision. Checks below it come from the captured run.
   let behaviorKey = '', selectedCase = 0, rendered = '';
-  function renderSolution(sol, mermaid) {
+  function renderSolution(sol, diagram) {
+    const nodes = Array.isArray(diagram?.nodes) ? diagram.nodes.filter(n => n?.layer && (n.label || n.path)) : [];
+    const mermaid = nodes.length ? diagram.mermaid : null;
     const root = $('solution');
     const key = JSON.stringify([sol?.task, sol?.attempt, sol?.revision, sol?.round, sol?.commit, sol?.flow]);
-    const version = JSON.stringify([sol, mermaid]);
+    const version = JSON.stringify([sol, nodes, diagram?.edges, mermaid]);
     if (rendered === version) return;
     rendered = version;
     const keep = behaviorKey === key;
@@ -97,16 +106,19 @@
     const graphFocus = focused && focused === root.querySelector('details.graph summary');
     behaviorKey = key;
     root.className = 'behavior';
-    if (!sol?.ready) {
+    if (!sol?.ready && !nodes.length) {
       root.textContent = sol?.phase === 'updating' ? 'Updating explanation…' : 'Waiting for the writer’s explanation…';
       return;
     }
+    sol = sol || {};
     const pairs = rows => Array.isArray(rows) && rows.length > 0 && rows.every(pair =>
       Array.isArray(pair) && pair.length === 2 && pair.every(s => typeof s === 'string'));
     const flow = pairs(sol.flow?.cases) ? sol.flow : null;
     const phase = [sol.phase, sol.round && 'round ' + sol.round, sol.revision && 'request ' + sol.revision].filter(Boolean).join(' · ');
     let html = phase ? '<div class="phase">' + esc(phase) + '</div>' : '';
-    if (flow) {
+    if (!sol.ready) {
+      html += '<p>' + (sol.phase === 'updating' ? 'Updating explanation…' : 'Waiting for the writer’s explanation…') + '</p>';
+    } else if (flow) {
       if (flow.question) html += '<h3>' + esc(flow.question) + '</h3>';
       html += '<p><strong>' + esc(flow.answer || flow.rule) + '</strong></p>';
       html += '<p><b>Example</b> · ' + esc(flow.input) + '</p>';
@@ -150,16 +162,34 @@
       html += '<h3>' + esc(sol.fix || sol.cause || 'No explanation supplied') + '</h3>';
       if (sol.place || sol.owner) html += '<p>' + esc(sol.place || sol.owner) + '</p>';
     }
-    if (sol.proof?.length) html += '<h4>Checks</h4>';
+    if (nodes.length) {
+      html += '<h4>File relationships</h4><div class="file-map">';
+      const labels = new Map(nodes.map(n => [n.id, n.label || n.path]));
+      for (const [layer, title] of [['callers', 'Callers'], ['changed', 'Changed'], ['dependencies', 'Dependencies'], ['tests', 'Tests']]) {
+        const group = nodes.filter(n => n.layer === layer);
+        if (!group.length) continue;
+        html += '<div><b>' + title + '</b><div class="files">' + group.map(n =>
+          '<code title="' + esc(n.path) + '">' + esc(n.label || n.path) + '</code>').join('') + '</div></div>';
+      }
+      html += '</div>';
+      const edges = Array.isArray(diagram.edges) ? diagram.edges : [];
+      for (const edge of edges.slice(0, 4)) {
+        if (!edge || !labels.has(edge.from) || !labels.has(edge.to)) continue;
+        html += '<div class="edge">' + esc(labels.get(edge.from)) + ' <span>' + esc(edge.kind) +
+          ' →</span> ' + esc(labels.get(edge.to)) + '</div>';
+      }
+    }
+    const proof = sol.ready ? sol.proof || [] : [];
+    if (proof.length) html += '<h4>Checks</h4>';
     const details = [];
     if (Array.isArray(flow?.refs)) details.push(...flow.refs.map(ref => ['Source', ref]));
-    for (const p of sol.proof || []) {
+    for (const p of proof) {
       const tone = p.tone === 'ok' ? 'ok' : p.tone === 'bad' ? 'bad' : 'wait';
       const parts = /^Tests (?:pass|fail|also failed on base|skipped) · /.test(p.text) ? p.text.split(' · ') : [p.text];
       if (parts.length > 1) details.push(['Test command', parts.slice(1).join(' · ')]);
       html += '<div class="' + tone + '">' + (tone === 'ok' ? '✓ ' : tone === 'bad' ? '× ' : '· ') + esc(parts[0]) + '</div>';
     }
-    if (sol.files?.length || details.length) {
+    if (sol.ready && (sol.files?.length || details.length)) {
       const counts = sol.counts;
       const split = counts ? ' · ' + counts.source + ' source · ' + counts.tests + ' tests' : '';
       const title = sol.files?.length ? sol.files.length + ' changed files' + split : '';
@@ -172,7 +202,7 @@
     }
     if (mermaid) {
       html += '<details class="graph"' + (graphOpen ? ' open' : '') +
-        '><summary>File relationships · Mermaid</summary><pre>' + esc(mermaid) + '</pre></details>';
+        '><summary>Full graph · Mermaid</summary><pre>' + esc(mermaid) + '</pre></details>';
     }
     root.innerHTML = html;
     const buttons = root.querySelectorAll('button.case');
@@ -251,7 +281,7 @@
       select.replaceChildren(new Option(label, ''));
       recent.forEach((run, i) => {
         const status = String(run.status || 'finished').replace('_', ' ');
-        const name = `Run ${recent.length - i} · ${run.title || run.task} · ${status} · ${fmtClock(run.elapsed)} · rev ${run.revision}`;
+        const name = `Run ${recent.length - i} · ${run.worktree ? run.worktree + ' · ' : ''}${run.title || run.task} · ${status} · ${fmtClock(run.elapsed)} · rev ${run.revision}`;
         select.add(new Option(name, run.attempt));
       });
     }
@@ -280,6 +310,8 @@
   }
 
   function show(snap) {
+    const tree = snap?.meta?.worktree || runs.find(run => run.attempt === selected)?.worktree;
+    $('worktree').textContent = tree ? 'Worktree · ' + tree : '';
     if (!snap) {
       $('empty').classList.remove('hidden');
       document.querySelectorAll('.pane').forEach((p) => p.classList.add('hidden'));
@@ -305,15 +337,17 @@
     renderProgress(snap, elapsed);
     if (snap.finalizing) $('lines').textContent = 'Waiting for the matching result…';
     if (snap.status === 'unavailable') $('lines').textContent = `Matching result unavailable. Run harness status ${snap.task} to check the stored result.`;
-    renderSolution(snap.solution, snap.diagram?.nodes?.length ? snap.diagram.mermaid : null);
+    renderSolution(snap.solution, snap.diagram);
     renderSummary(snap);
   }
 
   async function poll() {
-    const mine = ++requestNo;
+    if (pending) return;
+    pending = true;
     try {
       const data = await getJson('/api/progress?' + new URLSearchParams(anchor));
-      if (mine !== requestNo) return;
+      if (!data || !('snapshot' in data)) throw new Error();
+      $('sync').textContent = data.snapshot?.stale ? 'No progress reported for 2 minutes. Still checking…' : '';
       runs = data.recent || [];
       latestSnap = data.snapshot;
       // The sidecar follows the conversation even after this attempt times out.
@@ -328,7 +362,9 @@
       updateHistory(runs);
       if (!selected) show(latestSnap);
     } catch {
-      // Transient read error while file is being rotated: retry on next tick.
+      $('sync').textContent = 'Progress disconnected. Retrying…';
+    } finally {
+      pending = false;
     }
   }
 

@@ -384,3 +384,25 @@ def test_final_requires_matching_receipt_and_drops_previous_diagram(state):
     (folder / "result.json").write_text(json.dumps(dict(status="needs_attention", attempt="new")))
     assert snap()["final"] and snap()["diagram"] is None
     assert snap()["summary"]["status"] == "needs_attention"
+
+
+def test_panel_follows_retry_and_recovers_after_losing_progress():
+    import shutil
+
+    if not shutil.which("node"):
+        pytest.skip("needs node to run the widget")
+    subprocess.run(["node", str(ROOT / "tests/widget_retry.mjs")], check=True, timeout=15)
+
+
+def test_stale_is_measured_from_the_last_worker_event_and_clears_on_progress(state):
+    folder = task_folder(state)
+    now = [1000.0]
+    run = Progress(folder, clock=lambda: now[0])
+    cli.announce(TASK, folder)
+    run.stage("writer")
+    now[0] += 121
+    assert widget.snapshot(TASK, since=0, now=now[0])["stale"]
+    run.emit("edit", "file.py")
+    assert not widget.snapshot(TASK, since=0, now=now[0])["stale"]
+    run.emit("final", "STOPPED")
+    assert not widget.snapshot(TASK, since=0, now=now[0] + 500)["stale"]

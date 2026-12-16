@@ -177,14 +177,21 @@ On a first run, Codex and Antigravity show **No earlier runs in this session**.
 Claude counts the current run in **History**. Claude keeps the
 named run cards in this chat and loads saved attempts when a named run starts.
 Claude, Codex and Antigravity use snapshots saved
-when each attempt finishes, including stopped attempts. These snapshots are local to the
-conversation and Git worktree. If the host supplies no conversation ID, only attempts of
+when each attempt finishes, including stopped attempts. History spans linked Git worktrees
+in the same repository and conversation. The first run after upgrading imports saved
+attempts from that conversation's older worktree indexes. Task lookup for commands stays
+local to the current worktree. If the host supplies no conversation ID, only attempts of
 the named task are available. Earlier tasks recorded without a session ID stay separate. Opening
 an entry reads the saved result and never runs the writer or changes the working tree.
 
+Codex checks for a retry of the displayed task every ten seconds after completion.
+Codex and Antigravity show file relationships as edits arrive, before the writer finishes
+the explanation. After two minutes without a worker event, the panel shows a notice and
+keeps checking. A failed refresh shows a separate connection warning until it recovers.
+
 ### Checking a native installation
 
-Use two completed or running attempts in the same conversation and worktree. Record the
+Use two attempts in the same conversation, including one in a linked worktree. Record the
 host and plugin versions. Check a second conversation separately for isolation.
 
 | Host | What to check in the app |

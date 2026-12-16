@@ -131,6 +131,7 @@ function sessionHistory(folder, requestedAttempt) {
   if (saved?.final && saved.task === entry.task && saved.meta?.attempt === requestedAttempt &&
       saved.status === statusOf(saved) && saved.summary?.status === saved.status &&
       matchesRun({ ...saved.meta, task: saved.task }, saved.summary)) {
+    if (!matchesCapture(saved.summary, saved.diagram)) delete saved.diagram;
     const solution = solutionOf(saved, saved.summary);
     return { runs, saved: { ...saved, solution, summary: { ...saved.summary, solution } } };
   }
@@ -187,6 +188,7 @@ export function buildResponse(requestedTask, requestedAttempt, conversationId) {
         head: view.head || '',
         started,
         elapsed: view.final ? elapsed : Math.round(elapsed * 10) / 10,
+        stale: !view.final && elapsed - Number(view.t || 0) >= 120,
         meta: view.meta || null,
         done: Array.isArray(view.done) ? view.done : [],
         stage: view.stage || null,

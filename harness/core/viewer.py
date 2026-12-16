@@ -24,7 +24,7 @@ from urllib.request import urlopen
 from . import widget
 from .store import task_index
 
-IDLE = 30 * 60  # seconds without a request: a page left open on a finished run asks no more
+IDLE = 30 * 60  # seconds without a request after the last page stops polling
 NOTE = "viewer.json"
 STARTING = 10  # seconds to wait for a new server's address
 

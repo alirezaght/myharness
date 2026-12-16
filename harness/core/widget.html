@@ -79,6 +79,12 @@
   .behavior details, .behavior h4 { border-top:1px solid var(--border); padding-top:10px; margin:14px 0 4px; }
   .behavior .bad { color:var(--err); } .behavior .ok { color:var(--ok); }
   .behavior summary { font-weight:600; }
+  .file-map { display:grid; gap:8px; margin:8px 0 12px; }
+  .file-map > div { border-left:2px solid var(--border); padding-left:8px; }
+  .file-map b, .edge span { font-size:12px; color:var(--muted); }
+  .files { display:flex; flex-wrap:wrap; gap:4px; }
+  .files code { background:var(--surface); padding:2px 6px; border-radius:4px; color:var(--fg); }
+  .edge { margin-top:3px; }
   .behavior pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .behavior output { display:block; font-weight:600; margin-top:12px; }
   .behavior table { table-layout:fixed; width:100%; border-collapse:collapse; text-align:left; }
@@ -102,7 +108,10 @@
   .spec-clarified { margin-top:6px; padding-top:6px; border-top:1px solid var(--border); }
   .plan-steps { margin:0 0 6px; padding-left:18px; font:12px/1.45 var(--font); }
   .plan-steps:last-child { margin-bottom:0; }
-  #err { color:var(--err); font:12px/1.4 var(--mono); white-space:pre-wrap; margin-top:4px; }
+  body { overflow-wrap:anywhere; }
+  #worktree:not(:empty) { font-size:12px; margin-top:4px; color:var(--muted); }
+  #err, #sync { color:var(--err); font:12px/1.4 var(--font); margin-top:4px; }
+  #sync:empty { display:none; }
 </style>
 </head>
 <body>
@@ -113,6 +122,8 @@
   <span id="pill" class="pill"><span class="dot"></span><span id="pill-text">Waiting</span></span>
   <span id="clock" class="clock">0:00</span>
 </div>
+<div id="worktree"></div>
+<div id="sync" role="status"></div>
 <div id="history">
   <label for="task-select">History</label>
   <select id="task-select" aria-label="Runs in this session" disabled>
@@ -140,15 +151,14 @@
 <script>
 // Harness's live step list + logical diagram (#318, #330). Zero model tokens on every refresh
 // and interaction: polls `harness_progress_view` every 2 s (MCP Apps or window.openai) and
-// ticks the local clock smoothly every 1 s until the run is final.
+// checks for a retry every 10 s after a final result, until the host closes the widget.
 (() => {
   const $ = (id) => document.getElementById(id);
   const POLL_MS = 2000;
   const WAIT_MS = 10 * 60 * 1000;
-  const QUIET_MS = 30 * 60 * 1000;
   const pending = new Map();
   let nextId = 1, bridge = "none", pollTimer = null, clockTimer = null, over = false, busy = false;
-  let task = null, since = Date.now() / 1000, seen = "", changed = Date.now(), opened = Date.now();
+  let task = null, since = Date.now() / 1000, opened = Date.now(), lastPoll = 0;
   let selected = "", menu = "", selectionNo = 0, named = false, ready = false;
   let latest = null, activeTab = "progress", finalizingSince = 0;
 
@@ -225,10 +235,12 @@
 
   // The writer describes the decision. Checks below it come from the captured run.
   let behaviorKey = '', selectedCase = 0, rendered = '';
-  function renderSolution(sol, mermaid) {
+  function renderSolution(sol, diagram) {
+    const nodes = Array.isArray(diagram?.nodes) ? diagram.nodes.filter(n => n?.layer && (n.label || n.path)) : [];
+    const mermaid = nodes.length ? diagram.mermaid : null;
     const root = $('solution');
     const key = JSON.stringify([sol?.task, sol?.attempt, sol?.revision, sol?.round, sol?.commit, sol?.flow]);
-    const version = JSON.stringify([sol, mermaid]);
+    const version = JSON.stringify([sol, nodes, diagram?.edges, mermaid]);
     if (rendered === version) return;
     rendered = version;
     const keep = behaviorKey === key;
@@ -241,16 +253,19 @@
     const graphFocus = focused && focused === root.querySelector('details.graph summary');
     behaviorKey = key;
     root.className = 'behavior';
-    if (!sol?.ready) {
+    if (!sol?.ready && !nodes.length) {
       root.textContent = sol?.phase === 'updating' ? 'Updating explanation…' : 'Waiting for the writer’s explanation…';
       return;
     }
+    sol = sol || {};
     const pairs = rows => Array.isArray(rows) && rows.length > 0 && rows.every(pair =>
       Array.isArray(pair) && pair.length === 2 && pair.every(s => typeof s === 'string'));
     const flow = pairs(sol.flow?.cases) ? sol.flow : null;
     const phase = [sol.phase, sol.round && 'round ' + sol.round, sol.revision && 'request ' + sol.revision].filter(Boolean).join(' · ');
     let html = phase ? '<div class="phase">' + esc(phase) + '</div>' : '';
-    if (flow) {
+    if (!sol.ready) {
+      html += '<p>' + (sol.phase === 'updating' ? 'Updating explanation…' : 'Waiting for the writer’s explanation…') + '</p>';
+    } else if (flow) {
       if (flow.question) html += '<h3>' + esc(flow.question) + '</h3>';
       html += '<p><strong>' + esc(flow.answer || flow.rule) + '</strong></p>';
       html += '<p><b>Example</b> · ' + esc(flow.input) + '</p>';
@@ -294,16 +309,34 @@
       html += '<h3>' + esc(sol.fix || sol.cause || 'No explanation supplied') + '</h3>';
       if (sol.place || sol.owner) html += '<p>' + esc(sol.place || sol.owner) + '</p>';
     }
-    if (sol.proof?.length) html += '<h4>Checks</h4>';
+    if (nodes.length) {
+      html += '<h4>File relationships</h4><div class="file-map">';
+      const labels = new Map(nodes.map(n => [n.id, n.label || n.path]));
+      for (const [layer, title] of [['callers', 'Callers'], ['changed', 'Changed'], ['dependencies', 'Dependencies'], ['tests', 'Tests']]) {
+        const group = nodes.filter(n => n.layer === layer);
+        if (!group.length) continue;
+        html += '<div><b>' + title + '</b><div class="files">' + group.map(n =>
+          '<code title="' + esc(n.path) + '">' + esc(n.label || n.path) + '</code>').join('') + '</div></div>';
+      }
+      html += '</div>';
+      const edges = Array.isArray(diagram.edges) ? diagram.edges : [];
+      for (const edge of edges.slice(0, 4)) {
+        if (!edge || !labels.has(edge.from) || !labels.has(edge.to)) continue;
+        html += '<div class="edge">' + esc(labels.get(edge.from)) + ' <span>' + esc(edge.kind) +
+          ' →</span> ' + esc(labels.get(edge.to)) + '</div>';
+      }
+    }
+    const proof = sol.ready ? sol.proof || [] : [];
+    if (proof.length) html += '<h4>Checks</h4>';
     const details = [];
     if (Array.isArray(flow?.refs)) details.push(...flow.refs.map(ref => ['Source', ref]));
-    for (const p of sol.proof || []) {
+    for (const p of proof) {
       const tone = p.tone === 'ok' ? 'ok' : p.tone === 'bad' ? 'bad' : 'wait';
       const parts = /^Tests (?:pass|fail|also failed on base|skipped) · /.test(p.text) ? p.text.split(' · ') : [p.text];
       if (parts.length > 1) details.push(['Test command', parts.slice(1).join(' · ')]);
       html += '<div class="' + tone + '">' + (tone === 'ok' ? '✓ ' : tone === 'bad' ? '× ' : '· ') + esc(parts[0]) + '</div>';
     }
-    if (sol.files?.length || details.length) {
+    if (sol.ready && (sol.files?.length || details.length)) {
       const counts = sol.counts;
       const split = counts ? ' · ' + counts.source + ' source · ' + counts.tests + ' tests' : '';
       const title = sol.files?.length ? sol.files.length + ' changed files' + split : '';
@@ -316,7 +349,7 @@
     }
     if (mermaid) {
       html += '<details class="graph"' + (graphOpen ? ' open' : '') +
-        '><summary>File relationships · Mermaid</summary><pre>' + esc(mermaid) + '</pre></details>';
+        '><summary>Full graph · Mermaid</summary><pre>' + esc(mermaid) + '</pre></details>';
     }
     root.innerHTML = html;
     const buttons = root.querySelectorAll('button.case');
@@ -402,7 +435,7 @@
       select.replaceChildren(new Option(label, ""));
       runs.forEach((run, i) => {
         const status = String(run.status || "finished").replace("_", " ");
-        const name = "Run " + (runs.length - i) + " · " + (run.title || run.task) + " · " +
+        const name = "Run " + (runs.length - i) + " · " + (run.worktree ? run.worktree + " · " : "") + (run.title || run.task) + " · " +
           status + " · " + fmtClock(run.elapsed) + " · rev " + run.revision;
         select.add(new Option(name, run.attempt));
       });
@@ -433,6 +466,8 @@
   $("latest").addEventListener("click", () => choose(""));
 
   function show(shot) {
+    const tree = shot.meta?.worktree || latest?.recent?.find(run => run.attempt === selected)?.worktree;
+    $("worktree").textContent = tree ? "Worktree · " + tree : "";
     if (shot.waiting) {
       $("head").textContent = shot.finalizing ? "harness · waiting for the matching result…" : "harness · waiting for the run to start…";
       $("models").textContent = $("lines").textContent = $("stepper").textContent = "";
@@ -453,7 +488,7 @@
       $("clock").textContent = fmtClock(elapsed);
       $("err").textContent = "";
       renderProgress(shot, elapsed);
-      renderSolution(shot.solution, shot.diagram?.nodes?.length ? shot.diagram.mermaid : null);
+      renderSolution(shot.solution, shot.diagram);
       renderSummary(shot);
     }
     size();
@@ -471,20 +506,15 @@
     updateHistory();
     if (!selected) show(shot);
     finalizingSince = shot.finalizing ? finalizingSince || Date.now() : 0;
+    let warning = "";
     if (finalizingSince && Date.now() - finalizingSince >= 15000) {
-      $("err").textContent = "Matching result unavailable. Reopen Harness to try again.";
-      stop();
+      warning = "Matching result unavailable. Retrying…";
+    } else if (shot.waiting && Date.now() - opened > WAIT_MS) {
+      warning = "No run detected yet. Still checking…";
+    } else if (shot.stale) {
+      warning = "No progress reported for 2 minutes. Still checking…";
     }
-    if (!shot.waiting && Array.isArray(shot.lines) && shot.lines.length) {
-      const body = shot.lines.slice(1).join("\n") + JSON.stringify([shot.spec || "", shot.plan || [], shot.solution || {}, shot.summary || {}]);
-      if (body !== seen) { seen = body; changed = Date.now(); }
-    }
-    if (shot.final && shot.since === undefined) stop();
-    else if (shot.waiting && !seen && Date.now() - opened > WAIT_MS) {
-      $("err").textContent = "no Harness run started; this widget stopped looking"; stop();
-    } else if (seen && Date.now() - changed > QUIET_MS) {
-      $("err").textContent = "no progress for 30 minutes; this widget stopped refreshing"; stop();
-    }
+    $("sync").textContent = warning;
     size();
   }
   function stop() {
@@ -551,9 +581,9 @@
       if (args.task) { task = args.task; named = true; }
       if (replace) {
         selectionNo++;
-        selected = seen = "";
+        selected = "";
         latest = null;
-        opened = changed = Date.now();
+        opened = Date.now();
         since = opened / 1000;
         over = false;
         $("err").textContent = "";
@@ -577,7 +607,7 @@
   const paged = window.parent === window && /^https?:$/.test(location.protocol);
   if (paged) {
     const asked = new URLSearchParams(location.search).get("task");
-    if (asked) { task = asked; named = true; }
+    if (asked) { task = asked; named = true; since = 0; }
     document.title = "Harness" + (asked ? " " + asked : "");
   }
   async function view(attempt) {
@@ -585,7 +615,7 @@
     if (named || !paged) args.history = true;
     if (attempt) args.attempt = attempt;
     if (paged) {
-      const answer = await fetch("view?" + new URLSearchParams(args), { cache: "no-store" });
+      const answer = await fetch("view?" + new URLSearchParams(args), { cache: "no-store", signal: AbortSignal.timeout(8000) });
       if (!answer.ok) throw new Error("the live view's server answered " + answer.status);
       return { structuredContent: await answer.json() };
     }
@@ -593,7 +623,15 @@
       try { return await rpc("tools/call", { name: "harness_progress_view", arguments: args }); }
       catch (e) { if (!(window.openai && window.openai.callTool)) throw e; }
     }
-    if (window.openai && window.openai.callTool) return await window.openai.callTool("harness_progress_view", args);
+    if (window.openai && window.openai.callTool) {
+      let timer;
+      try {
+        return await Promise.race([
+          window.openai.callTool("harness_progress_view", args),
+          new Promise((_, reject) => { timer = setTimeout(reject, 8000); }),
+        ]);
+      } finally { clearTimeout(timer); }
+    }
     throw new Error("this host gives the widget no way to call its tool");
   }
   async function tick() {
@@ -601,13 +639,17 @@
     // poll the previous completed run and stop before that input arrives.
     if (over || busy || (!paged && !ready)) return;
     busy = true;
+    lastPoll = Date.now();
     const anchor = task;
     try {
       const shot = shotOf(await view());
-      if (task === anchor) draw(shot);
+      if (over || task !== anchor) return;
+      if (!shot || typeof shot !== "object" || typeof shot.final !== "boolean") throw new Error();
+      draw(shot);
     }
     catch (e) {
-      $("err").textContent = "progress not refreshed: " + (e && e.message ? e.message : e);
+      if (over || task !== anchor) return;
+      $("sync").textContent = "Progress disconnected. Retrying…";
       size();
       if (!greeted && !retried) { retried = true; await greet(); }
     }
@@ -637,7 +679,9 @@
     if (over) return;
     tick();
     if (!pollTimer) {
-      pollTimer = setInterval(tick, POLL_MS);
+      pollTimer = setInterval(() => {
+        if (!latest?.final || Date.now() - lastPoll >= 10000) tick();
+      }, POLL_MS);
       clockTimer = setInterval(() => {
         if (!selected && latest && !latest.final && !latest.waiting) {
           const el = currentElapsed(latest);

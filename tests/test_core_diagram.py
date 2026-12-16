@@ -512,6 +512,11 @@ def test_both_browser_views_render_the_same_untrusted_cases_and_all_files():
             + """
 const root={querySelector:()=>null,querySelectorAll:()=>[]}
 const $=()=>root
+renderSolution({ready:false,phase:"updating"}, {
+  nodes:[{id:"a",label:"<api>.py",layer:"callers"},{id:"b",label:"worker.py",layer:"changed"}],
+  edges:[{from:"a",to:"b",kind:"calls"}], mermaid:"flowchart LR"
+})
+console.log(root.innerHTML)
 renderSolution(JSON.parse(process.argv[1]))
 console.log(root.innerHTML)
 renderSummary({summary:{possible_concurrent_files:["<i>version.txt"]}})
@@ -519,6 +524,9 @@ console.log(root.innerHTML)
 """
         )
         html = subprocess.check_output(["node", "-e", js, json.dumps(fixture)], text=True)
+        assert "Updating explanation" in html and "File relationships" in html
+        assert "&lt;api&gt;.py" in html and "calls →" in html and "worker.py" in html
+        assert "<api>" not in html and "flowchart LR" in html
         assert "Send &lt;b&gt;" in html and "20 changed files" in html
         assert "When is the filter sent?" in html and "Changed" in html
         assert "Shared link without access" in html and "Save without the filter" in html
@@ -704,7 +712,9 @@ def test_an_unknown_session_is_private_to_one_task_and_history_is_optional(tmp_p
 @pytest.mark.parametrize(
     "env", ["CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "CLAUDE_CODE_SESSION_ID"]
 )
-def test_record_fallback_joins_hook_tasks_only_in_the_current_worktree(tmp_path, monkeypatch, env):
+def test_history_follows_conversation_across_worktrees_but_task_lookup_stays_local(
+    tmp_path, monkeypatch, env
+):
     from io import StringIO
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
@@ -729,14 +739,23 @@ def test_record_fallback_joins_hook_tasks_only_in_the_current_worktree(tmp_path,
     other = tmp_path / "other-worktree"
     git(repo, "worktree", "add", "-q", "--detach", str(other))
     sibling = Store(other)
-    _complete(sibling, sibling.create("Another worktree", session="conversation"), "outside")
+    other_task = sibling.create("Another worktree", session="conversation")
+    linked = _complete(sibling, other_task, "linked")
+    assert store.latest("conversation") != other_task
+    private = _complete(sibling, sibling.create("Another chat", session="elsewhere"), "private")
     monkeypatch.setattr(sys, "stdin", StringIO("Follow-up"))
     assert cli.main(["record"]) == 0
     current = store.latest()
     _start(store, current)
     shot = widget.snapshot(current, history=True)
     assert shot["spec"] == "Follow-up"
-    assert [r["attempt"] for r in shot["recent"]] == [previous]
+    assert [r["attempt"] for r in shot["recent"]] == [linked, previous]
+    assert shot["recent"][0]["worktree"].endswith("other-worktree")
+    assert shot["recent"][1]["worktree"].endswith("repo")
+    assert widget.snapshot(current, attempt=linked)["solution"]["fix"] == "linked"
+    assert widget.snapshot(current, attempt=private)["waiting"]
+    if env == "ANTIGRAVITY_CONVERSATION_ID" and shutil.which("node"):
+        assert sidecar(tmp_path, current, linked)["snapshot"]["spec"] == "Another worktree"
 
 
 def test_retry_timeline_validates_ranges_and_keeps_actor_order(tmp_path, monkeypatch):
@@ -874,3 +893,62 @@ def test_agy_reads_the_same_final_explanation_when_a_snapshot_is_unsupported(tmp
     for snap in (sidecar(tmp_path, task)["snapshot"], widget.snapshot(task, since=0)):
         assert snap["final"] and snap["solution"]["fix"] == "Rename" and not snap["diagram"]
         assert "Old rule" not in json.dumps(snap["solution"])
+
+
+def test_upgrade_collects_only_this_chats_saved_worktrees(tmp_path, monkeypatch):
+    import hashlib
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    repo = _seed_graph_repo(tmp_path)
+    other = tmp_path / "feature" / "repo"
+    git(repo, "worktree", "add", "-q", "--detach", str(other))
+    main, linked = Store(repo), Store(other)
+    with monkeypatch.context() as legacy:
+
+        def old_scope(store, row):
+            data = [str(store.repo), "session", row["session"]]
+            return hashlib.sha256(json.dumps(data).encode()).hexdigest()
+
+        legacy.setattr(Store, "_scope", old_scope)
+        legacy.setattr(Store, "_import_history", lambda *args: None)
+        first = _complete(main, main.create("First", session="A"), "original")
+        second = _complete(linked, linked.create("Second", session="A"), "feature")
+        private = _complete(linked, linked.create("Private", session="B"), "other")
+        index = next((main.root / "history").glob(f"*/{second}.json")).with_name("index.json")
+        runs = json.loads(index.read_text())
+        runs[0].pop("worktree")
+        index.write_text(json.dumps([*runs, dict(runs[0], attempt="../invalid")]))
+
+    task = main.create("Return", session="A")
+    _start(main, task)
+    shot = widget.snapshot(task, history=True)
+    assert [(r["attempt"], r["worktree"]) for r in shot["recent"]] == [
+        (second, "feature/repo"),
+        (first, "repo"),
+    ]
+    assert widget.snapshot(task, attempt=second)["solution"]["fix"] == "feature"
+    assert widget.snapshot(task, attempt=private)["waiting"]
+    assert str(tmp_path) not in json.dumps(shot["recent"])
+
+
+def test_history_preserves_the_matched_file_graph_across_retries(tmp_path, history):
+    store, task, *_ = history
+    run, meta = _start(store, task)
+    diagram.publish(
+        store.folder(task), edited_paths=["billing.py"], identity=dict(task=task, **meta)
+    )
+    receipt = dict(task=task, status="stopped", **meta)
+    store.finish(task, receipt, notify=lambda r: run.emit("final", "STOPPED"))
+    _start(store, task)
+    assert widget.snapshot(task)["diagram"] is None
+    old = widget.snapshot(task, attempt=meta["attempt"])
+    assert "billing.py" in old["diagram"]["mermaid"]
+    if shutil.which("node"):
+        assert sidecar(tmp_path, task, meta["attempt"])["snapshot"]["diagram"] == old["diagram"]
+    path = next((store.root / "history").glob(f"*/{meta['attempt']}.json"))
+    archived = json.loads(path.read_text())
+    archived["diagram"]["attempt"] = "wrong"
+    path.write_text(json.dumps(archived))
+    assert not widget.snapshot(task, attempt=meta["attempt"]).get("diagram")
+    if shutil.which("node"):
+        assert not sidecar(tmp_path, task, meta["attempt"])["snapshot"].get("diagram")

@@ -505,7 +505,7 @@ async function previousRuns($: any, view: string, task: string): Promise<RunLink
         card: 'saved-' + entry.attempt,
         archive: {
           file: dir + '/' + entry.attempt + '.json',
-          title: entry.title || entry.task,
+          title: [entry.worktree, entry.title || entry.task].filter(Boolean).join(' · '),
           label: String(entry.status || 'finished').replace('_', ' '),
           elapsed: clock(entry.elapsed),
           revision: entry.revision,

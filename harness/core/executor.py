@@ -304,6 +304,7 @@ class Run:
         self._fingerprints = {}  # Git blob and line range, shared across corrections
         self.context_stats = dict(writer=None, reviewers=[], remembered=0)
         self.progress_meta = dict(
+            worktree=store.worktree_label(store.repo),
             host=host,
             writer_model=self.writer.model or host,
             writer_effort=self.writer.effort,
