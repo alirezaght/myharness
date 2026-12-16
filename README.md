@@ -49,27 +49,37 @@ candidate rules against captured diffs, and proposes repo-local (`.myharness/rul
 
 ## How Harness runs a task
 
-```mermaid
-flowchart TD
-    plugin["Plugin hook or command"] -->|Records the request| intake["Harness task"]
-    intake -->|Plugin clarifies if needed| run["harness run"]
-    run --> writer["Cause-first writer"]
-    context_graph["Context graph"] -.->|Starting snapshot packet| writer
-    writer --> capture["Capture change on a private Git ref"]
-    capture -->|If a test command is available| checks["Scoped checks on a frozen copy"]
-    capture -->|Diff and static signals if review runs| reviewer["Independent tool-less review"]
-    context_graph -.->|Captured revision packet| reviewer
-    checks -->|Test results and optional mutants| results["Harness evaluates the round"]
-    reviewer -->|Verdict and findings| results
-    capture -.->|Skipped verification| results
-    results -->|Actionable findings and a round remains| writer
-    results -->|When the run ends| report["Final report with verification status and open findings"]
-    capture -->|No change or blocked input| report
+```text
+harness run
+    |
+    v
+[CODE] Snapshot and prep context packets
+    |
+    v
+[MODEL] Writer <-----------------------+
+    |                                  |
+    v                                  |
+[CODE] Git capture and static checks   |
+    |                                  |
+    +-----------------+                |
+    v                 v                |
+[CODE] Scoped     [MODEL] Independent  |
+       tests              reviewer     |
+    |                     (optional)   |
+    |                 |                |
+    +-----------------+                |
+    |                                  |
+    v                                  |
+[CODE] Correction decision ------------+
+    |
+    v
+[CODE] Final report
 ```
 
-Context packets are optional. Scoped checks and review can run in parallel. Harness skips review
-during removal-only rounds, when an isolated reviewer is unavailable, or when changed Python has
-a syntax error and another round remains.
+The host clarifies the request if needed before `harness run`. During the run, `[MODEL]`
+marks model calls and `[CODE]` marks deterministic orchestration. Tests and review run
+in parallel when available. Actionable findings can return to the same writer if a
+correction round remains.
 
 ## Links
 
