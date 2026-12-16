@@ -29,25 +29,43 @@ and to the reviewer when review is available.
 ## How Harness runs a task
 
 ```mermaid
+---
+config:
+  flowchart:
+    nodeSpacing: 14
+    rankSpacing: 34
+    padding: 8
+---
 flowchart TD
-    run["harness run"] --> guide["Context graph and writer brief"]
+    run["harness run"] --> guide["Context graph<br/>and writer brief"]
     guide --> writer(["Model · Writer"])
     writer --> capture["Capture changes in Git"]
-    capture --> tests["Scoped tests on<br/>a frozen copy"]
-    capture --> packet["Diff, graph context<br/>and static checks"]
+
+    slop["Slop"]
+    risk["Security and<br/>scalability"]
+    boundaries["Module<br/>boundaries"]
+    coordination["Coordination"]
+    quality["Test<br/>quality"]
+    capture --> slop & risk & boundaries & coordination & quality
+    slop & risk & boundaries & coordination & quality --> packet["Review packet<br/>Diff, graph context<br/>and cited questions"]
     packet --> reviewer(["Model · Reviewer<br/>when available"])
-    tests --> decide{"Correct?"}
-    reviewer --> decide
-    decide -->|Another round| writer
+
+    capture --> tests["Scoped tests<br/>on a frozen copy"]
+    tests -->|Pass + opt-in| mutants["Mutation tests"]
+    reviewer -->|Verdict and findings| decide{"Executor<br/>Another round?"}
+    tests -->|Test results| decide
+    mutants -->|Mutation results| decide
+    decide -->|Revise| writer
     decide -->|Finish| report["Report and save findings"]
 ```
 
-Rounded nodes mark model calls. Rectangles and the diamond mark Harness steps that run in
-code without model calls. The writer gets its brief before the first edit. Scoped tests use
-a frozen copy of the Git capture and run alongside independent, tool-free review when both
-are available. Static checks supply cited questions for the reviewer. The executor decides
-whether to send findings back to the same writer for another round and reports the result,
-including when review is unavailable.
+Rounded nodes mark model calls. Rectangles and the diamond mark steps that run in code.
+The five static checks look for signals in the captured change. Their cited questions join the
+diff and graph context in the packet for the independent, tool-free reviewer. Scoped tests use a
+frozen copy of the capture and run alongside review when both are available. With `--mutants`,
+passing tests trigger mutation testing. The executor uses test and mutation results along with
+any review verdict and findings. It sends actionable findings to the same writer when a correction
+round remains, or reports the outcome and saves findings, including any gaps in verification.
 
 In Birgitta Böckeler's terms, the brief provides *feedforward* guidance and verification
 provides *feedback* on the captured change. Harness code does the computational work of
