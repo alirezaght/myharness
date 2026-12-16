@@ -382,7 +382,29 @@ def start_worker(store, task, repo, args):
             and not json.loads(row["result"]).get("pending_revision")
         ):
             return False
+        _notice_reviewer(task, repo, args)
         return _launch(store, task, repo, args)
+
+
+def _notice_reviewer(task, repo, args):
+    adapter, executable = hosts.reviewer_target(
+        args.host,
+        args.executable,
+        getattr(args, "reviewer_host", None),
+        getattr(args, "reviewer_executable", None),
+    )
+    if detail := adapter.review_limitation(repo, executable):
+        remedy = (
+            "For review, set --reviewer-executable to a usable Claude CLI."
+            if adapter.packet_only
+            else "For review, use --reviewer-host claude with --reviewer-executable if needed."
+        )
+        print(
+            f"harness: review unavailable for task {task}. {detail} "
+            f"Writing and checks will continue. {remedy}",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def _launch(store, task, repo, args):
@@ -706,6 +728,7 @@ def main(argv=None):
                 offset=0 if started else None,
                 plugin_wait=args.plugin_wait,
             )
+        _notice_reviewer(task, repo, args)
         announce(task, store.folder(task))
         run = Run(
             store,

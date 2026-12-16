@@ -6,8 +6,8 @@
 
 Claude Code can run the packet-only reviewer. Codex, Gemini CLI and Antigravity writers
 remain available. Select `--reviewer-host claude` on those hosts if a signed-in Claude CLI
-is available. Otherwise Harness preserves edits, reports unavailable review and returns
-NEEDS_ATTENTION. There is no automatic switch to a different provider.
+is available. If review is unavailable, Harness warns before starting the writer, runs the
+writer and checks, preserves the change and returns `NEEDS_ATTENTION`.
 
 ## Install
 

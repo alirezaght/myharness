@@ -364,9 +364,11 @@ def test_gate_summary_aggregate_and_offline_eval(tmp_path):
     assert cli.main  # sanity import
 
 
-def test_cross_host_reviewer_and_default_writer_fallback(tmp_path, monkeypatch):
+@pytest.mark.parametrize("oversized", [False, True])
+def test_cross_host_reviewer_and_default_writer_fallback(tmp_path, monkeypatch, oversized):
     """#331: --reviewer-host routes review to a different host; unavailable default writer falls back."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("HOME", str(tmp_path))
     calls_file = tmp_path / "calls.json"
     monkeypatch.setenv("FAKE_CALLS", str(calls_file))
     repo = tmp_path / "repo"
@@ -400,8 +402,12 @@ def test_cross_host_reviewer_and_default_writer_fallback(tmp_path, monkeypatch):
                     result=dict(status="ERROR", error="model gemini-4-neon-medium not found"),
                 )))
                 raise SystemExit(1)
-            Path("calc.py").write_text("def clamp(x):\\n    return 10 if x > 10 else x\\n")
-            Path("test_calc.py").write_text("from calc import clamp\\n\\ndef test_clamp():\\n    assert clamp(15) == 10\\n")
+            code = "def clamp(x):\\n    return 10 if x > 10 else x\\n"
+            if {oversized!r}:
+                code += "# " + "x" * 65000 + "UNSHOWN_TAIL\\n"
+            else:
+                Path("test_calc.py").write_text("from calc import clamp\\n\\ndef test_clamp():\\n    assert clamp(15) == 10\\n")
+            Path("calc.py").write_text(code)
             print(json.dumps(dict(
                 event="result",
                 result=dict(
@@ -415,18 +421,18 @@ def test_cross_host_reviewer_and_default_writer_fallback(tmp_path, monkeypatch):
     )
     fake_agy.chmod(fake_agy.stat().st_mode | stat.S_IXUSR)
 
-    # Fake claude reviewer checks `--tools ""` and `fable` in --settings
+    # Collect the Claude reviewer's invocation and its stdin packet.
     fake_claude = tmp_path / "fake-claude"
     fake_claude.write_text(
         textwrap.dedent(f"""\
             #!{sys.executable}
             import json, os, sys
             from pathlib import Path
-            sys.stdin.read()
+            prompt = sys.stdin.read()
             argv = sys.argv[1:]
             calls_file = Path(os.environ["FAKE_CALLS"])
             calls = json.loads(calls_file.read_text()) if calls_file.exists() else []
-            calls.append(dict(host="claude", argv=argv))
+            calls.append(dict(host="claude", argv=argv, prompt=prompt))
             calls_file.write_text(json.dumps(calls))
             reply = json.dumps(dict(verdict="APPROVE", findings=[]))
             print(json.dumps(dict(
@@ -457,21 +463,42 @@ def test_cross_host_reviewer_and_default_writer_fallback(tmp_path, monkeypatch):
             "--reviewer-host",
             "claude",
             "--reviewer-executable",
-            str(fake_claude),
+            "../fake-claude",
+            "--reviewer-model",
+            "review-override",
         ]
     )
-    assert rc == 0
+    assert rc == (2 if oversized else 0)
     result = json.loads((store.folder(task) / "result.json").read_text())
-    assert result["status"] == "approved"
+    assert result["status"] == ("needs_attention" if oversized else "approved")
     assert "writer_fallback" in {n["code"] for n in result["notes"]}
     recorded = json.loads(calls_file.read_text())
     assert [c["host"] for c in recorded] == ["agy", "agy", "claude"]
     assert "gemini-4-neon-medium" in recorded[0]["argv"]
     assert "--model" not in recorded[1]["argv"]
     settings_idx = recorded[2]["argv"].index("--settings") + 1
-    assert json.loads(recorded[2]["argv"][settings_idx])["model"] == "fable"
+    assert json.loads(recorded[2]["argv"][settings_idx])["model"] == "review-override"
     tools_idx = recorded[2]["argv"].index("--tools") + 1
     assert recorded[2]["argv"][tools_idx] == ""
+    prompt = recorded[2]["prompt"]
+    assert "## Request\n\nClamp values above 10." in prompt
+    packet_diff = prompt.split("## Diff\n", 1)[1]
+    if oversized:
+        prefix, marker, _ = packet_diff.partition("[diff truncated: the rest was not shown]")
+        assert marker and len(prefix) <= 60_001
+        assert "-    return x\n+    return 10 if x > 10 else x" in prefix
+        assert "UNSHOWN_TAIL" not in prompt
+        return
+    captured_diff = git(
+        repo,
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-renames",
+        result["base"],
+        result["commit"],
+    )
+    assert captured_diff and packet_diff.startswith(captured_diff + "\n\n")
 
     # Background worker forwarding preserves --reviewer-host / --reviewer-executable
     from types import SimpleNamespace

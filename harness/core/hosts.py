@@ -22,6 +22,7 @@ import functools
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import threading
@@ -70,6 +71,14 @@ _DROP_SECRET_NAME = re.compile(
     r"PASSWORD|PASSWD|CREDENTIALS?)$|_TOKEN$"
 )
 _SAFE_ENV = {"XDG_SESSION_TOKEN", "SSH_ASKPASS"}
+_REVIEW_DROP_EXACT = {
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "DOCKER_AUTH_CONFIG",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "NPM_CONFIG__AUTH",
+}
+_REVIEW_DROP_PREFIX = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
 
 # The writer works like the developer's own session in this repository: its skills and agents
 # included. The reviewer stays tool-less (everything it judges is in its packet).
@@ -158,13 +167,17 @@ def _docker_endpoint():
     return host if out.returncode == 0 and host.startswith("unix://") else None
 
 
-def agent_env(base=None):
+def agent_env(base=None, *, reviewer=False):
     env = dict(os.environ if base is None else base)
     docker = env.get(DOCKER_OPT_IN) == "1"  # read before the MYHARNESS_ keys are dropped
     for key in list(env):
         if key in _SAFE_ENV:
             continue
         if key in _DROP_EXACT or key.startswith(_DROP_PREFIX) or _DROP_SECRET_NAME.search(key):
+            del env[key]
+        elif reviewer and (
+            key.upper() in _REVIEW_DROP_EXACT or key.startswith(_REVIEW_DROP_PREFIX)
+        ):
             del env[key]
     # Stored logins stay out of reach of the agent's shell: GitHub CLI, cloud CLIs, registries.
     for key, value in _CONFIG_REDIRECTS.items():
@@ -223,13 +236,15 @@ class HostAdapter:
 
     packet_only: bool = False
 
-    @property
-    def review_limitation(self):
+    def review_limitation(self, repo, executable):
         if not self.packet_only:
-            return (
-                f"{self.name} cannot guarantee tool-free review. "
-                "Use --reviewer-host claude for a packet-only review."
-            )
+            return f"{self.name} cannot guarantee tool-free review."
+        # Match the reviewer process's repository cwd for relative overrides and PATH entries.
+        repo = Path(repo)
+        target = str(repo / executable) if os.path.dirname(executable) else executable
+        search_path = os.pathsep.join(str(repo / directory) for directory in os.get_exec_path())
+        if not shutil.which(target, path=search_path):
+            return f"{self.name} reviewer executable {executable!r} is missing or not executable."
         return None
 
 
@@ -268,9 +283,38 @@ def _claude_argv(session):
 
 
 def _claude_parse(session, text, log, code):
+    events = _events(text)
+    if session.role != "writer":
+        for item in events:
+            kind = item.get("type")
+            if (
+                kind == "system"
+                and item.get("subtype") == "init"
+                and (item.get("tools") or item.get("mcp_servers"))
+            ):
+                raise Stop(
+                    "reviewer_isolation_failed", f"Claude exposed tools or MCP servers (log {log})"
+                )
+            if kind in ("assistant", "user") and isinstance(message := item.get("message"), dict):
+                content = message.get("content")
+                if isinstance(content, list) and any(
+                    isinstance(block, dict)
+                    and block.get("type")
+                    in (
+                        "tool_use",
+                        "tool_result",
+                        "server_tool_use",
+                        "mcp_tool_use",
+                        "mcp_tool_result",
+                    )
+                    for block in content
+                ):
+                    raise Stop(
+                        "reviewer_isolation_failed", f"Claude reported tool activity (log {log})"
+                    )
     # stream-json: the turn's last `result` event carries the reply, usage and session.
     event = next(
-        (e for e in reversed(_events(text)) if e.get("type") == "result"),
+        (e for e in reversed(events) if e.get("type") == "result"),
         {},
     )
     if code or event.get("is_error") or event.get("subtype") != "success":
@@ -581,6 +625,12 @@ def get_adapter(host):
     return ADAPTERS[host]
 
 
+def reviewer_target(host, executable, reviewer_host, reviewer_executable):
+    adapter = get_adapter(reviewer_host or host)
+    shared_executable = executable if adapter.name == host else None
+    return adapter, reviewer_executable or shared_executable or adapter.name
+
+
 class Session:
     """One agent conversation. `send` runs one turn and returns its reply; usage accumulates."""
 
@@ -604,18 +654,20 @@ class Session:
     def send(self, prompt, timeout=1800, listener=None):
         """Run one turn. The host streams its events into the turn's log as they arrive, and each
         one is passed, parsed, to `listener` (live progress); the reply is read from the log."""
-        if self.role != "writer" and (limitation := self.adapter.review_limitation):
-            raise Stop("writer_failed", limitation)
+        reviewer = self.role != "writer"
+        if reviewer and (limitation := self.adapter.review_limitation(self.repo, self.executable)):
+            raise Stop("reviewer_failed", limitation)
         n = len(self.turns) + 1
         log = self.folder / f"{self.role}-{n}.log"
         argv = self.adapter.build_argv(self)
+        env = agent_env(reviewer=reviewer)
         start = time.monotonic()
         with log.open("w") as out, (self.folder / f"{self.role}-{n}.err").open("w") as err:
             try:
                 proc = subprocess.Popen(
                     argv,
                     cwd=self.repo,
-                    env=agent_env(),
+                    env=env,
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=err,
@@ -624,8 +676,14 @@ class Session:
                     errors="replace",
                     start_new_session=True,
                 )
-            except FileNotFoundError:
-                raise Stop("host_signed_out", f"{self.executable} is not installed") from None
+            except OSError as error:
+                if reviewer:
+                    raise Stop(
+                        "reviewer_failed", f"Could not launch {self.executable}: {error.strerror}"
+                    ) from None
+                if isinstance(error, FileNotFoundError):
+                    raise Stop("host_signed_out", f"{self.executable} is not installed") from None
+                raise
             pump = threading.Thread(target=_pump, args=(proc.stdout, out, listener), daemon=True)
             pump.start()
             threading.Thread(target=_feed, args=(proc.stdin, prompt), daemon=True).start()

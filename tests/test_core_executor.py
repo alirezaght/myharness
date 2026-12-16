@@ -29,6 +29,8 @@ FAKE = textwrap.dedent(f'''\
     role = "reviewer" if args[args.index("--tools") + 1] == "" else "writer"
     calls.append(dict(role=role, args=args, prompt=prompt, env_gh=os.environ.get("GH_TOKEN"),
                       settings=json.loads(args[args.index("--settings") + 1])))
+    if keys := os.environ.get("FAKE_ENV_KEYS"):
+        calls[-1]["env"] = {{key: os.environ.get(key) for key in keys.split()}}
     state.write_text(json.dumps(calls))
     session = args[args.index("--resume") + 1] if "--resume" in args else args[args.index("--session-id") + 1]
     writes = [c for c in calls if c["role"] == "writer"]
@@ -217,13 +219,19 @@ FAKE = textwrap.dedent(f'''\
                             "1 failed, 1 passed in 0.01s")]))))
     else:
         review = os.environ.get("FAKE_REVIEW", "approve")
+        tools = ["DUMMY"] if review == "tools-enabled" else []
+        servers = [dict(name="DUMMY")] if review == "mcp-enabled" else []
+        print(json.dumps(dict(type="system", subtype="init", tools=tools, mcp_servers=servers)))
+        if review == "tool-used":
+            print(json.dumps(dict(type="assistant", message=dict(content=[
+                dict(type="tool_use", id="dummy", name="DUMMY", input={{}})]))))
         if calls[-1]["settings"].get("model") == "unavailable":
             print(json.dumps(dict(type="result", subtype="error_during_execution", is_error=True,
                                   result="model unavailable")))
             sys.exit(1)
-        if review == "fail":
+        if review in ("fail", "signed-out"):
             print(json.dumps(dict(type="result", subtype="error_during_execution", is_error=True,
-                                  result="overloaded")))
+                                  result="login required" if review == "signed-out" else "overloaded")))
             sys.exit(1)
         # "remove", "risk" or "risk,remove": the n-th review raises one finding of the n-th kind;
         # "risk+remove": the first review raises both. Later reviews approve. FAKE_OWNERSHIP adds
@@ -248,7 +256,8 @@ FAKE = textwrap.dedent(f'''\
                 kind=kind, where="calc.py:1", problem=problems[kind], fix="Inline it.")
                 for kind in rounds[nth - 1].split("+")], **(dict(ownership=owner) if owner else {{}})))
         else:
-            reply = "Looks fine to me." if review == "garbage" else json.dumps(
+            no_verdict = review == "garbage" or (review == "retry" and nth == 1)
+            reply = "Looks fine to me." if no_verdict else json.dumps(
                 dict(verdict="APPROVE", findings=[], **(dict(ownership=review) if review in ("owner", "coordination") else {{}})))
     print(json.dumps(dict(type="result", subtype="success", is_error=False, session_id=session, result=reply,
                           usage=dict(input_tokens=100, output_tokens=10, cache_read_input_tokens=1000,
@@ -582,7 +591,12 @@ def test_no_context_runs_without_the_graph(repo, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "review, code", [("fail", "reviewer_failed"), ("garbage", "reviewer_unparsed")]
+    "review, code",
+    [
+        ("fail", "reviewer_failed"),
+        ("signed-out", "reviewer_failed"),
+        ("garbage", "reviewer_unparsed"),
+    ],
 )
 def test_an_unreviewed_change_is_reported_never_approved(repo, monkeypatch, review, code):
     monkeypatch.setenv("FAKE_SCENARIO", "strong")
@@ -1722,7 +1736,7 @@ def test_the_worker_gets_mutants_only_with_the_flag(repo, monkeypatch):
         host="claude",
         rounds=2,
         reviewer_effort="medium",
-        executable=None,
+        executable=str(repo["fake"]),
         writer_model=None,
         reviewer_model=None,
         no_context=False,
@@ -2355,19 +2369,149 @@ def test_unsupported_reviewer_never_launches(repo, monkeypatch, host):
     assert "review unavailable" in log and "review (override)" not in log
 
 
-def test_reviewer_fallback_preserves_the_packet_and_isolation(repo, monkeypatch):
+@pytest.mark.parametrize(
+    "foreground, host, filename, detail, remedy",
+    [
+        (
+            False,
+            "codex",
+            "fake",
+            "codex cannot guarantee tool-free review",
+            "--reviewer-host claude",
+        ),
+        (
+            True,
+            "claude",
+            "./missing-reviewer",
+            "is missing or not executable",
+            "--reviewer-executable",
+        ),
+    ],
+)
+def test_cli_warns_before_writer_and_keeps_unreviewed_result(
+    repo, monkeypatch, capsys, foreground, host, filename, detail, remedy
+):
     monkeypatch.setenv("FAKE_SCENARIO", "strong")
-    _, _, run = execute(repo, reviewer_model="unavailable")
+    monkeypatch.setenv("HOME", str(repo["home"]))
+    monkeypatch.setenv("PYTHONPATH", str(Path(cli.__file__).resolve().parents[2]))
+    store = Store(repo["repo"])
+    task = store.create("Add clamp(x): values above 10 become 10.")
+    owner, method = (Run, "execute") if foreground else (cli, "_launch")
+    launch = getattr(owner, method)
+    observed = []
+
+    def observe_launch(*args, **kwargs):
+        error = capsys.readouterr().err
+        assert task in error and detail in error and remedy in error
+        assert "Writing and checks will continue" in error
+        assert not repo["calls"].exists()
+        observed.append(error)
+        return launch(*args, **kwargs)
+
+    monkeypatch.setattr(owner, method, observe_launch)
+    writer = str(repo["fake"])
+    reviewer = writer if filename == "fake" else filename
+    args = [
+        "run",
+        task,
+        "--executable",
+        writer,
+        "--reviewer-host",
+        host,
+        "--reviewer-executable",
+        reviewer,
+        "--plugin-wait",
+        "--json",
+    ]
+    assert cli.main(args + (["--foreground"] if foreground else [])) == 2
+    assert len(observed) == 1
+    if filename != "fake":
+        assert filename in observed[0]
+    result = json.loads(store.get(task)["result"])
+    out = capsys.readouterr().out
+    assert "review unavailable for task" not in out
+    payload, _ = json.JSONDecoder().raw_decode(out, out.index("{\n"))
+    assert payload == result
+    assert result["status"] == "needs_attention" and result["tests"]["passed"]
+    assert "calc.py" in result["files"] and not result["review"]
+    assert [c["role"] for c in calls(repo)] == ["writer"]
+    assert not list(store.folder(task).glob("reviewer*-*.log"))
+
+
+def test_a_reviewer_launch_error_leaves_the_tested_change(repo, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    invalid = tmp_path / "invalid-reviewer"
+    invalid.write_text("invalid executable fixture\n")
+    invalid.chmod(0o755)
+    store, task, run = execute(repo, reviewer_executable=str(invalid))
+    result = run.execute()
+    assert result["status"] == "needs_attention" and result["tests"]["passed"]
+    assert result["review"] is None and "calc.py" in result["files"]
+    assert json.loads(store.get(task)["result"])["commit"] == result["commit"]
+    assert any(
+        note["code"] == "reviewer_failed" and "Exec format error" in note["detail"]
+        for note in result["notes"]
+    )
+
+
+@pytest.mark.parametrize("review", ["tools-enabled", "mcp-enabled", "tool-used"])
+def test_reviewer_isolation_violation_discards_successful_verdict(repo, monkeypatch, review):
+    scenario = "weak-then-strong" if review == "tool-used" else "strong"
+    monkeypatch.setenv("FAKE_SCENARIO", scenario)
+    monkeypatch.setenv("FAKE_REVIEW", review)
+    _, _, run = execute(repo, reviewer_model="override")
+    result = run.execute()
+    assert result["status"] == "needs_attention" and result["tests"]["passed"]
+    assert result["review"] is None
+    assert [c["role"] for c in calls(repo)].count("reviewer") == 1
+    assert any(note["code"] == "reviewer_isolation_failed" for note in result["notes"])
+    assert not {"reviewer_fallback", "reviewer_retried"} & {n["code"] for n in result["notes"]}
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_reviewer_fallback_or_retry_preserves_the_packet_and_isolation(repo, monkeypatch, fallback):
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_REVIEW", "approve" if fallback else "retry")
+    dummy = {
+        "ANTHROPIC_CUSTOM_HEADERS": "Authorization: placeholder",
+        "GIT_CONFIG_PARAMETERS": "'http.extraHeader=Authorization: placeholder'",
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.extraHeader",
+        "GIT_CONFIG_VALUE_0": "Authorization: placeholder",
+        "GIT_CONFIG_KEY_42": "http.extraHeader",
+        "GIT_CONFIG_VALUE_42": "Authorization: unused-placeholder",
+        "DOCKER_AUTH_CONFIG": "placeholder",
+        "NPM_CONFIG__AUTH": "placeholder",
+    }
+    monkeypatch.setenv("FAKE_ENV_KEYS", " ".join(dummy))
+    for key, value in dummy.items():
+        monkeypatch.setenv(key, value)
+    model = "unavailable" if fallback else "override"
+    _, _, run = execute(repo, reviewer_model=model)
     result = run.execute()
     assert result["status"] == "approved"
-    assert any(n["code"] == "reviewer_fallback" for n in result["notes"])
-    first, second = [c for c in calls(repo) if c["role"] == "reviewer"]
-    assert first["settings"]["model"] == "unavailable" and "model" not in second["settings"]
+    code = "reviewer_fallback" if fallback else "reviewer_retried"
+    assert any(n["code"] == code for n in result["notes"])
+    writer, first, second = calls(repo)
+    assert writer["env"]["GIT_CONFIG_VALUE_0"] == "Authorization: placeholder"
+    assert first["settings"]["model"] == model
+    assert second["settings"].get("model") == (None if fallback else model)
     assert first["prompt"] == second["prompt"]
     assert "Add clamp(x)" in first["prompt"] and "calc.py" in first["prompt"]
     for call in (first, second):
         args = call["args"]
         assert not call["env_gh"] and "hooks" not in call["settings"]
+        env = call["env"]
+        for key in (
+            "ANTHROPIC_CUSTOM_HEADERS",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_CONFIG_KEY_42",
+            "GIT_CONFIG_VALUE_42",
+            "DOCKER_AUTH_CONFIG",
+            "NPM_CONFIG__AUTH",
+        ):
+            assert env[key] is None
+        assert env["GIT_CONFIG_KEY_0"] == "credential.helper" and env["GIT_CONFIG_VALUE_0"] == ""
         assert "--resume" not in args and "--safe-mode" in args
         assert "--disable-slash-commands" in args and "--strict-mcp-config" in args
         assert args[args.index("--tools") + 1] == args[args.index("--setting-sources") + 1] == ""

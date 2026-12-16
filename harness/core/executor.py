@@ -248,9 +248,11 @@ class Run:
         self.spec = store.get(task)["spec"]
         self.folder = store.folder(task)
         writer_adapter = hosts.get_adapter(host)
-        rev_host = reviewer_host or host
-        reviewer_adapter = hosts.get_adapter(rev_host)
-        self.review_limitation = reviewer_adapter.review_limitation
+        reviewer_adapter, rev_exec = hosts.reviewer_target(
+            host, executable, reviewer_host, reviewer_executable
+        )
+        rev_host = reviewer_adapter.name
+        self.review_limitation = reviewer_adapter.review_limitation(repo, rev_exec)
         default_model, default_effort = writer_adapter.writer_model
         self._explicit_writer_model = bool(writer_model)
         resolved_writer_effort = (
@@ -270,7 +272,6 @@ class Run:
         )
         reviewer_model = reviewer_model or reviewer_adapter.reviewer_model
         self.reviewer_model = reviewer_model or "your model"
-        rev_exec = reviewer_executable or (executable if rev_host == host else None)
         self.make_reviewer = lambda n: Session(
             rev_host,
             f"reviewer{n}",
@@ -688,9 +689,13 @@ class Run:
                 with ThreadPoolExecutor(len(sessions)) as pool:
                     replies = list(pool.map(self._review_batch, sessions, prompts))
         except Stop as stop:
-            if stop.code != "writer_failed":
-                raise  # a signed-out host stops the run
-            self.note(Stop("reviewer_failed", stop.detail[:300]))
+            if stop.code == "reviewer_isolation_failed":
+                self.review_limitation = stop.detail
+                self.note(stop)
+            elif stop.code in ("writer_failed", "host_signed_out", "reviewer_failed"):
+                self.note(Stop("reviewer_failed", stop.detail[:300]))
+            else:
+                raise
             self.stage("review", started, verdict=None, findings=0)
             self.progress.outcome(f"review: the reviewer failed ({stop.detail[:60]})")
             return None, []
@@ -1027,8 +1032,7 @@ class Run:
                 round_ < self.rounds and _syntax_broken(self.repo, commit, changed)
             )
             if not skip_review and self.review_limitation:
-                # The adapter cannot consume a packet. Avoid computing and storing
-                # a diff, context and reviewer prompts that will never be sent.
+                # Avoid computing a packet that will never be sent.
                 self.note(Stop("reviewer_failed", self.review_limitation))
                 self.stage("review", time.monotonic(), verdict=None, findings=0, skipped=True)
                 self.progress.outcome("review unavailable · " + self.review_limitation)

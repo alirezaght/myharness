@@ -60,6 +60,10 @@ CATALOGUE = {
         ADVISORY,
         "The reviewer did not finish; the change is reported as unreviewed (needs attention).",
     ),
+    "reviewer_isolation_failed": (
+        ADVISORY,
+        "Check the reviewer's effective tool and MCP configuration before using it again.",
+    ),
     "mutants_failed": (
         ADVISORY,
         "The mutant run failed; the result reports the tests without mutation evidence.",
