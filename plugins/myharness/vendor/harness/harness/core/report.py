@@ -1,6 +1,7 @@
 """Compact one-line and structured reporting of a finished Harness run (#329)."""
 
 import json
+import re
 import shlex
 
 
@@ -43,7 +44,9 @@ def compact(result):
             "Shell commands or generators can also change files without an edit event."
         )
     if result["open_findings"]:
-        line += "\nopen findings:\n" + "\n".join(f"- {f[:400]}" for f in result["open_findings"])
+        line += "\nopen findings:\n" + "\n".join(
+            f"- {_finding_excerpt(f)}" for f in result["open_findings"]
+        )
     if result.get("removal_candidates"):
         line += "\nremoval candidates (not made):\n" + "\n".join(
             f"- {f[:400]}" for f in result["removal_candidates"]
@@ -65,3 +68,47 @@ def compact(result):
         )
         line += f"\nnote: {n['code']}{which}: {n['remedy']}"
     return line
+
+
+def _finding_excerpt(finding):
+    limit = 400
+    heading, _, output = finding.partition("\n")
+    if not heading.startswith("The test suite fails on your change (`"):
+        return finding[:limit]
+
+    summary, trace = [], []
+    captured = False
+    has_pytest_summary = False
+    for row in re.sub(r"\x1b\[[0-9;:]*m", "", output).splitlines():
+        if row.startswith(("===", "___")):
+            captured = False
+            if row.strip("= ") == "short test summary info":
+                has_pytest_summary = True
+                summary.clear()
+        elif row.startswith("---") and row.lstrip("- ").startswith("Captured "):
+            captured = True
+        elif not captured and row.startswith(("FAILED ", "ERROR ")):
+            summary.append(row)
+        elif not captured and row.startswith("E   "):
+            trace.append(row[1:].strip())
+
+    if not (has_pytest_summary or trace) and not any(
+        re.match(r"(?:FAILED|ERROR) \S+\.py::\S", row) for row in summary
+    ):
+        summary = [row for row in summary if not row.startswith("ERROR ")]
+    if not (summary or trace):
+        return finding[:limit]
+    if summary and all(" - " in row and not row.endswith("...") for row in summary):
+        trace = []
+    excerpt = "\n".join([heading, *summary, *trace])
+    if len(excerpt) > limit and len(summary) > 1:
+        # A long reason should not consume the space for the other failed tests.
+        entries = [row.partition(" - ") for row in summary]
+        remaining = limit - len(heading) - sum(len(name) + 1 for name, _, _ in entries)
+        reason_limit = max(0, remaining // len(entries) - len(" - "))
+        summary = [
+            name + (sep + reason[:reason_limit] if reason_limit else "")
+            for name, sep, reason in entries
+        ]
+        excerpt = "\n".join([heading, *summary, *trace])
+    return excerpt[:limit]
