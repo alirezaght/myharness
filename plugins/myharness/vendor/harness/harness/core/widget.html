@@ -342,6 +342,10 @@
       if (sum.tokens !== undefined && sum.tokens !== null) resHtml += "<span><strong>" + Number(sum.tokens).toLocaleString() + "</strong> tokens</span>";
       if (bd.input || bd.output) resHtml += "<span>in " + (bd.input || 0) + " · cache " + (bd.cache_read || 0) + " · out " + (bd.output || 0) + "</span>";
       resHtml += "</div>";
+      if (Array.isArray(sum.possible_concurrent_files) && sum.possible_concurrent_files.length) {
+        resHtml += '<div><strong>Possible concurrent edits included in totals</strong><ul class="list">' +
+          sum.possible_concurrent_files.map((p) => "<li>" + esc(p) + "</li>").join("") + "</ul></div>";
+      }
       if (sum.stop) resHtml += '<div class="restore"><strong>Stopped (' + esc(sum.stop.code) + "):</strong> " + esc(sum.stop.detail) + "<br>" + esc(sum.stop.remedy) + "</div>";
       if (sum.findings && sum.findings.length) resHtml += "<div><strong>Open findings</strong><ul class=\"list\">" + sum.findings.map((f) => "<li>" + esc(typeof f === "string" ? f : f.text) + "</li>").join("") + "</ul></div>";
       if (sum.removal_candidates && sum.removal_candidates.length) {

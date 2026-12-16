@@ -1,5 +1,6 @@
 """Compact one-line and structured reporting of a finished Harness run (#329)."""
 
+import json
 import shlex
 
 
@@ -13,7 +14,7 @@ def compact(result):
     t = result.get("tests") or {}
     parts = [
         f"task {result['task']}: {result['status'].upper()}",
-        f"{len(result['files'])} file(s) changed (uncommitted in your checkout)",
+        f"{len(result['files'])} file(s) captured (uncommitted in your checkout)",
     ]
     if result.get("size"):
         parts.append(f"+{result['size']['added']}/-{result['size']['removed']} lines")
@@ -34,6 +35,13 @@ def compact(result):
         f"{result['seconds']:.0f} s"
     )
     line = "; ".join(parts)
+    if paths := result.get("possible_concurrent_files"):
+        sample = ", ".join(json.dumps(p, ensure_ascii=False) for p in paths[:10])
+        more = f" and {len(paths) - 10} more (see result.json)" if len(paths) > 10 else ""
+        line += (
+            f"\nPossible concurrent edits included in totals: {sample}{more}. "
+            "Shell commands or generators can also change files without an edit event."
+        )
     if result["open_findings"]:
         line += "\nopen findings:\n" + "\n".join(f"- {f[:400]}" for f in result["open_findings"])
     if result.get("removal_candidates"):

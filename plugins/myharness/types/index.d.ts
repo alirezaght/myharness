@@ -37,6 +37,7 @@ export type Card = {
     removed?: number
     files?: number
     tokens?: number
+    concurrent?: string[]
     findings?: string[]
     removals?: string[]
     restore?: string

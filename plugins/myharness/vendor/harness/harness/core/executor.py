@@ -11,6 +11,7 @@ testing runs only when asked (--mutants). Only a safety stop (stops.SAFETY) ends
 """
 
 import ast
+import json
 import re
 import shlex
 import subprocess
@@ -771,7 +772,7 @@ class Run:
         try:
             try:
                 self.stage("prepare", self.started)
-                return self._execute()
+                return self._execute(json.loads(row["result"]) if row["result"] else None)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
                 cmd = exc.cmd if isinstance(exc.cmd, list) else [exc.cmd]
                 err = (
@@ -807,7 +808,7 @@ class Run:
             )
             raise
 
-    def _execute(self):
+    def _execute(self, prior):
         start = time.monotonic()
         self.progress.stage("capturing the starting revision")
         try:
@@ -850,6 +851,7 @@ class Run:
         settled = False
         reviewed = None
         live_edited = []
+        captured_edits = ()
         last_diagram = None
         base_graph = self._graphs.get(base)
 
@@ -946,6 +948,8 @@ class Run:
             if withheld:
                 self.note(Stop("hidden_edit_withheld", ", ".join(sorted(set(withheld)))[:300]))
             changed = capture.changed_files(self.repo, base, commit)
+            # A failed correction may emit events after the last successful snapshot.
+            captured_edits = tuple(live_edited)
             self.stage("capture", capture_started, round=round_)
             if missing := blocked_input(reply):
                 # The writer will not guess input it cannot read; another round would repeat the
@@ -1237,7 +1241,7 @@ class Run:
         ]
         self.removal_only = settled
         self.start_head = start_head
-        return self.result(status, base, commit, checked, verdict, findings)
+        return self.result(status, base, commit, checked, verdict, findings, captured_edits, prior)
 
     @staticmethod
     def _test_summary(checked):
@@ -1250,7 +1254,7 @@ class Run:
             preexisting=checked.get("preexisting", False),
         )
 
-    def result(self, status, base, commit, checked, verdict, findings):
+    def result(self, status, base, commit, checked, verdict, findings, edits, prior):
         finalizing = time.monotonic()
         self.progress.stage("preparing the final result")
         sessions = [self.writer, *self.reviewers]
@@ -1268,6 +1272,9 @@ class Run:
             base=base,
             commit=commit,
             files=files,
+            possible_concurrent_files=capture.possible_concurrent_files(
+                self.repo, files, edits, prior if prior and prior.get("base") == base else None
+            ),
             size=size,
             rounds=len(self.writer.turns),
             tests=checked and self._test_summary(checked),

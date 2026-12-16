@@ -352,7 +352,8 @@ def test_antigravity_sidecar_build_response_exposes_spec_plan_summary_and_reject
                 "status": "approved",
                 "rounds": 1,
                 "size": {"added": 14, "removed": 2},
-                "files": ["middleware.py"],
+                "files": ["middleware.py", "version.txt"],
+                "possible_concurrent_files": ["version.txt"],
                 "open_findings": ["middleware.py: check burst edge case"],
                 "removal_candidates": ["unused helper"],
                 "root_cause": "PLACE: middleware.py\nOWNER: middleware.py\nCHANGE: enforce 100 req/min",
@@ -372,7 +373,8 @@ def test_antigravity_sidecar_build_response_exposes_spec_plan_summary_and_reject
     assert "Use 100 req/min per key." in snap["spec"]
     assert snap["plan"] == ["Inspect middleware", "Add token bucket"]
     assert snap["summary"]["added"] == 14 and snap["summary"]["removed"] == 2
-    assert snap["summary"]["files"] == ["middleware.py"]
+    assert snap["summary"]["files"] == ["middleware.py", "version.txt"]
+    assert snap["summary"]["possible_concurrent_files"] == ["version.txt"]
     assert snap["summary"]["findings"] == ["middleware.py: check burst edge case"]
     assert snap["summary"]["change"] == {
         "PLACE": "middleware.py",
@@ -489,7 +491,7 @@ def test_both_browser_views_render_the_same_untrusted_cases_and_all_files():
     output = []
     for path in ["harness/core/widget.html", "plugins/myharness/sidecars/harness_progress/app.js"]:
         text = (root / path).read_text()
-        render = text[text.index("  let behaviorKey") : text.index("  function splitSpec")]
+        render = text[text.index("  let behaviorKey") : text.index("  function updateHistory")]
         esc = next(line for line in text.splitlines() if "const esc = " in line)
         js = (
             esc
@@ -499,12 +501,15 @@ const root={querySelector:()=>null,querySelectorAll:()=>[]}
 const $=()=>root
 renderSolution(JSON.parse(process.argv[1]))
 console.log(root.innerHTML)
+renderSummary({summary:{possible_concurrent_files:["<i>version.txt"]}})
+console.log(root.innerHTML)
 """
         )
         html = subprocess.check_output(["node", "-e", js, json.dumps(fixture)], text=True)
         assert "Send &lt;b&gt;" in html and "20 changed files" in html
         assert "First" in html and "Skip" in html and "src/19/same.py" in html
         assert "aria-pressed" in html and "Tests pending" in html
+        assert "Possible concurrent edits" in html and "&lt;i&gt;version.txt" in html
         output.append(html)
     assert output[0] == output[1]
 

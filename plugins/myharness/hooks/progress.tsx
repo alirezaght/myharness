@@ -118,6 +118,7 @@ type Result = {
   size?: { added?: number; removed?: number }
   files?: unknown[]
   usage?: { tokens?: number }
+  possible_concurrent_files?: string[]
   open_findings?: unknown[]
   removal_candidates?: unknown[]
   restore?: { command?: string }
@@ -188,6 +189,7 @@ const summarize = (r: Result): Card['result'] => ({
   removed: r.size?.removed,
   files: Array.isArray(r.files) ? r.files.length : undefined,
   tokens: r.usage?.tokens,
+  concurrent: Array.isArray(r.possible_concurrent_files) ? r.possible_concurrent_files : [],
   findings: (r.open_findings ?? []).map(text),
   removals: (r.removal_candidates ?? []).map(c => {
     const one = c as { path?: string; line?: number; reason?: string }
@@ -435,6 +437,7 @@ const summaryTab = (Text: any, value: Card) => {
       ? [
           kv.length > 0 ? <Text>{`  ${kv.join(' · ')}`}</Text> : null,
           r.stop ? <Text color="red">{`  Stopped (${r.stop})`}</Text> : null,
+          ...(r.concurrent ?? []).map(p => <Text color="yellow">{`  Possible concurrent edit: ${p}`}</Text>),
           ...(r.findings ?? []).map(f => <Text color="yellow">{`  finding: ${f}`}</Text>),
           ...(r.removals ?? []).map(f => <Text dimColor>{`  removal candidate: ${f}`}</Text>),
           r.restore ? <Text dimColor>{`  restore: ${r.restore}`}</Text> : null,

@@ -118,6 +118,7 @@ function summaryOf(folder, fallback) {
     tokens: usage.tokens,
     breakdown: usage.breakdown || null,
     findings,
+    possible_concurrent_files: Array.isArray(res.possible_concurrent_files) ? res.possible_concurrent_files : [],
     removal_candidates: Array.isArray(res.removal_candidates) ? res.removal_candidates : [],
     restore: res.restore || null,
     stop: res.stop || null,

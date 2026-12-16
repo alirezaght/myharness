@@ -323,6 +323,8 @@ def evidence(tests, result=None):
         rows.append(dict(text="Removal only · no fresh approval", tone="wait"))
     if res.get("removal_candidates") or "cut_skipped" in notes:
         rows.append(dict(text="Removal candidates remain", tone="wait"))
+    if paths := res.get("possible_concurrent_files"):
+        rows.append(dict(text=f"Possible concurrent edits in {len(paths)} file(s)", tone="wait"))
     for n in res.get("notes") or []:
         if isinstance(n, dict) and n.get("code") in (
             "review_unverified",

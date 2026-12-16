@@ -10,10 +10,12 @@ step list in a terminal; `harness view` prints the address of the same run as a 
 """
 
 import argparse
+import errno
 import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import textwrap
@@ -24,7 +26,7 @@ from pathlib import Path
 from . import diagram, evolve, hosts, progress
 from .executor import ROUNDS, Run, compact
 from .stops import Stop
-from .store import Store, repository_of, task_index
+from .store import Store, git_dir, repository_of, task_index
 
 # `/harness`, `/myharness:harness` (Claude/Gemini/Antigravity) and `$harness` (Codex).
 ENTRY = re.compile(r"^\s*[/$](?:myharness:)?harness(?:\s+|$)(.*)\Z", re.DOTALL)
@@ -98,27 +100,43 @@ DECIDED = ("approved", "needs_attention")
 WAIT = 540  # under the 10-minute limit of an agent's shell command
 EXIT = {"approved": 0, "needs_attention": 2, "stopped": 3}
 QUIET = 60  # seconds without a progress line before `run` says the stage is still working
+_children = set()  # (task, pid) until the launching process reaps its own child
+
+
+class WorkerUnknown(Exception):
+    """A restricted process cannot establish whether the worker is still running."""
 
 
 def _alive(pid):
+    if pid <= 1:
+        return False
     try:
         os.kill(pid, 0)
-    except (OSError, ValueError):
+    except (ProcessLookupError, ValueError, OverflowError):
         return False
+    except OSError as error:
+        raise WorkerUnknown from error
     return True
 
 
 def is_worker(pid, task=None):
     """Whether `pid` is a live Harness worker (for `task`, if given). A pid alone is not enough:
     a stale pid file may name a process that reused the number."""
+    if (task, pid) in _children:
+        return True
     if not _alive(pid):
         return False
     try:
-        command = subprocess.run(
+        lookup = subprocess.run(
             ["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=10
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
-        return True  # cannot tell; assume it is ours rather than start a second run
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise WorkerUnknown from error
+    command = lookup.stdout.strip()
+    if lookup.returncode or not command:
+        if not _alive(pid):
+            return False
+        raise WorkerUnknown
     return "harness.core run" in command and (task is None or f" {task} " in f"{command} ")
 
 
@@ -127,22 +145,38 @@ def _worker(store, task):
 
     folder = store.folder(task)
     status = store.get(task)["status"]
-    if status == "running":
-        # A foreground run has no launcher pid. Its worker lock is also
-        # authoritative when process inspection is unavailable or a pid was reused.
-        with (folder / "worker.lock").open("a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return True
-        return None
-    if status != "queued":
+    if status not in ("queued", "running"):
         return None
     try:
+        if status == "running":
+            # Shared locks need only read access. Never create or truncate a
+            # worker's files just to check liveness in a restricted worktree.
+            with (folder / "worker.lock").open("rb") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return True
+            return None
         pid = int((folder / "worker.pid").read_text())
-    except (OSError, ValueError):
+    except (FileNotFoundError, ValueError):
         return None
+    except OSError as error:
+        raise WorkerUnknown from error
     return pid if is_worker(pid, task) else None
+
+
+def _restricted_wait(task, seconds, plugin_wait=False, as_json=False):
+    flags = " --plugin-wait" if plugin_wait else ""
+    if as_json:
+        flags += " --json"
+    target = f" {task}" if task else ""
+    print(
+        f"Cannot verify worker status with current permissions. Retry "
+        f"`harness wait{target} --wait {seconds}{flags}` with the same permissions used to "
+        "launch the worker. Do not start a new run.",
+        file=sys.stderr,
+    )
+    return 3
 
 
 def _report(result, as_json, store):
@@ -229,11 +263,21 @@ def wait_for(store, task, seconds, as_json=False, offset=None, plugin_wait=False
             printer.drain()
             return _report(json.loads(row["result"]), as_json, store)
         printer.drain()
-        if not _worker(store, task):
+        previous_status = row["status"]
+        unknown = False
+        try:
+            worker = _worker(store, task)
+        except WorkerUnknown:
+            worker, unknown = None, True
+        if not worker:
             row = store.get(task)  # it may have finished since the status was read
             if row["status"] in FINAL and row["result"]:
                 printer.drain()
                 return _report(json.loads(row["result"]), as_json, store)
+            if previous_status == "queued" and row["status"] == "running":
+                continue  # the worker acquired its lock during the process lookup
+            if unknown:
+                return _restricted_wait(task, seconds, plugin_wait, as_json)
             log = store.folder(task) / "worker.log"
             print(f"task {task}: not running and no result; see {log}", file=sys.stderr)
             return 3
@@ -305,6 +349,8 @@ def watch(store, task, interval=1.0):
                 print(f"task {task}: not running and no result; see {folder / 'worker.log'}")
                 return 3
             time.sleep(interval)
+    except WorkerUnknown:
+        return _restricted_wait(task, WAIT)
     except KeyboardInterrupt:
         return 130
 
@@ -360,8 +406,18 @@ def _launch(store, task, repo, args):
             start_new_session=True,
         )
     (folder / "worker.pid").write_text(str(proc.pid))
-    # The parent never reaps a detached worker; a zombie would look alive to `os.kill(pid, 0)`.
-    threading.Thread(target=proc.wait, daemon=True).start()
+    # The launcher knows its own child even when a sandbox denies process
+    # inspection before the worker can acquire its lock.
+    child = (task, proc.pid)
+    _children.add(child)
+
+    def reap():
+        try:
+            proc.wait()
+        finally:
+            _children.discard(child)
+
+    threading.Thread(target=reap, daemon=True).start()
     return True
 
 
@@ -479,11 +535,12 @@ def main(argv=None):
             return 3
         print(f"live view: {url}")
         return 0
+    task_id = getattr(args, "task", None)
+    reading = args.cmd in ("wait", "watch", "status", "diagram")
     try:
         # A recorded task runs in the repository it was recorded in, wherever this was started.
-        task_id = getattr(args, "task", None)
         where = (args.repository or (task_id and repository_of(task_id)) or Path.cwd()).resolve()
-        store = Store(where)
+        store = Store(where, read_only=reading)
         repo = store.repo  # always the top level: a run started in a subdirectory sees it all
         if args.cmd == "record":
             # What the prompt hook does for a typed `/harness <request>`, for a request that
@@ -653,6 +710,46 @@ def main(argv=None):
             except FileNotFoundError:
                 pass  # foreground runs have no launcher pid
         return _report(result, args.json, store)
+    except WorkerUnknown:
+        return _restricted_wait(task, args.wait, args.plugin_wait, args.json)
+    except (sqlite3.Error, OSError) as error:
+        if isinstance(error, OSError) and error.errno not in (
+            errno.EROFS,
+            errno.EPERM,
+            errno.EACCES,
+        ):
+            raise
+        if isinstance(error, sqlite3.Error) and (
+            getattr(error, "sqlite_errorcode", 0) & 255
+        ) not in (
+            sqlite3.SQLITE_READONLY,
+            sqlite3.SQLITE_PERM,
+            sqlite3.SQLITE_AUTH,
+            sqlite3.SQLITE_CANTOPEN,
+        ):
+            raise
+        if args.cmd in ("wait", "watch"):
+            return _restricted_wait(
+                task_id,
+                getattr(args, "wait", WAIT),
+                getattr(args, "plugin_wait", False),
+                getattr(args, "json", False),
+            )
+        if isinstance(error, OSError):
+            # Permission errors can also come from a spec file or a host executable.
+            if args.cmd != "record" or not error.filename:
+                print(f"Harness cannot access a required path: {error}", file=sys.stderr)
+                return 3
+            target = error.filename
+        else:
+            target = git_dir(where) / "myharness" / "state.db"
+        access = "read" if reading else "write"
+        print(
+            f"Harness needs {access} access to the task store at {target}. "
+            f"Retry `harness {args.cmd}` with access to that path and its directory.",
+            file=sys.stderr,
+        )
+        return 3
     except Stop as stop:
         print(f"harness stopped ({stop.kind}): {stop}\n{stop.remedy}", file=sys.stderr)
         return 3

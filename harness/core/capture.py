@@ -186,6 +186,24 @@ def changed_files(repo, base, commit):
     return [p for p in out.split("\0") if p]
 
 
+def possible_concurrent_files(repo, files, edits, prior=None):
+    """Compare paths only. Shell commands and generators can also leave unobserved edits."""
+    seen = set()
+    for path in edits:
+        # Compare lexically, including deleted paths. Never follow a checkout symlink.
+        normalized = Path(os.path.normpath(repo / path))
+        if normalized.is_relative_to(repo):
+            seen.add(normalized.relative_to(repo).as_posix())
+    # An amendment reviews the entire task again. Carry forward earlier uncertainty
+    # until that file disappears from the diff or a writer explicitly edits it.
+    prior = prior or {}
+    uncertain = set(prior.get("possible_concurrent_files", []))
+    earlier = set(prior.get("files", [])) - uncertain
+    if seen.isdisjoint(files):
+        return [p for p in files if p in uncertain]
+    return [p for p in files if p not in seen and p not in earlier]
+
+
 def stat_summary(repo, base, commit):
     """Compact `--stat` overview of all files changed from `base` to `commit`."""
     return git(repo, "diff", "--stat", "--no-color", "--no-renames", base, commit).strip()

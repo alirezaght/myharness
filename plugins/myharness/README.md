@@ -104,6 +104,17 @@ Plugin launchers pass `--plugin-wait` to both commands. A pending text poll then
 with “still running”, the active stage and the next wait command. Only the final receipt
 can confirm approval. Continue waiting on the same task. JSON keeps exit 4.
 
+Waiting reads the shared store and worker lock without writing to either. If a sandbox
+prevents a status check, retry the same wait with the permissions used to launch the worker.
+Recording a request requires write access to the task database and its directory under
+the shared Git directory. Once access is available, retry the original record command.
+
+File and line totals cover the complete checkout diff since the task started. When the
+writer reports file edits, Summary lists other captured paths as possible concurrent edits
+(`possible_concurrent_files` in the receipt). Shell commands and generators can also produce
+these paths. A second edit to the same file cannot be distinguished. The warning leaves the
+checkout, checks and review unchanged.
+
 ## How it works
 
 The writer can include a compact example in its existing reply. The How it works tab shows

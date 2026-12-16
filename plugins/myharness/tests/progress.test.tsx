@@ -399,6 +399,7 @@ test('the pane has Progress, Diagram and Summary tabs that show the run, its flo
       size: { added: 12, removed: 3 },
       files: ['hosts.py', 'test_hosts.py'],
       usage: { tokens: 2220 },
+      possible_concurrent_files: ['test_hosts.py'],
       open_findings: [{ text: 'a missing test for 0' }],
       removal_candidates: [{ path: 'hosts.py', line: 9, reason: 'dead branch' }],
     },
@@ -422,6 +423,7 @@ test('the pane has Progress, Diagram and Summary tabs that show the run, its flo
     expect((await ui.find({ type: 'Text', text: /Keep negative/ }))?.text).toContain('clamped')
     expect((await ui.find({ type: 'Text', text: /1\. cap charge/ }))?.text).toContain('cap charge at 100')
     expect((await ui.find({ type: 'Text', text: /lines/ }))?.text).toContain('+12/-3 lines · 2 file(s) · 1 round(s) · 2,220 tokens')
+    expect((await ui.find({ type: 'Text', text: /Possible concurrent edit/ }))?.text).toContain('test_hosts.py')
     expect((await ui.find({ type: 'Text', text: /finding:/ }))?.text).toContain('a missing test for 0')
     expect((await ui.find({ type: 'Text', text: /removal candidate/ }))?.text).toContain('hosts.py:9')
     await ui.press({ key: 'tab-progress' })

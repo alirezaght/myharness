@@ -1715,6 +1715,57 @@ def progress_records(store, task):
     return progress.read(store.folder(task))[0]
 
 
+def test_capture_flags_unobserved_paths_without_changing_the_checkout_or_review(repo, monkeypatch):
+    from harness.core import progress
+
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    root = repo["repo"]
+    (root / "already-dirty.txt").write_text("before")
+    store, task, run = execute(repo)
+    send = run.writer.send
+
+    def while_writing(prompt, listener):
+        reply = send(prompt, listener=listener)
+        # The fake writer already reports an absolute path for calc.py.
+        event = dict(type="tool_use", name="Write", input=dict(file_path="./test_calc.py"))
+        listener(dict(type="assistant", message=dict(content=[event])))
+        (root / "other").mkdir()
+        (root / "other/calc.py").write_text("# concurrent")
+        (root / "version.txt").write_text("next")
+        subprocess.run(["git", "add", "version.txt"], cwd=root, check=True)
+        return reply
+
+    monkeypatch.setattr(run.writer, "send", while_writing)
+    result = run.execute()
+    extra = ["other/calc.py", "version.txt"]
+    assert result["status"] == "approved" and result["tests"]["passed"]
+    assert result["files"] == sorted(["calc.py", "test_calc.py", *extra])
+    assert result["possible_concurrent_files"] == extra
+    assert "4 file(s) captured" in compact(result)
+    assert (
+        'Possible concurrent edits included in totals: "other/calc.py", "version.txt"'
+        in compact(result)
+    )
+    saved = json.loads(store.get(task)["result"])
+    assert progress.result_summary(saved)["possible_concurrent_files"] == extra
+    assert any("Possible concurrent edits in 2" in r["text"] for r in saved["solution"]["proof"])
+    assert (root / "other/calc.py").read_text() == "# concurrent"
+    assert (root / "already-dirty.txt").read_text() == "before"
+    assert subprocess.check_output(["git", "show", ":version.txt"], cwd=root) == b"next"
+
+
+def test_capture_requires_matching_evidence_and_respects_prior_rounds(tmp_path):
+    from harness.core.capture import possible_concurrent_files
+
+    files = ["a", "b", "c"]
+    assert possible_concurrent_files(tmp_path, files, []) == []
+    assert possible_concurrent_files(tmp_path, files, ["../a", "gone"]) == []
+    assert possible_concurrent_files(tmp_path, files, ["./a", "d/../b", "c"]) == []
+    prior = dict(files=["a", "b"], possible_concurrent_files=["b"])
+    assert possible_concurrent_files(tmp_path, files, ["c"], prior) == ["b"]
+    assert possible_concurrent_files(tmp_path, files, ["b", "c"], prior) == []
+
+
 def test_a_run_records_its_progress_live_from_the_writers_stream(repo, monkeypatch):
     monkeypatch.setenv("FAKE_SCENARIO", "strong")
     store, task, run = execute(repo)
@@ -2295,6 +2346,142 @@ def test_plugin_wait_only_normalizes_a_live_poll(repo, monkeypatch, capsys):
         task, dict(task=task, status="stopped", stop=Stop("writer_failed", "failed").record())
     )
     assert cli.main(argv + ["--plugin-wait"]) == 3
+
+
+def test_restricted_wait_reads_the_shared_store_and_lock_without_writes(
+    repo, tmp_path, monkeypatch, capsys
+):
+    import fcntl
+    import sqlite3
+
+    tree = tmp_path / "linked tree"
+    subprocess.run(["git", "worktree", "add", "-q", "--detach", tree], cwd=repo["repo"], check=True)
+    store = Store(tree)
+    task = store.create("Watch a writer in a linked worktree.")
+    folder = store.folder(task)
+    lock = folder / "worker.lock"
+    args = ["wait", task, "--repository", str(tree), "--wait", "0", "--plugin-wait"]
+    real_open = Path.open
+
+    def restricted(path, mode="r", *a, **kw):
+        if folder in path.parents and mode not in ("r", "rb"):
+            raise PermissionError("restricted")
+        return real_open(path, mode, *a, **kw)
+
+    with lock.open("w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        row = store.begin(task)
+        real_connect = sqlite3.connect
+
+        def reader(path, **kw):
+            assert kw.get("uri") and path.endswith("?mode=ro")
+            return real_connect(path, **kw)
+
+        with monkeypatch.context() as restricted_env:
+            restricted_env.setattr(Path, "open", restricted)
+            restricted_env.setattr(sqlite3, "connect", reader)
+            assert cli.main(args) == 0
+            assert "still running" in capsys.readouterr().out
+    # A released lock is real evidence of a dead worker.
+    assert cli.main(args) == 3
+    assert "not running and no result" in capsys.readouterr().err
+    store.finish(
+        task,
+        dict(
+            task=task,
+            attempt=row["attempt"],
+            status="stopped",
+            stop=Stop("writer_failed", "stopped").record(),
+        ),
+    )
+    assert cli.main(args) == 3
+    assert "writer_failed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("blocked", ["lock", "pid", "signal", "ps"])
+def test_inaccessible_worker_is_never_reported_dead_or_relaunched(
+    repo, monkeypatch, capsys, blocked
+):
+    store = Store(repo["repo"])
+    task = store.create("Already running")
+    folder = store.folder(task)
+    if blocked == "lock":
+        store.begin(task)
+    else:
+        store.set_status(task, "queued")
+        (folder / "worker.pid").write_text(str(os.getpid()))
+    real_open = Path.open
+
+    def restricted(path, *args, **kw):
+        if path == folder / f"worker.{blocked}":
+            raise PermissionError("restricted")
+        return real_open(path, *args, **kw)
+
+    monkeypatch.setattr(Path, "open", restricted)
+    if blocked == "signal":
+
+        def deny(*args):
+            raise PermissionError("restricted")
+
+        monkeypatch.setattr(os, "kill", deny)
+    if blocked == "ps":
+        run = subprocess.run
+
+        def denied(args, **kw):
+            if args[0] == "ps":
+                return subprocess.CompletedProcess(args, 1, "", "Operation not permitted")
+            return run(args, **kw)
+
+        monkeypatch.setattr(subprocess, "run", denied)
+    monkeypatch.setattr(cli, "_launch", lambda *a: pytest.fail("launched a duplicate"))
+    for action in ("wait", "run"):
+        assert cli.main([action, task, "--wait", "19", "--plugin-wait"]) == 3
+        error = capsys.readouterr().err
+        assert "not running" not in error and "Traceback" not in error
+        assert (
+            "same permissions" in error and f"harness wait {task} --wait 19 --plugin-wait" in error
+        )
+    assert not repo["calls"].exists()
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_read_only_record_preserves_tasks_and_can_be_retried(repo, monkeypatch, capsys, legacy):
+    import io
+    import sqlite3
+
+    from harness.core.store import SCHEMA
+
+    root = repo["repo"] / ".git" / "myharness"
+    root.mkdir()
+    path = root / "state.db"
+    with sqlite3.connect(path) as db:
+        db.executescript(SCHEMA)
+        db.execute("alter table tasks add column repo text")
+        db.execute("insert into tasks(id,created,spec,status) values ('old',1,'Keep me','new')")
+    db.close()
+    if not legacy:
+        Store(repo["repo"])
+    before = path.read_bytes()
+    args = ["record", "--repository", str(repo["repo"])]
+    with monkeypatch.context() as restricted:
+        connect = sqlite3.connect
+        restricted.setattr(
+            sqlite3, "connect", lambda *a, **kw: connect(path.as_uri() + "?mode=ro", uri=True)
+        )
+        restricted.setattr(sys, "stdin", io.StringIO("Retry me"))
+        assert cli.main(args) == 3
+        err = capsys.readouterr().err
+        assert str(path) in err and "write access" in err and "Traceback" not in err
+        assert cli.main(["status", "old", "--repository", str(repo["repo"])]) == 0
+        assert json.loads(capsys.readouterr().out)["status"] == "new"
+    assert path.read_bytes() == before and not repo["calls"].exists()
+    monkeypatch.setattr(sys, "stdin", io.StringIO("Retry me"))
+    assert cli.main(args) == 0
+    store = Store(repo["repo"])
+    assert store.get("old")["spec"] == "Keep me"
+    assert store.get(store.latest())["spec"] == "Retry me"
+    with store._db() as db:
+        assert db.execute("select count(*) from tasks").fetchone()[0] == 2
 
 
 def test_recorded_interview_reaches_both_agents_for_the_same_task(repo, monkeypatch, capsys):

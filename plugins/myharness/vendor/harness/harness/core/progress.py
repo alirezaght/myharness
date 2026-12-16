@@ -564,6 +564,7 @@ def result_summary(res):
         added=size.get("added", res.get("added")),
         removed=size.get("removed", res.get("removed")),
         files=res.get("files") if isinstance(res.get("files"), list) else [],
+        possible_concurrent_files=res.get("possible_concurrent_files") or [],
         tokens=usage.get("tokens"),
         breakdown=usage.get("breakdown"),
         findings=findings,

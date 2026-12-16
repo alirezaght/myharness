@@ -52,8 +52,9 @@ def toplevel(repo):
 
 
 class _Connection:
-    def __init__(self, path):
-        self.db = sqlite3.connect(path, timeout=30)
+    def __init__(self, path, read_only=False):
+        target = path.as_uri() + "?mode=ro" if read_only else path
+        self.db = sqlite3.connect(target, timeout=30, uri=read_only)
 
     def __enter__(self):
         return self.db
@@ -80,11 +81,19 @@ def repository_of(task):
 
 
 class Store:
-    def __init__(self, repo):
+    def __init__(self, repo, *, read_only=False):
         self.root = git_dir(repo) / "myharness"
         self.repo = toplevel(repo)
-        self.root.mkdir(parents=True, exist_ok=True)
         self.path = self.root / "state.db"
+        self.read_only = read_only
+        if read_only:
+            # A restricted waiter must never create a database or run migrations.
+            try:
+                self.path.stat()
+            except FileNotFoundError:
+                raise Stop("unknown_task", "no tasks yet") from None
+            return
+        self.root.mkdir(parents=True, exist_ok=True)
         with self._db() as db:
             db.executescript(SCHEMA)
             db.execute("begin immediate")
@@ -99,11 +108,12 @@ class Store:
 
     def _db(self):
         """A connection used as `with`: commits on success, then closes."""
-        return _Connection(self.path)
+        return _Connection(self.path, self.read_only)
 
     def folder(self, task):
         path = self.root / "tasks" / task
-        path.mkdir(parents=True, exist_ok=True)
+        if not self.read_only:
+            path.mkdir(parents=True, exist_ok=True)
         return path
 
     def create(self, spec, session=None):
@@ -114,10 +124,11 @@ class Store:
                 "values (?,?,?,?,?,null,?)",
                 (task, time.time(), spec, "new", session, str(self.repo)),
             )
-        (self.folder(task) / "spec.md").write_text(spec)
-        index = task_index()
-        index.mkdir(parents=True, exist_ok=True)
-        (index / task).write_text(str(self.repo))
+            # A failed record must not become the latest task on a later retry.
+            (self.folder(task) / "spec.md").write_text(spec)
+            index = task_index()
+            index.mkdir(parents=True, exist_ok=True)
+            (index / task).write_text(str(self.repo))
         return task
 
     def amend(self, task, text):
@@ -162,11 +173,16 @@ class Store:
         return spec
 
     def _row(self, db, task):
-        keys = "id created spec status session result revision attempt".split()
-        row = db.execute(f"select {','.join(keys)} from tasks where id=?", (task,)).fetchone()
+        cursor = db.execute("select * from tasks where id=?", (task,))
+        row = cursor.fetchone()
         if not row:
             raise Stop("unknown_task", task)
-        return dict(zip(keys, row, strict=True))
+        # Legacy readers may encounter a database the next writer will migrate.
+        return {
+            "revision": 1,
+            "attempt": None,
+            **dict(zip((c[0] for c in cursor.description), row, strict=True)),
+        }
 
     def get(self, task):
         with self._db() as db:
@@ -270,10 +286,16 @@ class Store:
 
     def latest(self, session=None):
         """The newest task of this worktree (worktrees share one store), or of `session`."""
-        query, params = "select id from tasks where (repo=? or repo is null)", [str(self.repo)]
-        if session:
-            query, params = query + " and session=?", [*params, session]
         with self._db() as db:
+            query, params = "select id from tasks where 1", []
+            if not self.read_only or any(
+                r[1] == "repo" for r in db.execute("pragma table_info(tasks)")
+            ):
+                query += " and (repo=? or repo is null)"
+                params.append(str(self.repo))
+            if session:
+                query += " and session=?"
+                params.append(session)
             row = db.execute(query + " order by created desc limit 1", params).fetchone()
         return row[0] if row else None
 
