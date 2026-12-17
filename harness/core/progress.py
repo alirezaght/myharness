@@ -252,14 +252,35 @@ class Turn:
                 self.emit("say", said)
                 self._update(narration)
 
-    def _update(self, text):
-        """Only public writer prose belongs in the draft, never tools or the final report."""
+    def _plan_update(self, items, field):
+        """Publish one public checklist title, never the tool payload or its output."""
+        if not isinstance(items, list):
+            return
+        for n, item in enumerate(items, 1):
+            if not isinstance(item, dict):
+                continue
+            # Codex exec collapses pending and in-progress into completed=false.
+            if self.host == "codex":
+                if item.get("completed") is not False:
+                    continue
+                label = "Plan"
+            elif item.get("status") == "in_progress":
+                label = "Step"
+            else:
+                continue
+            title = item.get(field)
+            if isinstance(title, str):
+                self._update(title, prefix=f"{label} {n}/{len(items)} · ")
+            return
+
+    def _update(self, text, prefix=""):
+        """Filter the writer's words before adding any display label."""
         if not self.on_update or text.lstrip().startswith(("```", "~~~")):
             return
         line = first_line(text)
         if not line or line.endswith(":") or REPORT.match(line):
             return
-        line = short(line, 320)
+        line = short(prefix + line, 320)
         if line.isprintable():
             try:
                 self.on_update(line)
@@ -327,7 +348,9 @@ class Turn:
                 pass
 
     def _tool(self, key, name, args):
-        if name in READS:
+        if name == "TodoWrite":
+            self._plan_update(args.get("todos"), "content")
+        elif name in READS:
             if name == "Read":
                 self.reads += 1
             else:
@@ -357,6 +380,8 @@ class Turn:
                 self._edited(change.get("path"))
         elif kind == "agent_message" and done:
             self.text(item.get("text"))
+        elif kind == "todo_list" and (started or event.get("type") == "item.updated"):
+            self._plan_update(item.get("items"), "text")
 
     # -- Gemini CLI / Antigravity stream-json (#320) ---------------------------------------------
     def _gemini(self, event):
@@ -399,6 +424,9 @@ class Turn:
                 info = upd.get("tool_info") or {}
                 name = upd.get("tool_name") or info.get("name") or ""
                 args = info.get("parameters") or {}
+                # An ACTIVE notification may precede the checklist payload on DONE.
+                if name == "update_steps" and (state == "ERROR" or not args.get("steps")):
+                    return
                 key = f"step-{step_idx}"
                 if key not in self._seen_tools:
                     self._seen_tools.add(key)
@@ -431,7 +459,11 @@ class Turn:
 
     def _generic_tool(self, key, name, args):
         lower = name.lower()
-        if lower in ("read_file", "read", "view_file", "view_file_outline", "view_code_item"):
+        if lower == "update_steps":
+            self._plan_update(args.get("steps"), "title")
+        elif lower == "write_todos":
+            self._plan_update(args.get("todos"), "description")
+        elif lower in ("read_file", "read", "view_file", "view_file_outline", "view_code_item"):
             self.reads += 1
         elif lower in (
             "glob",

@@ -750,14 +750,31 @@ def test_native_and_browser_drafts_follow_only_the_current_round(tmp_path, histo
     folder = store.folder(task)
     path = folder / progress.VIEW
     view = json.loads(path.read_text())
-    path.write_text(json.dumps(dict(view, round=1)))
+    run = progress.Progress(folder, meta=view["meta"])
+    run.stage("writer, round 1", writer=True, round=1)
     live = diagram.LiveDiagram(folder, dict(view["meta"], task=task, round=1), None, [])
-    live.update("Checkout owns retries.")
+    turn = run.turn("agy", "/repo", on_update=live.update, on_edit=live.edit)
+    steps = [dict(title="Check retry ownership", status="in_progress")]
+    turn(
+        dict(
+            event="step_update",
+            step_update=dict(
+                step_type="tool",
+                step_index=1,
+                state="DONE",
+                tool_name="update_steps",
+                tool_info=dict(parameters=dict(steps=steps)),
+            ),
+        )
+    )
+    turn(dict(type="tool_use", name="edit_file", input=dict(Path="/repo/checkout.py")))
     for snap in (sidecar(tmp_path, task)["snapshot"], widget.snapshot(task, since=0)):
-        assert snap["solution"]["updates"] == ["Checkout owns retries."]
-    path.write_text(json.dumps(dict(view, round=2)))
+        assert snap["solution"]["ready"]
+        assert snap["solution"]["updates"] == ["Step 1/1 · Check retry ownership"]
+        assert snap["solution"]["files"][0]["name"] == "checkout.py"
+    run.stage("writer, round 2", writer=True, round=2)
     for snap in (sidecar(tmp_path, task)["snapshot"], widget.snapshot(task, since=0)):
-        assert "Checkout owns retries." not in json.dumps(snap)
+        assert "Check retry ownership" not in json.dumps(snap)
 
 
 def test_an_unknown_session_is_private_to_one_task_and_history_is_optional(tmp_path, monkeypatch):

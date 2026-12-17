@@ -527,7 +527,9 @@ def test_orphaned_existing_helpers_are_flagged_and_callbacks_or_exports_are_spar
     """)
     base, commit = change(repo, {"orders.py": updated_orders, "billing.py": updated_billing})
     cands = found(repo, base, commit)
-    orphaned = [(c["path"], c["symbol"], c["line"]) for c in cands if c["kind"] == "orphaned_symbol"]
+    orphaned = [
+        (c["path"], c["symbol"], c["line"]) for c in cands if c["kind"] == "orphaned_symbol"
+    ]
     assert orphaned == [
         ("orders.py", "_round", line_of(repo, "orders.py", "def _round(")),
         ("pkg/helpers.py", "_legacy_fee", line_of(repo, "pkg/helpers.py", "def _legacy_fee(")),
