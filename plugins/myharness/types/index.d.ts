@@ -17,6 +17,7 @@ export type Card = {
   attempt?: string
   round?: number
   phase?: string
+  updates?: string[]
   counts?: { source: number; tests: number }
   flow?: {
     kind: 'branch' | 'sequence' | 'state'

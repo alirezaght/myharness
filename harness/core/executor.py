@@ -885,18 +885,6 @@ class Run:
         last_diagram = None
         base_graph = self._graphs.get(base)
 
-        def on_live_edit(rel_path):
-            if rel_path and rel_path not in live_edited:
-                live_edited.append(rel_path)
-                diagram.publish(
-                    self.folder,
-                    self.repo,
-                    edited_paths=live_edited,
-                    graph=base_graph,
-                    identity=identity,
-                    stage="live" if round_ == 1 else "updating",
-                )
-
         for round_ in range(1, self.rounds + 1):
             self.current_round = round_
             started = time.monotonic()
@@ -909,7 +897,10 @@ class Run:
             if round_ > 1:
                 why = f" ({'cut' if cut else 'correction'}: {len(findings)} finding(s))"
             self.progress.stage(f"writer, round {round_}{why}", writer=True, round=round_)
-            turn = self.progress.turn(self.writer.host, self.repo, on_edit=on_live_edit)
+            live = diagram.LiveDiagram(self.folder, identity, base_graph, live_edited)
+            turn = self.progress.turn(
+                self.writer.host, self.repo, on_edit=live.edit, on_update=live.update
+            )
             try:
                 try:
                     reply = self.writer.send(prompt, listener=turn)

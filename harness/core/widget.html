@@ -327,6 +327,12 @@
     let html = phase ? '<div class="phase">' + esc(phase) + '</div>' : '';
     if (!sol.ready) {
       html += '<p>' + (sol.phase === 'updating' ? 'Updating explanation…' : 'Waiting for the writer’s explanation…') + '</p>';
+    } else if (Array.isArray(sol.updates) && sol.updates.length) {
+      html += '<h3>Writer’s draft</h3>';
+      sol.updates.forEach((text, i) => {
+        const latest = i === sol.updates.length - 1;
+        html += '<p' + (latest ? ' class="rule"' : '') + '>' + esc(text) + '</p>';
+      });
     } else if (flow) {
       if (flow.question) html += '<h3>' + esc(flow.question) + '</h3>';
       html += '<p><strong>' + esc(flow.answer || flow.rule) + '</strong></p>';

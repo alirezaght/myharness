@@ -29,6 +29,10 @@ export function readSolution(view, source) {
   return {
     ...snap,
     phase: text(snap.phase) ? snap.phase : undefined,
+    updates: !view.final && !snap.commit && ['live', 'updating'].includes(snap.phase) &&
+      Array.isArray(snap.updates)
+      ? snap.updates.slice(-3).filter(s => text(s) && s.trim() && s.length <= 320)
+      : [],
     fix: text(snap.fix) ? snap.fix : undefined,
     cause: text(snap.cause) ? snap.cause : undefined,
     place: text(snap.place) ? snap.place : undefined,

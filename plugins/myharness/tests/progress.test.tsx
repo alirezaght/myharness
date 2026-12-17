@@ -614,6 +614,12 @@ test('the diagram distinguishes a first draft from a revision and hides the prev
   await ui.press({ key: 'tab-diagram' })
   expect(await ui.find({ type: 'Text', text: /Waiting for the writer/ })).toBeDefined()
   expect(await ui.find({ type: 'Svg' })).toBeUndefined()
+  files[VIEW.replace('progress.view', 'progress.diagram')] = {
+    round: 1,
+    solution: { version: 1, round: 1, phase: 'live', updates: ['Checkout owns retries.'] },
+  }
+  await w.clock.advance(1000)
+  expect(await ui.find({ type: 'Text', text: /Checkout owns retries/ })).toBeDefined()
   files[VIEW] = { ...finished, final: false, round: 2 }
   files[VIEW.replace('progress.view', 'progress.diagram')] = {
     round: 1,
@@ -621,6 +627,7 @@ test('the diagram distinguishes a first draft from a revision and hides the prev
   }
   await w.clock.advance(1000)
   expect(await ui.find({ type: 'Text', text: /Waiting for the revised explanation/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Checkout owns retries/ })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /Old draft/ })).toBeUndefined()
   await ui.press({ key: 'tab-summary' })
   expect(await ui.find({ type: 'Text', text: /^Plan$/ })).toBeUndefined()

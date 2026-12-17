@@ -73,6 +73,59 @@ CODEX_TURN = [
 ]
 
 
+def test_codex_draft_uses_only_completed_public_prose(log):
+    p, _ = log
+    updates = []
+    turn = p.turn("codex", "/repo", on_update=updates.append)
+    say = lambda text: turn(dict(type="item.completed", item=dict(type="agent_message", text=text)))
+    say("**Checkout** owns retries. I’ll reuse its receipt.")
+    for event in CODEX_TURN:
+        turn(event)
+    turn(dict(type="item.completed", item=dict(type="reasoning", text="private")))
+    say("CHANGE:\n- CHANGE: Skip duplicates.")
+    say("- **OWNER:** Checkout")
+    say("+ __CHOICE__: Reuse receipts.")
+    say("FLOW: {}")
+    say("TEST_COMMAND: pytest")
+    say("```python\nprint(42)\n```")
+    say("x" * 500)
+    turn.close()
+    say("too late")
+    assert updates == ["Checkout owns retries. I’ll reuse its receipt.", "fix it.", "x" * 319 + "…"]
+
+
+def test_a_failed_draft_does_not_drop_the_following_edit(log):
+    p, _ = log
+    edited = []
+
+    def broken(_):
+        raise ValueError("unavailable")
+
+    turn = p.turn("claude", "/repo", on_update=broken, on_edit=edited.append)
+    turn(
+        dict(
+            type="assistant",
+            message=dict(
+                content=[
+                    dict(type="text", text="Updating the fee."),
+                    dict(type="tool_use", name="Edit", input=dict(file_path="fee.py")),
+                ]
+            ),
+        )
+    )
+    assert edited == ["fee.py"]
+
+
+def test_gemini_draft_combines_chunks_before_the_next_tool(log):
+    p, _ = log
+    updates = []
+    turn = p.turn("gemini", "/repo", on_update=updates.append)
+    for chunk in ("The checkout ", "owns retries."):
+        turn(dict(type="message", role="assistant", delta=True, content=chunk))
+    turn(dict(type="tool_use", tool_name="read_file"))
+    assert updates == ["The checkout owns retries."]
+
+
 def test_codex_events_become_the_same_progress_lines(log):
     p, _ = log
     turn = p.turn("codex", "/repo")

@@ -1866,6 +1866,45 @@ def test_capture_requires_matching_evidence_and_respects_prior_rounds(tmp_path):
     assert possible_concurrent_files(tmp_path, files, ["b", "c"], prior) == []
 
 
+def test_writer_draft_updates_before_capture_and_resets_each_round(repo, monkeypatch):
+    from harness.core import diagram, widget
+
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_REVIEW", "risk")
+    store, task, run = execute(repo)
+    cli.announce(task, store.folder(task))
+    send = run.writer.send
+    drafts = ["The fee has no cap. I’ll apply it at checkout.", "Refunds also need the cap."]
+
+    def while_writing(prompt, listener):
+        message = drafts[len(run.writer.turns)]
+        listener(dict(type="assistant", message=dict(content=[dict(type="text", text=message)])))
+        shot = widget.snapshot(task, since=0)
+        sol = shot["solution"]
+        assert not shot["final"] and sol["ready"] and sol["updates"] == [message]
+        assert not sol["fix"] and not sol["flow"] and not sol["commit"]
+        assert message in diagram.solution_lines(sol)
+        if sol["round"] == 1:
+            assert not shot["diagram"]["nodes"]
+        reply = send(prompt, listener=listener)
+        # The fake writer streams three steps, with an edit and test output interleaved.
+        shot = widget.snapshot(task, since=0)
+        assert shot["solution"]["updates"] == [
+            "find the fee rule.",
+            "change calc.py.",
+            "run the tests.",
+        ]
+        assert "calc.py" in shot["diagram"]["mermaid"]
+        return reply.replace("TEST_COMMAND:", "CHANGE: Cap the fee.\nTEST_COMMAND:")
+
+    monkeypatch.setattr(run.writer, "send", while_writing)
+    result = run.execute()
+    assert result["rounds"] == 2 and result["status"] == "approved"
+    for sol in (result["solution"], widget.snapshot(task, since=0)["solution"]):
+        assert sol["fix"] == "Cap the fee." and not sol["updates"]
+    assert all(draft not in call["prompt"] for draft in drafts for call in calls(repo))
+
+
 def test_a_run_records_its_progress_live_from_the_writers_stream(repo, monkeypatch):
     monkeypatch.setenv("FAKE_SCENARIO", "strong")
     store, task, run = execute(repo)

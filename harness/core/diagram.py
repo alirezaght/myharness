@@ -395,7 +395,7 @@ def matches_capture(expected, artifact):
     )
 
 
-def solution(data, result=None):
+def solution(data, result=None, *, updates=None):
     """Normalize the current capture or a saved explanation into the shared view."""
     data = data if isinstance(data, dict) else {}
     res = result if isinstance(result, dict) else {}
@@ -465,20 +465,34 @@ def solution(data, result=None):
     if isinstance(stats, dict) and stats.get("added") is not None:
         size = f"+{stats['added']} −{stats.get('removed') or 0} lines"
     flow = _flow(saved.get("flow") if "solution" in source else data.get("flow"))
+    # A draft belongs only to the current writer turn, never to a receipt or a capture.
+    if updates is None:
+        updates = saved.get("updates")
+    draft = []
+    if (
+        not res
+        and not identity["commit"]
+        and phase in ("live", "updating")
+        and isinstance(updates, list)
+    ):
+        draft = [
+            s for s in updates[-3:] if isinstance(s, str) and 0 < len(s) <= 320 and s.isprintable()
+        ]
     return dict(
         version=SOLUTION_VERSION,
         **identity,
         phase=phase,
         provisional=not res,
         flow=flow,
-        ready=bool(cause or fix or res or flow),
+        ready=bool(cause or fix or res or flow or draft),
+        updates=draft,
         counts=dict(total=len(files), source=len(files) - test_count, tests=test_count),
         cause=cause,
         owner=_first(saved.get("owner")) or _first(change.get("OWNER")),
         fix=fix,
         place=_first(saved.get("place")) or _first(change.get("PLACE")),
         reuse=_first(saved.get("reuse")) or _first(change.get("REUSE")),
-        proof=proof,
+        proof=[] if draft else proof,
         files=files,
         size=size,
     )
@@ -497,7 +511,9 @@ def solution_lines(sol):
         phase += f" · round {sol['round']}"
     out = [f"How it works · {phase}"]
     flow = sol.get("flow")
-    if flow:
+    if sol.get("updates"):
+        out.extend(["Writer’s draft", *sol["updates"]])
+    elif flow:
         if flow.get("question"):
             out.append(flow["question"])
         out.extend([flow.get("answer") or flow["rule"], "Example · " + flow["input"]])
@@ -688,6 +704,44 @@ def build(
 
     data["solution"] = solution(data)
     return data
+
+
+class LiveDiagram:
+    """Keep edits across rounds, but start a fresh draft for each writer turn."""
+
+    def __init__(self, folder, identity, graph, edited_paths):
+        self.folder = folder
+        self.identity = identity
+        self.graph = graph
+        self.edited_paths = edited_paths
+        self.updates = []
+        self.data = None
+
+    def edit(self, path):
+        if path not in self.edited_paths:
+            self.edited_paths.append(path)
+            self.data = None
+        elif self.data:
+            return
+        self._publish()
+
+    def update(self, text):
+        if text in self.updates:
+            return
+        self.updates = [*self.updates[-2:], text]
+        self._publish()
+
+    def _publish(self):
+        # Text-only updates reuse the graph even on large repositories.
+        if self.data is None:
+            self.data = build(
+                edited_paths=self.edited_paths,
+                graph=self.graph,
+                identity=self.identity,
+                stage="live" if self.identity["round"] == 1 else "updating",
+            )
+        self.data["solution"] = solution(self.data, updates=self.updates)
+        write(self.folder, self.data)
 
 
 def publish(folder, repo=None, **options):
