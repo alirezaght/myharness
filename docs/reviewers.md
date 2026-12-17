@@ -19,6 +19,10 @@ accepting a verdict. Codex may also expose tool descriptions. Harness rejects re
 tool activity on all hosts. Transcript checks detect violations after the fact. They cannot
 undo a tool action or prove a host enforced every setting.
 
+On Codex CLI 0.172.0, `codex features list` can still show `unified_exec` as enabled.
+Check `shell_tool` separately. The [shell registration code](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/core/src/tools/spec_plan.rs#L1222-L1249)
+returns before selecting the execution backend when `shell_tool` is disabled.
+
 `--reviewer-executable` takes precedence over `--executable`, which applies to the reviewer
 only when both roles use the same host. Harness checks executable availability before
 writing. Startup, authentication or isolation failures leave the changes and test results

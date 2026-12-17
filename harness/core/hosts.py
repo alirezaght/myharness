@@ -382,7 +382,7 @@ def _codex_argv(session):
 
 def _codex_parse(session, text, log, code):
     events = _events(text)
-    if session.role != "writer":
+    if session is not None and session.role != "writer":
         for event in events:
             item = event.get("item") or {}
             if (
@@ -403,7 +403,7 @@ def _codex_parse(session, text, log, code):
         )
         raise Stop(kind, f"{session.role}: codex exited {code} (log {log})")
     for e in events:
-        if e.get("type") == "thread.started":
+        if e.get("type") == "thread.started" and session is not None:
             session.thread = e.get("thread_id") or session.thread
     reply = ""
     bd = _empty_breakdown()
