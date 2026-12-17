@@ -11,9 +11,11 @@ Before your first edit, find {target} and the component that owns it.
 Make the smallest change there, reusing existing code. Keep responsibilities cohesive and respect
 existing module boundaries without introducing single-use interfaces or wrappers. Add none of this:
 code that does nothing; a new helper or layer where an existing one would do; checks for cases
-that cannot happen; comments or docs that restate the code; tests that mirror the implementation;
-edits to files the change does not need.
-Follow the code's existing patterns and names. Validate untrusted input at the boundary and keep
+that cannot happen; unrequested fallback or legacy paths, or superseded code left behind;
+comments or docs that restate the code; tests that mirror the implementation; edits to files
+the change does not need.
+Follow the code's existing patterns and names unless an existing pattern itself causes the defect
+or a clarified design decision replaces it. Validate untrusted input at the boundary and keep
 the existing auth, secret and injection guards. Make no query, network or paid call per item where
 a batch or an existing cache would do, and no unbounded read on a request path.
 Test {tested} once, through public behavior, and run the tests.{defect}
@@ -57,7 +59,7 @@ DEFECT_BRIEF = dict(
     target="the cause of the defect",
     tested="each stated behavior and the regression",
     defect=OWNER_SIDE.format(race=""),
-    first="CAUSE: the outcome that must hold, and why it fails today",
+    first="CAUSE: the invariant that must hold, and the assumption or mechanism breaking it today",
     owner="the component that holds the facts that outcome depends on",
     fields="",
 )

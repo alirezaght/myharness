@@ -42,10 +42,13 @@ def test_the_checklist_asks_cause_removal_requirement_and_risk():
     # the judgment calls moved from the code checks (spec §3, 2026-12-08)
     for call in (
         "every caller already guarantees",
+        "unrequested fallback or legacy paths",
+        "superseded code left behind without callers",
         "restate the next line",
         "docstrings on new private helpers",
         "assert on internals",
         "existing patterns",
+        "clarified design decision or the cause fix replaces that pattern",
     ):
         assert call in asked[2], call
     for call in (

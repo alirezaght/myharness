@@ -145,6 +145,14 @@ def test_skills_describe_the_smallest_change_and_ask_about_scale_trust_and_cost(
         for point in ("scale", "trust", "cost"):
             assert point in gap, (skill, point)
         assert "only when" in gap, skill  # still asked only when unknown
+        for concept in (
+            "first principles",
+            "never ask facts the repo settles",
+            "design, ownership or boundary trade-off",
+            "cost of the status quo",
+            "cut alternatives",
+        ):
+            assert concept in gap, (skill, concept)
 
 
 def test_skills_relay_the_result_without_investigating():

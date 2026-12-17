@@ -27,10 +27,12 @@ CHECKLIST = """Answer four questions, against the request:
    boundary signal above (cycles, reversed dependencies, mixed responsibilities).
 2. Removal (`remove`, `reuse`). What can be deleted, or replaced with existing code, without
    losing a stated behavior? Look for defensive checks on values every caller already guarantees,
-   locks or other synchronization neither the request nor the cause needs, comments that restate
-   the next line, docstrings on new private helpers, tests that assert on internals, single-use
-   interfaces or wrappers, and code that breaks the existing patterns or names. Name the lines to
-   delete or the existing code to use.
+   locks or other synchronization neither the request nor the cause needs, unrequested fallback
+   or legacy paths, superseded code left behind without callers, comments that restate the next
+   line, docstrings on new private helpers, tests that assert on internals, single-use interfaces
+   or wrappers, and code that breaks the existing patterns or names (unless a clarified design
+   decision or the cause fix replaces that pattern). Name the lines to delete or the existing
+   code to use.
 3. Requirement (`requirement`). Is a requirement the request states, error cases included, broken
    or untested, is existing behavior broken, or does the change invent validation limits,
    rejections, or restrictions the request did not ask for? Nothing the request does not state.

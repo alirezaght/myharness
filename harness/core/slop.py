@@ -3,6 +3,7 @@
 Each candidate is a question for the reviewer, cited at path:line in the commit:
 - `new_file`: a new non-test source file;
 - `dead_symbol`: a new function with no caller outside tests;
+- `orphaned_symbol`: an existing function whose callers were removed by this change;
 - `single_use`: a short new function with exactly one caller (inline it?);
 - `new_layer`: a new class, or a new function that only forwards to an existing one;
 - `duplicated_logic`: a new function whose normalized AST matches an existing function (#326);
@@ -23,6 +24,7 @@ line checks apply to every source language.
 import ast
 import re
 from collections import defaultdict
+from pathlib import PurePosixPath
 
 from . import context, coordination, polyglot
 from . import files as classify
@@ -32,6 +34,7 @@ from .coordination import added_lines
 KINDS = (
     "new_file",
     "dead_symbol",
+    "orphaned_symbol",
     "single_use",
     "new_layer",
     "duplicated_logic",
@@ -42,6 +45,7 @@ KINDS = (
 QUESTIONS = {
     "new_file": "new file: could this live in an existing module?",
     "dead_symbol": "no caller outside tests: is it needed?",
+    "orphaned_symbol": "lost all callers in this change: delete it?",
     "single_use": "one caller: inline it?",
     "new_layer": "new class or pass-through: would the existing code do?",
     "duplicated_logic": "near-duplicate of existing code: reuse the existing symbol?",
@@ -260,6 +264,84 @@ def _symbols(new, old, fresh, added):
     return out
 
 
+_ENTRY_STEMS = {"__init__", "index", "mod"}
+
+
+def _referenced_outside(graph, symbol, texts, extra_paths=()):
+    """Whether `symbol.name` appears in non-comment code outside `symbol`'s own definition,
+    in its own file (e.g. `__all__`, callback tables) or in non-test importers."""
+    pattern = re.compile(rf"(?<![\w$]){re.escape(symbol.name)}(?![\w$])")
+    seen = set()
+    for path in (symbol.path, *extra_paths):
+        if path in seen or path not in graph.blobs:
+            continue
+        seen.add(path)
+        if (graph.commit, path) not in texts:
+            texts[(graph.commit, path)] = graph.text(path).splitlines()
+        is_entry = PurePosixPath(path).stem in _ENTRY_STEMS
+        for n, row in enumerate(texts[(graph.commit, path)], 1):
+            if path == symbol.path and symbol.line <= n <= symbol.end:
+                continue
+            stripped = row.strip()
+            if not stripped or _is_comment(path, row):
+                continue
+            if (
+                path != symbol.path
+                and not is_entry
+                and (stripped.startswith(("import ", "from ")) or "require(" in stripped)
+            ):
+                continue
+            if pattern.search(row):
+                return True
+    return False
+
+
+def _orphaned(new, old, changed_paths, added):
+    """Existing non-test functions that had callers at `base`, lost them because a caller file
+    changed, and are no longer referenced anywhere outside their own definition."""
+    if not changed_paths:
+        return []
+    importers = defaultdict(list)
+    for src, dsts in new.import_edges.items():
+        if not _is_test(src):
+            for dst in dsts:
+                importers[dst].append(src)
+    loaded = defaultdict(set)
+    for sym in new.symbols:
+        if not sym.test:
+            for name in sym.loads:
+                loaded[name].add(sym.id)
+    texts = {}
+    out = []
+    for s in new.symbols:
+        if (
+            s.test
+            or s.kind != "function"
+            or not (s.path.endswith(".py") or polyglot.supports(s.path))
+            or s.id not in old.by_id
+            or s.decorators
+            or (s.name.startswith("__") and s.name.endswith("__"))
+            or s.sig.lstrip().startswith("export ")
+        ):
+            continue
+        prev_callers = old.callers.get(s.id, ())
+        if not prev_callers or new.callers.get(s.id):
+            continue
+        if not any(c.path in changed_paths for c in prev_callers):
+            continue
+        if len(new.by_name.get(s.name, ())) > context.AMBIGUOUS:
+            continue
+        if loaded.get(s.name, set()) - {s.id}:
+            continue
+        if any(p != s.path or not (s.line <= n <= s.end) for p, n in _references(s.name, added)):
+            continue
+        extra = (*importers.get(s.path, ()), *(c.path for c in prev_callers if c.path != s.path))
+        if _referenced_outside(new, s, texts, extra):
+            continue
+        out.append(_cand("orphaned_symbol", s.path, s.line, s.sig, s.qual))
+    return out
+
+
 # -- lines ---------------------------------------------------------------------------------------
 def _is_comment(path, text):
     """A comment line that no tool reads; a directive (a shebang, `# noqa`, `// @ts-ignore`) is
@@ -353,9 +435,13 @@ def scan(store, repo, base, commit, new=None, old=None, request=""):
     new = new or context.Graph(store, repo, commit)
     old = old or context.Graph(store, repo, base)
     fresh = _new_symbols(new, old)
+    changed_paths = {
+        p for p in git(repo, "diff", "--name-only", "--no-renames", base, commit).splitlines() if p
+    }
     found = (
         _files(repo, base, commit, new, old, added)
         + _symbols(new, old, fresh, source)
+        + _orphaned(new, old, changed_paths, source)
         + _speculative(source, request)
         + _broad(source, at)
     )

@@ -15,16 +15,18 @@ Ask for an interview in your request.
 
 > Interview me before you run Harness. Add a CSV export to the orders table that respects the current filters.
 
-The host reads the context you supplied, checks repository conventions, and considers a typical
-case and an edge case. If that settles what should happen, it starts the run without questions.
-When a choice would change what users see or which data is affected, the host asks one question
-at a time, starting with the most consequential choice and offering a recommended default.
+The host reads supplied context, investigates the relevant code and ownership so it never asks
+facts the codebase already settles, and checks real scenarios from first principles. Harmless
+naming and layout conventions are followed silently, while flawed existing patterns or workarounds
+are questioned rather than copied. When a choice changes what users see or locks in a design,
+ownership, or boundary trade-off, the host asks one trajectory-shaping question at a time—naming
+the core principle at stake, the cost of the status quo, and a clear recommendation.
 
 > Export all 230 matching orders (recommended) or only the 20 visible rows?
 
-The host waits for your answers and appends each question and answer to the same task with
-`harness amend`. `harness run` passes the original request and any recorded answers to the writer
-and to the reviewer when review is available.
+The host waits for your answers and appends each question, decision, and cut alternative to the
+same task with `harness amend`. `harness run` passes the original request and any recorded answers
+to the writer and to the reviewer when review is available.
 
 ## How Harness runs a task
 

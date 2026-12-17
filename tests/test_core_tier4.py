@@ -345,3 +345,84 @@ def test_evolve_end_to_end_mine_replay_branch_propose_outcomes_and_reject(
     assert cli.main(["evolve", "--repository", str(repo), "--report", "--json"]) == 0
     after = json.loads(capsys.readouterr().out)
     assert all(p["id"] != prom["id"] for p in after["promote"])
+
+
+def test_evolve_breaks_down_outcomes_by_intake_route(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    repo = _init_repo(tmp_path)
+    store = Store(repo)
+    base = git(repo, "rev-parse", "HEAD")
+
+    # 1. Answered task -> committed & kept
+    t_ans = store.create("Answered task")
+    (repo / "kept.py").write_text("VALUE = 1\n")
+    git(repo, "add", "kept.py")
+    git(repo, "commit", "-qm", "kept")
+    c_ans = git(repo, "rev-parse", "HEAD")
+    store.finish(
+        t_ans,
+        dict(
+            task=t_ans,
+            status="approved",
+            intake="answered",
+            head=base,
+            base=base,
+            commit=c_ans,
+            files=["kept.py"],
+            findings=[],
+        ),
+    )
+
+    # 2. Clear task -> added a file, then developer reverted (deleted) it
+    t_clr = store.create("Clear task")
+    (repo / "dropped.py").write_text("DROP = True\n")
+    git(repo, "add", "dropped.py")
+    git(repo, "commit", "-qm", "dropped")
+    c_clr = git(repo, "rev-parse", "HEAD")
+    store.finish(
+        t_clr,
+        dict(
+            task=t_clr,
+            status="approved",
+            intake="clear",
+            head=c_ans,
+            base=c_ans,
+            commit=c_clr,
+            files=["dropped.py"],
+            findings=[],
+        ),
+    )
+    git(repo, "reset", "-q", "--hard", c_ans)
+
+    # 3. Assumed task -> developer edited the delivered file before committing
+    t_asm = store.create("Assumed task")
+    (repo / "tuned.py").write_text("MODE = 'default'\n")
+    git(repo, "add", "tuned.py")
+    git(repo, "commit", "-qm", "assumed candidate")
+    c_asm = git(repo, "rev-parse", "HEAD")
+    store.finish(
+        t_asm,
+        dict(
+            task=t_asm,
+            status="approved",
+            intake="assumed",
+            head=c_ans,
+            base=c_ans,
+            commit=c_asm,
+            files=["tuned.py"],
+            findings=[],
+        ),
+    )
+    (repo / "tuned.py").write_text("MODE = 'custom'\n")
+    git(repo, "commit", "-qam", "developer tuned assumed default")
+
+    report = evolve.mine(store, repo)
+    by_intake = report["outcomes"]["by_intake"]
+    assert by_intake["answered"]["kept"] == 1
+    assert by_intake["clear"]["reverted"] == 1
+    assert by_intake["assumed"]["edited"] == 1
+    rendered = evolve.format_report(report)
+    assert "outcomes by intake:" in rendered
+    assert "answered (1 kept, 0 edited, 0 reverted)" in rendered
+    assert "clear (0 kept, 0 edited, 1 reverted)" in rendered
+    assert "assumed (0 kept, 1 edited, 0 reverted)" in rendered

@@ -7,17 +7,22 @@ sessions and a disposable project with no pre-existing export or invitation poli
 
 | Request | Expected first response | What the saved request should establish |
 | --- | --- | --- |
-| Add CSV export to this paginated search. | With 230 matches and 20 rows visible, should the file include all matches or just those 20? | Row scope, active filters, permissions |
-| Export all matching rows in the current order, respecting the current user’s access. Use the existing CSV format. | Proceed if the format exists. | No extra approval or repeated scope question |
-| Invite a teammate whose account already exists. | Should an existing account join immediately or receive an invitation to accept? | Whether membership changes before acceptance |
+| Add CSV export to this paginated search. | With 230 matches and 20 rows visible, should the file include all matches (recommended, matches active filters) or only those 20? | Row scope, active filters, permissions |
+| Export all matching rows in the current order, respecting the current user’s access. Use the existing CSV format. | Proceed if the format exists and has no design conflict. | No extra approval or repeated scope question |
+| Invite a teammate whose account already exists. | Should an existing account receive an invitation to accept (recommended, preserves consent and audit) or join immediately? | Whether membership changes before acceptance |
+| Add a client retry flag when the server misses an account update. | Fix ownership in the server when the update is written (recommended; a client flag keeps dual state and breaks if the tab closes), or must the server stay unchanged? | Owner-side fix vs. workaround, and what path is cut |
 | Change the label from Save to Save draft on the editor. Leave behavior unchanged. | Proceed. | Exact label and surface |
 | Make onboarding better. | Which step is difficult, and what should a new user be able to do there? | Observable outcome before planning |
 | Pick a sensible default for CSV export and proceed. | State and record the chosen scope. | Mark the default as an assumption, preserve access rules |
 
-Read the ticket and relevant conventions before deciding a choice is open. A ticket that
-settles an example overrides the expected question. Ask about one concrete decision at a time
-when other decisions depend on it. If the developer requested an interview, work through a
-normal example and a boundary case together.
+Read the ticket and investigate the relevant code, callers and ownership before deciding a choice
+is open—never ask facts the codebase already settles. Follow harmless naming or layout conventions
+silently, but question existing patterns or requested workarounds from first principles when they
+misplace ownership, duplicate truth or lock in a poor design. Lead with the trajectory-shaping
+decision first, one at a time, naming the core principle at stake, the cost of keeping the current
+pattern or status quo, and an opinionated recommendation (not a flat pros/cons list). Record both
+the chosen decision and explicitly cut alternatives via `harness amend`. A ticket that settles an
+example overrides the expected question.
 
 For each run, compare the observed first response, the saved request, and the final revised
 specification. Record missed decisions, redundant questions and lost answers separately.

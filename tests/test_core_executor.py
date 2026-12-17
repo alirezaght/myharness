@@ -1036,6 +1036,8 @@ def test_every_request_gets_the_cause_first_brief(repo, monkeypatch):
     for item in SLOP:
         assert item in flat, item
     assert "existing patterns and names" in flat  # maintainability
+    assert "unless an existing pattern itself causes the defect" in flat
+    assert "unrequested fallback or legacy paths, or superseded code left behind" in flat
     assert "untrusted input" in flat  # security
     assert "per item" in flat and "batch" in flat  # performance, scalability and billing
     assert "TEST_COMMAND:" in prompt
@@ -1055,6 +1057,7 @@ def test_an_ordering_defect_brief_adds_the_ordering_analysis():
     assert prompt.startswith(DEFECT + "\n")
     for field in ("- CAUSE:", "- OWNER:", "- ORDERS:", "- OPTIONS:", "- CHOICE:", "- CHANGE:"):
         assert field in prompt, field
+    assert "invariant that must hold, and the assumption or mechanism breaking it" in prompt
     assert "- REUSE:" in prompt and "OUT_OF_SCOPE" in prompt and "- PLACE:" not in prompt
     # OUT_OF_SCOPE is for a change the request rules out, never for a risk the writer may fix
     flat = " ".join(prompt.split())

@@ -961,7 +961,30 @@ def remember(store, repo, task, spec, result, raised):
     return len(rows)
 
 
-def recall(store, paths, blobs, exclude_task=None, limit=8):
+def _task_outcomes(store, task_ids, repo=None):
+    """{task_id: outcome} from `evolve_outcomes`, refreshing candidate tasks when `repo` is set."""
+    if not task_ids:
+        return {}
+    if repo and not store.read_only:
+        try:
+            from . import evolve
+
+            evolve.classify_outcomes(store, repo, tasks=task_ids)
+        except Exception:  # noqa: BLE001 - outcome telemetry must never break recall
+            pass
+    marks = ",".join("?" * len(task_ids))
+    try:
+        with store._db() as db:
+            rows = db.execute(
+                f"select task, outcome from evolve_outcomes where task in ({marks})",
+                sorted(task_ids),
+            ).fetchall()
+    except Exception:  # noqa: BLE001 - table may not exist on fresh or read-only stores
+        return {}
+    return {task: outcome for task, outcome in rows if outcome and outcome != "uncommitted"}
+
+
+def recall(store, paths, blobs, exclude_task=None, limit=8, repo=None):
     _ensure(store)
     paths = set(paths)
     if not paths:
@@ -985,6 +1008,8 @@ def recall(store, paths, blobs, exclude_task=None, limit=8):
             "order by m.created desc limit 500",
             params,
         ).fetchall()
+    task_ids = {row[1] for row in rows if row[1] != exclude_task}
+    outcomes = _task_outcomes(store, task_ids, repo=repo)
     found = []
     for _, task, kind, source, text, p, b, status, created in rows:
         if task == exclude_task:
@@ -1001,6 +1026,7 @@ def recall(store, paths, blobs, exclude_task=None, limit=8):
                 source=source,
                 text=text,
                 status=status,
+                outcome=outcomes.get(task),
                 stale=stale,
                 scope="file" if scope_rank == 0 else "package",
                 _rank=scope_rank,
@@ -1008,7 +1034,15 @@ def recall(store, paths, blobs, exclude_task=None, limit=8):
             )
         )
     order = {"decision": 0, "finding": 1, "change": 2}
-    found.sort(key=lambda m: (m["_rank"], m["stale"], order.get(m["kind"], 3), -m["_created"]))
+    found.sort(
+        key=lambda m: (
+            m["_rank"],
+            1 if m.get("outcome") == "reverted" else 0,
+            m["stale"],
+            order.get(m["kind"], 3),
+            -m["_created"],
+        )
+    )
     return [{k: v for k, v in m.items() if not k.startswith("_")} for m in found[:limit]]
 
 
@@ -1016,6 +1050,13 @@ def _memory_line(m):
     label = f"{m['kind']}, {m['source']}, {m['status']}, task {m['task']}"
     if m.get("scope") == "package":
         label += ", package"
+    outcome = m.get("outcome")
+    if outcome == "reverted":
+        label += ", reverted by developer"
+    elif outcome == "edited":
+        label += ", edited by developer"
+    elif outcome == "kept":
+        label += ", kept"
     if m["stale"]:
         label += ", file changed since"
     return f"- [{label}] {' '.join(m['text'].split())[:400]}"
@@ -1137,7 +1178,7 @@ def writer_packet(store, repo, commit, request, task=None, budget=WRITER_BUDGET,
         for other, n in g.cochange.get(f, {}).items():
             if other not in files:
                 related[(f, other)] = max(related[(f, other)], n)
-    memory = recall(store, files, g.blobs, exclude_task=task)
+    memory = recall(store, files, g.blobs, exclude_task=task, repo=repo)
     if not code and not memory:
         return "", dict(
             chars=0, symbols=0, tests=0, memory=0, index_seconds=g.seconds, parsed=g.parsed
@@ -1364,7 +1405,7 @@ def reviewer_packet(
     tests = g.tests_for([s.id for s in code])
     new_tests = {t.id for t in touched if t.test}
     files = set(changed)
-    memory = recall(store, files, g.blobs, exclude_task=task)
+    memory = recall(store, files, g.blobs, exclude_task=task, repo=repo)
     conventions = sibling_conventions(g, files)
     focus = _recheck_sources(g, changed, since, concerns or []) if since else {}
     if not (relied or shared or callers or tests or memory or conventions or focus):

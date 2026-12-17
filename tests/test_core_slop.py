@@ -437,3 +437,99 @@ def test_typescript_diffs_are_checked_line_by_line(repo):
         ("broad_except", 6),
     }
     assert all(c["path"] == "web/seen.ts" for c in cands)
+
+
+def test_orphaned_existing_helpers_are_flagged_and_callbacks_or_exports_are_spared(repo):
+    # Setup: an extra module with an internal helper, a re-exported API helper, a callback helper,
+    # a decorated handler, and a pre-existing dead function (never had callers).
+    (repo / "pkg").mkdir()
+    (repo / "pkg/__init__.py").write_text("from .helpers import public_export\n")
+    (repo / "pkg/helpers.py").write_text(
+        textwrap.dedent("""\
+            __all__ = ["listed_export"]
+
+
+            def _legacy_fee(amount):
+                return amount * 0.05
+
+
+            def public_export(amount):
+                return amount + 1
+
+
+            def listed_export(amount):
+                return amount + 2
+
+
+            def _callback_tax(amount):
+                return amount * 0.1
+
+
+            def preexisting_dead():
+                return 0
+        """)
+    )
+    (repo / "billing.py").write_text(
+        textwrap.dedent("""\
+            from pkg.helpers import _callback_tax, _legacy_fee, listed_export, public_export
+
+
+            def run(fn, amount):
+                return fn(amount)
+
+
+            def bill(amount):
+                return (
+                    _legacy_fee(amount)
+                    + public_export(amount)
+                    + listed_export(amount)
+                    + _callback_tax(amount)
+                )
+        """)
+    )
+    orders_with_dec = ORDERS + textwrap.dedent("""\
+
+
+        @handles("cancel")
+        def on_cancel(order):
+            return order
+
+
+        def cancel_all(order):
+            return on_cancel(order)
+    """)
+    (repo / "orders.py").write_text(orders_with_dec)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "setup orphan fixture")
+
+    # Change:
+    # 1. `orders.py`: `total` stops calling `_round` (leaves `_round` behind -> orphaned_symbol)
+    #    and `cancel_all` stops calling decorated `on_cancel` (decorated -> spared).
+    # 2. `billing.py`: `bill` stops calling `_legacy_fee` (even leaving its stale import ->
+    #    orphaned_symbol in `pkg/helpers.py`), stops calling `public_export` & `listed_export`
+    #    (re-exported / in `__all__` -> spared), and switches `_callback_tax` from direct call to
+    #    callback value `run(_callback_tax, amount)` (loaded -> spared).
+    # 3. `preexisting_dead` had no callers at base -> spared.
+    updated_orders = orders_with_dec.replace(
+        "return _round(sum(price * qty for price, qty in order.lines))",
+        "return round(sum(price * qty for price, qty in order.lines), 2)",
+    ).replace("    return on_cancel(order)\n", "    return order\n")
+    updated_billing = textwrap.dedent("""\
+        from pkg.helpers import _callback_tax, _legacy_fee, listed_export, public_export
+
+
+        def run(fn, amount):
+            return fn(amount)
+
+
+        def bill(amount):
+            return amount * 0.05 + run(_callback_tax, amount)
+    """)
+    base, commit = change(repo, {"orders.py": updated_orders, "billing.py": updated_billing})
+    cands = found(repo, base, commit)
+    orphaned = [(c["path"], c["symbol"], c["line"]) for c in cands if c["kind"] == "orphaned_symbol"]
+    assert orphaned == [
+        ("orders.py", "_round", line_of(repo, "orders.py", "def _round(")),
+        ("pkg/helpers.py", "_legacy_fee", line_of(repo, "pkg/helpers.py", "def _legacy_fee(")),
+    ]
+    assert "lost all callers in this change: delete it?" in slop.reviewer_section(cands)

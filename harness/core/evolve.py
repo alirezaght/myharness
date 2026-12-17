@@ -178,20 +178,31 @@ def _file_blob(repo, path):
         return None
 
 
-def classify_outcomes(store, repo):
+def classify_outcomes(store, repo, tasks=None):
     """Classify finished tasks as `kept`, `edited`, `reverted`, or `uncommitted` (0 tokens)."""
     _ensure(store)
     counts = Counter()
+    intake_counts = defaultdict(Counter)
     try:
         cur_head = git(repo, "rev-parse", "HEAD").strip()
     except (OSError, subprocess.SubprocessError):
-        return dict(kept=0, edited=0, reverted=0, uncommitted=0, total=0)
+        return dict(kept=0, edited=0, reverted=0, uncommitted=0, total=0, by_intake={})
+
+    task_filter = sorted(set(tasks)) if tasks is not None else None
+    if task_filter == []:
+        return dict(kept=0, edited=0, reverted=0, uncommitted=0, total=0, by_intake={})
 
     with store._db() as db:
-        rows = db.execute(
+        query = (
             "select id, status, result from tasks where status in ('approved', 'needs_attention') "
             "and result is not null"
-        ).fetchall()
+        )
+        params = []
+        if task_filter is not None:
+            marks = ",".join("?" * len(task_filter))
+            query += f" and id in ({marks})"
+            params.extend(task_filter)
+        rows = db.execute(query, params).fetchall()
 
     now = time.time()
     updates = []
@@ -218,7 +229,7 @@ def classify_outcomes(store, repo):
                 matched_head += 1
             if wb == cap:
                 matched_work += 1
-            if bb is not None and wb == bb and hb == bb:
+            if wb == bb and hb == bb:
                 matched_base += 1
 
         total = len(files)
@@ -237,6 +248,8 @@ def classify_outcomes(store, repo):
             outcome, overlap = "edited", round(matched_work / total, 2)
 
         counts[outcome] += 1
+        route = str(res.get("intake") or "unreported")
+        intake_counts[route][outcome] += 1
         updates.append((task_id, cur_head, outcome, overlap, now))
 
     if updates:
@@ -246,12 +259,23 @@ def classify_outcomes(store, repo):
                 "(task, commit_sha, outcome, overlap, checked_at) values (?,?,?,?,?)",
                 updates,
             )
+    by_intake = {
+        route: dict(
+            kept=c["kept"],
+            edited=c["edited"],
+            reverted=c["reverted"],
+            uncommitted=c["uncommitted"],
+            total=sum(c.values()),
+        )
+        for route, c in sorted(intake_counts.items())
+    }
     return dict(
         kept=counts["kept"],
         edited=counts["edited"],
         reverted=counts["reverted"],
         uncommitted=counts["uncommitted"],
         total=sum(counts.values()),
+        by_intake=by_intake,
     )
 
 
@@ -731,6 +755,15 @@ def format_report(report):
         f"outcomes: {o['kept']} kept, {o['edited']} edited, "
         f"{o['reverted']} reverted, {o['uncommitted']} uncommitted ({o['total']} total)"
     )
+    by_intake = o.get("by_intake") or {}
+    if by_intake:
+        parts = [
+            f"{route} ({c['kept']} kept, {c['edited']} edited, {c['reverted']} reverted"
+            + (f", {c['uncommitted']} uncommitted" if c["uncommitted"] else "")
+            + ")"
+            for route, c in sorted(by_intake.items())
+        ]
+        out.append("outcomes by intake: " + "; ".join(parts))
     if report["promote"]:
         out.append("promote candidates:")
         for p in report["promote"]:

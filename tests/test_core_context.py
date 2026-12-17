@@ -471,3 +471,97 @@ def test_correction_merges_a_citation_that_spans_two_source_ranges(repo):
     )
     assert "template.astro:1-25" in text
     assert re.findall(r"<p>item-(\d+)</p>", text) == [f"{n:02}" for n in range(1, 26)]
+
+
+def test_recall_surfaces_and_ranks_developer_outcomes_across_tasks(repo):
+    from harness.core import evolve
+
+    store = Store(repo)
+    base = git(repo, "rev-parse", "HEAD")
+
+    # Task 1: edits shop.py, then gets reverted back to base (developer rejected the approach).
+    t1 = store.create("Adjust shop quantity bound.")
+    (repo / "shop.py").write_text(SHOP.replace("-10, 10", "-10, 5"))
+    git(repo, "commit", "-qam", "t1 candidate")
+    c1 = git(repo, "rev-parse", "HEAD")
+    res1 = dict(
+        task=t1,
+        status="approved",
+        intake="clear",
+        head=base,
+        base=base,
+        commit=c1,
+        files=["shop.py"],
+        open_findings=[],
+        root_cause="PLACE: shop.py\nOWNER: _quantity\nCHANGE: cap delta at 5",
+    )
+    store.finish(t1, res1)
+    context.remember(store, repo, t1, store.get(t1)["spec"], res1, [])
+
+    # Revert t1 back to base, then apply & keep Task 2 on a second file + edited Task 3.
+    git(repo, "reset", "-q", "--hard", base)
+    t2 = store.create("Validate upper quantity bound cleanly.")
+    (repo / "shop.py").write_text(SHOP.replace("-10, 10", "-10, 8"))
+    git(repo, "commit", "-qam", "t2 kept")
+    c2 = git(repo, "rev-parse", "HEAD")
+    res2 = dict(
+        task=t2,
+        status="approved",
+        intake="answered",
+        head=base,
+        base=base,
+        commit=c2,
+        files=["shop.py"],
+        open_findings=[],
+        root_cause="PLACE: shop.py\nOWNER: _quantity\nCHANGE: cap delta at 8",
+    )
+    store.finish(t2, res2)
+    context.remember(store, repo, t2, store.get(t2)["spec"], res2, [])
+
+    # Without manually calling `harness evolve`, writer_packet classifies candidate tasks live:
+    # t2 matches HEAD (`kept`), while t1's file was replaced by t2 (`edited by developer`).
+    later = store.create("Change the quantity adjustment limit again.")
+    text, _ = context.writer_packet(store, repo, c2, store.get(later)["spec"], later)
+    assert f"[decision, writer, proposed, task {t2}, kept]" in text
+    assert f"[decision, writer, proposed, task {t1}, edited by developer, file changed since]" in text
+
+    # A task whose newly-added file is later deleted is classified as `reverted` (not `edited`).
+    t_rev = store.create("Add a speculative helper file.")
+    (repo / "extra.py").write_text("def helper():\n    return 1\n")
+    git(repo, "add", "extra.py")
+    git(repo, "commit", "-qam", "add extra")
+    c_rev = git(repo, "rev-parse", "HEAD")
+    res_rev = dict(
+        task=t_rev,
+        status="approved",
+        intake="assumed",
+        head=c2,
+        base=c2,
+        commit=c_rev,
+        files=["extra.py"],
+        open_findings=[],
+        root_cause="PLACE: extra.py\nOWNER: extra\nCHANGE: add extra helper",
+    )
+    store.finish(t_rev, res_rev)
+    context.remember(store, repo, t_rev, store.get(t_rev)["spec"], res_rev, [])
+    # Developer deletes the newly added file and reverts to c2.
+    git(repo, "reset", "-q", "--hard", c2)
+    outcomes = evolve.classify_outcomes(store, repo, tasks=[t_rev])
+    assert outcomes["reverted"] == 1
+
+    # On a read-only store, recall reads recorded evolve_outcomes without writing and down-ranks
+    # reverted decisions below kept ones for the same file.
+    with store._db() as db:
+        db.execute(
+            "insert or replace into evolve_outcomes (task, commit_sha, outcome, overlap, checked_at)"
+            " values (?,?,?,?,?)",
+            (t1, c2, "reverted", 0.0, 1.0),
+        )
+    ro_store = Store(repo, read_only=True)
+    recalled = context.recall(ro_store, {"shop.py"}, {"shop.py": git(repo, "rev-parse", f"{c2}:shop.py")})
+    decisions = [m for m in recalled if m["kind"] == "decision"]
+    assert [m["task"] for m in decisions[:2]] == [t2, t1]
+    assert decisions[0]["outcome"] == "kept"
+    assert decisions[1]["outcome"] == "reverted"
+    assert ", reverted by developer" in context._memory_line(decisions[1])
+    assert ", kept" in context._memory_line(decisions[0])
