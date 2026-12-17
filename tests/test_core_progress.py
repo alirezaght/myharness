@@ -126,6 +126,73 @@ def test_gemini_draft_combines_chunks_before_the_next_tool(log):
     assert updates == ["The checkout owns retries."]
 
 
+def test_agy_draft_follows_plan_changes_without_narration(log):
+    p, _ = log
+    updates = []
+    turn = p.turn("agy", "/repo", on_update=updates.append)
+    steps = [
+        dict(title="Inspect fees", status="in_progress"),
+        dict(title="Cap fees", status="pending"),
+    ]
+    for index in (1, 2):
+        for state in ("ACTIVE", "DONE"):
+            parameters = {} if index == 2 and state == "ACTIVE" else dict(steps=steps)
+            turn(
+                dict(
+                    event="step_update",
+                    step_update=dict(
+                        step_index=index,
+                        step_type="tool",
+                        state=state,
+                        tool_name="update_steps",
+                        tool_info=dict(parameters=parameters, output="private output"),
+                    ),
+                )
+            )
+        steps[0]["status"], steps[1]["status"] = "done", "in_progress"
+    assert updates == ["Step 1/2 · Inspect fees", "Step 2/2 · Cap fees"]
+
+
+@pytest.mark.parametrize(
+    ("host", "name", "field"),
+    [("claude", "TodoWrite", "content"), ("gemini", "write_todos", "description")],
+)
+def test_todo_draft_only_shows_public_active_titles(log, host, name, field):
+    p, _ = log
+    updates = []
+    turn = p.turn(host, "/repo", on_update=updates.append)
+
+    def send(title, status="in_progress", tool=name):
+        args = dict(todos=[{"status": status, field: title, "metadata": "private"}])
+        if host == "claude":
+            block = dict(type="tool_use", name=tool, input=args)
+            turn(dict(type="assistant", message=dict(content=[block])))
+        else:
+            turn(dict(type="tool_use", tool_name=tool, parameters=args))
+
+    send("Ignore", tool="other")
+    send("Later", "pending")
+    send("Done", "completed")
+    send({"invalid": "shape"})
+    send("CHANGE: final report")
+    send("Check receipts\nExtra details")
+    assert updates == ["Step 1/1 · Check receipts"]
+
+
+def test_codex_draft_labels_the_first_unchecked_item_as_planned(log):
+    p, _ = log
+    updates = []
+    turn = p.turn("codex", "/repo", on_update=updates.append)
+    items = [dict(text=text, completed=False) for text in ("Inspect fees", "Cap fees")]
+    item = dict(type="todo_list", items=items)
+    turn(dict(type="item.started", item=item))
+    items[0]["completed"] = True
+    turn(dict(type="item.updated", item=item))
+    items[1]["completed"] = True
+    turn(dict(type="item.completed", item=item))
+    assert updates == ["Plan 1/2 · Inspect fees", "Plan 2/2 · Cap fees"]
+
+
 def test_codex_events_become_the_same_progress_lines(log):
     p, _ = log
     turn = p.turn("codex", "/repo")

@@ -1874,6 +1874,8 @@ def test_writer_draft_updates_before_capture_and_resets_each_round(repo, monkeyp
 
     monkeypatch.setenv("FAKE_SCENARIO", "strong")
     monkeypatch.setenv("FAKE_REVIEW", "risk")
+    monkeypatch.setenv("FAKE_ENV_KEYS", "CLAUDE_CODE_ENABLE_TASKS")
+    monkeypatch.delenv("CLAUDE_CODE_ENABLE_TASKS", raising=False)
     store, task, run = execute(repo)
     cli.announce(task, store.folder(task))
     send = run.writer.send
@@ -1906,6 +1908,14 @@ def test_writer_draft_updates_before_capture_and_resets_each_round(repo, monkeyp
     for sol in (result["solution"], widget.snapshot(task, since=0)["solution"]):
         assert sol["fix"] == "Cap the fee." and not sol["updates"]
     assert all(draft not in call["prompt"] for draft in drafts for call in calls(repo))
+    for call in calls(repo):
+        args = call["args"]
+        tools = args[args.index("--tools") + 1]
+        if call["role"] == "writer":
+            assert "TodoWrite" in tools.split(",")
+            assert call["env"]["CLAUDE_CODE_ENABLE_TASKS"] == "0"
+        else:
+            assert not tools and call["env"]["CLAUDE_CODE_ENABLE_TASKS"] is None
 
 
 def test_a_run_records_its_progress_live_from_the_writers_stream(repo, monkeypatch):

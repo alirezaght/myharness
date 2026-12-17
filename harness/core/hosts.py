@@ -110,7 +110,7 @@ WRITER_DENY = [
     "Bash(ssh:*)",
     "Bash(scp:*)",
 ]
-WRITER_TOOLS = "Read,Glob,Grep,Edit,Write,Bash,Skill,Agent"
+WRITER_TOOLS = "Read,Glob,Grep,Edit,Write,Bash,Skill,Agent,TodoWrite"
 # Push URL rewrites, longest prefix wins: every remote is sent to an address that cannot be
 # reached, except local paths and file:// URLs, which map to themselves (tests of git tooling
 # push to local bare repositories).
@@ -661,6 +661,9 @@ class Session:
         log = self.folder / f"{self.role}-{n}.log"
         argv = self.adapter.build_argv(self)
         env = agent_env(reviewer=reviewer)
+        if self.host == "claude" and not reviewer:
+            # Keep the writer's checklist session-local via TodoWrite.
+            env["CLAUDE_CODE_ENABLE_TASKS"] = "0"
         start = time.monotonic()
         with log.open("w") as out, (self.folder / f"{self.role}-{n}.err").open("w") as err:
             try:
