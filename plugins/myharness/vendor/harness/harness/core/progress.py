@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import diagram
+from . import diagram, parsing
 from .checks import is_test_command
 
 LOG = "progress.log"
@@ -32,6 +32,11 @@ READS = {"Read", "Glob", "Grep", "LS", "NotebookRead"}
 EDITS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 PLAN_ITEM = re.compile(r"^\s*(\d+)[.)]\s+(.+?)\s*$")
 STEP = re.compile(r"^\W*step\s+(\d+)\s*[:.)-]\s*(.*)", re.IGNORECASE)
+REPORT = re.compile(
+    r"^\+?\s*(?:__)?(?:"
+    + "|".join(parsing.FIELDS)
+    + r"|FLOW|TEST_COMMAND|OUT_OF_SCOPE|BLOCKED_INPUT|UNOBSERVABLE|ANSWER \d+)(?:__)?\s*:"
+)
 
 
 def short(text, width=WIDTH):
@@ -39,13 +44,17 @@ def short(text, width=WIDTH):
     return text if len(text) <= width else text[: width - 1].rstrip() + "…"
 
 
-def sentence(text):
-    """The first sentence of the first non-empty line, without Markdown emphasis."""
+def first_line(text):
     for line in (text or "").splitlines():
         line = line.strip().lstrip("#>*-• ").replace("**", "").replace("`", "")
         if line:
-            return re.split(r"(?<=[.!?])\s", line, maxsplit=1)[0]
+            return line
     return ""
+
+
+def sentence(text):
+    """The first sentence of the first non-empty line, without Markdown emphasis."""
+    return re.split(r"(?<=[.!?])\s", first_line(text), maxsplit=1)[0]
 
 
 def clock(seconds):
@@ -165,16 +174,17 @@ class Progress:
         """A Harness stage's result (`checks: tests pass`, `review: APPROVE`)."""
         self.emit("outcome", text, **data)
 
-    def turn(self, host, repo, on_edit=None):
-        return Turn(self, host, repo, on_edit=on_edit)
+    def turn(self, host, repo, on_edit=None, on_update=None):
+        return Turn(self, host, repo, on_edit=on_edit, on_update=on_update)
 
 
 class Turn:
     """One writer turn: feed it the host's events as they arrive; `close()` when it ends."""
 
-    def __init__(self, progress, host, repo, on_edit=None):
+    def __init__(self, progress, host, repo, on_edit=None, on_update=None):
         self.progress, self.host, self.repo = progress, host, str(repo).rstrip("/") + "/"
         self.on_edit = on_edit
+        self.on_update = on_update
         self.plan = []
         self.listed = []  # a numbered list, the plan once a `Step N:` line follows it
         self.reads = self.searches = 0
@@ -184,6 +194,7 @@ class Turn:
         self.ran = []  # completed commands with pass/duration/edit_seq (#332)
         self._seen_tools = set()  # step keys already counted across ACTIVE -> DONE
         self._agy_text = {}  # step_index -> accumulated agent_response text_delta chunks
+        self._gemini_text = []
         self.closed = False
 
     def __call__(self, event):
@@ -232,11 +243,28 @@ class Turn:
                 n, title = int(step[1]), sentence(step[2])
                 total = f"/{len(self.plan)}" if n <= len(self.plan) else ""  # past the plan
                 self.emit("step", f"step {n}{total}: {title}", n=n, title=title)
+                self._update(step[2])
                 return
         # a list's own items are not narration; the line that introduces it is
-        if said := sentence("\n".join(line for line in lines if not PLAN_ITEM.match(line))):
+        narration = "\n".join(line for line in lines if not PLAN_ITEM.match(line))
+        if said := sentence(narration):
             if not re.match(r"^(CHANGE|TEST_COMMAND|OUT_OF_SCOPE|BLOCKED_INPUT)\b", said):
                 self.emit("say", said)
+                self._update(narration)
+
+    def _update(self, text):
+        """Only public writer prose belongs in the draft, never tools or the final report."""
+        if not self.on_update or text.lstrip().startswith(("```", "~~~")):
+            return
+        line = first_line(text)
+        if not line or line.endswith(":") or REPORT.match(line):
+            return
+        line = short(line, 320)
+        if line.isprintable():
+            try:
+                self.on_update(line)
+            except Exception:  # noqa: BLE001, S110 - keep processing tools in the same event
+                pass
 
     def command(self, key, command):
         command = str(command or "").strip()
@@ -333,6 +361,13 @@ class Turn:
     # -- Gemini CLI / Antigravity stream-json (#320) ---------------------------------------------
     def _gemini(self, event):
         kind = event.get("type")
+        if kind == "message" and event.get("role") == "assistant" and event.get("delta"):
+            if isinstance(chunk := event.get("content"), str):
+                self._gemini_text.append(chunk)
+            return
+        if self._gemini_text:
+            self.text("".join(self._gemini_text))
+            self._gemini_text.clear()
         if kind == "message" and event.get("role") == "assistant":
             self.text(event.get("content"))
         elif kind == "tool_use":
@@ -377,7 +412,7 @@ class Turn:
                     self.result(key, str(output or ""), failed)
             return
         kind = event.get("type")
-        if kind in ("message", "assistant"):
+        if kind in ("message", "assistant") and event.get("role") in (None, "assistant"):
             if event.get("message"):
                 self._claude(event)
             else:

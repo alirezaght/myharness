@@ -108,7 +108,7 @@ type View = {
   }
 }
 type DiagramNode = { label: string; layer: string; added?: number; removed?: number; status?: string }
-type Shared = Pick<Card, 'proof' | 'files' | 'attempt' | 'revision' | 'phase' | 'round' | 'flow' | 'counts'> & {
+type Shared = Pick<Card, 'proof' | 'files' | 'attempt' | 'revision' | 'phase' | 'round' | 'flow' | 'counts' | 'updates'> & {
   fix?: string
   cause?: string
   place?: string
@@ -397,6 +397,9 @@ const diagramTab = (
     if (flow.changed) rows.push(<Text>{'Changed · ' + flow.changed}</Text>)
     if (flow.same) rows.push(<Text>{'Unchanged · ' + flow.same}</Text>)
     if (flow.tradeoff) rows.push(<Text>{'Trade-off · ' + flow.tradeoff}</Text>)
+  } else if (value.updates?.length) {
+    rows.push(<Text bold>Writer’s draft</Text>)
+    for (const update of value.updates) rows.push(<Text>{update}</Text>)
   } else if (value.phase === 'updating' && !value.final) {
     rows.push(<Text bold>Waiting for the revised explanation…</Text>)
   } else {
@@ -812,6 +815,7 @@ export const register: Register = on => {
           flow: shared?.flow,
           counts: shared?.counts,
           phase: shared?.phase ?? ((v.round ?? 0) > 1 && !v.final ? 'updating' : undefined),
+          updates: shared?.updates,
           round: shared?.round ?? v.round,
           attempt: v.meta?.attempt,
           result: result && summarize(result),

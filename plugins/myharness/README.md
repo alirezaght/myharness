@@ -117,6 +117,11 @@ checkout, checks and review unchanged.
 
 ## How it works
 
+While the writer works, **Writer’s draft** shows up to three recent updates from its public
+messages, with the newest at the bottom. The draft starts fresh each round. If the writer
+works silently, the file graph can still appear before the text. Once Harness captures the
+change, the writer’s account of that change replaces the draft.
+
 The writer can include a compact example in its existing reply. How it works shows the question,
 the decision and a concrete input when supplied. Select a case to see its outcome. The explanation
 can call out changed values, preserved behavior and trade-offs. Ordered interactions can include

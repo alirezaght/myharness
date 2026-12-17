@@ -152,6 +152,20 @@ def test_before_the_writer_states_a_cause_there_is_no_solution_to_draw():
     assert diagram.solution(None)["ready"] is False
 
 
+def test_draft_survives_edits_but_never_becomes_a_stopped_result(tmp_path):
+    live = diagram.LiveDiagram(tmp_path, dict(round=1), None, [])
+    live.update("Found the owner.")
+    live.edit("fee.py")
+    live.update("Found the owner.")
+    live.update("The cap applies before tax.")
+    data = diagram.read(tmp_path)
+    assert data["solution"]["updates"] == ["Found the owner.", "The cap applies before tax."]
+    assert not data["solution"]["proof"]
+    assert data["solution"]["files"][0]["name"] == "fee.py"
+    stopped = diagram.solution(data, dict(status="stopped", stop=dict(code="writer_failed")))
+    assert not stopped["updates"] and "Found the owner." not in diagram.solution_lines(stopped)
+
+
 def test_terminal_explanation_uses_live_phase_for_malformed_stage():
     sol = diagram.solution(dict(stage={}, round=1, change={"CHANGE": "Rename the label"}))
     assert diagram.solution_lines(sol)[:2] == ["How it works · live · round 1", "Rename the label"]
@@ -513,6 +527,8 @@ def test_both_browser_views_render_the_same_untrusted_cases_and_all_files():
             + """
 const root={querySelector:()=>null,querySelectorAll:()=>[]}
 const $=()=>root
+renderSolution({ready:true,phase:"live",updates:["Find <owner>","Reuse the receipt."]})
+console.log(JSON.stringify(root.innerHTML))
 renderSolution({ready:false,phase:"updating"}, {
   nodes:[
     {id:"a",label:"<api>.py",layer:"callers"},
@@ -535,7 +551,11 @@ console.log(root.innerHTML)
 """
         )
         html = subprocess.check_output(["node", "-e", js, json.dumps(fixture)], text=True)
-        graph, html = html.split("\n", 1)
+        draft, graph, html = html.split("\n", 2)
+        preview = ET.fromstring("<root>" + json.loads(draft) + "</root>")
+        assert preview.findtext("h3") == "Writer’s draft"
+        assert [p.text for p in preview.findall("p")] == ["Find <owner>", "Reuse the receipt."]
+        assert "Writer’s draft" not in graph + html
         view = ET.fromstring("<root>" + json.loads(graph) + "</root>")
         assert "Updating explanation" in view.findtext("p")
         assert view.findtext("h4") == "File relationships"
@@ -722,6 +742,22 @@ def test_agy_without_a_diagram_distinguishes_the_first_round_from_a_correction(t
     for round_, phase in [(1, "live"), (2, "updating")]:
         path.write_text(json.dumps(dict(view, round=round_)))
         assert sidecar(tmp_path, task)["snapshot"]["solution"]["phase"] == phase
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node to execute sidecar main.mjs")
+def test_native_and_browser_drafts_follow_only_the_current_round(tmp_path, history):
+    store, task, *_ = history
+    folder = store.folder(task)
+    path = folder / progress.VIEW
+    view = json.loads(path.read_text())
+    path.write_text(json.dumps(dict(view, round=1)))
+    live = diagram.LiveDiagram(folder, dict(view["meta"], task=task, round=1), None, [])
+    live.update("Checkout owns retries.")
+    for snap in (sidecar(tmp_path, task)["snapshot"], widget.snapshot(task, since=0)):
+        assert snap["solution"]["updates"] == ["Checkout owns retries."]
+    path.write_text(json.dumps(dict(view, round=2)))
+    for snap in (sidecar(tmp_path, task)["snapshot"], widget.snapshot(task, since=0)):
+        assert "Checkout owns retries." not in json.dumps(snap)
 
 
 def test_an_unknown_session_is_private_to_one_task_and_history_is_optional(tmp_path, monkeypatch):
