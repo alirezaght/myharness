@@ -523,7 +523,9 @@ def test_recall_surfaces_and_ranks_developer_outcomes_across_tasks(repo):
     later = store.create("Change the quantity adjustment limit again.")
     text, _ = context.writer_packet(store, repo, c2, store.get(later)["spec"], later)
     assert f"[decision, writer, proposed, task {t2}, kept]" in text
-    assert f"[decision, writer, proposed, task {t1}, edited by developer, file changed since]" in text
+    assert (
+        f"[decision, writer, proposed, task {t1}, edited by developer, file changed since]" in text
+    )
 
     # A task whose newly-added file is later deleted is classified as `reverted` (not `edited`).
     t_rev = store.create("Add a speculative helper file.")
@@ -558,7 +560,9 @@ def test_recall_surfaces_and_ranks_developer_outcomes_across_tasks(repo):
             (t1, c2, "reverted", 0.0, 1.0),
         )
     ro_store = Store(repo, read_only=True)
-    recalled = context.recall(ro_store, {"shop.py"}, {"shop.py": git(repo, "rev-parse", f"{c2}:shop.py")})
+    recalled = context.recall(
+        ro_store, {"shop.py"}, {"shop.py": git(repo, "rev-parse", f"{c2}:shop.py")}
+    )
     decisions = [m for m in recalled if m["kind"] == "decision"]
     assert [m["task"] for m in decisions[:2]] == [t2, t1]
     assert decisions[0]["outcome"] == "kept"
