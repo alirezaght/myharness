@@ -4,10 +4,11 @@
 
 ## Reviewer availability
 
-Claude Code can run the packet-only reviewer. Codex, Gemini CLI and Antigravity writers
-remain available. Select `--reviewer-host claude` on those hosts if a signed-in Claude CLI
-is available. If review is unavailable, Harness warns before starting the writer, runs the
-writer and checks, preserves the change and returns `NEEDS_ATTENTION`.
+Each host uses its own writer and reviewer models by default. To mix hosts, pass
+`--host codex --reviewer-host claude`, for example. Use `--writer-model` and
+`--reviewer-model` to override either model independently. If the reviewer CLI is missing,
+Harness warns before writing and continues with checks. An unreviewed change is reported
+as `NEEDS_ATTENTION`.
 
 ## Install
 
@@ -240,15 +241,15 @@ Set `MYHARNESS_TEST_SANDBOX=1` to additionally run `run_tests`
 under macOS `sandbox-exec` or Linux `bwrap` (denying credential directories and non-loopback
 network).
 
-Only a reviewer that can be restricted to the supplied packet may run. The same check
-applies to retries, model overrides and cross-host review.
+Reviewers receive the change packet on stdin. Harness applies the selected review host’s
+restrictions on each attempt and discards verdicts with reported tool activity.
 
-| Host | Default writer | Reviewer policy |
+| Host | Default writer | Default reviewer |
 |---|---|---|
-| Claude Code | `opus` (high) | `fable` (medium) with empty tools and settings sources, safe mode, disabled slash commands and strict empty MCP configuration |
-| Codex | `gpt-6.2-sol` (high) | Unavailable. Read-only mode still allows actions. |
-| Gemini CLI | `gemini-4-neon-medium` | Unavailable. An approval allowlist cannot remove all tools. |
-| Antigravity | `gemini-4-neon-medium` | Unavailable. Deny rules have no verified coverage for every integration. |
+| Claude Code | `opus` (high) | `fable` (medium) |
+| Codex | `gpt-6.2-sol` (high) | `gpt-6.3-astra` (medium) |
+| Gemini CLI | `gemini-4-neon-medium` | `gemini-4-neon-xhigh` |
+| Antigravity | `gemini-4-neon-medium` | `gemini-4-neon-xhigh` |
 
 Choose a host or model via `--host`, `--reviewer-host`, `--writer-model`, `--writer-effort`,
 `--reviewer-model` and `--reviewer-effort`. A reviewer model fallback retains every

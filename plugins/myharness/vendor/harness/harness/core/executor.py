@@ -231,7 +231,7 @@ class Run:
         executable=None,
         writer_model=None,
         reviewer_model=None,
-        reviewer_effort="medium",
+        reviewer_effort=None,
         rounds=ROUNDS,
         home=None,
         log=print,
@@ -271,6 +271,9 @@ class Run:
             home=home,
         )
         reviewer_model = reviewer_model or reviewer_adapter.reviewer_model
+        # Agy model IDs already encode effort. A second, conflicting flag fails at startup.
+        if reviewer_effort is None and rev_host in ("claude", "codex"):
+            reviewer_effort = "medium"
         self.reviewer_model = reviewer_model or "your model"
         self.make_reviewer = lambda n: Session(
             rev_host,

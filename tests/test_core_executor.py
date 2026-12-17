@@ -2583,23 +2583,19 @@ def test_amendments_do_not_inherit_approval(repo, monkeypatch, barrier):
     assert json.loads(store.get(task)["result"])["attempt"] == latest["attempt"]
 
 
-@pytest.mark.parametrize("host", ["codex", "gemini", "agy"])
-def test_unsupported_reviewer_never_launches(repo, monkeypatch, host):
+def test_long_scoped_test_command_reaches_the_runner_in_full(repo, monkeypatch):
     monkeypatch.setenv("FAKE_SCENARIO", "strong")
-    store, task, run = execute(
-        repo, reviewer_host=host, reviewer_executable=str(repo["fake"]), reviewer_model="override"
+    # Losing the end of the command would turn a deliberate failing test into a pass.
+    command = (
+        f"{PY} -m pytest -q " + " ".join(f"--ignore=unused_{i}" for i in range(60)) + " -k no_match"
     )
+    monkeypatch.setenv("FAKE_TEST_COMMAND", command)
+    _, _, run = execute(repo, rounds=1)
     result = run.execute()
-    assert result["status"] == "needs_attention" and result["tests"]["passed"]
-    assert "calc.py" in result["files"] and not result["review"]
-    assert any("tool-free" in note["detail"] for note in result["notes"])
-    assert [c["role"] for c in calls(repo)] == ["writer"]
-    assert not run.context_stats["reviewers"] and len(result["usage"]["sessions"]) == 1
-    folder = store.folder(task)
-    meta = json.loads((folder / "progress.view.json").read_text())["meta"]
-    assert meta["review_unavailable"] and not meta["reviewer_model"]
-    log = (folder / "progress.log").read_text()
-    assert "review unavailable" in log and "review (override)" not in log
+    assert result["tests"]["command"] == command
+    assert result["tests"]["exit"] == 5 and result["status"] == "needs_attention"
+    unsafe = checks.reported_command("TEST_COMMAND: " + command + " && git push")
+    assert unsafe.endswith("git push") and not checks.safe_test_command(unsafe)[0]
 
 
 @pytest.mark.parametrize(
@@ -2608,9 +2604,9 @@ def test_unsupported_reviewer_never_launches(repo, monkeypatch, host):
         (
             False,
             "codex",
-            "fake",
-            "codex cannot guarantee tool-free review",
-            "--reviewer-host claude",
+            "./missing-codex",
+            "is missing or not executable",
+            "--reviewer-executable",
         ),
         (
             True,
@@ -2669,6 +2665,52 @@ def test_cli_warns_before_writer_and_keeps_unreviewed_result(
     assert "calc.py" in result["files"] and not result["review"]
     assert [c["role"] for c in calls(repo)] == ["writer"]
     assert not list(store.folder(task).glob("reviewer*-*.log"))
+
+
+def test_codex_writer_with_explicit_claude_reviewer_and_model_overrides(
+    repo, monkeypatch, tmp_path
+):
+    from test_core_hosts_and_eval import make_fake_host
+
+    writer_log = tmp_path / "codex.json"
+    monkeypatch.setenv("FAKE_CALLS", str(writer_log))
+    writer = make_fake_host(tmp_path / "fake-codex", "codex")
+    store = Store(repo["repo"])
+    task = store.create("Add clamp(x): values above 10 become 10.")
+    assert (
+        cli.main(
+            [
+                "run",
+                task,
+                "--foreground",
+                "--repository",
+                str(repo["repo"]),
+                "--host",
+                "codex",
+                "--executable",
+                str(writer),
+                "--writer-model",
+                "custom-writer",
+                "--writer-effort",
+                "low",
+                "--reviewer-host",
+                "claude",
+                "--reviewer-executable",
+                str(repo["fake"]),
+                "--reviewer-model",
+                "custom-reviewer",
+                "--reviewer-effort",
+                "high",
+            ]
+        )
+        == 0
+    )
+    [write] = json.loads(writer_log.read_text())
+    [review] = calls(repo)
+    assert "custom-writer" in write["argv"] and 'model_reasoning_effort="low"' in write["argv"]
+    assert review["role"] == "reviewer" and review["settings"]["model"] == "custom-reviewer"
+    assert review["settings"]["effortLevel"] == "high" and "calc.py" in review["prompt"]
+    assert json.loads(store.get(task)["result"])["status"] == "approved"
 
 
 def test_a_reviewer_launch_error_leaves_the_tested_change(repo, monkeypatch, tmp_path):
