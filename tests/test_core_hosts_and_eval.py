@@ -22,7 +22,7 @@ def git(repo, *argv):
 
 
 def make_fake_host(path, host_kind):
-    """Create a fake `gemini` or `agy` CLI executable that speaks real stream-json."""
+    """Create a fake host CLI executable that speaks the corresponding event format."""
     script = textwrap.dedent(f"""\
         #!{sys.executable}
         import json, os, sys
@@ -40,6 +40,8 @@ def make_fake_host(path, host_kind):
             assert argv[argv.index("--output-format") + 1] == "stream-json"
             perms = json.loads(argv[argv.index("--settings") + 1])["permissions"]
             is_reviewer = "allow" not in perms
+        elif {host_kind!r} == "codex":
+            is_reviewer = "read-only" in argv
         else:
             is_reviewer = "--allowed-tools" in argv
         calls_file = Path(os.environ["FAKE_CALLS"])
@@ -58,6 +60,26 @@ def make_fake_host(path, host_kind):
             raise SystemExit(1)
 
         if is_reviewer:
+            assert not Path("calc.py").exists()
+            if {host_kind!r} == "codex":
+                assert "--ignore-rules" in argv and "--ignore-user-config" in argv
+                disabled = {{argv[i+1] for i, flag in enumerate(argv) if flag == "--disable"}}
+                assert {{"shell_tool", "code_mode_host", "plugins", "hooks", "apps", "unified_exec"}} <= disabled
+                reply = json.dumps(dict(verdict="APPROVE", findings=[]))
+                print(json.dumps(dict(type="item.completed", item=dict(type="agent_message", text=reply))))
+                print(json.dumps(dict(type="turn.completed", usage=dict(input_tokens=20, output_tokens=5))))
+                raise SystemExit(0)
+            if {host_kind!r} == "agy":
+                agent = argv[argv.index("--agent")+1]
+                assert "excludeDefaultComponents: true" in Path(".agents/agents", agent + ".md").read_text()
+                assert json.loads(argv[argv.index("--settings")+1])["toolPermission"] == "strict"
+                if "unavailable-model" in argv:
+                    print(json.dumps(dict(event="result", result=dict(status="ERROR", error="model unavailable"))))
+                    raise SystemExit(1)
+            else:
+                config = json.loads((Path(os.environ["GEMINI_CLI_HOME"])/".gemini/settings.json").read_text())
+                assert config["tools"]["core"] == [] and not config["admin"]["mcp"]["enabled"]
+                assert not config["hooksConfig"]["enabled"]
             reply = json.dumps(dict(verdict="APPROVE", findings=[]))
             if {host_kind!r} == "gemini":
                 print(json.dumps(dict(type="init", session_id="gem-rev-1")))
@@ -68,7 +90,7 @@ def make_fake_host(path, host_kind):
                     stats=dict(tokens=dict(input=100, cached=20, output=30)),
                 )))
             else:
-                print(json.dumps(dict(event="init", conversation_id="agy-rev-1")))
+                print(json.dumps(dict(event="init", init=dict(agent="myharness-review", permission_mode="strict"))))
                 print(json.dumps(dict(
                     event="result",
                     result=dict(
@@ -93,7 +115,11 @@ def make_fake_host(path, host_kind):
             "- REUSE: none\\n"
             "TEST_COMMAND: {sys.executable} -m pytest -q -p no:cacheprovider\\n"
         )
-        if {host_kind!r} == "gemini":
+        if {host_kind!r} == "codex":
+            print(json.dumps(dict(type="item.completed", item=dict(type="file_change", changes=[dict(path="calc.py")]))))
+            print(json.dumps(dict(type="item.completed", item=dict(type="agent_message", text=reply))))
+            print(json.dumps(dict(type="turn.completed", usage=dict(input_tokens=100, output_tokens=30))))
+        elif {host_kind!r} == "gemini":
             print(json.dumps(dict(type="init", session_id="gem-w-1")))
             print(json.dumps(dict(type="tool_use", tool_id="t1", tool_name="write_file", parameters=dict(file_path="calc.py"))))
             print(json.dumps(dict(type="message", role="assistant", content=reply)))
@@ -141,8 +167,11 @@ def make_fake_host(path, host_kind):
     return path
 
 
-@pytest.mark.parametrize("host_kind", ["gemini", "agy"])
-def test_gemini_and_antigravity_hosts_run_end_to_end(tmp_path, monkeypatch, host_kind):
+@pytest.mark.parametrize(
+    "host_kind,override",
+    [("gemini", None), ("agy", None), ("codex", None), ("agy", "unavailable-model")],
+)
+def test_same_host_model_pairs_run_end_to_end(tmp_path, monkeypatch, host_kind, override):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     calls_file = tmp_path / "calls.json"
     monkeypatch.setenv("FAKE_CALLS", str(calls_file))
@@ -162,19 +191,61 @@ def test_gemini_and_antigravity_hosts_run_end_to_end(tmp_path, monkeypatch, host
     store = Store(repo)
     task = store.create("Add clamp(x): values above 10 become 10.")
     result = executor.Run(
-        store, task, repo, host=host_kind, executable=str(fake), home=tmp_path
+        store,
+        task,
+        repo,
+        host=host_kind,
+        executable=str(fake),
+        home=tmp_path,
+        reviewer_model=override,
     ).execute()
 
-    assert result["status"] == "needs_attention" and result["tests"]["passed"]
-    assert any(n["code"] == "reviewer_failed" for n in result["notes"])
+    assert result["status"] == "approved" and result["tests"]["passed"]
+    assert result["review"] == "APPROVE"
     assert result["usage"]["tokens"] > 0
     assert result["usage"]["breakdown"]["input"] > 0 and result["usage"]["breakdown"]["output"] > 0
     calls = json.loads(calls_file.read_text())
-    assert [c["role"] for c in calls] == ["writer"]
-    assert "gemini-4-neon-medium" in calls[0]["argv"]
+    assert [c["role"] for c in calls] == ["writer", "reviewer"] + (["reviewer"] if override else [])
+    assert (override or hosts.REVIEWER_MODEL[host_kind]) in calls[1]["argv"]
+    assert "--effort" not in calls[1]["argv"]
+    if override:
+        assert "--model" not in calls[2]["argv"]
+        assert calls[2]["prompt"] == calls[1]["prompt"]
+        assert any(n["code"] == "reviewer_fallback" for n in result["notes"])
+    assert "calc.py" in calls[1]["prompt"] and "## Diff" in calls[1]["prompt"]
+    assert hosts.WRITER_MODEL[host_kind][0] in calls[0]["argv"]
     # Live progress parsed the edit event from the new host adapter
     records, _, _ = progress.read(store.folder(task))
     assert any(rec.get("kind") == "edit" and "calc.py" in rec.get("text", "") for rec in records)
+
+
+@pytest.mark.parametrize(
+    "host,event",
+    [
+        ("agy", {"event": "step_update", "step_update": {"step_type": "tool", "state": "DONE"}}),
+        ("agy", {"event": "init", "init": {"permission_mode": "auto"}}),
+        ("gemini", {"type": "tool_use", "tool_name": "read_file"}),
+        ("codex", {"type": "item.started", "item": {"type": "command_execution"}}),
+        ("codex", {"type": "item.completed", "item": {"type": "mcp_tool_call"}}),
+    ],
+)
+def test_tool_activity_invalidates_a_successful_review(tmp_path, host, event):
+    reviewer = hosts.Session(host, "reviewer1", tmp_path, tmp_path)
+    approve = json.dumps(dict(verdict="APPROVE", findings=[]))
+    result = {
+        "codex": dict(type="item.completed", item=dict(type="agent_message", text=approve)),
+        "agy": dict(event="result", result=dict(status="SUCCESS", response=approve)),
+        "gemini": dict(type="result", status="success", response=approve),
+    }[host]
+    events = [event, result]
+    if host == "agy" and event["event"] == "step_update":
+        events.insert(
+            0, dict(event="init", init=dict(agent="myharness-review", permission_mode="strict"))
+        )
+    transcript = "\n".join(map(json.dumps, events))
+    with pytest.raises(hosts.Stop) as exc:
+        reviewer.adapter.parse_log(reviewer, transcript, tmp_path / "log", 0)
+    assert exc.value.code == "reviewer_isolation_failed"
 
 
 @pytest.mark.parametrize("host_kind", ["gemini", "agy"])
@@ -254,10 +325,6 @@ def test_generic_secret_env_stripping_and_sandbox_argv():
 
 
 def test_rerun_after_amend_reviews_whole_task_diff_against_original_base(tmp_path, monkeypatch):
-    # This fixture emulates a future packet-only adapter to exercise the review transport.
-    from dataclasses import replace
-
-    monkeypatch.setitem(hosts.ADAPTERS, "agy", replace(hosts.ADAPTERS["agy"], packet_only=True))
     """#319: an amended re-run preserves refs/myharness/<task>/start on the same HEAD."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     calls_file = tmp_path / "calls.json"
@@ -288,6 +355,7 @@ def test_rerun_after_amend_reviews_whole_task_diff_against_original_base(tmp_pat
             calls.append(dict(role="reviewer" if is_rev else "writer", prompt=prompt))
             calls_file.write_text(json.dumps(calls))
             if is_rev:
+                print(json.dumps(dict(event="init", init=dict(agent="myharness-review", permission_mode="strict"))))
                 verdict = "REQUEST_CHANGES" if len([c for c in calls if c["role"] == "reviewer"]) == 1 else "APPROVE"
                 findings = [dict(kind="requirement", where="a.py:1", problem="check a")] if verdict != "APPROVE" else []
                 print(json.dumps(dict(

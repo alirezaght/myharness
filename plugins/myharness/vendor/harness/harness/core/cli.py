@@ -394,11 +394,7 @@ def _notice_reviewer(task, repo, args):
         getattr(args, "reviewer_executable", None),
     )
     if detail := adapter.review_limitation(repo, executable):
-        remedy = (
-            "For review, set --reviewer-executable to a usable Claude CLI."
-            if adapter.packet_only
-            else "For review, use --reviewer-host claude with --reviewer-executable if needed."
-        )
+        remedy = f"For review, set --reviewer-executable to a usable {adapter.name} CLI."
         print(
             f"harness: review unavailable for task {task}. {detail} "
             f"Writing and checks will continue. {remedy}",
@@ -414,8 +410,8 @@ def _launch(store, task, repo, args):
     store.set_status(task, "queued")
     argv = [sys.executable, "-m", "harness.core", "run", task, "--foreground"]
     argv += ["--repository", str(repo), "--host", args.host, "--rounds", str(args.rounds)]
-    argv += ["--reviewer-effort", args.reviewer_effort]
     for flag, value in (
+        ("--reviewer-effort", args.reviewer_effort),
         ("--intake", getattr(args, "intake", None)),
         ("--executable", args.executable),
         ("--reviewer-host", getattr(args, "reviewer_host", None)),
@@ -481,7 +477,7 @@ def main(argv=None):
     r.add_argument("--writer-model")
     r.add_argument("--writer-effort")
     r.add_argument("--reviewer-model")
-    r.add_argument("--reviewer-effort", default="medium")
+    r.add_argument("--reviewer-effort")
     r.add_argument("--rounds", type=int, default=ROUNDS)
     r.add_argument(
         "--docker",

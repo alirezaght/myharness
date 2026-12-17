@@ -183,7 +183,7 @@ def reported_command(reply):
     if not found:
         return None
     command = found[-1].strip().strip("`").strip()
-    if not command or len(command) > 500 or _NO_COMMAND.match(command):
+    if not command or _NO_COMMAND.match(command):
         return None
     return command
 

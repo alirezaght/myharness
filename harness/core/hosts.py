@@ -25,9 +25,11 @@ import re
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -234,16 +236,15 @@ class HostAdapter:
     build_argv: object  # callable(session) -> list[str]
     parse_log: object  # callable(session, text, log, code) -> (reply, tokens, breakdown)
 
-    packet_only: bool = False
-
-    def review_limitation(self, repo, executable):
-        if not self.packet_only:
-            return f"{self.name} cannot guarantee tool-free review."
-        # Match the reviewer process's repository cwd for relative overrides and PATH entries.
+    def review_executable(self, repo, executable):
+        # Resolve overrides and relative PATH entries before leaving the checkout.
         repo = Path(repo)
         target = str(repo / executable) if os.path.dirname(executable) else executable
         search_path = os.pathsep.join(str(repo / directory) for directory in os.get_exec_path())
-        if not shutil.which(target, path=search_path):
+        return shutil.which(target, path=search_path)
+
+    def review_limitation(self, repo, executable):
+        if not self.review_executable(repo, executable):
             return f"{self.name} reviewer executable {executable!r} is missing or not executable."
         return None
 
@@ -358,6 +359,21 @@ def _codex_argv(session):
         argv += ["-c", f'model_reasoning_effort="{session.effort}"']
     for feature in ("plugins", "apps", "multi_agent", "multi_agent_v2"):
         argv += ["--disable", feature]
+    if session.role != "writer":
+        argv += ["--ephemeral", "--skip-git-repo-check", "--ignore-rules"]
+        for feature in (
+            "shell_tool",
+            "unified_exec",
+            "code_mode_host",
+            "hooks",
+            "browser_use",
+            "computer_use",
+            "view_image",
+            "image_generation",
+            "sleep_tool",
+            "memories",
+        ):
+            argv += ["--disable", feature]
     if session.thread:
         argv += ["resume", session.thread]
     argv.append("-")
@@ -366,6 +382,18 @@ def _codex_argv(session):
 
 def _codex_parse(session, text, log, code):
     events = _events(text)
+    if session.role != "writer":
+        for event in events:
+            item = event.get("item") or {}
+            if (
+                event.get("tools")
+                or event.get("mcp_servers")
+                or (
+                    str(event.get("type")).startswith("item.")
+                    and item.get("type") not in ("agent_message", "reasoning")
+                )
+            ):
+                raise Stop("reviewer_isolation_failed", f"Codex reported tool activity (log {log})")
     if code or any(e.get("type") in ("turn.failed", "error") for e in events):
         detail = _tail(log.with_suffix(".err"), code)
         kind = (
@@ -409,7 +437,7 @@ def _gemini_argv(session):
     if session.role == "writer":
         argv += ["--approval-mode", "auto_edit"]
     else:
-        argv += ["--allowed-tools", ""]
+        argv += ["--approval-mode", "default", "--allowed-tools", ""]
     if session.model:
         argv += ["--model", session.model]
     if session.thread:
@@ -419,6 +447,13 @@ def _gemini_argv(session):
 
 def _gemini_parse(session, text, log, code):
     events = _events(text)
+    if session.role != "writer" and any(
+        e.get("type") in ("tool_use", "tool_result", "tool_call")
+        or e.get("tools")
+        or e.get("mcp_servers")
+        for e in events
+    ):
+        raise Stop("reviewer_isolation_failed", f"Gemini reported tools (log {log})")
     result_event = next((e for e in reversed(events) if e.get("type") == "result"), {})
     failed = (
         code
@@ -486,6 +521,9 @@ AGY_REVIEWER_DENY = [
     "write_file(*)",
     "read_file(*)",
     "mcp(*)",
+    "read_url(*)",
+    "execute_url(*)",
+    "download_url(*)",
 ]
 
 
@@ -497,9 +535,9 @@ def _agy_argv(session):
     command/skill expansion, and applies session-only `--settings` permission rules.
     """
     if session.role == "writer":
-        perms = {"allow": AGY_WRITER_ALLOW, "deny": AGY_WRITER_DENY}
+        settings = {"permissions": {"allow": AGY_WRITER_ALLOW, "deny": AGY_WRITER_DENY}}
     else:
-        perms = {"deny": AGY_REVIEWER_DENY}
+        settings = {"permissions": {"deny": AGY_REVIEWER_DENY}, "toolPermission": "strict"}
     argv = [
         session.executable,
         "--input-format",
@@ -508,8 +546,10 @@ def _agy_argv(session):
         "stream-json",
         "--disable-slash-commands",
         "--settings",
-        json.dumps({"permissions": perms}),
+        json.dumps(settings),
     ]
+    if session.role != "writer":
+        argv += ["--agent", "myharness-review"]
     if session.model:
         argv += ["--model", session.model]
     if session.effort:
@@ -531,6 +571,16 @@ def _agy_parse(session, text, log, code):
     )
     status = str(payload.get("status") or "").lower()
     denied = payload.get("denied_actions") or []
+    if session.role != "writer" and (
+        denied
+        or any(
+            e.get("type") in ("tool_use", "tool_result", "tool_call")
+            or (e.get("step_update") or {}).get("step_type") == "tool"
+            or (e.get("step_update") or {}).get("tool_name")
+            for e in events
+        )
+    ):
+        raise Stop("reviewer_isolation_failed", f"Agy reported tool activity (log {log})")
     reply_text = (
         payload.get("response")
         or (payload.get("result") if isinstance(payload.get("result"), str) else "")
@@ -569,6 +619,16 @@ def _agy_parse(session, text, log, code):
             else "writer_failed"
         )
         raise Stop(kind, f"{session.role}: {detail[:300]} (log {log})")
+    if session.role != "writer":
+        # Agy announces its CLI catalog even when the selected agent has no tools.
+        starts = [e.get("init") or {} for e in events if e.get("event") == "init"]
+        if not starts or any(
+            start.get("agent") != "myharness-review" or start.get("permission_mode") != "strict"
+            for start in starts
+        ):
+            raise Stop(
+                "reviewer_isolation_failed", f"Agy did not confirm strict review (log {log})"
+            )
     for e in events:
         sub = e.get("result") if isinstance(e.get("result"), dict) else {}
         upd = e.get("step_update") if isinstance(e.get("step_update"), dict) else {}
@@ -601,9 +661,7 @@ def _agy_parse(session, text, log, code):
 
 
 ADAPTERS = {
-    "claude": HostAdapter(
-        "claude", ("opus", "high"), "fable", _claude_argv, _claude_parse, packet_only=True
-    ),
+    "claude": HostAdapter("claude", ("opus", "high"), "fable", _claude_argv, _claude_parse),
     "codex": HostAdapter(
         "codex", ("gpt-6.2-sol", "high"), "gpt-6.3-astra", _codex_argv, _codex_parse
     ),
@@ -631,6 +689,46 @@ def reviewer_target(host, executable, reviewer_host, reviewer_executable):
     return adapter, reviewer_executable or shared_executable or adapter.name
 
 
+def _review_workspace(host, root, env):
+    """Keep host discovery out of the checkout. The review packet arrives on stdin."""
+    env.pop("PWD", None)
+    if host == "agy":
+        agents = root / ".agents/agents"
+        agents.mkdir(parents=True)
+        (agents / "myharness-review.md").write_text(
+            """---
+name: myharness-review
+description: Review only the supplied change packet
+mainAgent: true
+subagent: false
+excludeDefaultComponents: true
+inheritCustomizations: false
+inheritMcp: false
+commandExecutionPolicy: "off"
+tools: []
+---
+Review only the supplied packet. Return the requested JSON without calling tools.
+"""
+        )
+    elif host == "gemini":
+        # Isolate instructions, integrations and hooks. Only reuse the CLI's own login.
+        original = Path(env.get("GEMINI_CLI_HOME") or Path.home()) / ".gemini"
+        env["GEMINI_CLI_HOME"] = str(root.parent / "profile")
+        env.pop("GEMINI_SYSTEM_MD", None)
+        profile = Path(env["GEMINI_CLI_HOME"]) / ".gemini"
+        profile.mkdir(parents=True)
+        settings = {
+            "tools": {"core": []},
+            "hooksConfig": {"enabled": False},
+            "admin": {key: {"enabled": False} for key in ("mcp", "extensions", "skills")},
+        }
+        login = original / "oauth_creds.json"
+        if login.is_file():
+            (profile / login.name).symlink_to(login)
+            settings["security"] = {"auth": {"selectedType": "oauth-personal"}}
+        (profile / "settings.json").write_text(json.dumps(settings))
+
+
 class Session:
     """One agent conversation. `send` runs one turn and returns its reply; usage accumulates."""
 
@@ -655,21 +753,33 @@ class Session:
         """Run one turn. The host streams its events into the turn's log as they arrive, and each
         one is passed, parsed, to `listener` (live progress); the reply is read from the log."""
         reviewer = self.role != "writer"
-        if reviewer and (limitation := self.adapter.review_limitation(self.repo, self.executable)):
-            raise Stop("reviewer_failed", limitation)
         n = len(self.turns) + 1
         log = self.folder / f"{self.role}-{n}.log"
         argv = self.adapter.build_argv(self)
+        if reviewer:
+            resolved = self.adapter.review_executable(self.repo, argv[0])
+            if not resolved:
+                raise Stop("reviewer_failed", f"Missing reviewer executable {argv[0]}")
+            argv[0] = os.path.abspath(resolved)
         env = agent_env(reviewer=reviewer)
         if self.host == "claude" and not reviewer:
             # Keep the writer's checklist session-local via TodoWrite.
             env["CLAUDE_CODE_ENABLE_TASKS"] = "0"
         start = time.monotonic()
-        with log.open("w") as out, (self.folder / f"{self.role}-{n}.err").open("w") as err:
+        isolated = reviewer and self.host != "claude"
+        workspace = (
+            tempfile.TemporaryDirectory(prefix="harness-review-") if isolated else nullcontext()
+        )
+        with workspace as root, log.open("w") as out, log.with_suffix(".err").open("w") as err:
             try:
+                cwd = self.repo
+                if root:
+                    cwd = Path(root) / "workspace"
+                    cwd.mkdir()
+                    _review_workspace(self.host, cwd, env)
                 proc = subprocess.Popen(
                     argv,
-                    cwd=self.repo,
+                    cwd=cwd,
                     env=env,
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,

@@ -219,11 +219,6 @@ def test_progress_generic_tools_on_edit_and_render_box(tmp_path):
 def test_foreground_run_announces_live_writes_diagram_and_cli_diagram_works(
     tmp_path, monkeypatch, capsys
 ):
-    from dataclasses import replace
-
-    from harness.core import hosts
-
-    monkeypatch.setitem(hosts.ADAPTERS, "agy", replace(hosts.ADAPTERS["agy"], packet_only=True))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     repo = _seed_graph_repo(tmp_path)
 
@@ -237,6 +232,7 @@ def test_foreground_run_announces_live_writes_diagram_and_cli_diagram_works(
             argv = sys.argv[1:]
             perms = json.loads(argv[argv.index("--settings") + 1])["permissions"]
             if "allow" not in perms:
+                print(json.dumps(dict(event="init", init=dict(agent="myharness-review", permission_mode="strict"))))
                 reply = json.dumps(dict(verdict="APPROVE", findings=[]))
                 print(json.dumps(dict(event="result", result=dict(conversation_id="rev", status="SUCCESS", response=reply, usage=dict(input_tokens=10, output_tokens=5)))))
                 raise SystemExit(0)

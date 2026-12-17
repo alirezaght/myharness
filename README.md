@@ -163,9 +163,9 @@ harness evolve --propose --branch  # Also create review branches for eligible re
     directions, cross-module private imports, mixed I/O in pure modules, and coordination patches.
   - **Static test quality:** assertion-less, mock-only, or self-mocking tests, and untested
     concurrency primitives.
-- **Review availability** depends on the [reviewer isolation matrix](docs/reviewers.md).
-  Codex, Gemini CLI and Antigravity writers can use a Claude reviewer with
-  `--reviewer-host claude`. Without a packet-only adapter the change is left for review.
+- **Reviewer selection** defaults to the writer’s host with a separate reviewer model.
+  Use `--host codex --reviewer-host claude` for a Codex writer and a Claude reviewer.
+  See [reviewer isolation](docs/reviewers.md) for each host’s controls and limits.
 - **Independent tool-less review:** One fresh reviewer on a different model asks about the cause,
   what to remove, requirements (including invented restrictions), and risks. Large diffs are
   prioritized production-first and split into parallel batches; round-2 re-reviews send only the
