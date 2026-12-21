@@ -31,17 +31,38 @@ updates the status lines. myharness and AL are not used to build this (owner's i
        6 final         independent re-run of the frozen commit; the receipt is the result
 ```
 
-The new code lives in `harness/core/`. Modules:
-- `spec.py`: the task file.
-- `hosts.py`: Claude and Codex writer and reviewer adapters, isolated environment.
+The new code lives in `harness/core/`. Modules, as the folder is at v0.5.32 (the `spec.py` and
+`receipt.py` this list first named were never split out: the store keeps the task file and writes
+the receipt the executor builds):
+- `cli.py`: the `harness` command line (`intake`, `record`, `run`, `wait`, `watch`, `view`,
+  `amend`, `status`, `context`, `diagram`, `evolve`, `stats`); `__main__.py` runs it, and
+  `__init__.py` is the package.
+- `executor.py`: the loop, and the receipt: tokens, time and the result.
+- `prompts.py`: the writer and correction prompts.
+- `parsing.py`: reading the writer's reply (CHANGE block, OUT_OF_SCOPE, UNOBSERVABLE).
+- `hosts.py`: writer and reviewer adapters (Claude, Codex, Gemini CLI, Antigravity), least
+  privilege, isolated environment.
 - `capture.py`: snapshot the candidate.
-- `checks.py`: test command detection and the sandbox.
-- `mutants.py`: generic diff mutation.
+- `checks.py`: test command detection, the frozen check copy and the sandbox.
+- `mutants.py`: generic diff mutation (opt-in).
+- `slop.py`: removal candidates in the diff.
+- `risk.py`: security and scalability signals.
+- `architecture.py`: module boundary signals.
+- `test_quality.py`: weak-test signals.
+- `coordination.py`: coordination-patch detection.
 - `review.py`: the reviewer packet and verdict parsing.
-- `executor.py`: the loop.
-- `store.py`: one SQLite store.
-- `stops.py`: the classified refusals.
-- `receipt.py`: tokens, time and the result.
+- `context.py`: the governed context graph.
+- `polyglot.py`: the optional tree-sitter backend for the graph, the signals and the mutants.
+- `files.py`: shared file classification.
+- `store.py`: one SQLite store, with each task's file (`spec.md`) and receipt (`result.json`).
+- `stops.py`: the classified stops.
+- `report.py`: the compact report of a finished run.
+- `rollup.py`: `harness stats`.
+- `evolve.py`: `harness evolve`, the self-evolve proposals.
+- `progress.py`: live progress of a run.
+- `diagram.py`: `harness diagram`, the run's diagram.
+- `viewer.py`: `harness view`, the run's live view as a local page.
+- `widget.py`, `widget.html`: the progress widget (an MCP server and its page).
 
 ## Steps (issue → status)
 
@@ -67,8 +88,10 @@ The new code lives in `harness/core/`. Modules:
   step for defect requests, the reviewer ownership question, write-back, and the `attribution`
   benchmark task (a CI defect whose flag patch passes CI but loses the registration without a
   follow-up request).
-- [ ] S10 Run the benchmark once per task (inventory, attribution) and compare. On a miss, the breakdown names the stage → fix → re-run only the failing arm.
-- [ ] S11 Cause-first, lean Harness (docs/superpowers/plans/2026-12-07-cause-first-lean-harness.md): pilot the new seeds direct-only twice, rework seeds the direct arm already solves cleanly (at most twice, then drop), then run the gate once per task with the early stop.
+- [x] S10 Run the benchmark once per task (inventory, attribution) and compare. On a miss, the breakdown names the stage → fix → re-run only the failing arm.
+  - Done 2026-12-07, a miss: see the log's "S10 run 1" and "S10 diagnostic" (both tasks ran and were compared; neither passed); the fixes and re-runs went on as S11.
+- [x] S11 Cause-first, lean Harness (docs/superpowers/plans/2026-12-07-cause-first-lean-harness.md): pilot the new seeds direct-only twice, rework seeds the direct arm already solves cleanly (at most twice, then drop), then run the gate once per task with the early stop.
+  - Done 2026-12-08: see the log's "S11 gate run 6" (the first overall PASS, after the pilots, one seed rework and the early stop's removal) and "S11 gate run 7" (PASS again; released as v0.2.1).
 
 Owner decision 2026-12-07: delete all old features (AL, knowledge, decisions, dashboard, diagrams,
 browser, planning) and build a governed context graph instead.
@@ -113,3 +136,5 @@ browser, planning) and build a governed context graph instead.
 - 2026-12-08 Released v0.2.2 at the owner's request ("push and install the plugin"): live progress for a run (#318) — in Claude Code a card under the `harness run`/`wait` row and the status line (the plugin's hooks module; the owner watched it draw live), in Codex a native MCP Apps widget that refreshes itself (the skill opens it once, then waits normally), and `harness watch` in any terminal; the writer brief's plan line dropped; gate run 9 PASS (double-process and stale-cache better, all within the target). The Codex widget has not yet been checked live in Codex. Installed the Claude plugin, the Codex plugin and the `harness` uv tool at 0.2.2.
 - 2026-12-09 Released v0.3.0: Tiers 1–3 implemented (#316, #317, #319, #320, #321, #322, #323, #324, #325, #326, #327, #329) — amend base preservation + racy-git fix, import-aware & cached context graph with package memory, multi-batch prioritized review & slim re-reviews, scoped monorepo checks & env/preexisting failure triage, expanded security/scalability signals, pragmatic SOLID & repo-agnostic boundary checks (no DDD), near-duplicate/speculative slop & invented-restriction checks, worker-reused targeted mutants & static test quality, HostAdapter registry + native Gemini CLI / Antigravity support, generic secret stripping & optional OS sandboxing, offline variant evaluator & multi-run gate aggregation. 270 passed, 3 skipped.
 - 2026-12-09 v0.3.0 gate run (benchmarks/gate/runs/2026-12-09/v0.3.0-<task>, against 2026-12-08 direct arms, one run per arm): overall **PASS** — 3 better (`attribution` slop 0.87 vs 1.08, `double-process` cause 4/4 vs 3/4, `reuse-layer` slop 1.35 vs 1.72), 2 equal (`inventory` no regression, `stale-cache` cause 7/7 & slop 1.18 vs 1.36), 0 worse. Target (tokens, time, interview left out): `inventory` 0.83× / 1.16×; `attribution` 0.57× / 1.34×; `stale-cache` 0.67× / 1.36×; `double-process` 1.34× / 5.42×; `reuse-layer` 0.44× / 1.05× — all within budget, 4/5 using fewer tokens than plain direct use.
+- 2026-12-15 v0.5.14 gate run (benchmarks/gate/runs/2026-12-15/v0.5.14-<task>, kept locally; both arms run that day, one run per arm), written from its rows in `benchmarks/gate/HISTORY.md`: overall **PASS** — 2 better (`double-process` cause 4/4 vs 3/4, `stale-cache` slop 1.04 vs 1.64), 3 equal (`inventory` no regression, `attribution` slop 1.01 vs 1.08, `reuse-layer` slop 1.68 vs 1.85, each under the 0.2 margin), 0 worse. Target (tokens, time, interview left out): `inventory` 0.65× / 0.90×; `attribution` 1.05× / 1.59×; `stale-cache` 0.70× / 1.43×; `double-process` 0.82× / 2.18×; `reuse-layer` 0.86× / 1.73× — all within. Harness's own result: approved in all five arms (two rounds on `double-process` and `reuse-layer`), each with a `review_unverified` note.
+- 2026-12-21 Gate results are recorded in `benchmarks/gate/HISTORY.md` from now on (#379): `gate.py summary RUN_DIR... --record` adds one row per counted run (date, plugin version, outcome, gate, both arms' deciding scores, token and time ratios), with Harness's own status, verdict, rounds and note codes beside the grade; `gate.json` and `summary` carry those too (`harness_result`). v0.3.0 and v0.5.14 are backfilled from the kept raw runs. A later gate run gets its rows there, not a line here. Also brought up to date here: S10 and S11 are marked done, and the module list matches `harness/core/`.

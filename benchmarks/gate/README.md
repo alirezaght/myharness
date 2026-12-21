@@ -208,6 +208,14 @@ task.
   the image unavailable, or the container died before reporting). The arm's `score` is `None` and
   its `quality.ungraded` holds the errors; the run's outcome is `ungraded`, its gate fails, and
   `summary` shows it as a named failure row.
+- **Harness's own result:** `gate.json` and each `summary` row carry `harness_result`, what Harness
+  itself concluded in its arm: the `status` of the last task it ran, the reviewer's `verdict`, the
+  writer's `rounds`, and `notes`, the codes of its notes (and of the stop that ended it). It is
+  read from the result receipts the arm keeps (`harness_results` in `arm.json`), as codes and
+  counts only: no note text, nothing of the request and no path. Every value is `null` when the
+  arm kept no Harness result (an older run, or a session that never finished `harness run`). It
+  is shown beside the grade and changes neither the outcome nor the gate: an approval with a
+  worse grade, or a needs-attention with a good one, is there to see.
 
 ## Gate
 
@@ -235,13 +243,14 @@ passes the run when all of the following hold:
 The overall gate takes one counted run per task:
 
 ```sh
-python3 benchmarks/gate/gate.py summary RUN_DIR... [--tasks attribution,inventory]
+python3 benchmarks/gate/gate.py summary RUN_DIR... [--tasks attribution,inventory] [--record]
 ```
 
 Every task under `tasks/` (or in `--tasks`) needs a counted run; a missing one, a run dir without
 `gate.json`, an ungraded run or a contaminated one is a named failure. With `--tasks`, the output's
 `left_out` lists the task folders the subset skipped. It passes when Harness is clearly better on
-at least one task, worse on none, and within the target on every task.
+at least one task, worse on none, and within the target on every task. `--record` also adds the
+counted runs to `HISTORY.md` (see [History](#history)).
 
 ## The target
 
@@ -258,3 +267,31 @@ The direct arm runs first. The harness arm always runs to its end: the target is
 checks, never a reason to stop the arm. Only a hung arm is stopped, after an hour. The arm keeps its transcripts (`raw/`), the
 per-session context growth (`contexts` in `arm.json`), the Harness result receipts and the grade of
 what it delivered. From those you can see which stage spent the time without running it again.
+
+## History
+
+Every release run is recorded in [`HISTORY.md`](HISTORY.md), one row per counted run. The raw run
+dirs stay local (`runs/` is ignored), so that file is the record that lasts. Once the release's
+runs are reported, record them and commit the file with the release:
+
+```sh
+python3 benchmarks/gate/gate.py summary RUN_DIR... --record
+```
+
+`--record` prints the summary as before, then adds a row for each counted run: its date, the
+version of the plugin under test, the task, role, outcome and gate, both arms' deciding scores
+(acceptance, the task's cause or risk checks, slop), the token and time ratios, and Harness's own
+status, verdict, rounds and note codes. Functional results and cost are separate columns; the
+file's first lines say how to read a row.
+
+- A failing run is recorded like a passing one. Pilot, diagnostic, contaminated and incomplete
+  runs are not recorded, and neither is a run dir without `gate.json`.
+- A run is its date, version, task and folder name. Recording it again replaces its row, so the
+  same command twice adds nothing; rows stay sorted by date, then task, and the text around the
+  table is kept.
+- Of a run's files only the task's name and the run folder's name are written: no path, nothing
+  of the request and no note text.
+- The date and the version are the run's own. `run` writes the day it ran and the version in the
+  manifest of the plugin under test into `setup.json`. A run made before it did has neither and
+  needs both given, for example `--date 2026-12-09 --plugin-version 0.3.0`; without them nothing
+  is written. What is given never replaces what a run names.
