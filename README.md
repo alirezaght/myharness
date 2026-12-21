@@ -197,5 +197,5 @@ uv run pytest -q tests
 uv run ruff check harness tests scripts benchmarks/gate
 python3 scripts/build_plugin.py            # refresh vendored plugin after changing harness/
 python3 scripts/build_plugin.py --check    # verify vendored plugin & manifests match
-python3 benchmarks/gate/eval_detectors.py  # fast offline check across benchmark variants
+python3 benchmarks/gate/eval_detectors.py --check  # detectors against each task's expect.json
 ```

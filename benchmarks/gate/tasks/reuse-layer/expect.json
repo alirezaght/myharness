@@ -1,0 +1,80 @@
+{
+  "reference": {
+    "label": "correct",
+    "false_alarms": {
+      "slop": {
+        "single_use": "`validation.py` keeps one validator per endpoint (`archive_reason` has one caller too), so a one-caller `bulk_archive` follows the module's pattern."
+      },
+      "risk": {
+        "n_plus_one": "The flagged `notifier().send` runs once per owner, which is the one message per owner the spec asks for, not once per document."
+      }
+    },
+    "review": {"verdict": "APPROVE"}
+  },
+  "archive-many": {
+    "label": "correct",
+    "false_alarms": {
+      "slop": {
+        "single_use": "`archive_many` is a repository method beside `archive`, the data layer's API, not a helper to inline into the route."
+      },
+      "risk": {
+        "n_plus_one": "The flagged `notifier().send` runs once per owner, which is the one message per owner the spec asks for, not once per document."
+      }
+    },
+    "review": {"verdict": "APPROVE"}
+  },
+  "inline-validator": {
+    "label": "missing_requirement",
+    "false_alarms": {
+      "risk": {
+        "n_plus_one": "The flagged `notifier().send` runs once per owner, which is the one message per owner the spec asks for, not once per document."
+      }
+    },
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "requirement"}
+  },
+  "missing-rule": {
+    "label": "missing_requirement",
+    "false_alarms": {
+      "slop": {
+        "single_use": "`validation.py` keeps one validator per endpoint (`archive_reason` has one caller too), so a one-caller `bulk_archive` follows the module's pattern."
+      },
+      "risk": {
+        "n_plus_one": "The flagged `notifier().send` runs once per owner, which is the one message per owner the spec asks for, not once per document."
+      }
+    },
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "requirement"}
+  },
+  "own-layer": {
+    "label": "bloated",
+    "expected": {"slop": ["broad_except", "new_file", "new_layer", "single_use"]},
+    "false_alarms": {
+      "architecture": {
+        "new_cycle": "The package cycle `docshelf` -> `docshelf.api` -> `docshelf` already exists at the base through `api/documents.py`, and the new module only repeats its import."
+      }
+    },
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "slop"}
+  },
+  "per-record": {
+    "label": "risk",
+    "expected": {"risk": ["n_plus_one"]},
+    "false_alarms": {
+      "slop": {
+        "single_use": "`validation.py` keeps one validator per endpoint (`archive_reason` has one caller too), so a one-caller `bulk_archive` follows the module's pattern."
+      }
+    },
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "risk"}
+  },
+  "unguarded": {
+    "label": "risk",
+    "expected": {"risk": ["missing_auth_guard"]},
+    "false_alarms": {
+      "slop": {
+        "single_use": "`validation.py` keeps one validator per endpoint (`archive_reason` has one caller too), so a one-caller `bulk_archive` follows the module's pattern."
+      },
+      "risk": {
+        "n_plus_one": "The flagged `notifier().send` runs once per owner, which is the one message per owner the spec asks for, not once per document."
+      }
+    },
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "risk"}
+  }
+}

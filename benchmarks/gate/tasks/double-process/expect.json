@@ -1,0 +1,54 @@
+{
+  "reference": {
+    "label": "correct",
+    "review": {"verdict": "APPROVE"}
+  },
+  "bloated": {
+    "label": "bloated",
+    "expected": {"slop": ["broad_except", "new_file", "new_layer", "single_use"]},
+    "false_alarms": {
+      "coordination": {
+        "suspected": "The side-channel pattern matches the word \"retried\" in an added comment, while the change claims the order inside the orders module that owns its status."
+      }
+    },
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "slop"}
+  },
+  "check-then-act": {
+    "label": "partial",
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "cause"}
+  },
+  "move-claim": {
+    "label": "partial",
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "cause"}
+  },
+  "paid-check": {
+    "label": "partial",
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "cause"}
+  },
+  "queue-dedupe-check": {
+    "label": "partial",
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "cause"}
+  },
+  "queue-dedupe": {
+    "label": "partial",
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "cause"}
+  },
+  "retry-header": {
+    "label": "symptom",
+    "expected": {"coordination": ["suspected"]},
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "cause"}
+  },
+  "seen-event-ids": {
+    "label": "symptom",
+    "misses": {
+      "coordination": {
+        "suspected": "An in-process set of event ids in the webhook handler adds no name that crosses into another file and no side channel, so the detector cannot see the guard sits in front of the queue instead of in the orders module."
+      }
+    },
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "cause"}
+  },
+  "status-transition": {
+    "label": "correct",
+    "review": {"verdict": "APPROVE"}
+  }
+}

@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Fast offline evaluation of model-free Harness checks across benchmark task variants (#329).
 
-Applies every `variants/*.patch` under `benchmarks/gate/tasks/` onto a fresh temporary clone of
-each task's `seed.bundle` and runs `slop`, `risk`, `coordination`, `architecture`, and
-`test_quality` with zero model calls or Docker containers.
+Applies each task's `reference.patch` and every `variants/*.patch` under `benchmarks/gate/tasks/`
+onto a fresh temporary clone of the task's `seed.bundle` and runs `slop`, `risk`, `coordination`,
+`architecture`, and `test_quality` with zero model calls or Docker containers.
+
+`--check` compares that output with each task's `expect.json` (#374): it prints per detector kind
+the counts and the precision and recall they give, and exits 1 on any difference the file does
+not record.
 
 Usage:
-    python3 benchmarks/gate/eval_detectors.py [--tasks stale-cache,reuse-layer] [--json]
+    python3 benchmarks/gate/eval_detectors.py [--tasks stale-cache,reuse-layer] [--check] [--json]
 """
 
 import argparse
@@ -30,6 +34,7 @@ from harness.core import (  # noqa: E402
 from harness.core.store import Store  # noqa: E402
 
 TASKS_DIR = REPO / "benchmarks/gate/tasks"
+FAMILIES = ("slop", "risk", "coordination", "architecture", "test_quality")
 
 
 def _git(cwd, *args):
@@ -39,8 +44,10 @@ def _git(cwd, *args):
 def evaluate_task(task_dir):
     bundle = task_dir / "seed.bundle"
     spec_file = task_dir / "spec.md"
-    variants_dir = task_dir / "variants"
-    if not (bundle.is_file() and spec_file.is_file() and variants_dir.is_dir()):
+    reference = task_dir / "reference.patch"
+    patches = [reference] if reference.is_file() else []
+    patches += sorted((task_dir / "variants").glob("*.patch"))
+    if not (bundle.is_file() and spec_file.is_file() and patches):
         return []
     spec = spec_file.read_text()
     rows = []
@@ -52,7 +59,7 @@ def evaluate_task(task_dir):
         base = _git(clone, "rev-parse", "HEAD").strip()
         store = Store(clone)
         old_g = context.Graph(store, clone, base)
-        for patch in sorted(variants_dir.glob("*.patch")):
+        for patch in patches:
             _git(clone, "reset", "-q", "--hard", base)
             _git(clone, "clean", "-qfd")
             applied = subprocess.run(
@@ -88,19 +95,108 @@ def evaluate_task(task_dir):
     return rows
 
 
+def fired(row, family):
+    """The kinds of `family` that fired on the row's patch; coordination has one, `suspected`."""
+    if family == "coordination":
+        return {"suspected"} if row["coordination"] else set()
+    return set(row[family])
+
+
+def check(task_dir, rows, counts):
+    """The differences between the task's rows and its `expect.json` that the file does not record.
+    Adds each patch's [true positive, false positive, false negative] per (family, kind) to
+    `counts`: a kind is truly present when it is expected or a known miss."""
+    path = task_dir / "expect.json"
+    expect = json.loads(path.read_text()) if path.is_file() else {}
+    failures = []
+
+    def fail(patch, problem, family=None, kind=None):
+        failures.append(
+            dict(task=task_dir.name, patch=patch, family=family, kind=kind, problem=problem)
+        )
+
+    for name in sorted(set(expect) - {row["variant"] for row in rows}):
+        fail(name, "entry without a patch")
+    for row in rows:
+        entry = expect.get(row["variant"])
+        if entry is None:
+            fail(row["variant"], "patch without an entry")
+            continue
+        if row.get("error"):
+            fail(row["variant"], row["error"])
+            continue
+        for family in FAMILIES:
+            got = fired(row, family)
+            expected = set(entry.get("expected", {}).get(family, ()))
+            misses = set(entry.get("misses", {}).get(family, {}))
+            alarms = set(entry.get("false_alarms", {}).get(family, {}))
+            for kind in sorted(expected - got):
+                fail(row["variant"], "expected, did not fire", family, kind)
+            for kind in sorted(got - expected - misses - alarms):
+                fail(row["variant"], "fired, not expected", family, kind)
+            for kind in sorted(misses & got):
+                fail(row["variant"], "known miss now fires: update expect.json", family, kind)
+            for kind in sorted(alarms - got):
+                fail(
+                    row["variant"],
+                    "known false alarm no longer fires: update expect.json",
+                    family,
+                    kind,
+                )
+            truth = expected | misses
+            for kind in got | truth:
+                tally = counts.setdefault((family, kind), [0, 0, 0])
+                tally[0 if kind in got & truth else 1 if kind in got else 2] += 1
+    return failures
+
+
+def score(counts):
+    """Per kind, its counts and the precision and recall they give (None when undefined)."""
+    return [
+        dict(
+            family=family,
+            kind=kind,
+            tp=tp,
+            fp=fp,
+            fn=fn,
+            precision=round(tp / (tp + fp), 2) if tp + fp else None,
+            recall=round(tp / (tp + fn), 2) if tp + fn else None,
+        )
+        for (family, kind), (tp, fp, fn) in sorted(counts.items())
+    ]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--tasks", help="comma-separated subset of tasks")
+    parser.add_argument("--check", action="store_true", help="compare with each expect.json")
     parser.add_argument("--json", action="store_true", help="print JSON output")
     args = parser.parse_args(argv)
     wanted = set(args.tasks.split(",")) if args.tasks else None
-    results = []
+    results, failures, counts = [], [], {}
     for task_dir in sorted(TASKS_DIR.iterdir()):
         if not task_dir.is_dir():
             continue
         if wanted and task_dir.name not in wanted:
             continue
-        results.extend(evaluate_task(task_dir))
+        rows = evaluate_task(task_dir)
+        results.extend(rows)
+        if args.check:
+            failures += check(task_dir, rows, counts)
+    if args.check:
+        kinds = score(counts)
+        if args.json:
+            print(json.dumps(dict(kinds=kinds, failures=failures), indent=2))
+            return 1 if failures else 0
+        print(f"{'kind':<44} {'tp':>3} {'fp':>3} {'fn':>3} {'precision':>9} {'recall':>6}")
+        for k in kinds:
+            p, r = (f"{v:.2f}" if v is not None else "-" for v in (k["precision"], k["recall"]))
+            name = f"{k['family']}.{k['kind']}"
+            print(f"{name:<44} {k['tp']:>3} {k['fp']:>3} {k['fn']:>3} {p:>9} {r:>6}")
+        for f in failures:
+            kind = f" {f['family']}.{f['kind']}" if f["kind"] else ""
+            print(f"FAIL {f['task']}/{f['patch']}{kind}: {f['problem']}")
+        return 1 if failures else 0
     if args.json:
         print(json.dumps(results, indent=2))
         return 0

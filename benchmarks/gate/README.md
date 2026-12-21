@@ -38,6 +38,34 @@ all detectors. The duplicate detector itself read zero baseline blobs. A separat
 `f9799a20` replay used 304 subprocesses and 301 batch reads before that optimization.
 Keep the raw JSONL in the ignored `runs/` directory, separate from model benchmarks.
 
+## Detector expectations
+
+Each task with a reference fix or variants has an `expect.json`, keyed by patch name (`reference`
+for the reference fix, the file stem for each variant). An entry records:
+- `label`: what the patch is: `correct`, `symptom`, `partial`, `bloated`, `missing_requirement` or
+  `risk`, taken from what `tests/test_benchmark_tasks.py` documents and from the patch itself;
+- `expected`: per detector family (`slop`, `risk`, `coordination`, `architecture`,
+  `test_quality`), the kinds that should fire; nothing else in that family should, and a family
+  left out expects nothing. Coordination has one kind, `suspected`;
+- `misses` and `false_alarms`: per family, a kind that should fire and does not, or fires and
+  should not, each with a one-sentence reason;
+- `review`: the verdict a sound review returns (`APPROVE` or `REQUEST_CHANGES`) and, for a
+  rejection, the `finding` it must contain (`cause`, `requirement`, `risk` or `slop`).
+
+```sh
+uv run python benchmarks/gate/eval_detectors.py --check [--json]
+```
+
+This prints, per detector kind, the true positives, false positives (known false alarms count
+here) and false negatives (known misses count here), with their precision and recall. It exits 1
+and names the task, patch and kind on any difference the file does not record. That includes a
+known miss that now fires or a known false alarm that no longer does, and a patch without an entry
+or an entry without a patch. It makes no model call and uses no Docker or network.
+
+A label says what the patch is, not what the detectors print. Record a miss or false alarm with its
+reason. Do not tune it away by changing the label or the expected kinds. When a detector change
+fixes one, move the kind out of `misses` or `false_alarms`. Arms never see `expect.json`.
+
 ## End-to-end gate
 
 The release gate for Harness. It compares plain direct use of the model with `/harness`, run through
