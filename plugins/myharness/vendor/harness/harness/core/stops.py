@@ -51,11 +51,13 @@ CATALOGUE = {
     "verification_failed": (ADVISORY, "The verification command fails on the captured change."),
     "verification_environment_failed": (
         ADVISORY,
-        "The verification command could not run in the frozen check copy. Run it locally.",
+        "The verification command could not run in the frozen check copy, or it fails the same "
+        "way on the base commit without running a test. Run it locally.",
     ),
     "preexisting_verification_failure": (
         ADVISORY,
-        "The verification command failed identically on the base commit in an untouched package.",
+        "The verification command fails the same way on the base commit, so the change did not "
+        "cause it. The writer is told once when the output names a file it changed.",
     ),
     "reviewer_unparsed": (
         ADVISORY,
@@ -164,8 +166,9 @@ CATALOGUE = {
     "checks_environment_failed": (
         ADVISORY,
         "The test command could not run (a missing command, tooling or dependencies in the "
-        "frozen check copy), not because of a code defect, so the tests did not run; run the "
-        "suite locally to verify.",
+        "frozen check copy), or it fails the same way on the base commit without running a "
+        "test. That is not a defect of the change, and the tests did not run; run the suite "
+        "locally to verify.",
     ),
     "checks_container_unreachable": (
         ADVISORY,
@@ -176,8 +179,8 @@ CATALOGUE = {
     ),
     "preexisting_test_failure": (
         ADVISORY,
-        "The test failure reproduced identically on the base commit in an untouched package; "
-        "it was not sent back to the writer.",
+        "The same tests fail on the base commit, so the change did not cause the failure. The "
+        "writer is told once when the output names a file it changed.",
     ),
     "test_command_placeholder": (
         ADVISORY,

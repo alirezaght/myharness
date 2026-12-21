@@ -14,6 +14,12 @@ from pathlib import Path
 from . import files as classify
 from .stops import Stop
 
+# What points Git at one repository; a command meant for a check copy must not inherit it.
+LOCAL_GIT_ENV = frozenset(
+    "GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY "
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_SHALLOW_FILE".split()
+)
+
 
 def git(repo, *args, env=None, text=True, timeout=120):
     """Run git in `repo`. Text output is decoded as UTF-8 with replacement, so a file in another
@@ -322,7 +328,27 @@ def diff(repo, base, commit, limit=60000):
 
 def materialize(repo, commit, dest):
     """Write exactly the committed tree, every tracked path of it, into `dest` (a fresh
-    directory). Unlike `git archive`, `export-ignore` attributes leave nothing out."""
+    directory). Unlike `git archive`, `export-ignore` attributes leave nothing out.
+
+    `dest` becomes a throwaway repository at `commit` (#373) that borrows `repo`'s objects, so a
+    check that asks Git about the tree works there, and what it writes with Git stays in the copy.
+    Checking out into the copy's own index records each file's stat data: nothing is hashed again.
+    If that cannot be set up, `dest` gets the files alone."""
+    env = {k: v for k, v in os.environ.items() if k not in LOCAL_GIT_ENV}
+    meta = Path(dest) / ".git"
+    try:
+        common = Path(repo, git(repo, "rev-parse", "--git-common-dir").strip()).resolve()
+        git(dest, "init", "-q", "--template=", env=env)
+        (meta / "objects" / "info").mkdir(parents=True, exist_ok=True)
+        (meta / "objects" / "info" / "alternates").write_text(f"{common / 'objects'}\n")
+        if (common / "shallow").is_file():
+            shutil.copyfile(common / "shallow", meta / "shallow")
+        (meta / "HEAD").write_text(f"{commit}\n")
+        git(dest, "read-tree", commit, env=env, timeout=600)
+        git(dest, "checkout-index", "-a", "-f", "-u", env=env, timeout=900)
+        return
+    except (OSError, subprocess.SubprocessError):
+        shutil.rmtree(meta, ignore_errors=True)
     with tempfile.TemporaryDirectory() as temp:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(temp) / "index")}
         git(repo, "read-tree", commit, env=env, timeout=600)

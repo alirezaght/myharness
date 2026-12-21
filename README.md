@@ -156,8 +156,11 @@ Harness version and host. It prints codes, counts and rates only, never request 
   place), the owner, the change and the code it reuses.
 - **Scoped checks & model-free signals:** Harness captures the change on a private Git ref (never
   rewriting your checkout) and runs scoped tests on a frozen copy (linking top-level and nested
-  `node_modules`/`.venv`, classifying missing test tooling or untouched pre-existing base failures
-  as advisory). Model-free checks hand cited questions—not hard blocks—to the reviewer:
+  `node_modules`/`.venv`, classifying missing test tooling as advisory). The copy is a throwaway
+  Git repository at the captured commit, so checks that ask Git work and nothing they write
+  reaches your repository. A failing check is run once on the base commit: a failure that occurs
+  there the same way is a note, and only failing tests the base does not have go to the writer.
+  Model-free checks hand cited questions—not hard blocks—to the reviewer:
   - **Slop:** unused/single-use helpers, new layers, near-duplicate logic, speculative locks,
     broad catches, and format-only edits.
   - **Security & scalability:** injection, TLS off, secret literals, missing sibling auth guards,

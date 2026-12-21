@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
 from . import files as classify
-from .capture import git, materialize
+from .capture import LOCAL_GIT_ENV, git, materialize
 from .hosts import agent_env
 
 TAIL = 4000
@@ -157,6 +157,35 @@ CONTAINER_UNREACHABLE = re.compile(
 )
 # What a real test failure prints (pytest, go test, jest/vitest); setup errors print none of it.
 REAL_FAILURE = re.compile(r"(?m)^(?:FAILED\s|--- FAIL\b)|^\s*[✕×]\s|AssertionError")
+# A line reporting one failed or errored test, in the shapes the common runners print: a status
+# then a name (`FAILED id - why`, `FAIL file`, `FAIL: test (id)`, `--- FAIL: Name`, `✕ name`,
+# `not ok 3 - name`, `Failed Name [2 ms]`, `rspec ./spec:12`, `1) Class::name`) or a name then a
+# status ending the line (`id FAILED [ 50%]`, `test name ... FAILED`, `Class > name FAILED`).
+# The first set group names it.
+FAILED_TEST = re.compile(
+    r"(?m)^[ \t]*(?:"
+    r"(?:FAILED|FAIL|ERROR)[ \t]+([^\s(]\S*)"
+    r"|(?:FAIL|ERROR):[ \t]+(\w+ \(\S+\))"
+    r"|--- FAIL:[ \t]+(\S+)"
+    r"|(?:[✕×✗]|not ok[ \t]+\d+(?:[ \t]+-)?)[ \t]+(.+?)(?:[ \t]+\(?[\d.]+[ \t]*m?s\)?)?[ \t]*$"
+    r"|Failed[ \t]+(\S+)[ \t]+\[[\d.]+[ \t]*m?s\]"
+    r"|rspec[ \t]+(\./\S+)"
+    r"|\d+\)[ \t]+(\S+::\S+)"
+    r"|(?:test[ \t]+)?(\S[^\n]*?[^\s:])[ \t]+(?:\.\.\.[ \t]+)?(?:FAILED|FAIL|ERROR)"
+    r"(?:[ \t]+\[[ \d]+%\]|[ \t]+\(?[\d.]+[ \t]*m?s\)?)?[ \t]*$"
+    r")"
+)
+# A count of executed tests, or a line a runner prints per test or suite that ran.
+TESTS_RAN = re.compile(
+    r"(?im)\b[1-9]\d*\s+(?:passed|passing|failed|failing|failures?|examples?)\b"
+    r"|^[ \t]*(?:ran[ \t]+[1-9]\d*[ \t]+tests?\b|ok[ \t]|pass[ \t]|--- pass:|test result:)"
+)
+NO_TESTS = re.compile(
+    r"(?i)\bno tests? (?:ran|found|to run|were found|executed)\b|\bcollected 0 items\b"
+    r"|\bran 0 tests\b"
+)
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_COPY_PATH = re.compile(r"\S*/harness-check-[^/\s]+/tree/")
 UNSAFE_COMMAND = re.compile(
     r"(?i)"
     r"(\b(?:curl|wget)\b[^|;\n]*\|\s*(?:ba|z|da)?sh\b"
@@ -444,6 +473,25 @@ def environment_failure(output, exit_code):
     ) and not REAL_FAILURE.search(output)
 
 
+def failed_tests(output):
+    """The tests the whole `output` reports as failed or errored, by identifier (#373)."""
+    found = set()
+    for match in FAILED_TEST.finditer(_ANSI.sub("", output or "")):
+        name = next(g for g in match.groups() if g)
+        found.add(_COPY_PATH.sub("", name).strip())
+    return sorted(found)
+
+
+def tests_ran(output, code):
+    """Whether any test executed: True, False, or None when the output cannot tell (#373)."""
+    output = _ANSI.sub("", output or "")
+    if FAILED_TEST.search(output) or TESTS_RAN.search(output):
+        return True
+    if code in (126, 127) or NO_TESTS.search(output):
+        return False
+    return None
+
+
 def container_unreachable(output):
     """Whether the failure is tests that need a container runtime this run cannot reach (#333):
     the signal is in the output and no test failed on its own."""
@@ -524,20 +572,30 @@ def frozen_copy(repo, commit, changed=None):
         dest.mkdir()
         materialize(repo, commit, dest)
         linked = _linkable_ignored(repo, dest)
+        made = []
         if linked is None:
             for entry in _linkable(repo, dest):
                 (dest / entry.name).symlink_to(entry, target_is_directory=True)
+                made.append(entry.name)
             for rel in _linkable_nested(repo, dest, changed):
                 link = dest / rel
                 if _safe_parent(dest, rel):
                     link.parent.mkdir(parents=True, exist_ok=True)
                     link.symlink_to(repo / rel, target_is_directory=True)
+                    made.append(rel)
         else:
             for rel in linked:
                 link = dest / rel
                 if not link.exists() and not link.is_symlink() and _safe_parent(dest, rel):
                     link.parent.mkdir(parents=True, exist_ok=True)
                     link.symlink_to(repo / rel, target_is_directory=True)
+                    made.append(rel)
+        if made and (dest / ".git").is_dir():
+            # A link is not a directory to Git, so `dir/` patterns miss it: the copy ignores it.
+            exclude = dest / ".git" / "info" / "exclude"
+            exclude.parent.mkdir(exist_ok=True)
+            escaped = [re.sub(r"([\\*?[])", r"\\\1", rel) for rel in made]
+            exclude.write_text("".join(f"/{rel}\n" for rel in escaped))
         yield dest
 
 
@@ -702,7 +760,7 @@ def run_tests(command, tree, repo, timeout=900):
     """Run `command` in `tree`. Paths naming the original checkout are pointed at the copy."""
     command = command.replace(str(Path(repo).resolve()), str(tree))
     sandbox_on = os.environ.get(SANDBOX_ENV) == "1"
-    env = agent_env()
+    env = {k: v for k, v in agent_env().items() if k not in LOCAL_GIT_ENV}
     env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(tree))
     argv = sandbox_argv(command, {SANDBOX_ENV: "1"} if sandbox_on else {})
     start = time.time()
@@ -738,6 +796,8 @@ def run_tests(command, tree, repo, timeout=900):
         container=container,
         seconds=round(time.time() - start, 1),
         tail=output[-TAIL:],
+        failed=failed_tests(output),
+        ran=tests_ran(output, code),
     )
 
 
