@@ -189,6 +189,29 @@ def test_harness_within_budget_and_better_passes(setup):
     assert list((setup["out"] / "harness/raw").rglob("*.jsonl")), "the arm keeps its transcripts"
 
 
+def test_a_run_keeps_its_day_and_plugin_version_so_its_history_row_needs_neither_given(
+    setup, monkeypatch
+):
+    began = time.strftime("%Y-%m-%d")
+    assert run(setup) == 0
+    out = setup["out"]
+    kept = json.loads((out / "setup.json").read_text())
+    version = json.loads((gate.PLUGIN / ".claude-plugin/plugin.json").read_text())["version"]
+    assert kept["version"] == version
+    assert kept["date"] in (began, time.strftime("%Y-%m-%d"))  # either side of midnight
+    # what Harness itself reported is in the run's report, beside the grade
+    v = json.loads((out / "gate.json").read_text())
+    assert v["harness_result"] == dict(status="approved", verdict=None, rounds=None, notes=[])
+    history = out.parent / "HISTORY.md"
+    monkeypatch.setattr(gate, "HISTORY", history)
+    assert gate.main(["summary", str(out), "--tasks", "t", "--record"]) == 0
+    row = [line for line in history.read_text("utf-8").splitlines() if line[:1] == "|"][-1]
+    cells = [cell.strip() for cell in row.strip("|").split("|")]
+    assert cells[:6] == [kept["date"], version, "t", "compare", "better", "PASS"]
+    assert cells[8:10] == ["1.50×", f"{v['ratio']['seconds']:.2f}×"]
+    assert cells[10:] == ["approved", "-", "-", "-", "out"]
+
+
 def test_harness_over_twice_direct_runs_to_its_end_and_misses_the_target(setup, monkeypatch):
     monkeypatch.setenv("FAKE_MODE", "spend")
     assert run(setup) == 1

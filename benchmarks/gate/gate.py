@@ -2,7 +2,7 @@
 
     python3 benchmarks/gate/gate.py run --task inventory --out DIR [--direct-from DIR]
     python3 benchmarks/gate/gate.py report DIR
-    python3 benchmarks/gate/gate.py summary DIR...
+    python3 benchmarks/gate/gate.py summary DIR... [--record]
 
 Both arms run the host CLI with the same environment: the user's sign-in, model, effort and
 permission mode, the plugin under test, and no user instructions, user plugins or MCP servers. The
@@ -25,6 +25,11 @@ Before any arm runs, the grader's image and the interpreter the spec names must 
 whose container produced no result is `ungraded`, never a score. A harness arm whose tool calls
 read other sessions' transcripts, the run dir, the task folder or the other arm is `contaminated`
 and not counted.
+
+`report` and `summary` show what Harness itself concluded in its arm beside the grade
+(`harness_result`: its status, the reviewer's verdict, the rounds and the note codes), so an
+approval with a worse grade is visible. `summary --record` adds the counted runs to HISTORY.md,
+one row per run: codes, scores and ratios only, never a path or the request.
 """
 
 import argparse
@@ -123,6 +128,15 @@ def host_argv(claude, plugin, posture):
         "--settings",
         json.dumps(posture),
     ]
+
+
+def plugin_version(plugin):
+    """The version the plugin under test names in the manifest the host loads, or None when it
+    names none."""
+    try:
+        return json.loads((Path(plugin) / ".claude-plugin/plugin.json").read_bytes()).get("version")
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def load_task(name):
@@ -606,6 +620,42 @@ def outcome(h, d, lower=("slop",), decides=DECIDES):
     return "worse" if worse else "equal"
 
 
+def harness_result(record):
+    """What Harness itself concluded in its arm, to read beside the grade: the status of the last
+    task it ran, its reviewer's verdict, the writer's rounds, and the codes of its notes and of the
+    stop that ended it. Codes and counts only, never a note's text. Every value is None when the
+    arm kept no Harness result: an older run, or a session that never finished `harness run`."""
+    results = [r for r in (record or {}).get("harness_results") or [] if isinstance(r, dict)]
+    if not results:
+        return dict(status=None, verdict=None, rounds=None, notes=None)
+    last = results[-1]
+    coded = [*(last.get("notes") or []), last.get("stop")]
+    return dict(
+        status=last.get("status"),
+        verdict=last.get("review"),
+        rounds=last.get("rounds", last.get("round")),
+        notes=sorted(
+            {n["code"] for n in coded if isinstance(n, dict) and isinstance(n.get("code"), str)}
+        ),
+    )
+
+
+def _read(path):
+    """A JSON record, or None when it is missing or cannot be read."""
+    try:
+        return json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return None
+
+
+def reported_result(run, v):
+    """A reported run's Harness result. A report written before reports carried it (an older kept
+    run) has none: it is read from the arm record the run keeps."""
+    if "harness_result" in v:
+        return v["harness_result"]
+    return harness_result(_read(Path(run) / "harness/arm.json"))
+
+
 def verdict(out):
     d = json.loads((out / "direct/arm.json").read_bytes())
     h = (
@@ -663,6 +713,7 @@ def verdict(out):
         ratio_with_interview=total,
         direct_score=ds,
         harness_score=hs,
+        harness_result=harness_result(h),
         clearly_better=result == "better",
         gate=gate,
         **(dict(ungraded=ungraded) if ungraded else {}),
@@ -711,6 +762,7 @@ def _aggregate_rows(group):
         within_budget=within,
         ratio=med_ratio,
         gate="PASS" if within and outcome in ("better", "equal") else "FAIL",
+        harness_results=[r["harness_result"] for r in group],
     )
 
 
@@ -749,6 +801,7 @@ def summary(runs, tasks=None, aggregate=False):
             interview=v.get("interview"),
             ratio_with_interview=v.get("ratio_with_interview"),
             gate=v["gate"],
+            harness_result=reported_result(run, v),
         )
         if v.get("ungraded"):
             arms = " and ".join(sorted(v["ungraded"]))
@@ -775,6 +828,166 @@ def summary(runs, tasks=None, aggregate=False):
     )
     left_out = sorted(set(task_names()) - set(tasks)) if tasks is not None else []
     return dict(tasks=rows, left_out=left_out, gate="PASS" if passed else "FAIL")
+
+
+HISTORY = HERE / "HISTORY.md"
+COLUMNS = (
+    "Date",
+    "Version",
+    "Task",
+    "Role",
+    "Outcome",
+    "Gate",
+    "Direct scores",
+    "Harness scores",
+    "Tokens",
+    "Time",
+    "Harness status",
+    "Review",
+    "Rounds",
+    "Notes",
+    "Run",
+)
+# A report whose gate starts with one of these has no result to record: a pilot, a legacy
+# diagnostic and a contaminated run are not counted, and an incomplete run has no harness arm.
+UNRECORDED = ("PILOT", "DIAGNOSTIC", "CONTAMINATED", "INCOMPLETE")
+HISTORY_HEAD = """\
+# Gate history
+
+One row per counted gate run, added by
+`python3 benchmarks/gate/gate.py summary RUN_DIR... --record` (see `README.md`, "History"). The
+command writes the table and keeps the text around it; change a row by recording its run again.
+
+How to read a row:
+
+- It is a single run: one direct arm and one Harness arm, each run once. One run per arm is the
+  owner's decision, so a row is one result, not an average.
+- Functional results are in separate columns from cost and timing. `Outcome` is Harness's
+  delivery against the direct one on the external grader's scores: `better`, `equal` or `worse`
+  (`ungraded` when a grade produced no result). `Direct scores` and `Harness scores` are each
+  arm's scores on what decides the task: acceptance, the number of the task's cause or risk
+  checks it passes, and slop (the reference fix scores 1; lower is better, and a difference under
+  0.2 does not decide). A `regression` task is decided by acceptance alone. `Tokens` and `Time`
+  are Harness divided by direct, without the Harness arm's interview; the target is under 2× and
+  under 10×.
+- `Gate` is the run's own gate: within the target, and clearly better on a `compare` task or not
+  worse on a `regression` task. An `equal` run of a `compare` task fails its own gate; a release
+  passes overall with one clear win, no loss and every task within the target.
+- `Harness status`, `Review`, `Rounds` and `Notes` are what Harness itself reported in its arm:
+  its status, the reviewer's verdict, the writer's rounds and its note codes. Read them beside
+  the grade. `-` means the run kept none.
+- `Run` is the name of the run's folder. The raw results stay local (`runs/` is ignored).
+"""
+
+
+def _cell(value):
+    """One table cell: `-` for nothing, `pass` or `fail` for a check, no `|` and no line break."""
+    if isinstance(value, bool):
+        return "pass" if value else "fail"
+    if isinstance(value, float):
+        return f"{value:g}"
+    if isinstance(value, list):
+        value = ", ".join(map(str, value))
+    text = "" if value is None else " ".join(str(value).split())
+    return text.replace("|", "\\|") or "-"
+
+
+def _deciding(score, role, decides):
+    """An arm's scores on what decides its task: acceptance, and for a `compare` task the
+    categories that decide before slop, then slop."""
+    if not isinstance(score, dict):
+        return None
+    names = ["acceptance"] if role == "regression" else ["acceptance", *decides, "slop"]
+    return ", ".join(f"{k} {_cell(score[k])}" for k in dict.fromkeys(names) if k in score)
+
+
+def history_row(run, v, date=None, version=None):
+    """A counted run as the cells of its history row. The date and the plugin version are the
+    run's own, from its setup record; `date` and `version` stand in for a run made before the gate
+    kept them. Of the run's files only the task's name and the run folder's name are written:
+    never a path, the request or a note's text."""
+    run = Path(run).resolve()
+    setup = _read(run / "setup.json") or {}
+    date, version = setup.get("date") or date, setup.get("version") or version
+    lacks = [
+        flag
+        for flag, value in (("--date YYYY-MM-DD", date), ("--plugin-version X.Y.Z", version))
+        if not value
+    ]
+    if lacks:
+        raise SystemExit(
+            f"run {run.name!r}: its setup record does not name the day it ran or the plugin's "
+            f"version (an older run): give {' and '.join(lacks)}"
+        )
+    role = v.get("role", "compare")
+    decides = (setup.get("task") or {}).get("decides") or DECIDES
+    ratio, own = v.get("ratio") or {}, reported_result(run, v) or {}
+    times = {k: f"{ratio[k]:.2f}×" for k in ("tokens", "seconds") if ratio.get(k) is not None}
+    cells = (
+        date,
+        version,
+        v.get("task") or run.name,
+        role,
+        v.get("outcome"),
+        v["gate"],
+        _deciding(v.get("direct_score"), role, decides),
+        _deciding(v.get("harness_score"), role, decides),
+        times.get("tokens"),
+        times.get("seconds"),
+        own.get("status"),
+        own.get("verdict"),
+        own.get("rounds"),
+        own.get("notes"),
+        run.name,
+    )
+    return [_cell(c) for c in cells]
+
+
+def record(runs, history, date=None, version=None):
+    """Add the counted runs among `runs` to the history table, one row per run. A run recorded
+    again replaces its row (a run is its date, version, task and folder name), and the rows stay
+    sorted by date, then task. The text around the table is kept. Returns the rows it added."""
+    added = []
+    for run in map(Path, runs):
+        v = _read(run / "gate.json")
+        if v and not v["gate"].startswith(UNRECORDED):
+            added.append(history_row(run, v, date, version))
+    if not added:
+        return added  # nothing counted: the file is left as it is
+    kept = history.read_text(encoding="utf-8") if history.exists() else HISTORY_HEAD
+    lines = kept.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.startswith("|")), len(lines))
+    head = lines[:start]
+    table = [line for line in lines[start:] if line.startswith("|")]
+    tail = [line for line in lines[start:] if not line.startswith("|")]
+    rows = {}
+    for number, line in enumerate(table):
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]]
+        if len(cells) != len(COLUMNS) or (number == 0 and cells != list(COLUMNS)):
+            raise SystemExit(
+                f"{history.name}: {line!r} is not a row of the table --record writes "
+                f"({', '.join(COLUMNS)}); fix or remove it"
+            )
+        if number > 1:  # past the header and its rule
+            rows[_run_key(cells)] = cells
+    rows.update({_run_key(cells): cells for cells in added})
+    ordered = sorted(rows.values(), key=lambda c: (c[0], c[2], c[1], c[-1]))
+    if head and head[-1].strip():
+        head.append("")
+    table = [COLUMNS, ["---"] * len(COLUMNS), *ordered]
+    text = [*head, *("| " + " | ".join(cells) + " |" for cells in table), *tail]
+    history.write_text("\n".join(text) + "\n", encoding="utf-8")
+    return added
+
+
+def _run_key(cells):
+    """What makes a row one run: its date, version, task and run folder name."""
+    return (cells[0], cells[1], cells[2], cells[-1])
+
+
+def _day(text):
+    """A `--date` value as YYYY-MM-DD; argparse reports anything else."""
+    return datetime.strptime(text, "%Y-%m-%d").strftime("%Y-%m-%d")
 
 
 def main(argv=None):
@@ -806,6 +1019,20 @@ def main(argv=None):
         action="store_true",
         help="aggregate multiple runs per task via majority outcome and median ratios (#329)",
     )
+    s.add_argument(
+        "--record",
+        action="store_true",
+        help="add the counted runs to HISTORY.md, one row per run (#379)",
+    )
+    s.add_argument(
+        "--date",
+        type=_day,
+        help="with --record: the day (YYYY-MM-DD) of a run whose setup record names none",
+    )
+    s.add_argument(
+        "--plugin-version",
+        help="with --record: the plugin version of a run whose setup record names none",
+    )
     args = parser.parse_args(argv)
     if args.cmd == "report":
         return 0 if report(args.out)["gate"] == "PASS" else 1
@@ -816,6 +1043,9 @@ def main(argv=None):
             aggregate=args.aggregate,
         )
         print(json.dumps(result, indent=2))
+        if args.record:
+            added = record(args.runs, HISTORY, args.date, args.plugin_version)
+            print(f"gate: recorded {len(added)} run(s) in {HISTORY}", file=sys.stderr)
         return 0 if result["gate"] == "PASS" else 1
     with interruptible():
         return run_gate(args)
@@ -846,6 +1076,7 @@ def run_gate(args):
     with tempfile.TemporaryDirectory(prefix="gate-plugin-") as temp:
         plugin = Path(temp) / args.plugin.resolve().name
         shutil.copytree(args.plugin.resolve(), plugin, symlinks=True)
+        version = plugin_version(plugin)
         direct_argv = host_argv(args.claude, None, posture)
         harness_argv = host_argv(args.claude, plugin, posture)
         if args.direct_from:
@@ -879,6 +1110,9 @@ def run_gate(args):
         direct=direct_argv,
         harness=harness_argv,
         plugin=str(args.plugin.resolve()),
+        # What `summary --record` names the run by: the day it ran and the version it measured.
+        date=time.strftime("%Y-%m-%d"),
+        version=version,
         limits=dict(tokens=TOKEN_LIMIT, seconds=TIME_LIMIT),
     )
     (out / "setup.json").write_text(json.dumps(setup, indent=2))

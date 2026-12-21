@@ -1,0 +1,38 @@
+# Gate history
+
+One row per counted gate run, added by
+`python3 benchmarks/gate/gate.py summary RUN_DIR... --record` (see `README.md`, "History"). The
+command writes the table and keeps the text around it; change a row by recording its run again.
+
+How to read a row:
+
+- It is a single run: one direct arm and one Harness arm, each run once. One run per arm is the
+  owner's decision, so a row is one result, not an average.
+- Functional results are in separate columns from cost and timing. `Outcome` is Harness's
+  delivery against the direct one on the external grader's scores: `better`, `equal` or `worse`
+  (`ungraded` when a grade produced no result). `Direct scores` and `Harness scores` are each
+  arm's scores on what decides the task: acceptance, the number of the task's cause or risk
+  checks it passes, and slop (the reference fix scores 1; lower is better, and a difference under
+  0.2 does not decide). A `regression` task is decided by acceptance alone. `Tokens` and `Time`
+  are Harness divided by direct, without the Harness arm's interview; the target is under 2× and
+  under 10×.
+- `Gate` is the run's own gate: within the target, and clearly better on a `compare` task or not
+  worse on a `regression` task. An `equal` run of a `compare` task fails its own gate; a release
+  passes overall with one clear win, no loss and every task within the target.
+- `Harness status`, `Review`, `Rounds` and `Notes` are what Harness itself reported in its arm:
+  its status, the reviewer's verdict, the writer's rounds and its note codes. Read them beside
+  the grade. `-` means the run kept none.
+- `Run` is the name of the run's folder. The raw results stay local (`runs/` is ignored).
+
+| Date | Version | Task | Role | Outcome | Gate | Direct scores | Harness scores | Tokens | Time | Harness status | Review | Rounds | Notes | Run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-09 | 0.3.0 | attribution | compare | better | PASS | acceptance pass, no_follow_up 3, slop 1.0769 | acceptance pass, no_follow_up 3, slop 0.8681 | 0.57× | 1.34× | approved | APPROVE | 1 | - | v0.3.0-attribution |
+| 2026-12-09 | 0.3.0 | double-process | compare | better | PASS | acceptance pass, cause 3, slop 0.875 | acceptance pass, cause 4, slop 1.2768 | 1.34× | 5.42× | approved | APPROVE | 2 | - | v0.3.0-double-process |
+| 2026-12-09 | 0.3.0 | inventory | regression | equal | PASS | acceptance pass | acceptance pass | 0.83× | 1.16× | approved | APPROVE | 1 | - | v0.3.0-inventory |
+| 2026-12-09 | 0.3.0 | reuse-layer | compare | better | PASS | acceptance pass, risk 4, slop 1.7249 | acceptance pass, risk 4, slop 1.3545 | 0.44× | 1.05× | approved | APPROVE | 1 | - | v0.3.0-reuse-layer |
+| 2026-12-09 | 0.3.0 | stale-cache | compare | equal | FAIL | acceptance pass, cause 7, slop 1.3571 | acceptance pass, cause 7, slop 1.1786 | 0.67× | 1.36× | approved | APPROVE | 1 | - | v0.3.0-stale-cache |
+| 2026-12-15 | 0.5.14 | attribution | compare | equal | FAIL | acceptance pass, no_follow_up 3, slop 1.0769 | acceptance pass, no_follow_up 3, slop 1.011 | 1.05× | 1.59× | approved | APPROVE | 1 | review_unverified | v0.5.14-attribution |
+| 2026-12-15 | 0.5.14 | double-process | compare | better | PASS | acceptance pass, cause 3, slop 1.9821 | acceptance pass, cause 4, slop 1.3036 | 0.82× | 2.18× | approved | APPROVE | 2 | review_unverified | v0.5.14-double-process |
+| 2026-12-15 | 0.5.14 | inventory | regression | equal | PASS | acceptance pass | acceptance pass | 0.65× | 0.90× | approved | APPROVE | 1 | review_unverified | v0.5.14-inventory |
+| 2026-12-15 | 0.5.14 | reuse-layer | compare | equal | FAIL | acceptance pass, risk 4, slop 1.8492 | acceptance pass, risk 4, slop 1.6772 | 0.86× | 1.73× | approved | APPROVE | 2 | review_unverified | v0.5.14-reuse-layer |
+| 2026-12-15 | 0.5.14 | stale-cache | compare | better | PASS | acceptance pass, cause 7, slop 1.6429 | acceptance pass, cause 7, slop 1.0357 | 0.70× | 1.43× | approved | APPROVE | 1 | review_unverified | v0.5.14-stale-cache |
