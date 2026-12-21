@@ -146,6 +146,11 @@ FAKE = textwrap.dedent(f'''\
                      "def test_fee(db):", "    pass"]
         elif scenario == "nothing":
             tests = None
+        elif scenario == "repair":
+            # mends files the repository already has: FAKE_REPAIR maps each path to its new text
+            for path, mended in json.loads(os.environ["FAKE_REPAIR"]).items():
+                Path(path).write_text(mended)
+            tests = None
         elif scenario == "blocked":
             # the spec lives in an issue the writer cannot read: it builds part and will not guess
             Path("calc.py").write_text("def fee(x):\\n    return 0\\n")
