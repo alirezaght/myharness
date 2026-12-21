@@ -233,6 +233,9 @@ store, so only changed files are read again.
 - Every line is cited (path:line at a commit, or task and source). Memory about a file that has
   changed since is labelled. Secret-like files and vendored folders are never read. Each packet is
   saved in the task folder.
+- Memory is pruned each time it is written: at most 40 rows per file and 2,000 per repository,
+  resolved findings first (and any older than 90 days), then changes and the writer's accounts,
+  then open findings. The developer's decisions are never removed.
 
 ## What spawned agents see
 
@@ -272,7 +275,7 @@ the Codex skill's launcher:
 | `harness diagram [task]` | explain behavior and verification. Use `--flow` for file relationships, `--mermaid` for the graph export or `--json` for the snapshot |
 | `harness evolve [--report\|--propose [--branch]\|--reject ID]` | mine recurring findings & noisy checks; propose verified repo-local or core rules |
 | `harness status [task]` | the stored result of a task |
-| `harness stats [--all] [--since DAYS] [--json]` | read-only roll-up of recorded runs: status, note codes, review coverage, rounds, usage, signals, outcomes, by version and host |
+| `harness stats [--all] [--since DAYS] [--json]` | read-only roll-up of recorded runs: status, note codes, review coverage, rounds, usage, signals, outcomes, memory rows by kind, by version and host |
 | `harness context [task]` | the context packet a writer would get (request on stdin without a task) |
 | `harness run --mutants` | also run fast worker-reused, test-targeted diff mutants |
 | `harness run --no-context` | run without the context graph (for comparison) |

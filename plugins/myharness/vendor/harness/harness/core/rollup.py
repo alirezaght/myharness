@@ -1,4 +1,5 @@
-"""`harness stats` (#372): codes, counts and rates over the finished runs a store recorded.
+"""`harness stats` (#372): codes, counts and rates over the finished runs a store recorded, and
+the memory rows it holds by kind (#375).
 
 Stores are opened read-only and nothing is written. No request text, finding text, file path or
 diff leaves this module; it makes no model or network call.
@@ -43,9 +44,10 @@ def stores(where, everywhere=False):
 def _rows(store, since):
     query = "select id, status, result from tasks where status in (?,?,?) and result is not null"
     params = list(FINISHED)
+    after = 0 if since is None else time.time() - since * 86400
     if since is not None:
         query += " and created >= ?"
-        params.append(time.time() - since * 86400)
+        params.append(after)
     with store._db() as db:
         rows = db.execute(query, params).fetchall()
         tables = {name for (name,) in db.execute("select name from sqlite_master")}
@@ -74,7 +76,15 @@ def _rows(store, since):
             if "evolve_outcomes" in tables
             else []
         )
-    return rows, signals, outcomes
+        memory = (  # the rows held now (#375); with `since`, those written in that time
+            db.execute(
+                "select kind, count(*) from context_memory where created >= ? group by kind",
+                (after,),
+            ).fetchall()
+            if "context_memory" in tables
+            else []
+        )
+    return rows, signals, outcomes, memory
 
 
 def _spread(values):
@@ -99,8 +109,10 @@ def collect(where, everywhere=False, since=None):
     signals = defaultdict(lambda: Counter(fires=0, judged=0, agreed=0))
     outcomes = Counter(kept=0, edited=0, reverted=0, uncommitted=0, final=0)
     by_version, by_host = defaultdict(Counter), defaultdict(Counter)
+    memory = Counter()
     for store in stores(where, everywhere):
-        rows, fired, classified = _rows(store, since)
+        rows, fired, classified, remembered = _rows(store, since)
+        memory.update(dict(remembered))
         counted = set()
         for task, status, raw in rows:
             try:
@@ -160,6 +172,7 @@ def collect(where, everywhere=False, since=None):
         ),
         signals={rule: dict(c) for rule, c in sorted(signals.items())},
         outcomes=dict(outcomes),
+        memory=dict(total=sum(memory.values()), by_kind=dict(sorted(memory.items()))),
         by_version={v: {s: c[s] for s in FINISHED} for v, c in sorted(by_version.items())},
         by_host={h: {s: c[s] for s in FINISHED} for h, c in sorted(by_host.items())},
     )
@@ -205,6 +218,10 @@ def text(report):
     lines.append("outcomes")
     for key, n in report["outcomes"].items():
         row(key, n)
+    lines.append("memory (rows by kind)")
+    row("total", report["memory"]["total"])
+    for kind, n in report["memory"]["by_kind"].items():
+        row(kind, n)
     by_status("by_version", report["by_version"])
     by_status("by_host", report["by_host"])
     return "\n".join(lines)
