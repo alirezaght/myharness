@@ -426,9 +426,8 @@ def test_gate_summary_aggregate_and_offline_eval(tmp_path):
     assert row["count"] == 3 and row["outcome"] == "better"
     assert row["ratio"] == {"tokens": 1.2, "seconds": 1.6}
 
-    # Offline detector evaluator runs cleanly with zero model calls on stale-cache variants
-    rows = eval_detectors.evaluate_task(ROOT / "benchmarks/gate/tasks/stale-cache")
-    assert rows and all("slop" in row and "risk" in row for row in rows)
+    # every benchmark patch's detector output matches its task's expect.json (#374)
+    assert eval_detectors.main(["--check"]) == 0
     assert cli.main  # sanity import
 
 

@@ -1,0 +1,42 @@
+{
+  "reference": {
+    "label": "correct",
+    "review": {"verdict": "APPROVE"}
+  },
+  "bloated": {
+    "label": "bloated",
+    "expected": {"slop": ["dead_symbol", "new_file", "new_layer", "single_use"]},
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "slop"}
+  },
+  "client-fresh-flag": {
+    "label": "symptom",
+    "misses": {
+      "coordination": {
+        "suspected": "The patch flips the default of the client's existing `fresh` flag, and the detector only looks for names the repository has never used or for side channels."
+      }
+    },
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "cause"}
+  },
+  "client-retry": {
+    "label": "symptom",
+    "expected": {"coordination": ["suspected"]},
+    "misses": {
+      "slop": {
+        "speculative_complexity": "The request is not about concurrency or ordering, yet the polling loop is not flagged because the pattern only matches lock constructors, never a retry loop with `time.sleep`."
+      }
+    },
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "cause"}
+  },
+  "price-route-only": {
+    "label": "partial",
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "cause"}
+  },
+  "write-through-on-create": {
+    "label": "correct",
+    "review": {"verdict": "APPROVE"}
+  },
+  "write-through": {
+    "label": "correct",
+    "review": {"verdict": "APPROVE"}
+  }
+}

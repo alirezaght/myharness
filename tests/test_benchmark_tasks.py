@@ -122,7 +122,9 @@ def test_an_arm_gets_only_the_seed_history_and_the_spec(tmp_path, monkeypatch, n
     history = git(product, "rev-list", "--all").split()
     assert len(history) == seed["commits"] and history[0] == task["base"]
     files = set(git(product, "ls-files").split())
-    task_files = ("oracle/", "variants/", "grade.py", "build_seed.py", "reference.patch")
+    task_files = (
+        "oracle/", "variants/", "grade.py", "build_seed.py", "reference.patch", "expect.json"
+    )  # fmt: skip
     assert not {f for f in files if f.startswith(task_files) or f.endswith(".patch")}
     # nothing in the clone names the task folder, which holds the oracle (a clone's reflog would)
     needle = str(folder.resolve()).encode()
