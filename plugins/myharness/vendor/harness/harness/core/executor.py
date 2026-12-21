@@ -172,8 +172,6 @@ def _mentioned_paths(tail, repo=None):
 def _tail_touches_changed(tail, changed, repo=None):
     """Whether the failing test output mentions any changed file or its package (#316, #332)."""
     mentioned = _mentioned_paths(tail, repo=repo)
-    if not mentioned:
-        return True  # cannot prove the failure is unrelated
     changed_set = set(changed)
     changed_dirs = {
         PurePosixPath(p).parent.as_posix() for p in changed if len(PurePosixPath(p).parts) > 1
@@ -306,6 +304,7 @@ class Run:
         self.scans = {}
         self._graphs = {}  # commit -> Graph, cached per run (#321)
         self._fingerprints = {}  # Git blob and line range, shared across corrections
+        self.base_runs = {}  # command -> its result on the base commit, run once per run (#373)
         self.context_stats = dict(writer=None, reviewers=[], remembered=0)
         self.progress_meta = dict(
             worktree=store.worktree_label(store.repo),
@@ -404,19 +403,25 @@ class Run:
                 by_file[m.path] = sorted({t.path for t in tests})
         return by_file
 
-    def _is_preexisting_failure(self, base, command, tests, changed):
-        """Whether a fast failure in untouched files/packages reproduces on `base` (#316, #332)."""
-        if tests.get("env_error") or tests["seconds"] > 45:
-            return False
-        if _tail_touches_changed(tests["tail"], changed, repo=self.repo):
-            return False
-        with checks.frozen_copy(self.repo, base, changed=changed) as tree:
-            on_base = checks.run_tests(
-                command, tree, self.repo, timeout=max(60, int(tests["seconds"] * 4))
-            )
-        if on_base["passed"]:
-            return False
-        return _normalize_tail(on_base["tail"]) == _normalize_tail(tests["tail"])
+    def _against_base(self, base, command, outcome, changed):
+        """Run `command` on `base`, once per run, as the control for a failing check (#373).
+
+        Records the base result, the failing tests the base does not have, and whether the
+        capture fails the same way: the same failing tests, or the same output when none is named.
+        """
+        if command not in self.base_runs:
+            with checks.frozen_copy(self.repo, base, changed=changed) as tree:
+                self.base_runs[command] = checks.run_tests(command, tree, self.repo)
+        on_base = outcome["base"] = self.base_runs[command]
+        on_base_failed = {_normalize_tail(t) for t in on_base["failed"]}
+        outcome["new_failures"] = [
+            t for t in outcome["failed"] if _normalize_tail(t) not in on_base_failed
+        ]
+        outcome["preexisting"] = not on_base["passed"] and (
+            not outcome["new_failures"]
+            if outcome["failed"] and on_base["failed"]
+            else _normalize_tail(on_base["tail"]) == _normalize_tail(outcome["tail"])
+        )
 
     def check(
         self, base, commit, command, changed=None, fallbacks=(), verification=None, verified=False
@@ -455,14 +460,13 @@ class Run:
                 if (
                     outcome
                     and not outcome["passed"]
-                    and self.safely(
-                        "preexisting",
-                        lambda c=actual, o=outcome: self._is_preexisting_failure(
-                            base, c, o, changed
-                        ),
-                    )
+                    and not outcome["env_error"]
+                    and not outcome.get("container")
                 ):
-                    outcome["preexisting"] = True
+                    self.safely(
+                        "preexisting",
+                        lambda c=actual, o=outcome: self._against_base(base, c, o, changed),
+                    )
         if self.use_mutants and tests and tests["passed"]:
             generated = mutants.generate(self.repo, base, commit)
             if generated:
@@ -894,6 +898,7 @@ class Run:
         outside = None
         findings, commit, checked, verdict = [], base, None, None
         pending_verification = None
+        told = set()  # checks already told they fail the same way on the base commit (#373)
         claims = {}
         last_survivors = []
         cut = False
@@ -1172,7 +1177,8 @@ class Run:
             ):
                 if not outcome or outcome["passed"]:
                     continue
-                tail = outcome["tail"]
+                tail, on_base = outcome["tail"], outcome.get("base")
+                found = None
                 if source == "tests" and outcome.get("container"):
                     code = "checks_container_unreachable"
                 elif outcome.get("env_error"):
@@ -1182,20 +1188,52 @@ class Run:
                         else "verification_environment_failed"
                     )
                 elif outcome.get("preexisting"):
-                    code = (
-                        "preexisting_test_failure"
-                        if source == "tests"
-                        else "preexisting_verification_failure"
-                    )
+                    if outcome["ran"] or on_base["ran"]:
+                        code = (
+                            "preexisting_test_failure"
+                            if source == "tests"
+                            else "preexisting_verification_failure"
+                        )
+                    else:
+                        code = (
+                            "checks_environment_failed"
+                            if source == "tests"
+                            else "verification_environment_failed"
+                        )
+                    if source not in told and _tail_touches_changed(tail, changed, self.repo):
+                        told.add(source)
+                        found = (
+                            f"The {label} fails after your change the same way it fails on the "
+                            f"base commit (`{outcome['command']}`). If your change was meant to "
+                            f"fix it, it has not:\n{tail[-2000:]}"
+                        )
                 else:
                     code = "tests_failed" if source == "tests" else "verification_failed"
+                    failed_check = failed_check or label
+                    new = outcome.get("new_failures")
+                    if on_base and not on_base["passed"] and new and on_base["failed"]:
+                        shown = [ln for ln in tail.splitlines() if any(t in ln for t in new)]
+                        found = (
+                            f"The {label} has {len(new)} new failing test(s) on your change "
+                            f"(`{outcome['command']}`): {', '.join(new[:20])}. "
+                            f"{len(outcome['failed']) - len(new)} other failure(s) also occur "
+                            "on the base commit, before your change.\n" + "\n".join(shown)[-2000:]
+                        )
+                    elif on_base and not on_base["passed"]:
+                        found = (
+                            f"The {label} fails on your change (`{outcome['command']}`); it also "
+                            "fails on the base commit, differently. The end of the base output:\n"
+                            f"{on_base['tail'][-1000:]}\nOn your change:\n{tail[-2000:]}"
+                        )
+                    else:
+                        found = (
+                            f"The {label} fails on your change (`{outcome['command']}`):\n"
+                            f"{tail[-2000:]}"
+                        )
+                if found:
                     if source == "verification":
                         pending_verification = verification
-                    failed_check = failed_check or label
-                    findings.append(
-                        f"The {label} fails on your change (`{outcome['command']}`):\n"
-                        f"{tail[-2000:]}"
-                    )
+                    findings.append(found)
                     sources.append(source)
                 self.note(Stop(code, tail[-300:]))
             if checked and checked["mutants"]:
@@ -1324,6 +1362,11 @@ class Run:
             for k in ("command", "exit", "passed", "env_error", "seconds", "container")
         }
         summary["preexisting"] = outcome.get("preexisting", False)
+        if on_base := outcome.get("base"):
+            summary["base"] = {k: on_base[k] for k in ("passed", "exit", "seconds")}
+            summary["failed"] = outcome["failed"][:20]
+            summary["new_failures"] = outcome["new_failures"][:20]
+            summary["ran"] = outcome["ran"]
         if "source" in outcome:
             summary["source"] = outcome["source"]
         return summary

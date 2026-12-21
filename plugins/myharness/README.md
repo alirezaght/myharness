@@ -69,9 +69,11 @@ Prerequisites: `git` and Python 3.13 or later.
      checks (cycles, reversed dependencies, cross-module private access, mixed I/O in pure
      modules), coordination checks, and static test-quality checks—hand their finds to the review
      as cited questions.
-   - In parallel, Harness runs the scoped delivered tests on a frozen copy (linking top-level and
-     nested `node_modules`/`.venv`, classifying missing test tooling or untouched pre-existing
-     base failures as advisory) and asks one fresh, tool-less reviewer on a different model. Large
+   - In parallel, Harness runs the scoped delivered tests on a frozen copy (a throwaway Git
+     repository at the captured commit, linking top-level and nested `node_modules`/`.venv`,
+     classifying missing test tooling as advisory) and asks one fresh, tool-less reviewer on a
+     different model. A failing check is run once on the base commit: a failure that occurs there
+     the same way is a note, and only failing tests the base does not have go to the writer. Large
      diffs are prioritized production-first and split into parallel review batches; round-2
      re-reviews send only the correction diff plus a whole-change summary. Mutants run too, only
      with `harness run --mutants` (reusing one frozen copy per worker and targeting covering tests).

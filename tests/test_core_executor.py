@@ -2106,7 +2106,8 @@ def test_untouched_frozen_copy_failure_is_advisory_and_starts_no_correction(repo
     result = Run(store, task, r, executable=str(repo["fake"]), home=repo["home"]).execute()
     assert result["rounds"] == 1, "untouched frozen-copy failure must not start a correction round"
     assert result["open_findings"] == []
-    assert "preexisting_test_failure" in {n["code"] for n in result["notes"]}
+    # the same build error on base, and no test ran on either side (#373)
+    assert "checks_environment_failed" in {n["code"] for n in result["notes"]}
     assert "tests_failed" not in {n["code"] for n in result["notes"]}
 
 
@@ -2293,7 +2294,8 @@ def test_heavy_build_already_verified_by_writer_is_not_rerun_or_sent_to_reviewer
     codes = {n["code"] for n in result["notes"]}
     if masked_history:
         assert sentinel.exists() and not result["verification"]["passed"]
-        assert "verification_failed" in codes and "heavy_build_not_rerun" not in codes
+        # the build fails the same way on base, and runs no test there either (#373)
+        assert "verification_environment_failed" in codes and "heavy_build_not_rerun" not in codes
     else:
         assert not sentinel.exists(), "checks must not re-run a heavy build the writer verified"
         assert result["verification"]["passed"] and result["verification"]["source"] == "writer"
