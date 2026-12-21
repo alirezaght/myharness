@@ -519,12 +519,13 @@ def test_recall_surfaces_and_ranks_developer_outcomes_across_tasks(repo):
     context.remember(store, repo, t2, store.get(t2)["spec"], res2, [])
 
     # Without manually calling `harness evolve`, writer_packet classifies candidate tasks live:
-    # t2 matches HEAD (`kept`), while t1's file was replaced by t2 (`edited by developer`).
+    # t2 is committed as delivered (`kept`); no commit or file holds t1's line (`reverted`).
     later = store.create("Change the quantity adjustment limit again.")
     text, _ = context.writer_packet(store, repo, c2, store.get(later)["spec"], later)
     assert f"[decision, writer, proposed, task {t2}, kept]" in text
     assert (
-        f"[decision, writer, proposed, task {t1}, edited by developer, file changed since]" in text
+        f"[decision, writer, proposed, task {t1}, reverted by developer, file changed since]"
+        in text
     )
 
     # A task whose newly-added file is later deleted is classified as `reverted` (not `edited`).

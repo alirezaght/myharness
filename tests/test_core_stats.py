@@ -138,11 +138,15 @@ def test_stats_counts_status_notes_review_rounds_and_usage(tmp_path, state, caps
     evolve._ensure(store)
     with store._db() as db:
         db.executemany(
-            "insert into evolve_signals values (?,1,'risk',?,'x.py',1,?,0)",
-            [(a, "n_plus_one", 1), (c, "n_plus_one", 0), (old, "n_plus_one", 1)],
+            "insert into evolve_signals values (?,1,'risk',?,'x.py',1,?,0,?)",
+            [
+                (t, "n_plus_one", agreed, evolve.AGREEMENT_RULE)
+                for t, agreed in ((a, 1), (c, 0), (old, 1))
+            ],
         )
         db.executemany(
-            "insert into evolve_outcomes values (?,'abc',?,1.0,0)",
+            "insert into evolve_outcomes (task, commit_sha, outcome, overlap, checked_at) "
+            "values (?,'abc',?,1.0,0)",
             [(a, "kept"), (b, "edited"), (old, "reverted")],
         )
 
@@ -173,8 +177,8 @@ def test_stats_counts_status_notes_review_rounds_and_usage(tmp_path, state, caps
         tokens_by_part=dict(input=0.5, cache_write=0.1, cache_read=0.28, output=0.12),
         tokens_per_approved_run=500,
     )
-    assert report["signals"] == {"n_plus_one": dict(fires=2, agreed=1)}
-    assert report["outcomes"] == dict(kept=1, edited=1, reverted=0, uncommitted=0)
+    assert report["signals"] == {"n_plus_one": dict(fires=2, judged=2, agreed=1)}
+    assert report["outcomes"] == dict(kept=1, edited=1, reverted=0, uncommitted=0, final=0)
     assert report["by_version"] == {
         "0.5.31": dict(approved=2, needs_attention=1, stopped=1),
         "unknown": dict(approved=0, needs_attention=1, stopped=0),
