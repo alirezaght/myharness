@@ -20,6 +20,7 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
+from .. import __version__
 from . import (
     architecture,
     capture,
@@ -323,6 +324,20 @@ class Run:
         if not hasattr(self, "_progress"):
             self._progress = progress.Progress(self.folder, meta=self.progress_meta)
         return self._progress
+
+    def used(self):
+        """What the run used (#372): after a fallback, the model each session ended on."""
+        reviewer = self.reviewers[-1] if self.reviewers else self.make_reviewer(0)
+        unavailable = bool(self.review_limitation)
+        return dict(
+            harness_version=__version__,
+            host=self.writer.host,
+            reviewer_host=reviewer.host,
+            writer_model=self.writer.model or "default",
+            writer_effort=self.writer.effort,
+            reviewer_model=None if unavailable else reviewer.model or "default",
+            reviewer_effort=None if unavailable else reviewer.effort,
+        )
 
     def graph(self, commit):
         """Cached `context.Graph` for `commit` within this run (#321)."""
@@ -827,6 +842,7 @@ class Run:
                 dict(
                     task=self.task,
                     **self.identity,
+                    **self.used(),
                     status="stopped",
                     round=getattr(self, "current_round", None),
                     seconds=round(time.monotonic() - self.started, 3),
@@ -1324,6 +1340,7 @@ class Run:
                 total_bd[k] += v
         result = dict(
             **self.identity,
+            **self.used(),
             task=self.task,
             status=status,
             head=getattr(self, "start_head", None),

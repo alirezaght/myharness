@@ -143,6 +143,10 @@ harness evolve --propose           # Evaluate candidates and record proposals
 harness evolve --propose --branch  # Also create review branches for eligible repo proposals
 ```
 
+`harness stats [--all] [--since DAYS] [--json]` reads the recorded runs back, read-only: runs by
+status, note codes, review coverage, rounds, token and time use, signals, outcomes, and runs by
+Harness version and host. It prints codes, counts and rates only, never request or finding text.
+
 ## Run details
 
 - **Cause-first writer:** One least-privilege writer finds the cause first and makes the smallest

@@ -1,5 +1,5 @@
 """Harness command line: `intake` (prompt hook), `record`, `run`, `wait`, `watch`, `view`,
-`amend`, `status`, `context`.
+`amend`, `status`, `context`, `stats`.
 
 `run` starts the task in a detached worker (its own process group, logging to the task folder)
 and waits for it up to `--wait` seconds, so a run is never cut short by the caller's own command
@@ -23,7 +23,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import diagram, evolve, hosts, progress
+from . import diagram, evolve, hosts, progress, rollup
 from .executor import ROUNDS, Run, compact
 from .stops import Stop
 from .store import Store, git_dir, repository_of, task_index
@@ -547,6 +547,11 @@ def main(argv=None):
     ev.add_argument("--min-demote", type=int, default=evolve.DEFAULT_MIN_DEMOTE)
     ev.add_argument("--max-agreement", type=float, default=evolve.DEFAULT_MAX_AGREEMENT)
     ev.add_argument("--json", action="store_true")
+    st = sub.add_parser("stats", help="roll up the recorded runs: codes, counts and rates")
+    st.add_argument("--repository", type=Path)
+    st.add_argument("--all", action="store_true", help="every repository in the task index")
+    st.add_argument("--since", type=int, metavar="DAYS", help="only tasks of the last DAYS days")
+    st.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     if args.cmd == "intake":
         return intake(sys.stdin.read(), args.plain, args.antigravity)
@@ -565,10 +570,14 @@ def main(argv=None):
         print(f"live view: {url}")
         return 0
     task_id = getattr(args, "task", None)
-    reading = args.cmd in ("wait", "watch", "status", "diagram")
+    reading = args.cmd in ("wait", "watch", "status", "diagram", "stats")
     try:
         # A recorded task runs in the repository it was recorded in, wherever this was started.
         where = (args.repository or (task_id and repository_of(task_id)) or Path.cwd()).resolve()
+        if args.cmd == "stats":
+            report = rollup.collect(where, args.all, args.since)
+            print(json.dumps(report) if args.json else rollup.text(report))
+            return 0
         store = Store(where, read_only=reading)
         repo = store.repo  # always the top level: a run started in a subdirectory sees it all
         if args.cmd == "record":

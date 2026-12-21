@@ -1,0 +1,191 @@
+"""`harness stats` (#372): codes, counts and rates over the finished runs a store recorded.
+
+Stores are opened read-only and nothing is written. No request text, finding text, file path or
+diff leaves this module; it makes no model or network call.
+"""
+
+import json
+import math
+import statistics
+import time
+from collections import Counter, defaultdict
+
+from .stops import Stop
+from .store import Store, task_index
+
+FINISHED = ("approved", "needs_attention", "stopped")
+REVIEW_NOTES = ("review_partial", "reviewer_fallback", "review_unverified")
+PARTS = ("input", "cache_write", "cache_read", "output")
+
+
+def stores(where, everywhere=False):
+    """The store of `where`, or with `everywhere` every indexed repository's store, each once."""
+    if not everywhere:
+        return [Store(where, read_only=True)]
+    index = task_index()
+    repositories = set()
+    for entry in index.iterdir() if index.is_dir() else ():
+        try:
+            repositories.add(entry.read_text().strip())
+        except OSError:
+            continue
+    found = {}
+    for repository in sorted(repositories):
+        try:
+            store = Store(repository, read_only=True)
+        except (Stop, OSError):
+            continue  # the repository or its store no longer exists
+        found.setdefault(store.path, store)
+    return list(found.values())
+
+
+def _rows(store, since):
+    query = "select id, status, result from tasks where status in (?,?,?) and result is not null"
+    params = list(FINISHED)
+    if since is not None:
+        query += " and created >= ?"
+        params.append(time.time() - since * 86400)
+    with store._db() as db:
+        rows = db.execute(query, params).fetchall()
+        tables = {name for (name,) in db.execute("select name from sqlite_master")}
+        signals = (
+            db.execute("select task, rule, agreed from evolve_signals").fetchall()
+            if "evolve_signals" in tables
+            else []
+        )
+        outcomes = (
+            db.execute("select task, outcome from evolve_outcomes").fetchall()
+            if "evolve_outcomes" in tables
+            else []
+        )
+    return rows, signals, outcomes
+
+
+def _spread(values):
+    if not values:
+        return dict(median=None, p90=None)
+    ordered = sorted(values)
+    return dict(median=statistics.median(ordered), p90=ordered[math.ceil(0.9 * len(ordered)) - 1])
+
+
+def _shares(counts):
+    total = sum(counts.values())
+    return {key: round(n / total, 3) if total else None for key, n in counts.items()}
+
+
+def collect(where, everywhere=False, since=None):
+    statuses = Counter()
+    notes = defaultdict(Counter)
+    review = Counter(with_verdict=0, without_verdict=0, **dict.fromkeys(REVIEW_NOTES, 0))
+    rounds, multi = Counter(), Counter(runs=0, approved=0)
+    tokens, seconds = [], []
+    roles, parts = Counter(writer=0, reviewer=0), Counter(dict.fromkeys(PARTS, 0))
+    signals = defaultdict(Counter)
+    outcomes = Counter(kept=0, edited=0, reverted=0, uncommitted=0)
+    by_version, by_host = defaultdict(Counter), defaultdict(Counter)
+    for store in stores(where, everywhere):
+        rows, fired, classified = _rows(store, since)
+        counted = set()
+        for task, status, raw in rows:
+            try:
+                res = json.loads(raw)
+            except ValueError:
+                continue
+            counted.add(task)
+            statuses[status] += 1
+            codes = {n.get("code") for n in res.get("notes") or [] if isinstance(n, dict)}
+            for code in codes - {None}:
+                notes[code][status] += 1
+            review["with_verdict" if res.get("review") else "without_verdict"] += 1
+            for code in REVIEW_NOTES:
+                review[code] += code in codes
+            n = res.get("rounds", res.get("round"))
+            rounds[str(n) if n is not None else "unknown"] += 1
+            if isinstance(n, int) and n >= 2:
+                multi["runs"] += 1
+                multi["approved"] += status == "approved"
+            usage = res.get("usage")
+            if usage:
+                tokens.append(usage.get("tokens", 0))
+                for role, session in (usage.get("sessions") or {}).items():
+                    roles["writer" if role == "writer" else "reviewer"] += session.get("tokens", 0)
+                for part in PARTS:
+                    parts[part] += (usage.get("breakdown") or {}).get(part, 0)
+            if res.get("seconds") is not None:
+                seconds.append(res["seconds"])
+            by_version[str(res.get("harness_version") or "unknown")][status] += 1
+            by_host[str(res.get("host") or "unknown")][status] += 1
+        for task, rule, agreed in fired:
+            if task in counted:
+                signals[rule]["fires"] += 1
+                signals[rule]["agreed"] += int(bool(agreed))
+        for task, outcome in classified:
+            if task in counted and outcome in outcomes:
+                outcomes[outcome] += 1
+    approved = statuses["approved"]
+    return dict(
+        runs=dict(total=sum(statuses.values()), **{s: statuses[s] for s in FINISHED}),
+        notes={code: {s: c[s] for s in FINISHED} for code, c in sorted(notes.items())},
+        review=dict(review),
+        rounds=dict(
+            by_rounds=dict(sorted(rounds.items())),
+            two_or_more=multi["runs"],
+            two_or_more_approved=multi["approved"],
+        ),
+        usage=dict(
+            tokens_per_run=_spread(tokens),
+            seconds_per_run=_spread(seconds),
+            tokens_by_role=_shares(roles),
+            tokens_by_part=_shares(parts),
+            tokens_per_approved_run=round(sum(tokens) / approved) if approved else None,
+        ),
+        signals={rule: dict(c) for rule, c in sorted(signals.items())},
+        outcomes=dict(outcomes),
+        by_version={v: {s: c[s] for s in FINISHED} for v, c in sorted(by_version.items())},
+        by_host={h: {s: c[s] for s in FINISHED} for h, c in sorted(by_host.items())},
+    )
+
+
+def text(report):
+    """The same numbers as short aligned lines."""
+    lines = []
+
+    def row(label, *cells):
+        lines.append(f"  {label:<28}" + "".join(f"{cell!s:>18}" for cell in cells))
+
+    def by_status(title, groups):
+        lines.append(title)
+        row("", *FINISHED)
+        for key, counts in groups.items():
+            row(key, *(counts[s] for s in FINISHED))
+
+    lines.append("runs")
+    for key, n in report["runs"].items():
+        row(key, n)
+    by_status("notes (runs carrying each code)", report["notes"])
+    lines.append("review")
+    for key, n in report["review"].items():
+        row(key, n)
+    lines.append("rounds")
+    for key, n in report["rounds"]["by_rounds"].items():
+        row(f"{key} round(s)", n)
+    rounds = report["rounds"]
+    row("two or more, approved", f"{rounds['two_or_more_approved']}/{rounds['two_or_more']}")
+    usage = report["usage"]
+    lines.append("usage")
+    row("", "median", "p90")
+    for key in ("tokens_per_run", "seconds_per_run"):
+        row(key, usage[key]["median"], usage[key]["p90"])
+    for key in ("tokens_by_role", "tokens_by_part"):
+        row(key, *(f"{k} {v}" for k, v in usage[key].items()))
+    row("tokens_per_approved_run", usage["tokens_per_approved_run"])
+    lines.append("signals")
+    row("", "fires", "agreed")
+    for rule, c in report["signals"].items():
+        row(rule, c["fires"], c["agreed"])
+    lines.append("outcomes")
+    for key, n in report["outcomes"].items():
+        row(key, n)
+    by_status("by_version", report["by_version"])
+    by_status("by_host", report["by_host"])
+    return "\n".join(lines)
