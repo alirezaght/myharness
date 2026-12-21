@@ -270,6 +270,7 @@ the Codex skill's launcher:
 | `harness diagram [task]` | explain behavior and verification. Use `--flow` for file relationships, `--mermaid` for the graph export or `--json` for the snapshot |
 | `harness evolve [--report\|--propose [--branch]\|--reject ID]` | mine recurring findings & noisy checks; propose verified repo-local or core rules |
 | `harness status [task]` | the stored result of a task |
+| `harness stats [--all] [--since DAYS] [--json]` | read-only roll-up of recorded runs: status, note codes, review coverage, rounds, usage, signals, outcomes, by version and host |
 | `harness context [task]` | the context packet a writer would get (request on stdin without a task) |
 | `harness run --mutants` | also run fast worker-reused, test-targeted diff mutants |
 | `harness run --no-context` | run without the context graph (for comparison) |
