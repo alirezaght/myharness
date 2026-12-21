@@ -122,7 +122,7 @@ rule proposals. These features map to Nixon Kurian's levels.
 | Level | What Harness does |
 | --- | --- |
 | 1 · Within a run | Sends actionable findings back to the same writer if a correction round remains. |
-| 2 · Across tasks | Saves clarifications, decisions, and findings from captured changes for later tasks on the same file or package. Recalled entries indicate when the file has changed. |
+| 2 · Across tasks | Saves clarifications, decisions, and findings from captured changes for later tasks on the same file or package. Recalled entries indicate when the file has changed. Each write prunes the memory to a cap per file and per repository, resolved findings first; the developer's decisions are kept. |
 | 3 · Harness changes (partial) | Runs `harness evolve` offline in code to mine recurring reviewer findings and static checks with low reviewer agreement. It can replay candidate regex checks on captured diffs and record proposals. |
 
 `harness evolve` reports whether changes were kept, edited, reverted, or left uncommitted.
@@ -144,8 +144,9 @@ harness evolve --propose --branch  # Also create review branches for eligible re
 ```
 
 `harness stats [--all] [--since DAYS] [--json]` reads the recorded runs back, read-only: runs by
-status, note codes, review coverage, rounds, token and time use, signals, outcomes, and runs by
-Harness version and host. It prints codes, counts and rates only, never request or finding text.
+status, note codes, review coverage, rounds, token and time use, signals, outcomes, memory rows by
+kind, and runs by Harness version and host. It prints codes, counts and rates only, never request
+or finding text.
 
 ## Run details
 

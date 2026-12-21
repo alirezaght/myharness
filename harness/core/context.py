@@ -13,7 +13,8 @@ Governance:
 - freshness: facts are cached by blob hash, so a changed file is read again; memory recorded
   against a file that has changed since is labelled as such;
 - access: only tracked files are read; secret-like paths and vendored folders never are;
-- budget: each packet has a size budget, and what was given is saved with the task.
+- budget: each packet has a size budget, and what was given is saved with the task; memory is
+  pruned where it is written, to a cap per file and per repository.
 
 The writer's packet comes before its first edit: the code, tests, decisions and earlier findings
 most related to the request. The reviewer's packet comes with each review: what the diff relies on
@@ -861,6 +862,23 @@ class Graph:
 
 
 # -- memory (written back after a run) ----------------------------------------------------------
+# Memory is bounded where it is written (#375). Recall shows 8 rows of the newest 500 it reads and
+# one run writes about 15 rows on a file at most: a file keeps its last few runs, a repository
+# four times what one recall reads. A resolved finding is a problem already fixed, so it goes
+# after a quarter of a year whatever the caps say.
+MEMORY_PER_FILE = 40
+MEMORY_PER_REPOSITORY = 2_000
+RESOLVED_FINDING_DAYS = 90
+# What pruning may remove, least valuable first: resolved findings, then changes and the writer's
+# accounts, then findings still open. Every other row has no rank and is never removed: a
+# developer's decision, and any kind or source this code does not know.
+_REMOVAL_RANK = """case
+  when m.kind = 'finding' and m.status = 'resolved' then 0
+  when m.kind = 'change' or (m.kind = 'decision' and m.source = 'writer') then 1
+  when m.kind = 'finding' then 2 end"""
+_OF_FILE = "m.id in (select memory_id from context_memory_paths where scope = 'file' and path = ?)"
+
+
 def _parent_dirs(paths):
     """Non-root parent directories of `paths` (for package-level memory recall, #321)."""
     dirs = set()
@@ -891,10 +909,59 @@ def _ensure(store):
             )
 
 
+def prune(store, paths=()):
+    """Bound the memory after a write (#375); returns the number of rows removed. Resolved
+    findings past the age limit go; then, for each file in `paths` (the files the written rows
+    name) and for the repository, the rows beyond the cap go, least valuable first and within one
+    rank those of a task the developer reverted, then the oldest. A row counts for every file it
+    names and is removed whole, with its path index rows. A read-only store is left alone."""
+    if store.read_only:
+        return 0
+    with store._db() as db:
+        db.execute("begin immediate")  # worktrees share the store: count and remove in one state
+        kept_last = ""  # a store that never judged an outcome has no table of them
+        if db.execute(
+            "select 1 from sqlite_master where type = 'table' and name = 'evolve_outcomes'"
+        ).fetchone():
+            kept_last = (
+                "not exists (select 1 from evolve_outcomes o "
+                "where o.task = m.task and o.outcome = 'reverted'), "
+            )
+
+        def beyond(scope, cap, *params):
+            (held,) = db.execute(
+                f"select count(*) from context_memory m where {scope}", params
+            ).fetchone()
+            if held <= cap:
+                return 0
+            return db.execute(
+                "delete from context_memory where id in (select m.id from context_memory m "
+                f"where {scope} and ({_REMOVAL_RANK}) is not null "
+                f"order by {_REMOVAL_RANK}, {kept_last}m.created, m.id limit ?)",
+                (*params, held - cap),
+            ).rowcount
+
+        removed = db.execute(
+            "delete from context_memory "
+            "where kind = 'finding' and status = 'resolved' and created < ?",
+            (time.time() - RESOLVED_FINDING_DAYS * 86400,),
+        ).rowcount
+        for path in sorted(set(paths)):
+            removed += beyond(_OF_FILE, MEMORY_PER_FILE, path)
+        removed += beyond("1", MEMORY_PER_REPOSITORY)
+        if removed:  # an index row left behind would attach to the next row given the same id
+            db.execute(
+                "delete from context_memory_paths "
+                "where memory_id not in (select id from context_memory)"
+            )
+    return removed
+
+
 def remember(store, repo, task, spec, result, raised):
     """Record what this run teaches later tasks: the change, the developer's clarifications, the
     writer's CHANGE block, and every finding raised (resolved or still open). `raised` holds
-    (source, text, review kind or None). Returns the number of items written."""
+    (source, text, review kind or None). The memory is pruned after the write. Returns the number
+    of items written."""
     _ensure(store)
     commit = result.get("commit")
     files = result.get("files") or []
@@ -958,6 +1025,10 @@ def remember(store, repo, task, spec, result, raised):
                 "insert into context_memory_paths (memory_id, path, scope) values (?,?,?)",
                 index_rows,
             )
+    try:
+        prune(store, {p for _, paths in rows for p in paths})
+    except Exception as exc:  # the items are written: the caller notes this like any memory error
+        raise RuntimeError(f"{len(rows)} item(s) written, memory not pruned: {exc}") from exc
     return len(rows)
 
 
