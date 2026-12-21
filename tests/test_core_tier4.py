@@ -396,7 +396,7 @@ def test_evolve_breaks_down_outcomes_by_intake_route(tmp_path, monkeypatch):
 
     # 3. Assumed task -> developer edited the delivered file before committing
     t_asm = store.create("Assumed task")
-    (repo / "tuned.py").write_text("MODE = 'default'\n")
+    (repo / "tuned.py").write_text("MODE = 'default'\nLEVEL = 1\n")
     git(repo, "add", "tuned.py")
     git(repo, "commit", "-qm", "assumed candidate")
     c_asm = git(repo, "rev-parse", "HEAD")
@@ -413,8 +413,10 @@ def test_evolve_breaks_down_outcomes_by_intake_route(tmp_path, monkeypatch):
             findings=[],
         ),
     )
-    (repo / "tuned.py").write_text("MODE = 'custom'\n")
-    git(repo, "commit", "-qam", "developer tuned assumed default")
+    git(repo, "reset", "-q", "--hard", c_ans)  # the capture is not on a branch
+    (repo / "tuned.py").write_text("MODE = 'custom'\nLEVEL = 1\n")
+    git(repo, "add", "tuned.py")
+    git(repo, "commit", "-qm", "developer tuned assumed default")
 
     report = evolve.mine(store, repo)
     by_intake = report["outcomes"]["by_intake"]

@@ -10,6 +10,7 @@ import statistics
 import time
 from collections import Counter, defaultdict
 
+from .evolve import AGREEMENT_RULE
 from .stops import Stop
 from .store import Store, task_index
 
@@ -48,13 +49,28 @@ def _rows(store, since):
     with store._db() as db:
         rows = db.execute(query, params).fetchall()
         tables = {name for (name,) in db.execute("select name from sqlite_master")}
+
+        def column(table, name, default):  # stores read-only may predate the column (#375)
+            return (
+                name
+                if any(r[1] == name for r in db.execute(f"pragma table_info({table})"))
+                else default
+            )
+
         signals = (
-            db.execute("select task, rule, agreed from evolve_signals").fetchall()
+            db.execute(
+                f"select task, rule, agreed, {column('evolve_signals', 'agreement_rule', 1)} = ? "
+                "from evolve_signals",
+                (AGREEMENT_RULE,),
+            ).fetchall()
             if "evolve_signals" in tables
             else []
         )
         outcomes = (
-            db.execute("select task, outcome from evolve_outcomes").fetchall()
+            db.execute(
+                f"select task, outcome, {column('evolve_outcomes', 'final', 0)} "
+                "from evolve_outcomes"
+            ).fetchall()
             if "evolve_outcomes" in tables
             else []
         )
@@ -80,8 +96,8 @@ def collect(where, everywhere=False, since=None):
     rounds, multi = Counter(), Counter(runs=0, approved=0)
     tokens, seconds = [], []
     roles, parts = Counter(writer=0, reviewer=0), Counter(dict.fromkeys(PARTS, 0))
-    signals = defaultdict(Counter)
-    outcomes = Counter(kept=0, edited=0, reverted=0, uncommitted=0)
+    signals = defaultdict(lambda: Counter(fires=0, judged=0, agreed=0))
+    outcomes = Counter(kept=0, edited=0, reverted=0, uncommitted=0, final=0)
     by_version, by_host = defaultdict(Counter), defaultdict(Counter)
     for store in stores(where, everywhere):
         rows, fired, classified = _rows(store, since)
@@ -115,13 +131,16 @@ def collect(where, everywhere=False, since=None):
                 seconds.append(res["seconds"])
             by_version[str(res.get("harness_version") or "unknown")][status] += 1
             by_host[str(res.get("host") or "unknown")][status] += 1
-        for task, rule, agreed in fired:
+        for task, rule, agreed, judged in fired:
             if task in counted:
                 signals[rule]["fires"] += 1
-                signals[rule]["agreed"] += int(bool(agreed))
-        for task, outcome in classified:
+                if judged:  # agreement judged under an earlier rule is not comparable
+                    signals[rule]["judged"] += 1
+                    signals[rule]["agreed"] += int(bool(agreed))
+        for task, outcome, final in classified:
             if task in counted and outcome in outcomes:
                 outcomes[outcome] += 1
+                outcomes["final"] += int(bool(final))
     approved = statuses["approved"]
     return dict(
         runs=dict(total=sum(statuses.values()), **{s: statuses[s] for s in FINISHED}),
@@ -180,9 +199,9 @@ def text(report):
         row(key, *(f"{k} {v}" for k, v in usage[key].items()))
     row("tokens_per_approved_run", usage["tokens_per_approved_run"])
     lines.append("signals")
-    row("", "fires", "agreed")
+    row("", "fires", "judged", "agreed")
     for rule, c in report["signals"].items():
-        row(rule, c["fires"], c["agreed"])
+        row(rule, c["fires"], c["judged"], c["agreed"])
     lines.append("outcomes")
     for key, n in report["outcomes"].items():
         row(key, n)

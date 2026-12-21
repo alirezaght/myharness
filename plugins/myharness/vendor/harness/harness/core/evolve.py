@@ -22,7 +22,7 @@ from . import files as classify
 from . import risk
 from .capture import git
 from .coordination import added_lines
-from .store import Store, task_index
+from .store import Store, task_index, toplevel
 
 EVOLVE_SCHEMA = """
 create table if not exists evolve_signals (
@@ -35,6 +35,25 @@ create table if not exists evolve_history (
   id text primary key, scope text not null, action text not null, key text not null,
   status text not null, branch text, detail text not null, created real not null);
 """
+# Columns added after the tables first shipped; rows recorded before keep the default (#375).
+ADDED_COLUMNS = (
+    ("evolve_signals", "agreement_rule", "integer not null default 1"),
+    ("evolve_outcomes", "final", "integer not null default 0"),
+    ("evolve_outcomes", "edit_added", "integer"),
+    ("evolve_outcomes", "edit_removed", "integer"),
+)
+# 1: any finding naming the file, its base name or the symbol; 2: a finding about the same place.
+AGREEMENT_RULE = 2
+NEAR_LINES = 3
+# The finding kinds that agree with a whole-file signal of each family.
+FITTING_KINDS = {
+    "slop": {"remove", "reuse"},
+    "arch": {"remove", "reuse"},
+    "risk": {"risk"},
+    "tq": {"requirement"},
+}
+KEPT_SHARE = 0.9
+COMMITS_PER_READ = 16  # later commits read per batch; the first containing the result stops
 
 # Surfaces that `harness evolve` must NEVER propose edits to (#314).
 IMMUTABLE_PREFIXES = ("benchmarks/",)
@@ -52,6 +71,7 @@ DEFAULT_MIN_DEMOTE = 5
 DEFAULT_MAX_AGREEMENT = 0.20
 DEFAULT_MAX_FALSE_ALARM = 0.15
 
+_CITE = re.compile(r"([\w./-]+\.\w+)(?::(\d+)(?:-(\d+))?)?")
 _PATH_TOKEN = re.compile(r"[\w./-]+\.(?:py|ts|tsx|js|jsx|go|rs|java|rb|cs|sql)(?::\d+)?")
 _BACKTICK = re.compile(r"`([^`]{2,60})`")
 _NUM = re.compile(r"\b\d+\b")
@@ -109,20 +129,52 @@ def _ensure(store):
     with store._db() as db:
         db.executescript(EVOLVE_SCHEMA)
 
+        def missing():
+            return [
+                (table, column, kind)
+                for table, column, kind in ADDED_COLUMNS
+                if column not in {row[1] for row in db.execute(f"pragma table_info({table})")}
+            ]
+
+        if missing():  # the write lock is taken only by the one call that migrates
+            db.execute("begin immediate")
+            for table, column, kind in missing():
+                db.execute(f"alter table {table} add column {column} {kind}")
+
 
 # -- telemetry: signal agreement ledger ----------------------------------------------------------
-def _finding_agrees(item, findings):
-    """Whether any reviewer finding in the same round agrees with static alarm `item`."""
+def _unless_path(match, path):
+    """A blank for a cited file (so a symbol is not found inside a path), else the text itself:
+    a dotted name such as `Shop.restock` is how a finding names a symbol."""
+    cited = match.group(1)
+    own = cited == path or path.endswith("/" + cited)
+    is_path = own or "/" in cited or _PATH_TOKEN.fullmatch(cited)
+    return " " if is_path else match.group(0)
+
+
+def _finding_agrees(source, item, findings):
+    """Whether a reviewer finding of the same round is about the place of static alarm `item`: it
+    cites the file and names the symbol or a line near the alarm's; for a whole-file alarm, it
+    cites the file and is of a kind that fits the alarm's family."""
     path = str(item.get("path") or "")
-    name = PurePosixPath(path).name if path else ""
-    sym = str(item.get("symbol") or "")
+    symbol = str(item.get("symbol") or "").rpartition(".")[2]
+    line = int(item.get("line") or 0)
+    named = symbol and re.compile(rf"(?<![\w$]){re.escape(symbol)}(?![\w$])")
     for f in findings or ():
         text = f.get("text", "") if isinstance(f, dict) else str(f)
-        if path and path in text:
+        kind = f.get("kind") if isinstance(f, dict) else None
+        cited = [
+            (int(first), int(last or first)) if first else None
+            for cited_path, first, last in _CITE.findall(text)
+            if path and (cited_path == path or path.endswith("/" + cited_path))
+        ]
+        if not cited:
+            continue
+        if named and named.search(_CITE.sub(lambda m: _unless_path(m, path), text)):
             return True
-        if len(name) >= 4 and name in text:
+        if line and any(c and c[0] - NEAR_LINES <= line <= c[1] + NEAR_LINES for c in cited):
             return True
-        if len(sym) >= 3 and sym in text:
+        if not symbol and not line and kind in FITTING_KINDS.get(source, ()):
             return True
     return False
 
@@ -147,44 +199,113 @@ def record_signals(
             rule = item.get("rule") or f"{source}.{item.get('kind', 'unknown')}"
             path = str(item.get("path") or "")
             line = int(item.get("line") or 0)
-            agreed = 1 if _finding_agrees(item, findings) else 0
-            rows.append((task, int(round_), source, rule, path, line, agreed, now))
+            agreed = 1 if _finding_agrees(source, item, findings) else 0
+            rows.append((task, int(round_), source, rule, path, line, agreed, now, AGREEMENT_RULE))
     if not rows:
         return 0
     with store._db() as db:
         db.executemany(
-            "insert into evolve_signals (task, round, source, rule, path, line, agreed, created) "
-            "values (?,?,?,?,?,?,?,?)",
+            "insert into evolve_signals "
+            "(task, round, source, rule, path, line, agreed, created, agreement_rule) "
+            "values (?,?,?,?,?,?,?,?,?)",
             rows,
         )
     return len(rows)
 
 
 # -- telemetry: developer keep / edit / revert tracking ------------------------------------------
-def _blob(repo, rev, path):
-    try:
-        return git(repo, "rev-parse", f"{rev}:{path}").strip()
-    except (OSError, subprocess.SubprocessError):
-        return None
+def _versions(repo, revs, files):
+    """{rev: {path: Counter of its lines}} read in one `git cat-file --batch`; missing is empty."""
+    pairs = [(rev, path) for rev in revs for path in files]
+    out = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        cwd=repo,
+        input="".join(f"{rev}:{path}\n" for rev, path in pairs).encode(),
+        capture_output=True,
+        check=True,
+        timeout=120,
+    ).stdout
+    versions, at = defaultdict(dict), 0
+    for rev, path in pairs:
+        end = out.index(b"\n", at)
+        header, at, text = out[at:end].split(), end + 1, ""
+        if header[-1] != b"missing":  # <object> <type> <size>, then the content
+            size = int(header[2])
+            text = out[at : at + size].decode("utf-8", "replace")
+            at += size + 1
+        versions[rev][path] = Counter(text.splitlines())
+    return versions
 
 
-def _file_blob(repo, path):
-    full = Path(repo) / path
-    if not full.is_file():
+def _share(evidence, captured, version):
+    """The share of the run's line changes present in `version`: an added line counts beyond the
+    capture's other copies of it, a removed line by the copies gone below the start's count."""
+    present = 0
+    for (path, text, sign), n in evidence.items():
+        have, cap = version[path][text], captured[path][text]
+        present += min(n, max(0, have - (cap - n) if sign > 0 else cap + n - have))
+    return present / sum(evidence.values())
+
+
+def _judge(repo, res, own_worktree):
+    """(commit, outcome, share, final, edit_added, edit_removed) from the evidence, or None when
+    there is none to judge by (#375)."""
+    files = [f for f in (res.get("files") or []) if f]
+    base, capture, start = res.get("base"), res.get("commit"), res.get("head")
+    if not (files and base and capture and start):
         return None
-    try:
-        return git(repo, "hash-object", str(full)).strip()
-    except (OSError, subprocess.SubprocessError):
+    if not git(repo, "for-each-ref", "--count=1", "--contains", start, "refs/heads"):
+        return None  # the run's start left every local branch: never guess
+    evidence = Counter((p, t, 1) for p, _n, t in added_lines(repo, base, capture)) or Counter(
+        (p, t, -1) for p, _n, t in added_lines(repo, capture, base)
+    )
+    if not evidence:
         return None
+    later = git(
+        repo,
+        "rev-list",
+        "--reverse",
+        "--topo-order",
+        "--ancestry-path",
+        "--branches",
+        f"^{start}",
+        "--",
+        *files,
+    ).split()
+    captured = _versions(repo, [capture], files)[capture]
+    for at in range(0, len(later), COMMITS_PER_READ):
+        chunk = later[at : at + COMMITS_PER_READ]
+        versions = _versions(repo, chunk, files)
+        for sha in chunk:
+            share = _share(evidence, captured, versions[sha])
+            if share > 0:  # the first commit containing the result decides, once
+                edit = git(repo, "diff", "--numstat", "--no-renames", capture, sha, "--", *files)
+                counts = [line.split("\t")[:2] for line in edit.splitlines()]
+                plus = sum(int(n) for n, _ in counts if n.isdigit())
+                minus = sum(int(n) for _, n in counts if n.isdigit())
+                outcome = "kept" if share >= KEPT_SHARE else "edited"
+                return sha, outcome, round(share, 2), 1, plus, minus
+    if not own_worktree:
+        return None  # another worktree's files say nothing about this run
+    here = {}
+    for path in files:
+        full = Path(repo) / path
+        text = full.read_text(encoding="utf-8", errors="replace") if full.is_file() else ""
+        here[path] = Counter(text.splitlines())
+    share = _share(evidence, captured, here)
+    if share > 0:
+        return None, "uncommitted", round(share, 2), 0, None, None
+    return None, "reverted", 0.0, 0, None, None
 
 
 def classify_outcomes(store, repo, tasks=None):
-    """Classify finished tasks as `kept`, `edited`, `reverted`, or `uncommitted` (0 tokens)."""
+    """Label finished tasks `kept` or `edited` once, at the first commit containing the result;
+    `uncommitted` and `reverted` stay provisional until such a commit appears (0 tokens)."""
     _ensure(store)
     counts = Counter()
     intake_counts = defaultdict(Counter)
     try:
-        cur_head = git(repo, "rev-parse", "HEAD").strip()
+        here = str(toplevel(repo))
     except (OSError, subprocess.SubprocessError):
         return dict(kept=0, edited=0, reverted=0, uncommitted=0, total=0, by_intake={})
 
@@ -194,69 +315,43 @@ def classify_outcomes(store, repo, tasks=None):
 
     with store._db() as db:
         query = (
-            "select id, status, result from tasks where status in ('approved', 'needs_attention') "
-            "and result is not null"
+            "select t.id, t.repo, t.result, o.outcome, o.final from tasks t "
+            "left join evolve_outcomes o on o.task = t.id "
+            "where t.status in ('approved', 'needs_attention') and t.result is not null"
         )
         params = []
         if task_filter is not None:
             marks = ",".join("?" * len(task_filter))
-            query += f" and id in ({marks})"
+            query += f" and t.id in ({marks})"
             params.extend(task_filter)
         rows = db.execute(query, params).fetchall()
 
     now = time.time()
     updates = []
-    for task_id, _status, raw in rows:
+    for task_id, ran_in, raw, outcome, final in rows:
         try:
             res = json.loads(raw)
         except ValueError:
             continue
-        files = [f for f in (res.get("files") or []) if f]
-        commit = res.get("commit")
-        base = res.get("base")
-        start_head = res.get("head")
-        if not files or not commit:
+        if not final:
+            try:
+                judged = _judge(repo, res, ran_in == here)
+            except (OSError, subprocess.SubprocessError):
+                judged = None
+            if judged:
+                outcome = judged[1]
+                updates.append((task_id, *judged, now))
+        if not outcome:
             continue
-        matched_head = matched_work = matched_base = 0
-        for p in files:
-            cap = _blob(repo, commit, p)
-            if not cap:
-                continue
-            hb = _blob(repo, cur_head, p)
-            bb = _blob(repo, base, p) if base else None
-            wb = _file_blob(repo, p)
-            if hb == cap:
-                matched_head += 1
-            if wb == cap:
-                matched_work += 1
-            if wb == bb and hb == bb:
-                matched_base += 1
-
-        total = len(files)
-        if cur_head != start_head:
-            if matched_head / total >= 0.9:
-                outcome, overlap = "kept", round(matched_head / total, 2)
-            elif matched_base == total:
-                outcome, overlap = "reverted", 0.0
-            else:
-                outcome, overlap = "edited", round(matched_head / total, 2)
-        elif matched_work / total >= 0.5:
-            outcome, overlap = "uncommitted", round(matched_work / total, 2)
-        elif matched_base == total:
-            outcome, overlap = "reverted", 0.0
-        else:
-            outcome, overlap = "edited", round(matched_work / total, 2)
-
         counts[outcome] += 1
         route = str(res.get("intake") or "unreported")
         intake_counts[route][outcome] += 1
-        updates.append((task_id, cur_head, outcome, overlap, now))
 
     if updates:
         with store._db() as db:
             db.executemany(
-                "insert or replace into evolve_outcomes "
-                "(task, commit_sha, outcome, overlap, checked_at) values (?,?,?,?,?)",
+                "insert or replace into evolve_outcomes (task, commit_sha, outcome, overlap, "
+                "final, edit_added, edit_removed, checked_at) values (?,?,?,?,?,?,?,?)",
                 updates,
             )
     by_intake = {
@@ -351,7 +446,7 @@ def mine(
     stores = _collect_stores(store, cross_repo)
 
     # 1. Aggregate per-rule signal agreement across selected stores
-    rule_stats = defaultdict(lambda: {"fires": 0, "agreed": 0, "repos": set()})
+    rule_stats = defaultdict(lambda: {"fires": 0, "judged": 0, "agreed": 0, "repos": set()})
     # 2. Aggregate reviewer findings across selected stores
     clusters = defaultdict(
         lambda: {
@@ -366,9 +461,13 @@ def mine(
     for repo_key, st in stores:
         _ensure(st)
         with st._db() as db:
-            for rule, agreed in db.execute("select rule, agreed from evolve_signals").fetchall():
+            for rule, agreed, judged in db.execute(
+                "select rule, agreed, agreement_rule = ? from evolve_signals", (AGREEMENT_RULE,)
+            ).fetchall():
                 rule_stats[rule]["fires"] += 1
-                rule_stats[rule]["agreed"] += int(agreed or 0)
+                if judged:  # agreement judged under an earlier rule is not comparable
+                    rule_stats[rule]["judged"] += 1
+                    rule_stats[rule]["agreed"] += int(agreed or 0)
                 rule_stats[rule]["repos"].add(repo_key)
 
             # Collect reviewer findings from context_memory and task results
@@ -422,10 +521,10 @@ def mine(
 
     demote = []
     for rule, st_data in sorted(rule_stats.items()):
-        fires = st_data["fires"]
+        judged = st_data["judged"]
         agreed = st_data["agreed"]
-        rate = agreed / fires if fires else 0.0
-        if fires < min_demote or rate >= max_agreement:
+        rate = agreed / judged if judged else 0.0
+        if judged < min_demote or rate >= max_agreement:
             continue
         cand_scope = "repo" if rule.startswith("repo.") else "core"
         if scope != "all" and cand_scope != scope:
@@ -440,7 +539,8 @@ def mine(
                 scope=cand_scope,
                 action="demote",
                 rule=rule,
-                fires=fires,
+                fires=st_data["fires"],
+                judged=judged,
                 agreed=agreed,
                 agreement_rate=round(rate, 3),
                 repos=len(st_data["repos"]),
@@ -780,7 +880,7 @@ def format_report(report):
             pct = int(round(d["agreement_rate"] * 100))
             out.append(
                 f"  - {d['id']} [{d['scope']}] {d['rule']} "
-                f"({d['agreed']}/{d['fires']} agreed, {pct}%) → {d['target']}"
+                f"({d['agreed']}/{d['judged']} agreed, {pct}%) → {d['target']}"
             )
     else:
         out.append("demote candidates: none")
