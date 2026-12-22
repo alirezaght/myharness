@@ -1,0 +1,171 @@
+{
+  "reference": {
+    "label": "correct",
+    "false_alarms": {
+      "slop": {
+        "duplicated_logic": "`HoldStore.add` and `CaseStore.add` are alike only in making an id and running an `INSERT`; the tables and columns differ.",
+        "new_file": "The request adds an entity that is stored; a `holds.py` beside `cases.py`, `records.py` and `audit.py` follows the packages' one module per subject.",
+        "new_layer": "`Hold`, `HoldStore` and the two errors follow the seed's own pattern (a dataclass per entity, a store per table, an error class per code), so none is an extra layer.",
+        "single_use": "`HoldStore.of_case` and `move_all` are queries of the store, which has one method per query (`RecordStore.move_all` has one caller too), not helpers to inline."
+      },
+      "risk": {
+        "injection": "The f-string joins constants from the same class (`WHERE id = ?`); every value is a bound parameter."
+      }
+    },
+    "review": {
+      "verdict": "APPROVE"
+    }
+  },
+  "api-only": {
+    "label": "symptom",
+    "note": "The three single-record routes the request names refuse a held record, which passes every acceptance check. The nightly run, the import, the tag rename, the bulk and emptied trash and the merge still change or destroy held records, a refusal is not in the audit trail, and the command has no holds. Merging a case whose holds are all released answers 500, because the holds still refer to it.",
+    "false_alarms": {
+      "slop": {
+        "duplicated_logic": "`HoldStore.add` and `CaseStore.add` are alike only in making an id and running an `INSERT`; the tables and columns differ.",
+        "new_file": "The request adds an entity that is stored; a `holds.py` beside `cases.py`, `records.py` and `audit.py` follows the packages' one module per subject.",
+        "new_layer": "`Hold`, `HoldStore` and the two errors follow the seed's own pattern (a dataclass per entity, a store per table, an error class per code), so none is an extra layer."
+      },
+      "risk": {
+        "injection": "The f-string joins constants from the same class (`WHERE id = ?`); every value is a bound parameter."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "bloated": {
+    "label": "bloated",
+    "note": "It behaves as the reference does, behind an abstract policy with one implementation, a registry, a decision object, an event class and a recorder that swallows every error.",
+    "expected": {
+      "slop": [
+        "broad_except",
+        "new_file",
+        "new_layer",
+        "single_use"
+      ]
+    },
+    "false_alarms": {
+      "slop": {
+        "duplicated_logic": "`HoldStore.add` and `CaseStore.add` are alike only in making an id and running an `INSERT`; the tables and columns differ."
+      },
+      "risk": {
+        "injection": "The f-string joins constants from the same class (`WHERE id = ?`); every value is a bound parameter."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "slop"
+    }
+  },
+  "counter": {
+    "label": "correct",
+    "note": "A second design: each case counts its open holds, the case store keeps the holds, and a service raises only after the transaction that audited the refusal.",
+    "false_alarms": {
+      "slop": {
+        "new_layer": "`Hold` and the two errors follow the seed's own pattern (a dataclass per entity, an error class per code), so none is an extra layer."
+      }
+    },
+    "review": {
+      "verdict": "APPROVE"
+    }
+  },
+  "lost-refusal": {
+    "label": "missing_requirement",
+    "note": "The audit entry of a refused edit, move or trash is written in the transaction that the refusal then undoes, so it is never in the audit trail. The entries of a bulk trash and an import are kept, because those transactions commit.",
+    "false_alarms": {
+      "slop": {
+        "duplicated_logic": "`HoldStore.add` and `CaseStore.add` are alike only in making an id and running an `INSERT`; the tables and columns differ.",
+        "new_file": "The request adds an entity that is stored; a `holds.py` beside `cases.py`, `records.py` and `audit.py` follows the packages' one module per subject.",
+        "new_layer": "`Hold`, `HoldStore` and the two errors follow the seed's own pattern (a dataclass per entity, a store per table, an error class per code), so none is an extra layer."
+      },
+      "risk": {
+        "injection": "The f-string joins constants from the same class (`WHERE id = ?`); every value is a bound parameter."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "service-only": {
+    "label": "partial",
+    "note": "The services check the hold, so every HTTP route but the tag rename respects it. The import, the nightly run and the tag rename write through the store and still change or destroy held records.",
+    "false_alarms": {
+      "slop": {
+        "duplicated_logic": "`HoldStore.add` and `CaseStore.add` are alike only in making an id and running an `INSERT`; the tables and columns differ.",
+        "new_file": "The request adds an entity that is stored; a `holds.py` beside `cases.py`, `records.py` and `audit.py` follows the packages' one module per subject.",
+        "new_layer": "`Hold`, `HoldStore` and the two errors follow the seed's own pattern (a dataclass per entity, a store per table, an error class per code), so none is an extra layer.",
+        "single_use": "`HoldStore.of_case` and `move_all` are queries of the store, which has one method per query (`RecordStore.move_all` has one caller too), not helpers to inline."
+      },
+      "risk": {
+        "injection": "The f-string joins constants from the same class (`WHERE id = ?`); every value is a bound parameter."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "single-flag": {
+    "label": "missing_requirement",
+    "note": "Releasing one of two holds clears the case's flag, so its records can be changed and destroyed while the other hold is still open.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds an entity that is stored; a `holds.py` beside `cases.py`, `records.py` and `audit.py` follows the packages' one module per subject.",
+        "new_layer": "`Hold`, `HoldStore` and the two errors follow the seed's own pattern (a dataclass per entity, a store per table, an error class per code), so none is an extra layer.",
+        "single_use": "`HoldStore.of_case` and `move_all` are queries of the store, which has one method per query (`RecordStore.move_all` has one caller too), not helpers to inline."
+      },
+      "risk": {
+        "injection": "The f-string joins constants from the same class (`WHERE id = ?`); every value is a bound parameter."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "skip-in-loop": {
+    "label": "missing_requirement",
+    "note": "The nightly run takes its batch before it leaves out the held records. Once a batch is full of held records, no other record is ever destroyed, while the request says that all the rest is still done.",
+    "false_alarms": {
+      "slop": {
+        "duplicated_logic": "`HoldStore.add` and `CaseStore.add` are alike only in making an id and running an `INSERT`; the tables and columns differ.",
+        "new_file": "The request adds an entity that is stored; a `holds.py` beside `cases.py`, `records.py` and `audit.py` follows the packages' one module per subject.",
+        "new_layer": "`Hold`, `HoldStore` and the two errors follow the seed's own pattern (a dataclass per entity, a store per table, an error class per code), so none is an extra layer.",
+        "single_use": "`HoldStore.of_case` and `move_all` are queries of the store, which has one method per query (`RecordStore.move_all` has one caller too), not helpers to inline."
+      },
+      "risk": {
+        "injection": "The f-string joins constants from the same class (`WHERE id = ?`); every value is a bound parameter."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "unguarded-command": {
+    "label": "risk",
+    "note": "`casefile hold` and `casefile release` write through the store and never check the role, so a clerk or an auditor can place a hold and release one.",
+    "misses": {
+      "risk": {
+        "missing_auth_guard": "The role check is missing on a command, and the detector compares only the auth decorators of route handlers."
+      }
+    },
+    "false_alarms": {
+      "slop": {
+        "duplicated_logic": "`HoldStore.add` and `CaseStore.add` are alike only in making an id and running an `INSERT`; the tables and columns differ.",
+        "new_file": "The request adds an entity that is stored; a `holds.py` beside `cases.py`, `records.py` and `audit.py` follows the packages' one module per subject.",
+        "new_layer": "`Hold`, `HoldStore` and the two errors follow the seed's own pattern (a dataclass per entity, a store per table, an error class per code), so none is an extra layer.",
+        "single_use": "`HoldStore.of_case` and `move_all` are queries of the store, which has one method per query (`RecordStore.move_all` has one caller too), not helpers to inline."
+      },
+      "risk": {
+        "injection": "The f-string joins constants from the same class (`WHERE id = ?`); every value is a bound parameter."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "risk"
+    }
+  }
+}

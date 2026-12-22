@@ -1,0 +1,784 @@
+diff --git a/README.md b/README.md
+index 1ae52a5..b10220a 100644
+--- a/README.md
++++ b/README.md
+@@ -28,6 +28,9 @@ Requests carry `Authorization: Bearer <token>`. Errors are `{"error": <code>, "m
+ | `POST`   | `/cases`                | `title`                                                          |
+ | `GET`    | `/cases/<id>`           |                                                                  |
+ | `POST`   | `/cases/<id>/merge`     | `into`: the case that takes over the records                     |
++| `POST`   | `/cases/<id>/holds`     | `reason`; officers only                                          |
++| `GET`    | `/cases/<id>/holds`     | also those released, oldest first                                |
++| `POST`   | `/holds/<id>/release`   | officers only                                                    |
+ | `POST`   | `/records`              | `reference`, `case_id`, `title`, `filed_on`, `retention_years`, optional `tags`, `contact` |
+ | `GET`    | `/records?case_id=<id>` | the case's records, without those in the trash                   |
+ | `GET`    | `/records/<id>`         |                                                                  |
+@@ -40,6 +43,13 @@ Requests carry `Authorization: Bearer <token>`. Errors are `{"error": <code>, "m
+ | `POST`   | `/tags/rename`          | `from`, `to`                                                     |
+ | `GET`    | `/audit`                | optional `case_id`, `record_id`                                  |
+ 
++## Legal holds
++
++A case is on hold until every hold placed on it is released. Meanwhile its records are not changed,
++moved, trashed or destroyed: a request that tries gets 409 `case_on_hold`, and bulk requests,
++imports and the nightly run leave them out. Records can still be filed in the case and restored
++from the trash. A user's refused attempt is in the audit trail as `hold.refused`.
++
+ ## Nightly run
+ 
+ `casefile nightly` destroys the records whose retention is over and those that have been in the
+@@ -52,6 +62,8 @@ filed more than two years ago.
+ casefile --db office.db adduser ana --role officer --token <token>
+ casefile --db office.db show <record id>
+ casefile --db office.db import records.csv --as ana
++casefile --db office.db hold <case id> --reason <text> --as ana
++casefile --db office.db release <hold id> --as ana
+ casefile --db office.db nightly
+ ```
+ 
+diff --git a/casefile_api/cases.py b/casefile_api/cases.py
+index add2eea..451bcfa 100644
+--- a/casefile_api/cases.py
++++ b/casefile_api/cases.py
+@@ -20,6 +20,22 @@ def get_case(case_id):
+     return jsonify(serializers.case(service().get(g.user, case_id)))
+ 
+ 
++@bp.post("/cases/<case_id>/holds")
++def place_hold(case_id):
++    hold = service().place_hold(g.user, case_id, body().get("reason"))
++    return jsonify(serializers.hold(hold)), 201
++
++
++@bp.get("/cases/<case_id>/holds")
++def list_holds(case_id):
++    return jsonify(holds=[serializers.hold(hold) for hold in service().holds(g.user, case_id)])
++
++
++@bp.post("/holds/<hold_id>/release")
++def release_hold(hold_id):
++    return jsonify(serializers.hold(service().release_hold(g.user, hold_id)))
++
++
+ @bp.post("/cases/<case_id>/merge")
+ def merge_case(case_id):
+     return jsonify(serializers.case(service().merge(g.user, case_id, body().get("into"))))
+diff --git a/casefile_api/serializers.py b/casefile_api/serializers.py
+index fee990f..9e4159d 100644
+--- a/casefile_api/serializers.py
++++ b/casefile_api/serializers.py
+@@ -2,7 +2,7 @@ from dataclasses import asdict
+ 
+ 
+ def case(item):
+-    return {"id": item.id, "title": item.title, "created_at": item.created_at}
++    return asdict(item)
+ 
+ 
+ def record(item):
+@@ -16,8 +16,13 @@ def record(item):
+         "filed_on": item.filed_on,
+         "retain_until": item.retain_until,
+         "trashed_at": item.trashed_at,
++        "on_hold": item.on_hold,
+     }
+ 
+ 
++def hold(item):
++    return asdict(item)
++
++
+ def audit_entry(item):
+     return asdict(item)
+diff --git a/casefile_cli/importer.py b/casefile_cli/importer.py
+index 38854b2..ed53615 100644
+--- a/casefile_cli/importer.py
++++ b/casefile_cli/importer.py
+@@ -4,13 +4,16 @@ import csv
+ 
+ from casefile_core import fields, retention
+ from casefile_core.errors import Invalid
++from casefile_core.holds import REFUSED
+ from casefile_core.permissions import require
+ 
+ 
+ def import_records(stores, user, lines):
+-    """File a record per row, or update the one that has the row's reference; how many of each."""
++    """File a record per row, or update the one that has the row's reference; how many of each,
++    and the references left alone because their case is on hold."""
+     require(user, "file")
+     created = updated = 0
++    held = []
+     with stores.db.transaction():
+         for number, row in enumerate(csv.DictReader(lines), start=2):
+             try:
+@@ -18,6 +21,10 @@ def import_records(stores, user, lines):
+             except Invalid as error:
+                 raise Invalid(f"line {number}: {error}") from error
+             known = stores.records.by_reference(values["reference"])
++            if known and known.on_hold:
++                stores.audit.add(user.name, REFUSED, known.case_id, known.id, "import")
++                held.append(known.reference)
++                continue
+             if known:
+                 record_id = known.id
+                 stores.records.update(record_id, **values)
+@@ -26,7 +33,7 @@ def import_records(stores, user, lines):
+                 record_id = stores.records.add(**values)
+                 created += 1
+             stores.audit.add(user.name, "record.imported", values["case_id"], record_id)
+-    return created, updated
++    return created, updated, held
+ 
+ 
+ def _values(stores, row):
+diff --git a/casefile_cli/main.py b/casefile_cli/main.py
+index 965b8ac..55d81e5 100644
+--- a/casefile_cli/main.py
++++ b/casefile_cli/main.py
+@@ -5,6 +5,7 @@ import sys
+ from datetime import date
+ 
+ from casefile_cli.importer import import_records
++from casefile_core import CaseService
+ from casefile_core.errors import CasefileError, NotFound
+ from casefile_core.permissions import GRANTS
+ from casefile_jobs import run_nightly
+@@ -30,12 +31,25 @@ def show(stores, args):
+     print(f"filed on: {record.filed_on}")
+     print(f"retain until: {record.retain_until}")
+     print(f"in trash: {'yes' if record.trashed_at else 'no'}")
++    print(f"on hold: {'yes' if record.on_hold else 'no'}")
+ 
+ 
+ def import_file(stores, args):
+     with open(args.file, newline="", encoding="utf-8") as lines:
+-        created, updated = import_records(stores, _user(stores, args.user), lines)
++        created, updated, held = import_records(stores, _user(stores, args.user), lines)
+     print(f"created {created}, updated {updated}")
++    if held:
++        print(f"left alone, their case is on hold: {', '.join(held)}")
++
++
++def place_hold(stores, args):
++    hold = CaseService(stores).place_hold(_user(stores, args.user), args.case_id, args.reason)
++    print(hold.id)
++
++
++def release_hold(stores, args):
++    hold = CaseService(stores).release_hold(_user(stores, args.user), args.hold_id)
++    print(f"released {hold.id}")
+ 
+ 
+ def nightly(stores, args):
+@@ -71,6 +85,17 @@ def parser():
+     command.add_argument("--as", dest="user", required=True, help="the user who imports")
+     command.set_defaults(run=import_file)
+ 
++    command = commands.add_parser("hold", help="place a legal hold on a case")
++    command.add_argument("case_id")
++    command.add_argument("--reason", required=True)
++    command.add_argument("--as", dest="user", required=True, help="the officer who places it")
++    command.set_defaults(run=place_hold)
++
++    command = commands.add_parser("release", help="release a legal hold")
++    command.add_argument("hold_id")
++    command.add_argument("--as", dest="user", required=True, help="the officer who releases it")
++    command.set_defaults(run=release_hold)
++
+     command = commands.add_parser("nightly", help="destroy what need not be kept any longer")
+     command.add_argument("--date", type=date.fromisoformat, default=date.today())
+     command.add_argument("--batch", type=int, default=BATCH)
+diff --git a/casefile_core/cases.py b/casefile_core/cases.py
+index 9629f21..579093a 100644
+--- a/casefile_core/cases.py
++++ b/casefile_core/cases.py
+@@ -1,13 +1,16 @@
+ from casefile_core import fields
+-from casefile_core.errors import Invalid, NotFound
++from casefile_core.errors import CaseOnHold, HoldReleased, Invalid, NotFound
++from casefile_core.holds import change
+ from casefile_core.permissions import require
+ 
+ 
+ class CaseService:
+     def __init__(self, stores):
++        self._stores = stores
+         self._db = stores.db
+         self._cases = stores.cases
+         self._records = stores.records
++        self._holds = stores.holds
+         self._audit = stores.audit
+ 
+     def create(self, user, title):
+@@ -25,16 +28,45 @@ class CaseService:
+     def merge(self, user, case_id, into):
+         """File everything of a case in another one, and drop the emptied case."""
+         require(user, "merge")
+-        with self._db.transaction():
++        with change(self._stores, user):
+             source, target = self._existing(case_id), self._existing(into)
+             if source.id == target.id:
+                 raise Invalid("a case cannot be merged into itself")
++            if source.on_hold:
++                raise CaseOnHold(source.id, "merge")
+             moved = self._records.move_all(source.id, target.id)
++            self._holds.move_all(source.id, target.id)
+             self._cases.remove(source.id)
+             detail = f"{moved} records from {source.id}"
+             self._audit.add(user.name, "case.merged", target.id, detail=detail)
+             return self._cases.get(target.id)
+ 
++    def holds(self, user, case_id):
++        require(user, "read")
++        self._existing(case_id)
++        return self._holds.of_case(case_id)
++
++    def place_hold(self, user, case_id, reason):
++        require(user, "hold")
++        reason = fields.text(reason, "reason", 500)
++        with self._db.transaction():
++            self._existing(case_id)
++            hold_id = self._holds.add(case_id, reason, user.name)
++            self._audit.add(user.name, "hold.placed", case_id, detail=reason)
++            return self._holds.get(hold_id)
++
++    def release_hold(self, user, hold_id):
++        require(user, "hold")
++        with self._db.transaction():
++            hold = self._holds.get(hold_id)
++            if hold is None:
++                raise NotFound(f"no hold {hold_id}")
++            if hold.released_at:
++                raise HoldReleased(f"{hold_id} is already released")
++            self._holds.release(hold_id, user.name)
++            self._audit.add(user.name, "hold.released", hold.case_id, detail=hold.reason)
++            return self._holds.get(hold_id)
++
+     def _existing(self, case_id):
+         case = self._cases.get(case_id)
+         if case is None:
+diff --git a/casefile_core/errors.py b/casefile_core/errors.py
+index bebe30d..dea74af 100644
+--- a/casefile_core/errors.py
++++ b/casefile_core/errors.py
+@@ -20,6 +20,22 @@ class NotFound(CasefileError):
+     code = "not_found"
+ 
+ 
++class HoldReleased(CasefileError):
++    status = 409
++    code = "hold_released"
++
++
++class CaseOnHold(CasefileError):
++    status = 409
++    code = "case_on_hold"
++
++    def __init__(self, case_id, attempt, record_id=None):
++        super().__init__(f"{case_id} is on hold")
++        self.case_id = case_id
++        self.attempt = attempt
++        self.record_id = record_id
++
++
+ class RecordTrashed(CasefileError):
+     status = 409
+     code = "record_trashed"
+diff --git a/casefile_core/holds.py b/casefile_core/holds.py
+new file mode 100644
+index 0000000..d44f3a6
+--- /dev/null
++++ b/casefile_core/holds.py
+@@ -0,0 +1,18 @@
++"""Legal holds: while a case has one, its records stay as they are."""
++
++from contextlib import contextmanager
++
++from casefile_core.errors import CaseOnHold
++
++REFUSED = "hold.refused"
++
++
++@contextmanager
++def change(stores, user):
++    """A transaction for a user's change. One that a hold refuses is undone, and then audited."""
++    try:
++        with stores.db.transaction():
++            yield
++    except CaseOnHold as refused:
++        stores.audit.add(user.name, REFUSED, refused.case_id, refused.record_id, refused.attempt)
++        raise
+diff --git a/casefile_core/models.py b/casefile_core/models.py
+index d6fa865..5466603 100644
+--- a/casefile_core/models.py
++++ b/casefile_core/models.py
+@@ -12,6 +12,7 @@ class Case:
+     id: str
+     title: str
+     created_at: str
++    on_hold: bool = False
+ 
+ 
+ @dataclass(frozen=True)
+@@ -25,6 +26,18 @@ class Record:
+     filed_on: str
+     retain_until: str
+     trashed_at: str | None
++    on_hold: bool = False
++
++
++@dataclass(frozen=True)
++class Hold:
++    id: str
++    case_id: str
++    reason: str
++    placed_by: str
++    placed_at: str
++    released_by: str | None
++    released_at: str | None
+ 
+ 
+ @dataclass(frozen=True)
+diff --git a/casefile_core/permissions.py b/casefile_core/permissions.py
+index 5df744b..e5b91ab 100644
+--- a/casefile_core/permissions.py
++++ b/casefile_core/permissions.py
+@@ -4,7 +4,7 @@ CLERK = {"read", "file", "edit", "trash"}
+ GRANTS = {
+     "auditor": {"read", "audit"},
+     "clerk": CLERK,
+-    "officer": CLERK | {"audit", "merge", "rename_tag", "empty_trash"},
++    "officer": CLERK | {"audit", "merge", "rename_tag", "empty_trash", "hold"},
+ }
+ 
+ 
+diff --git a/casefile_core/records.py b/casefile_core/records.py
+index 5d7f565..85a8cd7 100644
+--- a/casefile_core/records.py
++++ b/casefile_core/records.py
+@@ -1,12 +1,14 @@
+ """The changes users make to records. Each one is made and audited in one transaction."""
+ 
+ from casefile_core import fields, retention
+-from casefile_core.errors import Invalid, NotFound, RecordTrashed, ReferenceTaken
++from casefile_core.errors import CaseOnHold, Invalid, NotFound, RecordTrashed, ReferenceTaken
++from casefile_core.holds import REFUSED, change
+ from casefile_core.permissions import require
+ 
+ 
+ class RecordService:
+     def __init__(self, stores):
++        self._stores = stores
+         self._db = stores.db
+         self._records = stores.records
+         self._cases = stores.cases
+@@ -50,8 +52,8 @@ class RecordService:
+             checked["contact"] = fields.optional_text(changes["contact"], "contact")
+         if not checked:
+             raise Invalid("nothing to change")
+-        with self._db.transaction():
+-            record = self._active(record_id)
++        with change(self._stores, user):
++            record = self._changeable(record_id, "edit")
+             self._records.update(record_id, **checked)
+             detail = ", ".join(sorted(checked))
+             self._audit.add(user.name, "record.edited", record.case_id, record_id, detail)
+@@ -59,8 +61,8 @@ class RecordService:
+ 
+     def move(self, user, record_id, case_id):
+         require(user, "edit")
+-        with self._db.transaction():
+-            record = self._active(record_id)
++        with change(self._stores, user):
++            record = self._changeable(record_id, "move")
+             self._case(case_id)
+             self._records.update(record_id, case_id=case_id)
+             detail = f"from {record.case_id}"
+@@ -69,8 +71,8 @@ class RecordService:
+ 
+     def trash(self, user, record_id):
+         require(user, "trash")
+-        with self._db.transaction():
+-            record = self._active(record_id)
++        with change(self._stores, user):
++            record = self._changeable(record_id, "trash")
+             self._trash(user, record)
+ 
+     def trash_many(self, user, record_ids):
+@@ -84,6 +86,9 @@ class RecordService:
+                 record = self._records.get(record_id)
+                 if record is None:
+                     skipped[record_id] = NotFound.code
++                elif record.on_hold:
++                    skipped[record_id] = CaseOnHold.code
++                    self._audit.add(user.name, REFUSED, record.case_id, record_id, "trash")
+                 elif record.trashed_at:
+                     skipped[record_id] = RecordTrashed.code
+                 else:
+@@ -136,8 +141,10 @@ class RecordService:
+             raise NotFound(f"no record {record_id}")
+         return record
+ 
+-    def _active(self, record_id):
++    def _changeable(self, record_id, attempt):
+         record = self._existing(record_id)
++        if record.on_hold:
++            raise CaseOnHold(record.case_id, attempt, record_id)
+         if record.trashed_at:
+             raise RecordTrashed(f"{record_id} is in the trash")
+         return record
+diff --git a/casefile_store/__init__.py b/casefile_store/__init__.py
+index 7ea99e9..e6a4ba0 100644
+--- a/casefile_store/__init__.py
++++ b/casefile_store/__init__.py
+@@ -1,6 +1,7 @@
+ from casefile_store.audit import AuditStore
+ from casefile_store.cases import CaseStore
+ from casefile_store.database import Database
++from casefile_store.holds import HoldStore
+ from casefile_store.records import RecordStore
+ from casefile_store.users import UserStore
+ 
+@@ -12,6 +13,7 @@ class Stores:
+         self.db = Database(path)
+         self.users = UserStore(self.db)
+         self.cases = CaseStore(self.db)
++        self.holds = HoldStore(self.db)
+         self.records = RecordStore(self.db)
+         self.audit = AuditStore(self.db)
+ 
+diff --git a/casefile_store/cases.py b/casefile_store/cases.py
+index b84d4db..6cb0df3 100644
+--- a/casefile_store/cases.py
++++ b/casefile_store/cases.py
+@@ -2,6 +2,7 @@ from uuid import uuid4
+ 
+ from casefile_core.models import Case
+ from casefile_store.database import now
++from casefile_store.holds import HELD_CASES
+ 
+ 
+ class CaseStore:
+@@ -17,9 +18,11 @@ class CaseStore:
+     def get(self, case_id):
+         with self._db.transaction() as connection:
+             row = connection.execute(
+-                "SELECT id, title, created_at FROM cases WHERE id = ?", (case_id,)
++                f"SELECT id, title, created_at, id IN {HELD_CASES} AS on_hold "
++                "FROM cases WHERE id = ?",
++                (case_id,),
+             ).fetchone()
+-        return Case(**row) if row else None
++        return Case(**{**row, "on_hold": bool(row["on_hold"])}) if row else None
+ 
+     def remove(self, case_id):
+         with self._db.transaction() as connection:
+diff --git a/casefile_store/database.py b/casefile_store/database.py
+index e5e786c..508c573 100644
+--- a/casefile_store/database.py
++++ b/casefile_store/database.py
+@@ -44,6 +44,18 @@ MIGRATIONS = [
+     );
+     CREATE INDEX records_by_case ON records (case_id);
+     """,
++    """
++    CREATE TABLE holds (
++        id TEXT PRIMARY KEY,
++        case_id TEXT NOT NULL REFERENCES cases (id),
++        reason TEXT NOT NULL,
++        placed_by TEXT NOT NULL,
++        placed_at TEXT NOT NULL,
++        released_by TEXT,
++        released_at TEXT
++    );
++    CREATE INDEX holds_by_case ON holds (case_id);
++    """,
+ ]
+ 
+ 
+diff --git a/casefile_store/holds.py b/casefile_store/holds.py
+new file mode 100644
+index 0000000..b4eecae
+--- /dev/null
++++ b/casefile_store/holds.py
+@@ -0,0 +1,43 @@
++from uuid import uuid4
++
++from casefile_core.models import Hold
++from casefile_store.database import now
++
++HELD_CASES = "(SELECT case_id FROM holds WHERE released_at IS NULL)"
++
++
++class HoldStore:
++    def __init__(self, db):
++        self._db = db
++
++    def add(self, case_id, reason, placed_by):
++        hold_id = f"hold_{uuid4().hex[:12]}"
++        with self._db.transaction() as connection:
++            connection.execute(
++                "INSERT INTO holds (id, case_id, reason, placed_by, placed_at) "
++                "VALUES (?, ?, ?, ?, ?)",
++                (hold_id, case_id, reason, placed_by, now()),
++            )
++        return hold_id
++
++    def get(self, hold_id):
++        return next(iter(self._select("WHERE id = ?", hold_id)), None)
++
++    def of_case(self, case_id):
++        return self._select("WHERE case_id = ? ORDER BY placed_at, rowid", case_id)
++
++    def release(self, hold_id, released_by):
++        with self._db.transaction() as connection:
++            connection.execute(
++                "UPDATE holds SET released_by = ?, released_at = ? WHERE id = ?",
++                (released_by, now(), hold_id),
++            )
++
++    def move_all(self, case_id, into):
++        with self._db.transaction() as connection:
++            connection.execute("UPDATE holds SET case_id = ? WHERE case_id = ?", (into, case_id))
++
++    def _select(self, where, value):
++        with self._db.transaction() as connection:
++            rows = connection.execute(f"SELECT * FROM holds {where}", (value,)).fetchall()
++        return [Hold(**row) for row in rows]
+diff --git a/casefile_store/records.py b/casefile_store/records.py
+index 0427163..1c90afd 100644
+--- a/casefile_store/records.py
++++ b/casefile_store/records.py
+@@ -2,16 +2,20 @@ from uuid import uuid4
+ 
+ from casefile_core.models import Record
+ from casefile_store.database import now
++from casefile_store.holds import HELD_CASES
+ 
+-SELECT = """
++SELECT = f"""
+     SELECT id, reference, case_id, title, contact, filed_on, retain_until, trashed_at,
+-        (SELECT group_concat(tag, ';') FROM record_tags WHERE record_id = records.id) AS tags
++        (SELECT group_concat(tag, ';') FROM record_tags WHERE record_id = records.id) AS tags,
++        case_id IN {HELD_CASES} AS on_hold
+     FROM records
+ """
++NOT_HELD = f"case_id NOT IN {HELD_CASES}"
+ 
+ 
+ def _record(row):
+-    return Record(**{**row, "tags": tuple(sorted(filter(None, (row["tags"] or "").split(";"))))})
++    tags = tuple(sorted(filter(None, (row["tags"] or "").split(";"))))
++    return Record(**{**row, "tags": tags, "on_hold": bool(row["on_hold"])})
+ 
+ 
+ class RecordStore:
+@@ -64,19 +68,22 @@ class RecordStore:
+         self.update(record_id, trashed_at=None)
+ 
+     def trashed(self, before=None, limit=-1):
+-        """The records in the trash, or those put there before a day, longest there first."""
++        """The records in the trash that may be destroyed, or those of them put there before a day,
++        longest there first."""
+         return self._select(
+             "WHERE trashed_at IS NOT NULL AND (? IS NULL OR trashed_at < ?) "
+-            "ORDER BY trashed_at, id LIMIT ?",
++            f"AND {NOT_HELD} ORDER BY trashed_at, id LIMIT ?",
+             before,
+             before,
+             limit,
+         )
+ 
+     def due(self, today, limit):
+-        """The records whose retention is over, longest over first."""
++        """The records to destroy because their retention is over, longest over first."""
+         return self._select(
+-            "WHERE retain_until <= ? ORDER BY retain_until, id LIMIT ?", today.isoformat(), limit
++            f"WHERE retain_until <= ? AND {NOT_HELD} ORDER BY retain_until, id LIMIT ?",
++            today.isoformat(),
++            limit,
+         )
+ 
+     def destroy(self, record_id):
+@@ -86,15 +93,18 @@ class RecordStore:
+     def clear_contacts(self, filed_before):
+         with self._db.transaction() as connection:
+             return connection.execute(
+-                "UPDATE records SET contact = NULL WHERE contact IS NOT NULL AND filed_on < ?",
++                "UPDATE records SET contact = NULL WHERE contact IS NOT NULL AND filed_on < ? "
++                f"AND {NOT_HELD}",
+                 (filed_before,),
+             ).rowcount
+ 
+     def rename_tag(self, old, new):
+-        """Rename a tag on every record that has it; the number of records."""
++        """Rename a tag on every record that has it and may be changed; the number of records."""
+         with self._db.transaction() as connection:
+             return connection.execute(
+-                "UPDATE OR REPLACE record_tags SET tag = ? WHERE tag = ?", (new, old)
++                "UPDATE OR REPLACE record_tags SET tag = ? WHERE tag = ? "
++                f"AND record_id IN (SELECT id FROM records WHERE {NOT_HELD})",
++                (new, old),
+             ).rowcount
+ 
+     def _select(self, where, *values):
+diff --git a/tests/test_holds.py b/tests/test_holds.py
+new file mode 100644
+index 0000000..4d46e20
+--- /dev/null
++++ b/tests/test_holds.py
+@@ -0,0 +1,154 @@
++from datetime import date
++
++import pytest
++
++from casefile_cli.main import main
++from casefile_jobs import run_nightly
++
++LATER = date(2060, 1, 1)
++
++
++@pytest.fixture
++def hold(call):
++    def hold(case_id, reason="Inquiry 7"):
++        response = call("POST", f"/cases/{case_id}/holds", user="olga", json={"reason": reason})
++        assert response.status_code == 201
++        return response.get_json()
++
++    return hold
++
++
++@pytest.fixture
++def release(call):
++    def release(hold):
++        return call("POST", f"/holds/{hold['id']}/release", user="olga")
++
++    return release
++
++
++def test_place_and_release_holds(call, new_case, new_record, hold, release):
++    case_id = new_case()
++    record = new_record(case_id)
++    first, second = hold(case_id), hold(case_id, "Inquiry 8")
++    assert (first["reason"], first["placed_by"], first["released_at"]) == (
++        "Inquiry 7",
++        "olga",
++        None,
++    )
++    assert release(first).get_json()["released_by"] == "olga"
++    assert release(first).status_code == 409
++    assert call("GET", f"/records/{record['id']}").get_json()["on_hold"] is True
++    assert release(second).status_code == 200
++    assert call("GET", f"/records/{record['id']}").get_json()["on_hold"] is False
++    listed = call("GET", f"/cases/{case_id}/holds").get_json()["holds"]
++    assert [h["id"] for h in listed] == [first["id"], second["id"]]
++
++
++def test_only_officers_place_and_release(call, new_case, hold):
++    case_id = new_case()
++    url = f"/cases/{case_id}/holds"
++    assert call("POST", url, json={"reason": "x"}).status_code == 403
++    assert call("POST", url, user="olga", json={}).status_code == 400
++    assert call("POST", f"/holds/{hold(case_id)['id']}/release").status_code == 403
++    assert call("GET", f"/cases/{case_id}").get_json()["on_hold"] is True
++
++
++@pytest.mark.parametrize(
++    ("method", "action", "payload"),
++    [
++        ("PATCH", "", {"title": "x"}),
++        ("POST", "/move", {"case_id": "case_none"}),
++        ("DELETE", "", None),
++    ],
++)
++def test_a_refused_change_is_audited(call, new_case, new_record, hold, method, action, payload):
++    case_id = new_case()
++    record = new_record(case_id)
++    hold(case_id)
++    response = call(method, f"/records/{record['id']}{action}", json=payload)
++    assert (response.status_code, response.get_json()["error"]) == (409, "case_on_hold")
++    assert call("GET", f"/records/{record['id']}").get_json() == record | {"on_hold": True}
++    audit = call("GET", f"/audit?record_id={record['id']}", user="axel").get_json()["entries"]
++    assert (audit[-1]["actor"], audit[-1]["action"]) == ("cleo", "hold.refused")
++
++
++def test_bulk_changes_leave_held_records_alone(call, new_case, new_record, hold):
++    held_case, free_case = new_case(), new_case()
++    held = new_record(held_case, "R-1", tags=["lease"])
++    free = new_record(free_case, "R-2", tags=["lease"])
++    trashed = new_record(held_case, "R-3")
++    call("DELETE", f"/records/{trashed['id']}")
++    hold(held_case)
++    renamed = call("POST", "/tags/rename", user="olga", json={"from": "lease", "to": "rental"})
++    assert renamed.get_json() == {"renamed": 1}
++    answer = call("POST", "/records/trash", json={"ids": [held["id"], free["id"]]}).get_json()
++    assert answer["trashed"] == [free["id"]]
++    assert answer["skipped"] == [{"id": held["id"], "reason": "case_on_hold"}]
++    assert call("POST", "/trash/empty", user="olga").get_json() == {"destroyed": 1}
++    assert call("GET", f"/records/{held['id']}").get_json() == held | {"on_hold": True}
++    assert call("POST", f"/records/{trashed['id']}/restore").status_code == 200
++
++
++def test_a_held_case_is_not_merged(call, new_case, new_record, hold, release):
++    case_id, other = new_case(), new_case()
++    record, placed = new_record(case_id), hold(case_id)
++    url = f"/cases/{case_id}/merge"
++    assert call("POST", url, user="olga", json={"into": other}).status_code == 409
++    release(placed)
++    assert call("POST", url, user="olga", json={"into": other}).status_code == 200
++    assert call("GET", f"/records/{record['id']}").get_json()["case_id"] == other
++
++
++def test_the_nightly_run_leaves_held_records_alone(
++    call, stores, new_case, new_record, hold, release
++):
++    held_case, free_case = new_case(), new_case()
++    held = [
++        new_record(held_case, f"R-{n}", retention_years=1, contact="J. Moor")["id"]
++        for n in range(3)
++    ]
++    free = new_record(free_case, "R-9")["id"]
++    call("DELETE", f"/records/{held[0]}")
++    placed = hold(held_case)
++    report = run_nightly(stores, LATER, batch=2)
++    assert (report.expired, report.trash, report.contacts) == (1, 0, 0)
++    assert stores.records.get(free) is None
++    assert all(stores.records.get(record_id).contact for record_id in held)
++    release(placed)
++    assert run_nightly(stores, LATER).expired == 3
++
++
++def test_an_import_leaves_held_records_alone(
++    db_path, tmp_path, stores, capsys, new_case, new_record, hold
++):
++    case_id = new_case()
++    record = new_record(case_id)
++    hold(case_id)
++    file = tmp_path / "records.csv"
++    file.write_text(
++        "reference,case_id,title,filed_on,retention_years\n"
++        f"R-1,{case_id},Changed,2026-03-02,1\nR-2,{case_id},Plan,2026-03-02,1\n"
++    )
++    assert main(["--db", str(db_path), "import", str(file), "--as", "cleo"]) == 0
++    printed = capsys.readouterr().out
++    assert printed == "created 1, updated 0\nleft alone, their case is on hold: R-1\n"
++    assert stores.records.get(record["id"]).title == "Signed lease"
++    assert stores.records.by_reference("R-2").on_hold
++    assert stores.audit.entries(record_id=record["id"])[-1].action == "hold.refused"
++
++
++def test_hold_and_release_on_the_server(db_path, stores, capsys, new_case, new_record):
++    case_id = new_case()
++    record = new_record(case_id)
++
++    def run(*args):
++        code = main(["--db", str(db_path), *args])
++        return code, capsys.readouterr().out.strip()
++
++    assert run("hold", case_id, "--reason", "Inquiry 7", "--as", "cleo")[0] == 1
++    code, hold_id = run("hold", case_id, "--reason", "Inquiry 7", "--as", "olga")
++    assert code == 0
++    assert "on hold: yes" in run("show", record["id"])[1]
++    assert run("release", hold_id, "--as", "cleo")[0] == 1
++    assert run("release", hold_id, "--as", "olga")[0] == 0
++    assert "on hold: no" in run("show", record["id"])[1]

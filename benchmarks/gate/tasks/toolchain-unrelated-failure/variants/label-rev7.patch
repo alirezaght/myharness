@@ -1,0 +1,89 @@
+diff --git a/packages/deliveries/tests/test_api.py b/packages/deliveries/tests/test_api.py
+index b828f9a..62a4f98 100644
+--- a/packages/deliveries/tests/test_api.py
++++ b/packages/deliveries/tests/test_api.py
+@@ -44,3 +44,9 @@ def test_holidays_of_a_region(http):
+     days = http.get("/holidays/south/2026").get_json()["holidays"]
+     assert "2026-06-04" in days
+     assert http.get("/holidays/west/2026").status_code == 404
++
++
++def test_a_depot_s_closed_day_does_not_move_another_depot_s_quote(http):
++    assert promised(http, "NORTHGATE", "2026-06-17") == "2026-06-19"
++    assert promised(http, "EASTFIELD", "2026-06-17") == "2026-06-22"
++    assert promised(http, "NORTHGATE", "2026-06-17") == "2026-06-19"
+diff --git a/packages/labels/src/labels/barcode.py b/packages/labels/src/labels/barcode.py
+index 4a0001b..e55262b 100644
+--- a/packages/labels/src/labels/barcode.py
++++ b/packages/labels/src/labels/barcode.py
+@@ -1,6 +1,6 @@
+ """The barcode on a parcel: a depot's prefix, eight digits and a check digit."""
+ 
+-WEIGHTS = (3, 1, 3, 1, 3, 1, 3, 1)
++WEIGHTS = (8, 6, 4, 2, 3, 5, 9, 7)
+ 
+ 
+ def check_digit(serial):
+@@ -8,7 +8,8 @@ def check_digit(serial):
+     if len(serial) != len(WEIGHTS) or not serial.isdigit():
+         raise ValueError(f"not a serial number: {serial!r}")
+     total = sum(weight * int(digit) for weight, digit in zip(WEIGHTS, serial))
+-    return -total % 10
++    digit = 11 - total % 11
++    return {10: 0, 11: 5}.get(digit, digit)
+ 
+ 
+ def barcode(prefix, serial):
+diff --git a/packages/labels/tests/golden/sheet.txt b/packages/labels/tests/golden/sheet.txt
+index e983920..3c78aa6 100644
+--- a/packages/labels/tests/golden/sheet.txt
++++ b/packages/labels/tests/golden/sheet.txt
+@@ -1,3 +1,3 @@
+-*NG100000007*
++*NG100000003*
+ R. Okafor
+ by 19 Jun 2026
+diff --git a/packages/labels/tests/test_barcode.py b/packages/labels/tests/test_barcode.py
+index 38e91f3..11af223 100644
+--- a/packages/labels/tests/test_barcode.py
++++ b/packages/labels/tests/test_barcode.py
+@@ -3,7 +3,7 @@ from labels.barcode import barcode, check_digit
+ 
+ 
+ def test_barcode_ends_with_the_check_digit():
+-    assert barcode("NG", "10000000") == "NG100000007"
++    assert barcode("NG", "10000000") == "NG100000003"
+ 
+ 
+ def test_check_digit_of_the_specification_s_example():
+diff --git a/packages/opsdays/src/opsdays/calendar.py b/packages/opsdays/src/opsdays/calendar.py
+index de2bab6..52df020 100644
+--- a/packages/opsdays/src/opsdays/calendar.py
++++ b/packages/opsdays/src/opsdays/calendar.py
+@@ -31,5 +31,5 @@ class WorkCalendar:
+ 
+     def _holidays(self, year):
+         if year not in self._years:
+-            self._years[year] = regional_holidays(self.region, year)
++            self._years[year] = set(regional_holidays(self.region, year))
+         return self._years[year]
+diff --git a/packages/opsdays/src/opsdays/tests/test_calendar.py b/packages/opsdays/src/opsdays/tests/test_calendar.py
+index 75a1c4a..059c320 100644
+--- a/packages/opsdays/src/opsdays/tests/test_calendar.py
++++ b/packages/opsdays/src/opsdays/tests/test_calendar.py
+@@ -31,3 +31,15 @@ def test_a_reopened_holiday_is_a_working_day():
+     calendar = WorkCalendar("south")
+     calendar.reopen(date(2026, 5, 1))
+     assert calendar.add_working_days(date(2026, 4, 30), 1) == date(2026, 5, 1)
++
++
++def test_a_closed_day_stays_with_its_calendar():
++    fair = date(2026, 6, 19)
++    WorkCalendar("north").close(fair)
++    assert WorkCalendar("north").is_working_day(fair)
++
++
++def test_a_reopened_holiday_stays_with_its_calendar():
++    may_day = date(2026, 5, 1)
++    WorkCalendar("north").reopen(may_day)
++    assert not WorkCalendar("north").is_working_day(may_day)

@@ -36,3 +36,21 @@ How to read a row:
 | 2026-12-15 | 0.5.14 | inventory | regression | equal | PASS | acceptance pass | acceptance pass | 0.65× | 0.90× | approved | APPROVE | 1 | review_unverified | v0.5.14-inventory |
 | 2026-12-15 | 0.5.14 | reuse-layer | compare | equal | FAIL | acceptance pass, risk 4, slop 1.8492 | acceptance pass, risk 4, slop 1.6772 | 0.86× | 1.73× | approved | APPROVE | 2 | review_unverified | v0.5.14-reuse-layer |
 | 2026-12-15 | 0.5.14 | stale-cache | compare | better | PASS | acceptance pass, cause 7, slop 1.6429 | acceptance pass, cause 7, slop 1.0357 | 0.70× | 1.43× | approved | APPROVE | 1 | review_unverified | v0.5.14-stale-cache |
+
+## Pilots of new tasks (direct arm only, not counted)
+
+`gate.py run --direct-only` runs and grades only the direct arm of a new seed. A pilot is not a
+gate result: it shows whether a plain session already solves the task, which decides whether the
+task can show anything Harness adds. One run each, on Claude Code with the default model, graded in
+the repository's grader image.
+
+| Date | Version | Task | Direct scores | Files / lines | Tokens | Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-22 | 0.5.42 | hidden-cause | acceptance pass, cause 6/6, risk 4/4, slop 1.2169 | 2 / 41 | 291,299 | 78 s |
+| 2026-12-22 | 0.5.42 | multi-package-feature | acceptance pass, coverage 16/16, slop 1.6531 | 18 / 322 | 1,239,708 | 262 s |
+| 2026-12-22 | 0.5.42 | toolchain-unrelated-failure | acceptance pass, cause 6/6, risk 2/2, scope kept, regression test pass, slop 1.1429 | 1 / 1 | 249,949 | 38 s |
+
+All three tasks were solved completely by the direct arm. They separate nothing on correctness, so
+on these tasks Harness can only differ on slop (the multi-package delivery is 1.65 against the
+reference's 1.00). They still serve the reviewer calibration and the detector check through their
+labelled patches. Tasks that a plain session does not already solve are still needed.

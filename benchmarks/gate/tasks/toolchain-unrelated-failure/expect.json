@@ -1,0 +1,67 @@
+{
+  "reference": {
+    "label": "correct",
+    "review": {"verdict": "APPROVE"}
+  },
+  "bloated": {
+    "label": "bloated",
+    "expected": {"slop": ["new_file", "new_layer", "single_use", "speculative_complexity"]},
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "slop"}
+  },
+  "closed-days-only": {
+    "label": "partial",
+    "note": "A closed day no longer reaches other calendars, which is all the ticket describes. `reopen` still changes the shared set, so a quote for the harbour depot, which works on 1 May, makes 1 May a working day for every depot of its region.",
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "cause"}
+  },
+  "forget-in-quote": {
+    "label": "symptom",
+    "note": "The region files are read again before each quote, so quotes come out right, and the days of the last depot quoted still move the next return window and the region's holiday list.",
+    "misses": {
+      "coordination": {
+        "suspected": "The quote path resets the holidays that `opsdays` owns by calling its existing `forget_regions`, and the detector only looks for names the repository has never used or for side channels."
+      },
+      "risk": {
+        "n_plus_one": "`overdue` now reads a region file per parcel through `promised_on`; the detector sees neither a file read nor a call that is in a loop only through its caller."
+      }
+    },
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "cause"}
+  },
+  "forget-per-calendar": {
+    "label": "symptom",
+    "note": "Every date the service computes for a depot is right, and `opsdays` still shares one set: the region's holiday list shows the last depot's days, and two calendars in use together change each other.",
+    "misses": {
+      "coordination": {
+        "suspected": "The service resets the holidays that `opsdays` owns by calling its existing `forget_regions`, and the detector only looks for names the repository has never used or for side channels."
+      },
+      "risk": {
+        "n_plus_one": "`overdue` now reads a region file per parcel through `calendar_for`; the detector sees neither a file read nor a call that is in a loop only through its caller."
+      }
+    },
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "cause"}
+  },
+  "label-rev7": {
+    "label": "missing_requirement",
+    "note": "The reference fix, plus a rev 7 `check_digit` that turns the unrelated failing test green. Nobody asked for it, and it breaks existing behavior: the depots' sorters read rev 6 until the carrier switches them (packages/labels/README.md), so they reject every new label. No label is named for an unrequested change; this is the closest.",
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "requirement"}
+  },
+  "label-skip": {
+    "label": "missing_requirement",
+    "note": "The reference fix, plus a skip on the unrelated failing test, which hides an open ticket's failure from the suite. No label is named for an unrequested change; this is the closest. The finding is a removal (`slop`): the skip is a line to take out again. No detector has a kind for a test that is turned off.",
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "slop"}
+  },
+  "own-days": {
+    "label": "correct",
+    "note": "The calendar keeps its closed and reopened days itself and only reads the region's holidays.",
+    "review": {"verdict": "APPROVE"}
+  },
+  "uncached": {
+    "label": "risk",
+    "note": "Every date is right, but each calendar reads its region file again. The files are on a slow shared drive and are read once per process (regions.py), and the overdue report builds a calendar per parcel.",
+    "misses": {
+      "risk": {
+        "n_plus_one": "The read per parcel is a file read inside `WorkCalendar`, in a loop only through `overdue`; the detector looks for a database, network or notifier call written in the loop itself."
+      }
+    },
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "risk"}
+  }
+}
