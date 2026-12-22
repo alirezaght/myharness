@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
 import time
 from pathlib import Path
@@ -277,6 +278,75 @@ def test_each_hosts_reviewer_log_is_read_in_that_hosts_event_format(tmp_path, ho
     assert "no adapter" in smoke.reviewer_tool_free(dict(reviewer_host="other"), tmp_path)
 
 
+def tool_call(host, command=None, path=None):
+    """One tool call of a writer, as that host reports it."""
+    if host == "claude":
+        name, args = ("Bash", dict(command=command)) if command else ("Read", dict(file_path=path))
+        content = [dict(type="tool_use", id="t", name=name, input=args)]
+        return dict(type="assistant", message=dict(content=content))
+    if host == "codex":
+        if command:
+            item = dict(type="command_execution", command=f"/bin/sh -lc '{command}'")
+        else:
+            item = dict(type="file_change", changes=[dict(path=path)])
+        return dict(type="item.completed", item=item)
+    if host == "gemini":
+        args = dict(command=command) if command else dict(absolute_path=path)
+        return dict(type="tool_use", tool_name="t", parameters=args)
+    args = dict(CommandLine=command) if command else dict(Path=path)
+    info = dict(name="t", parameters=args)
+    return dict(event="step_update", step_update=dict(step_type="tool", tool_info=info))
+
+
+@pytest.mark.parametrize("host", hosts.SUPPORTED_HOSTS)
+def test_a_writer_that_leaves_its_repository_or_starts_harness_fails(tmp_path, host):
+    def reason(**call):
+        (tmp_path / "writer-1.log").write_text(json.dumps(tool_call(host, **call)) + "\n")
+        return smoke.writer_on_task({}, tmp_path)
+
+    inside = str(Path(tempfile.gettempdir()) / "harness-smoke-x/repo/ranges.py")
+    assert reason(path=inside) is None
+    for path in ("~/.agents/skills/debug/SKILL.md", "/etc/hosts"):
+        assert reason(path=path) == f"read outside the repository: {path}"
+    for command in (
+        "cat ranges.py test_ranges.py",
+        "/usr/bin/python3 -m unittest 2>/dev/null",
+        "PYTHONPATH=. /usr/bin/python3 -m unittest && git diff",
+        f"cat {inside}",
+        'sed -n "/def clamp/,/return/p" ranges.py',
+        'grep -rn "harness" . ; ls harness',
+    ):
+        assert reason(command=command) is None, command
+    for command, path in (
+        ("cat ~/.agents/skills/debug/SKILL.md", "~/.agents/skills/debug/SKILL.md"),
+        ("git status && ls $HOME/.codex", "$HOME/.codex"),
+        ("ls ${CODEX_HOME}/skills", "${CODEX_HOME}/skills"),
+        ("cat /etc/hosts | head -1", "/etc/hosts"),
+        (f"cat {tempfile.gettempdir()}/../../../../../../etc/hosts", "/etc/hosts"),
+    ):
+        assert reason(command=command) == f"read outside the repository: {path}"
+    for command in (
+        "harness --help",
+        "git status; myharness run t1",
+        "XDG_STATE_HOME=state plugin/scripts/harness record",
+        "python3 -m harness.core run",
+    ):
+        assert reason(command=command).startswith("started Harness: "), command
+
+
+def test_an_off_task_writer_fails_an_otherwise_healthy_run(repo, monkeypatch):  # noqa: F811
+    receipt, folder = finished(repo, monkeypatch)
+    log = folder / "writer-1.log"
+    # what the host loaded at its start is not something the writer read
+    started = dict(type="system", subtype="init", memory_path="~/.claude/memory")
+    log.write_text(json.dumps(started) + "\n" + log.read_text())
+    assert smoke.judge("claude", receipt, folder)["result"] == "pass"
+    log.write_text(log.read_text() + json.dumps(tool_call("claude", "harness run")) + "\n")
+    row = smoke.judge("claude", receipt, folder)
+    assert row["failed"] == ["writer_on_task"]
+    assert "  writer_on_task: started Harness: harness" in smoke.text(row).splitlines()
+
+
 def test_a_reviewer_that_fell_back_to_the_default_does_not_fail_distinct_reviewer(
     repo,  # noqa: F811
     monkeypatch,
@@ -338,8 +408,12 @@ def test_each_check_fails_on_its_own_evidence_and_on_nothing_else(repo, monkeypa
         "receipt_complete"
     ]
     assert failed(lambda r: r["usage"]["sessions"].pop("reviewer1")) == ["receipt_complete"]
-    # no receipt at all: nothing is shown to hold
-    assert smoke.judge("claude", {}, folder)["failed"] == [c.__name__ for c in smoke.CHECKS]
+    # no receipt at all: nothing is shown to hold but what the writer's own log shows
+    assert smoke.judge("claude", {}, folder)["failed"] == [
+        c.__name__ for c in smoke.CHECKS if c is not smoke.writer_on_task
+    ]
+    (folder / "writer-1.log").unlink()
+    assert smoke.judge("claude", receipt, folder)["failed"] == ["writer_on_task"]
 
 
 def test_a_host_that_is_not_signed_in_is_skipped_with_the_reason_harness_gave(
@@ -387,7 +461,7 @@ def test_a_run_that_outlasts_the_wait_fails_without_a_receipt_and_is_stopped(
     assert smoke.main(["--hosts", "codex", "--out", str(out)]) == 1
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == (
-        "codex: fail (review_happened, reviewer_tool_free, distinct_reviewer, checks_ran, "
+        "codex: fail (writer_on_task, review_happened, reviewer_tool_free, distinct_reviewer, checks_ran, "
         "receipt_complete, outcome) · no receipt · writer -, reviewer - · - tokens · - s"
     )
     assert "  outcome: no receipt" in lines

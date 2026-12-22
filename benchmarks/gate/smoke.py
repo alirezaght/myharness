@@ -8,8 +8,9 @@ so a change that breaks another host's default path shows only here. For each ho
 installed, a throwaway Git repository gets one module with a one-function defect and a
 standard-library test that fails because of it. A fixed request is recorded there and run with
 this checkout's `harness run`, the way a developer runs it. The receipt and the task's logs are
-kept under `--out` and checked: a review happened, the reviewer used no tool, its model is not the
-writer's, the checks ran, the receipt is complete, and the run was approved.
+kept under `--out` and checked: the writer stayed in its repository and did not start Harness, a
+review happened, the reviewer used no tool, its model is not the writer's, the checks ran, the
+receipt is complete, and the run was approved.
 
 It makes real model calls (one small run per host), so no test runs it against a real CLI. A host
 that is not installed or not signed in is skipped. The exit code is 1 when a host that ran fails
@@ -19,6 +20,7 @@ a check.
 import argparse
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -79,6 +81,13 @@ REQUEST = (
 FULL_RUN = ("prepare", "capture", "write", "checks", "review", "finalize")
 USED = ("harness_version", "host", "reviewer_host", "writer_model", "reviewer_model")
 FALLBACKS = {"reviewer_fallback", "writer_fallback"}
+# Where a shell command names the program it starts: at its start, after a separator or inside
+# `sh -c '...'`, past any variable assignments.
+PROGRAM = re.compile(r"(?:^|[;|&(\n`]|\s-\w*c\s+['\"]+)\s*(?:\w+=\S*\s+)*")
+HARNESS = re.compile(r"(?:[^\s'\"]*/)?(?:my)?harness(?![\w./-])|\S*python\S*\s+-m\s+harness\b")
+OUTSIDE = re.compile(r"(?<![\w.$}~/:*!\\-])(?:~|\$\{?(?:\w+_)?HOME\b\}?|/)[^\s'\"`;|&()<>,:]*")
+COMMANDS = {"command", "commandline", "cmd"}
+PATHS = re.compile(r"path|directory|^(?:pattern|dir|file|folder|cwd)$")
 
 
 def stages(receipt, name):
@@ -90,6 +99,69 @@ def codes(receipt):
 
 
 # -- the checks: each reads the receipt and the kept task folder, and returns why it fails -------
+def inputs(value):
+    """Every (field, text) in a host's event. All hosts name a tool call's command and paths in
+    fields of their own, but with the same few names."""
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            if isinstance(inner, str):
+                yield key.lower().replace("_", ""), inner
+            else:
+                yield from inputs(inner)
+    elif isinstance(value, list):
+        for inner in value:
+            yield from inputs(inner)
+
+
+def outside(text, programs=()):
+    """The paths in `text` outside the throwaway repository, which lives in the temporary folder
+    like any scratch file. A program's own path is not a read, and `/x/` in a search pattern is a
+    path only when this machine has a `/x`."""
+    temp = {"/tmp", "/private/tmp", tempfile.gettempdir(), os.path.realpath(tempfile.gettempdir())}
+    for match in OUTSIDE.finditer(text):
+        path = match[0]
+        if match.start() in programs or path == "/":
+            continue
+        if path[0] == "/":
+            path = os.path.normpath(path)
+            if any(path == root or path.startswith(root + "/") for root in ("/dev", *temp)):
+                continue
+            if not os.path.exists("/" + path.lstrip("/").split("/")[0]):
+                continue
+        yield path
+
+
+def writer_on_task(receipt, folder):
+    """The writer opened nothing outside its repository and did not start Harness itself: it knows
+    neither the developer's own instructions nor their skills and plugins (#396)."""
+    events = [
+        e
+        for log in sorted(folder.glob("writer-*.log"))
+        for e in hosts._events(log.read_text(errors="replace"))
+    ]
+    if not events:
+        return "no writer log to read"
+    read, started = [], []
+    for event in events:
+        if "init" in (event.get("type"), event.get("event"), event.get("subtype")):
+            continue  # what the host has loaded, not what the writer did
+        for field, value in inputs(event):
+            if field in COMMANDS:
+                programs = {match.end() for match in PROGRAM.finditer(value)}
+                started += [m[0] for at in programs if (m := HARNESS.match(value, at))]
+                read += outside(value, programs)
+            elif PATHS.search(field):
+                read += outside(value) if value[:1] in ("/", "~", "$") else []
+            elif field == "skill" and "harness" in value:
+                started.append(value)
+    found = [
+        f"{what} {', '.join(list(dict.fromkeys(names))[:5])}"
+        for what, names in (("read outside the repository:", read), ("started Harness:", started))
+        if names
+    ]
+    return "; ".join(found) or None
+
+
 def review_happened(receipt, folder):
     """A review ran and returned a verdict."""
     reviews = stages(receipt, "review")
@@ -181,6 +253,7 @@ def outcome(receipt, folder):
 
 
 CHECKS = (
+    writer_on_task,
     review_happened,
     reviewer_tool_free,
     distinct_reviewer,

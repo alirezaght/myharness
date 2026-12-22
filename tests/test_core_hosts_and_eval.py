@@ -6,6 +6,7 @@ import stat
 import subprocess
 import sys
 import textwrap
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -935,3 +936,188 @@ def test_codex_two_identical_turns_keep_original_usage_without_double_counting(t
         assert turn["tokens"] == 110 and turn["breakdown"]["input"] == 20
         assert json.loads(Path(turn["log"]).read_text())["usage"] == payload
     assert session.tokens == sum(session.breakdown.values()) == 220
+
+
+# -- Codex isolation from the developer's own home (#396) ------------------------------------------
+SIGN_IN = '{"tokens": "do-not-copy-me"}'
+
+
+@pytest.fixture
+def codex_user(tmp_path, monkeypatch):
+    """A developer with global Codex instructions, rules, skills, a plugin and a sign-in, and a
+    stand-in Codex that records what it is started with and what its CODEX_HOME holds."""
+    home = tmp_path / "home"
+    for name, text in {
+        ".codex/auth.json": SIGN_IN,
+        ".codex/AGENTS.md": "Always use my plugin.",
+        ".codex/AGENTS.override.md": "Always use my plugin.",
+        ".codex/config.toml": "",
+        ".codex/rules/default.rules": "",
+        ".codex/skills/mine/SKILL.md": "mine",
+        ".codex/plugins/cache/p/plugin.json": "{}",
+        ".agents/skills/own/SKILL.md": "own",
+    }.items():
+        (home / name).parent.mkdir(parents=True, exist_ok=True)
+        (home / name).write_text(text)
+    seen = tmp_path / "seen.jsonl"
+    fake = tmp_path / "codex"
+    fake.write_text(
+        textwrap.dedent(f"""\
+        #!{sys.executable}
+        import json, os, sys
+        from pathlib import Path
+        sys.stdin.read()
+        home = Path(os.environ["CODEX_HOME"])
+        held = {{p.name: os.readlink(p) if p.is_symlink() else None for p in home.iterdir()}}
+        with open({str(seen)!r}, "a") as out:
+            out.write(json.dumps(dict(argv=sys.argv[1:], env=dict(os.environ), held=held)) + "\\n")
+        (home / "sessions").mkdir(exist_ok=True)
+        if os.environ.get("FAKE_CODEX_FAILS"):
+            sys.exit("overloaded")
+        print(json.dumps(dict(type="thread.started", thread_id="t1")))
+        print(json.dumps(dict(type="item.completed", item=dict(type="agent_message", text="ok"))))
+        """)
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+
+    def turns():
+        return [json.loads(line) for line in seen.read_text().splitlines()]
+
+    return dict(home=home, fake=str(fake), turns=turns)
+
+
+def config(argv):
+    """The `-c key=value` settings, read as Codex reads them."""
+    merged = {}
+    for flag, value in zip(argv, argv[1:], strict=False):
+        if flag == "-c":
+            key, _, text = value.partition("=")
+            merged[key] = tomllib.loads(f"v = {text}")["v"]
+    return merged
+
+
+@pytest.mark.parametrize("role", ["writer", "reviewer1"])
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_codex_agent_sees_only_a_link_to_the_sign_in(
+    codex_user, tmp_path, monkeypatch, role, moved
+):
+    real = codex_user["home"] / ".codex"
+    if moved:  # the developer's own CODEX_HOME is where the sign-in is
+        real = real.rename(tmp_path / "elsewhere")
+        monkeypatch.setenv("CODEX_HOME", str(real))
+        monkeypatch.setenv("CODEX_SQLITE_HOME", str(real))
+    before = sorted(p.relative_to(real) for p in real.rglob("*"))
+    session = hosts.Session("codex", role, tmp_path, tmp_path, executable=codex_user["fake"])
+    session.send("one")
+    session.send("two")
+    first, second = codex_user["turns"]()
+    private = Path(first["env"]["CODEX_HOME"])
+    assert private != real and private.is_dir()
+    assert first["held"] == {"auth.json": str(real / "auth.json")}
+    # the next turn resumes the first one's thread, so it gets the same home
+    assert second["env"]["CODEX_HOME"] == str(private) and "sessions" in second["held"]
+    assert "CODEX_SQLITE_HOME" not in first["env"] and "CODEX_SQLITE_HOME" not in second["env"]
+    assert "do-not-copy-me" not in json.dumps([first, second])
+    settings = config(first["argv"])
+    assert settings["skills.bundled.enabled"] is False
+    assert settings.get("skills.include_instructions") is (None if role == "writer" else False)
+    session.close()
+    assert not private.exists()
+    # nothing of the developer's was changed or removed with it
+    assert sorted(p.relative_to(real) for p in real.rglob("*")) == before
+    assert (real / "auth.json").read_text() == SIGN_IN
+
+
+def test_a_codex_writer_loses_the_users_skills_and_keeps_the_repositorys(codex_user, tmp_path):
+    skills = codex_user["home"] / ".agents/skills"
+    linked = tmp_path / "shared/linked"
+    for folder in (linked, skills / "pack/nested", skills / ".hidden/x"):
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text("s")
+    (skills / "linked").symlink_to(linked)
+    (skills / "pack/loop").symlink_to(skills)
+    repo = tmp_path / "repo"
+    (repo / ".agents/skills/ours").mkdir(parents=True)
+    (repo / ".agents/skills/ours/SKILL.md").write_text("ours")
+    session = hosts.Session("codex", "writer", repo, tmp_path, executable=codex_user["fake"])
+    session.send("work")
+    [turn] = codex_user["turns"]()
+    off = config(turn["argv"])["skills.config"]
+    assert all(rule["enabled"] is False for rule in off)
+    assert sorted(rule["path"] for rule in off) == sorted(
+        str(path.resolve() / "SKILL.md")
+        for path in (linked, skills / "own", skills / "pack/nested")
+    )
+
+
+@pytest.mark.parametrize("role", ["writer", "reviewer1"])
+def test_without_a_sign_in_file_codex_is_still_kept_from_the_users_home(
+    codex_user, tmp_path, monkeypatch, role
+):
+    (codex_user["home"] / ".codex/auth.json").unlink()
+    monkeypatch.setenv("ORDINARY_SETTING", "kept")
+    session = hosts.Session("codex", role, tmp_path, tmp_path, executable=codex_user["fake"])
+    assert session.send("work") == "ok"
+    [turn] = codex_user["turns"]()
+    assert turn["held"] == {} and turn["env"]["ORDINARY_SETTING"] == "kept"
+    assert turn["env"]["CODEX_HOME"] != str(codex_user["home"] / ".codex")
+
+
+@pytest.mark.parametrize("ends", ["approved", "writer_failed", "crash"])
+def test_a_run_removes_the_private_codex_homes_however_it_ends(
+    codex_user, tmp_path, monkeypatch, ends
+):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.name", "t")
+    git(repo, "config", "user.email", "t@t")
+    (repo / "calc.py").write_text("def clamp(x):\n    return x\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "seed")
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    monkeypatch.setattr(hosts.tempfile, "tempdir", str(temp))
+    store = Store(repo)
+    fake = codex_user["fake"]
+    homes = []
+    if ends == "approved":
+        monkeypatch.setenv("FAKE_CALLS", str(tmp_path / "calls.json"))
+        fake = str(make_fake_host(tmp_path / "fake-codex", "codex"))
+    elif ends == "writer_failed":
+        monkeypatch.setenv("FAKE_CODEX_FAILS", "1")
+    else:
+        monkeypatch.setattr(
+            hosts, "_events", lambda text: homes.extend(temp.glob("harness-codex-*")) or 1 / 0
+        )
+    task = store.create("Add clamp(x): values above 10 become 10.")
+    run = executor.Run(store, task, repo, host="codex", executable=fake)
+    if ends == "approved":
+        assert run.execute()["status"] == "approved"
+    else:
+        with pytest.raises(hosts.Stop) as stopped:
+            run.execute()
+        assert stopped.value.code == ("internal_error" if ends == "crash" else ends)
+        assert bool(homes) == (ends == "crash")
+    assert list(temp.glob("harness-codex-*")) == []
+    assert (codex_user["home"] / ".codex/auth.json").read_text() == SIGN_IN
+
+
+@pytest.mark.parametrize("host", ["claude", "gemini", "agy"])
+def test_other_hosts_get_no_codex_home_or_skill_flags(tmp_path, monkeypatch, host):
+    seen, fake = tmp_path / "seen.json", tmp_path / host
+    fake.write_text(
+        f"#!{sys.executable}\nimport json, os, sys\nsys.stdin.read()\n"
+        f"json.dump([sys.argv, dict(os.environ)], open({str(seen)!r}, 'w'))\nsys.exit(1)\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("CODEX_HOME", "/the/users/own")
+    for role in ("writer", "reviewer1"):
+        session = hosts.Session(host, role, tmp_path, tmp_path, executable=str(fake))
+        with pytest.raises(hosts.Stop):
+            session.send("work")
+        argv, env = json.loads(seen.read_text())
+        assert env["CODEX_HOME"] == "/the/users/own" and "skills." not in " ".join(argv)

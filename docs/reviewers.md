@@ -9,7 +9,7 @@ a separate effort flag only when requested.
 | Host | Review controls |
 | --- | --- |
 | Claude Code | Empty tool list and settings sources, safe mode, disabled slash commands, strict empty MCP configuration and excluded user instruction paths. Managed policies may still apply. |
-| Codex | Ephemeral read-only session outside the checkout. Ignores user configuration and rules, disables shell and code execution, web search, integrations, hooks, browser, image and agent features. |
+| Codex | Ephemeral read-only session outside the checkout, with a temporary `CODEX_HOME` that holds only a link to the CLI’s sign-in. Gets no user instructions or skills, ignores user configuration and rules, disables shell and code execution, web search, integrations, hooks, browser, image and agent features. |
 | Gemini CLI | Temporary workspace and profile with an empty core tool list, disabled hooks, MCP, extensions and skills. The profile links the CLI’s existing OAuth login when available. |
 | Antigravity | Temporary workspace with a dedicated agent that excludes default components and inherited customizations and MCP. Strict permissions, no interactive approvals, and explicit deny rules for files, commands, URLs and MCP. |
 
