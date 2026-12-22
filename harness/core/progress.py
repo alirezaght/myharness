@@ -627,6 +627,7 @@ def result_summary(res):
         status=res.get("status"),
         solution=res.get("solution"),
         attempt=res.get("attempt"),
+        continued_from=res.get("continued_from"),
         revision=res.get("revision"),
         task=res.get("task"),
         commit=res.get("commit"),

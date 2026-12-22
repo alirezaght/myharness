@@ -2,6 +2,10 @@
 
 from . import coordination
 
+# The line a writer's reply ends with, as every new writer session is told it.
+TEST_COMMAND_LINE = """\
+TEST_COMMAND: <the shell command from the repo root that runs automated tests for the changed
+package, or none if none apply (never a release or full artifact build)>"""
 # The writer's brief (#313, #316, #322): cause first, then the smallest change that reuses
 # existing code, respects existing module boundaries and pragmatic SOLID cohesion without
 # speculative abstractions, and reports a scoped TEST_COMMAND.
@@ -39,8 +43,8 @@ Use consistent actor names and include waits, rechecks and skipped work. Say wha
 and how long it is held if that changes the outcome.
 FLOW: {{"kind":"branch|sequence|state","input":"example input","rule":"decision",\
 "cases":[["condition or actor","outcome or action"]]}}
-TEST_COMMAND: <the shell command from the repo root that runs automated tests for the changed
-package, or none if none apply (never a release or full artifact build)>"""
+"""
+BRIEF += TEST_COMMAND_LINE
 
 FEATURE_BRIEF = dict(
     target="the place this behavior belongs",
@@ -109,6 +113,26 @@ CHANGE_ENDING = (
     "then the TEST_COMMAND line last, and no other "
     "summary."
 )
+# `run --continue` (#378): the earlier writer's thread gets the correction prompt, after what
+# `harness amend` added to the request since its last turn. When that thread cannot be resumed, a
+# fresh writer first gets the request and the earlier account of the change.
+AMENDED = """The request was amended since your last change. Apply this as well:
+
+{amendment}
+
+"""
+TAKEOVER = """{request}
+
+An earlier writer session made the change for this request and cannot be resumed, so the change is
+yours now. Its edits are uncommitted in the working tree: build on them, leave your own edits
+uncommitted too, and do not commit or switch branches.
+Files it changed: {files}
+Its account of the change:
+{account}
+
+{correction}
+The TEST_COMMAND line is:
+{test_command}"""
 COORDINATION_FINDING = (
     "Harness coordination check: the reviewer found that this defect fix coordinates components "
     "({keys}) instead of repairing the component that owns the facts:\n{evidence}\nMake the owner "
@@ -140,4 +164,16 @@ def correction(findings, cut, change_block, claims, outside=None):
         claim=CLAIM_LINE if claims else "",
         findings="\n".join(f"{i}. {f}" for i, f in enumerate(findings, 1)),
         ending=CHANGE_ENDING if change_block else ENDING,
+    )
+
+
+def takeover(spec, files, account, correction):
+    """A fresh writer's prompt for `correction`, the correction prompt of a change another writer
+    session made: the request and that session's account of the change come first."""
+    return TAKEOVER.format(
+        request=spec.strip(),
+        files=", ".join(files) or "none recorded",
+        account=account or "none recorded",
+        correction=correction,
+        test_command=TEST_COMMAND_LINE,
     )

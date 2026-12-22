@@ -28,6 +28,9 @@ The host waits for your answers and appends each question, decision, and cut alt
 same task with `harness amend`. `harness run` passes the original request and any recorded answers
 to the writer and to the reviewer when review is available.
 
+When a run ends with findings still open, accept the change, clarify the request and rerun, or send
+the findings to the same writer for one more round with `harness run <task> --continue`. You can ask again while findings are open.
+
 ## How Harness runs a task
 
 ```mermaid
