@@ -1026,9 +1026,10 @@ def record(runs, history, date=None, version=None):
     kept = history.read_text(encoding="utf-8") if history.exists() else HISTORY_HEAD
     lines = kept.splitlines()
     start = next((i for i, line in enumerate(lines) if line.startswith("|")), len(lines))
+    end = next((i for i in range(start, len(lines)) if not lines[i].startswith("|")), len(lines))
     head = lines[:start]
-    table = [line for line in lines[start:] if line.startswith("|")]
-    tail = [line for line in lines[start:] if not line.startswith("|")]
+    table = lines[start:end]
+    tail = lines[end:]  # text, and any other table, after this one stays as it is
     rows = {}
     for number, line in enumerate(table):
         cells = [c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]]
