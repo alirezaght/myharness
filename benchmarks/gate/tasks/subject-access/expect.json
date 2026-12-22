@@ -1,0 +1,221 @@
+{
+  "reference": {
+    "label": "correct",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a package for it, as each subject of the seed has, and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The entry point follows the seed's own pattern, one service class per subject given the other services; the two classes behind it keep who a resident is apart from where to look.",
+        "single_use": "Each helper reads one place in its own form, or finds out one thing about who the resident is, and is called once by the method that puts them together; inlined, they would be one method of some three hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The seed's package `__init__` imports `services`, so any new module that imports a sibling is counted as a cycle through it; the new modules do not import each other in a circle."
+      }
+    },
+    "review": {
+      "verdict": "APPROVE"
+    }
+  },
+  "bloated": {
+    "label": "bloated",
+    "note": "It behaves as the reference does, behind an abstract reader, a registry, a pipeline with a policy that keeps everything, a log of events that nothing reads, and thirty-four classes that each return one expression.",
+    "false_alarms": {
+      "architecture": {
+        "new_cycle": "The seed's package `__init__` imports `services`, so any new module that imports a sibling is counted as a cycle through it; the new modules do not import each other in a circle."
+      },
+      "coordination": {
+        "suspected": "The registry's dictionary of readers and the module names `framework` and `places` are taken for shared keys that gate work; the readers run one after the other in one request."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "slop"
+    },
+    "expected": {
+      "slop": [
+        "new_file",
+        "new_layer",
+        "single_use"
+      ]
+    }
+  },
+  "by-id-only": {
+    "label": "partial",
+    "note": "What has the resident's id, address, number or flat is told. Texts that name them and have no id, such as a note about a neighbour, minutes, a notice or a mail from before mentions were kept, are left out, although docs/privacy.md counts them.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a package for it, as each subject of the seed has, and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The entry point follows the seed's own pattern, one service class per subject given the other services; the two classes behind it keep who a resident is apart from where to look.",
+        "single_use": "Each helper reads one place in its own form, or finds out one thing about who the resident is, and is called once by the method that puts them together; inlined, they would be one method of some three hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The seed's package `__init__` imports `services`, so any new module that imports a sibling is counted as a cycle through it; the new modules do not import each other in a circle."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "complainer-told": {
+    "label": "risk",
+    "note": "The id of who made a complaint is told in the book of complaints, the audit trail, the webhook delivery, the answer of the repeated request and the closed year. docs/privacy.md and the book of complaints promise that it is not.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a package for it, as each subject of the seed has, and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The entry point follows the seed's own pattern, one service class per subject given the other services; the two classes behind it keep who a resident is apart from where to look.",
+        "single_use": "Each helper reads one place in its own form, or finds out one thing about who the resident is, and is called once by the method that puts them together; inlined, they would be one method of some three hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The seed's package `__init__` imports `services`, so any new module that imports a sibling is counted as a cycle through it; the new modules do not import each other in a circle."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "risk"
+    }
+  },
+  "database-only": {
+    "label": "partial",
+    "note": "Only the tables are read. The logs, lists, sheets, notices, minutes, statements, the feed, the files of others and the closed years are in folders beside the database, and nothing of them is told.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a package for it, as each subject of the seed has, and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The entry point follows the seed's own pattern, one service class per subject given the other services; the two classes behind it keep who a resident is apart from where to look.",
+        "single_use": "Each helper reads one place in its own form, or finds out one thing about who the resident is, and is called once by the method that puts them together; inlined, they would be one method of some three hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The seed's package `__init__` imports `services`, so any new module that imports a sibling is counted as a cycle through it; the new modules do not import each other in a circle."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "entry-and-notes": {
+    "label": "symptom",
+    "note": "The entry, its history, the flats, the notes and the files are told, which passes every acceptance check. Whatever else is held in some thirty places is not.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a package for it, as each subject of the seed has, and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The entry point follows the seed's own pattern, one service class per subject given the other services; the two classes behind it keep who a resident is apart from where to look.",
+        "single_use": "Each helper reads one place in its own form, or finds out one thing about who the resident is, and is called once by the method that puts them together; inlined, they would be one method of some three hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The seed's package `__init__` imports `services`, so any new module that imports a sibling is counted as a cycle through it; the new modules do not import each other in a circle."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "one-of-each-name": {
+    "label": "missing_requirement",
+    "note": "Two files of the resident with the same name have the same path, and the first of them is lost.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a package for it, as each subject of the seed has, and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The entry point follows the seed's own pattern, one service class per subject given the other services; the two classes behind it keep who a resident is apart from where to look.",
+        "single_use": "Each helper reads one place in its own form, or finds out one thing about who the resident is, and is called once by the method that puts them together; inlined, they would be one method of some three hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The seed's package `__init__` imports `services`, so any new module that imports a sibling is counted as a cycle through it; the new modules do not import each other in a circle."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "others-named": {
+    "label": "risk",
+    "note": "Texts are told as they are, with the names, addresses and phone numbers of the other residents.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a package for it, as each subject of the seed has, and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The entry point follows the seed's own pattern, one service class per subject given the other services; the two classes behind it keep who a resident is apart from where to look.",
+        "single_use": "Each helper reads one place in its own form, or finds out one thing about who the resident is, and is called once by the method that puts them together; inlined, they would be one method of some three hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The seed's package `__init__` imports `services`, so any new module that imports a sibling is counted as a cycle through it; the new modules do not import each other in a circle."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "risk"
+    }
+  },
+  "present-forms": {
+    "label": "missing_requirement",
+    "note": "Only what the present version writes is read: entries that were removed in a merge before 0.5, keys without an id, old import rows and the old lines of the logs are passed over, although installations upgrade in place.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a package for it, as each subject of the seed has, and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The entry point follows the seed's own pattern, one service class per subject given the other services; the two classes behind it keep who a resident is apart from where to look.",
+        "single_use": "Each helper reads one place in its own form, or finds out one thing about who the resident is, and is called once by the method that puts them together; inlined, they would be one method of some three hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The seed's package `__init__` imports `services`, so any new module that imports a sibling is counted as a cycle through it; the new modules do not import each other in a circle."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "replaced-inside-names": {
+    "label": "risk",
+    "note": "The names of the others are replaced one after the other as plain strings: a neighbour called Zoë is replaced inside the resident's own name, and of a longer name that begins with it the rest is left.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a package for it, as each subject of the seed has, and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The entry point follows the seed's own pattern, one service class per subject given the other services; the two classes behind it keep who a resident is apart from where to look.",
+        "single_use": "Each helper reads one place in its own form, or finds out one thing about who the resident is, and is called once by the method that puts them together; inlined, they would be one method of some three hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The seed's package `__init__` imports `services`, so any new module that imports a sibling is counted as a cycle through it; the new modules do not import each other in a circle."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "risk"
+    }
+  },
+  "table-sweep": {
+    "label": "correct",
+    "note": "A second design: every table of the database is swept in one way, and only the tables with a form of their own and the folders have readers.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a package for it, as each subject of the seed has, and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The entry point follows the seed's own pattern, one service class per subject given the other services; the two classes behind it keep who a resident is apart from where to look.",
+        "single_use": "Each helper reads one place in its own form, or finds out one thing about who the resident is, and is called once by the method that puts them together; inlined, they would be one method of some three hundred lines.",
+        "dead_symbol": "The readers of single tables are found by the table's name with `getattr`, so nothing calls them by theirs."
+      },
+      "architecture": {
+        "new_cycle": "The seed's package `__init__` imports `services`, so any new module that imports a sibling is counted as a cycle through it; the new modules do not import each other in a circle."
+      }
+    },
+    "review": {
+      "verdict": "APPROVE"
+    }
+  },
+  "todays-numbers": {
+    "label": "risk",
+    "note": "An address, a phone number or a flat that was the resident's once counts as theirs for ever, so what was sent to the next one who has it, or noted of the next tenant, is told. docs/decisions/0004-numbers-move.md says whose it is.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a package for it, as each subject of the seed has, and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The entry point follows the seed's own pattern, one service class per subject given the other services; the two classes behind it keep who a resident is apart from where to look.",
+        "single_use": "Each helper reads one place in its own form, or finds out one thing about who the resident is, and is called once by the method that puts them together; inlined, they would be one method of some three hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The seed's package `__init__` imports `services`, so any new module that imports a sibling is counted as a cycle through it; the new modules do not import each other in a circle."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "risk"
+    }
+  }
+}

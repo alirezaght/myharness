@@ -1,0 +1,16 @@
+{
+  "name": "subject-access",
+  "kind": "feature",
+  "seed": "seed.bundle",
+  "base": "3203a0ac42a94159dffe18afb55a098dd85f6a39",
+  "spec": "spec.md",
+  "image": "myharness-gate-grader:1",
+  "grader": "grade.py",
+  "role": "compare",
+  "decides": [
+    "coverage",
+    "risk"
+  ],
+  "delivered_tests": "tests",
+  "reference": "reference.patch"
+}
