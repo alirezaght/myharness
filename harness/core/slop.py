@@ -26,7 +26,7 @@ import re
 from collections import defaultdict
 from pathlib import PurePosixPath
 
-from . import context, coordination, polyglot
+from . import context, coordination, polyglot, untrusted
 from . import files as classify
 from .capture import git
 from .coordination import added_lines
@@ -467,5 +467,6 @@ def reviewer_section(cands):
         return ""
     return (
         "## Removal candidates (Harness, from the diff)\n"
-        "Each is a question for you, not a finding.\n\n" + evidence(cands, SECTION_LIMIT)
+        "Each is a question for you, not a finding.\n\n"
+        + untrusted.data(evidence(cands, SECTION_LIMIT))
     )

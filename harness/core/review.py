@@ -11,7 +11,7 @@ import re
 
 from . import architecture as arch_check
 from . import coordination as coordination_check
-from . import risk, slop
+from . import risk, slop, untrusted
 from . import test_quality as tq_check
 
 KINDS = ("cause", "remove", "reuse", "requirement", "risk")
@@ -85,9 +85,9 @@ def has_change_block(analysis):
 def _change_block(analysis):
     """The writer's CHANGE block, or the note that it gave none."""
     if has_change_block(analysis):
-        return "## The writer's CHANGE block\n" + analysis.strip()
+        return "## The writer's CHANGE block\n" + untrusted.data(analysis.strip())
     note = "The writer gave no CHANGE block."
-    return f"{note} The one field it gave: {analysis.strip()}" if analysis else note
+    return f"{note} What it gave:\n{untrusted.data(analysis.strip())}" if analysis else note
 
 
 def packet(
@@ -113,17 +113,18 @@ def packet(
     correction diff are included instead of resending unchanged files."""
     asked = coordination_check.reviewer_section(coordination) if coordination else ""
     diff_section = (
-        f"## Whole change summary\n{diff_summary}"
+        f"## Whole change summary\n{untrusted.data(diff_summary)}"
         if (correction is not None and diff_summary is not None)
-        else (f"## Diff ({batch_label})\n{diff}" if batch_label else f"## Diff\n{diff}")
+        else f"## Diff{f' ({batch_label})' if batch_label else ''}\n{untrusted.data(diff)}"
     )
     parts = [
-        "You are reviewing a change made for this request.",
+        f"You are reviewing a change made for this request. {untrusted.RULE}",
         "## Request",
         request.strip(),
         _change_block(analysis),
-        f"## The writer's OUT_OF_SCOPE line\n{outside.strip()}\nThe writer says the request rules "
-        "this fix out. If the request allows it, a gap the change leaves is still a finding."
+        f"## The writer's OUT_OF_SCOPE line\n{untrusted.data(outside.strip())}\n"
+        "The writer says the request rules this fix out. If the request allows "
+        "it, a gap the change leaves is still a finding."
         if outside
         else None,
         diff_section,
@@ -137,24 +138,26 @@ def packet(
     if command:
         parts += [
             "## Test command Harness runs on the captured commit",
-            f"`{command}`\nIt must run the repository's existing tests as well as the new ones; "
+            untrusted.data(f"`{command}`")
+            + "\nIt must run the repository's existing tests as well as the new ones; "
             "if it does not, that is a `requirement` finding.",
         ]
     if previous:
         parts += [
-            "## Findings from the previous round (check each is resolved)",
-            "\n".join(f"- {f}" for f in previous),
+            "## Findings from the previous round (check each is resolved; where the writer calls a "
+            "surviving mutant unobservable, raise a finding if that is wrong)",
+            untrusted.data("\n".join(f"- {f}" for f in previous)),
             None
             if correction is None
             else "## The correction (diff since the reviewed change)\n"
-            + (correction or "The correction changed no file.")
+            + (untrusted.data(correction) if correction else "The correction changed no file.")
             + "\nCHANGE block lines the correction did not restate predate it: where they differ, "
             "this diff decides.",
         ]
     if answers:
         parts += [
             "## The writer's answers to those findings",
-            "\n".join(f"- {finding}\n  Answer: {why}" for finding, why in answers),
+            untrusted.data("\n".join(f"- {finding}\n  Answer: {why}" for finding, why in answers)),
             "A finding the writer answered stays a finding only when the answer is wrong or the "
             "code shown contradicts it; then say why. Otherwise do not raise it again.",
         ]
@@ -167,13 +170,18 @@ def follow_up(code, refused, ownership=False, first=None):
     reply) of its first turn, for a host whose reviewer cannot resume its session."""
     parts = [
         *(
-            [first[0], "## Your reply to the packet above (your first verdict)\n" + first[1]]
+            [
+                first[0],
+                "## Your reply to the packet above (your first verdict)\n"
+                + untrusted.data(first[1]),
+            ]
             if first
-            else []
+            else [untrusted.RULE]
         ),
         "## The code you listed as unverified",
-        code,
-        "Not served:\n" + "\n".join(f"- {what}: {why}" for what, why in refused.items())
+        untrusted.data(code),
+        "Not served:\n"
+        + untrusted.data("\n".join(f"- {what}: {why}" for what, why in refused.items()))
         if refused
         else None,
         FOLLOW_UP,

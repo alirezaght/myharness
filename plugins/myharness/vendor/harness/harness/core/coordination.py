@@ -28,6 +28,7 @@ import re
 import subprocess
 
 from . import files as classify
+from . import untrusted
 
 # A defect report, not a feature spec: "returns 400 when validation fails" is not one, while
 # "CI fails on …", "a bug", "flaky", "broken", "crashes" and "regressed" are.
@@ -190,7 +191,7 @@ def reviewer_section(report):
     names = ", ".join(f"`{k}`" for k in report["keys"]) or "a new side channel"
     return f"""## Coordination check (Harness, from the diff)
 This is a defect fix that adds coordination between components ({names}):
-{evidence(report)}
+{untrusted.data(evidence(report))}
 A flag, cookie, header, retry or follow-up message added so that one more request settles the
 outcome only moves the race: the outcome still depends on a message that can be lost, duplicated
 or reordered. Decide which component owns the facts the outcome depends on, and whether the fix

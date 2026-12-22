@@ -181,6 +181,11 @@ or finding text.
     directions, cross-module private imports, mixed I/O in pure modules, and coordination patches.
   - **Static test quality:** assertion-less, mock-only, or self-mocking tests, and untested
     concurrency primitives.
+- **Safety floor:** Where an OS sandbox can start, check commands cannot read credential folders
+  such as `~/.ssh` and `~/.aws`. `MYHARNESS_TEST_SANDBOX=1` also denies non-loopback network, and
+  `0` turns the sandbox off. The notes `checks_sandbox_unavailable` and `checks_sandbox_denied`
+  report a sandbox that could not start and a check it refused; neither stops a run. Repository
+  and tool text reaches the models in blocks marked as data, not instructions.
 - **Reviewer selection** defaults to the writer’s host with a separate reviewer model.
   Use `--host codex --reviewer-host claude` for a Codex writer and a Claude reviewer.
   See [reviewer isolation](docs/reviewers.md) for each host’s controls and limits.

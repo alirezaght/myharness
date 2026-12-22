@@ -1,6 +1,6 @@
 """Writer and correction prompt templates extracted from executor.py (#329, #316, #322)."""
 
-from . import coordination
+from . import coordination, untrusted
 
 # The line a writer's reply ends with, as every new writer session is told it.
 TEST_COMMAND_LINE = """\
@@ -149,7 +149,7 @@ UNRELIABLE_FINDING = (
 
 def brief(spec, packet, defect):
     """The writer's first prompt for `spec`, with the context packet framed as code to reuse."""
-    context = f"\n{PACKET}\n{packet}\n" if packet else ""
+    context = f"\n{PACKET}\n{packet}\n{untrusted.RULE}\n" if packet else ""
     variant = FEATURE_BRIEF
     if defect:
         variant = ORDERING_BRIEF if coordination.ORDERING.search(spec) else DEFECT_BRIEF
@@ -157,12 +157,15 @@ def brief(spec, packet, defect):
 
 
 def correction(findings, cut, change_block, claims, outside=None):
-    """The writer's correction prompt."""
+    """The writer's correction prompt; quoted output in `findings` is already in data blocks."""
+    listed = "\n".join(f"{i}. {f}" for i, f in enumerate(findings, 1))
+    if f"<{untrusted.TAG}>" in listed:
+        listed = f"{untrusted.RULE}\n\n{listed}"
     return CORRECT.format(
         task=CUT if cut else FIX,
         outside=OUTSIDE_LINE if outside else "",
         claim=CLAIM_LINE if claims else "",
-        findings="\n".join(f"{i}. {f}" for i, f in enumerate(findings, 1)),
+        findings=listed,
         ending=CHANGE_ENDING if change_block else ENDING,
     )
 

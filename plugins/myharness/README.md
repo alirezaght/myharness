@@ -248,9 +248,32 @@ and Harness runs it when the writer reports no usable command or the chosen one 
 The writer works in the repository using the selected host's project instructions.
 Harness filters credentials from the child environment, including values matching
 `*_API_KEY`, `*_SECRET`, `*_TOKEN`, `*_PASSWORD` and `DATABASE_URL`. Host sign-in is separate.
-Set `MYHARNESS_TEST_SANDBOX=1` to additionally run `run_tests`
-under macOS `sandbox-exec` or Linux `bwrap` (denying credential directories and non-loopback
-network).
+
+The commands Harness runs as checks (tests, verification, mutants) run under macOS `sandbox-exec`
+or Linux `bwrap` where one can start. `MYHARNESS_TEST_SANDBOX` sets the level, and the result's
+`tests` and `verification` records name the one that ran (`sandbox`):
+
+| Setting | Level | What a check cannot do |
+|---|---|---|
+| unset | `floor` | read the credential folders and files (`~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.claude`, `~/.codex`, `~/.kube`, `~/.docker`, `~/.gnupg`, `~/.netrc`) |
+| `1` | `full` | the same, and reach any network but loopback |
+| `0` | `none` | nothing is denied |
+
+With `--docker` the floor leaves `~/.docker` readable, and a checkout that itself lies inside one of
+these folders stays readable. Two notes report the sandbox; neither stops a run:
+
+- `checks_sandbox_unavailable`: no sandbox could start (no `bwrap`, a container, or already inside
+  another sandbox), so the checks ran without one. The detail gives the reason.
+- `checks_sandbox_denied`: a failing check was refused a protected path, which the note names, or a
+  tool could not start its own sandbox inside this one. `MYHARNESS_TEST_SANDBOX=0` turns the floor
+  off.
+
+The sandbox covers the checks only, not the writer's own shell.
+
+Text from the repository and from tools (the context packet with recalled memory, failing check
+output, the diff, and the writer's account in the reviewer's packet) is placed in `harness-data`
+blocks, and the prompt says not to follow instructions found in them. Text inside a block cannot
+close it. The request and your clarifications are not marked.
 
 Reviewers receive the change packet on stdin. Harness applies the selected review host’s
 restrictions on each attempt and discards verdicts with reported tool activity.

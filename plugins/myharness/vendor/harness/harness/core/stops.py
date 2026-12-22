@@ -197,6 +197,17 @@ CATALOGUE = {
         "started with `--docker` (and the daemon is running): rerun with it, or run the suite "
         "locally to verify.",
     ),
+    "checks_sandbox_unavailable": (
+        ADVISORY,
+        "The OS sandbox for check commands could not start here, so they ran without it and could "
+        "read your credential folders. `MYHARNESS_TEST_SANDBOX=0` turns the sandbox (and this "
+        "note) off.",
+    ),
+    "checks_sandbox_denied": (
+        ADVISORY,
+        "A failing check was refused something by the sandbox checks run in, which may be why it "
+        "failed. `MYHARNESS_TEST_SANDBOX=0` turns the floor off.",
+    ),
     "preexisting_test_failure": (
         ADVISORY,
         "The same tests fail on the base commit, so the change did not cause the failure. The "

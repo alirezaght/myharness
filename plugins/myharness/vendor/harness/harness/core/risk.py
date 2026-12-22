@@ -27,7 +27,7 @@ import subprocess
 from pathlib import Path
 
 from . import files as classify
-from . import polyglot
+from . import polyglot, untrusted
 from .capture import git
 from .coordination import added_lines
 
@@ -561,5 +561,6 @@ def reviewer_section(sigs):
         return ""
     return (
         "## Risk signals (Harness, from the diff)\n"
-        "Each is a question for you, not a finding.\n\n" + evidence(sigs, SECTION_LIMIT)
+        "Each is a question for you, not a finding.\n\n"
+        + untrusted.data(evidence(sigs, SECTION_LIMIT))
     )

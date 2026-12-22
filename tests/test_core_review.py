@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from harness.core import review
+from harness.core import review, untrusted
 
 REQUEST = "Change fee so values above 10 cost 5."
 DIFF = "--- a/calc.py\n+++ b/calc.py\n@@ -1 +1,3 @@\n+def fee(x):\n+    return 5 if x > 10 else 0\n"
@@ -142,7 +142,7 @@ def test_the_packet_carries_analysis_candidates_risks_and_the_coordination_quest
         coordination=COORDINATION,
         command="pytest -q",
     )
-    assert "## The writer's CHANGE block\n" + ANALYSIS in text
+    assert "## The writer's CHANGE block\n" + untrusted.data(ANALYSIS) in text
     assert "## Repository context\ncalc.py:1 `def fee(x):`" in text
     assert "## Removal candidates" in text and "calc.py:4 single_use `_bump`" in text
     assert "## Risk signals" in text and "client.py:7 tls_off" in text
@@ -168,7 +168,9 @@ def test_a_re_review_asks_only_whether_the_findings_are_resolved_and_the_correct
         command="pytest -q",
     )
     assert "- calc.py:2: fee(11) returns 0" in text
-    assert "## The correction (diff since the reviewed change)\n" + correction in text
+    assert (
+        "## The correction (diff since the reviewed change)\n" + untrusted.data(correction) in text
+    )
     asked = questions(text)
     assert sorted(asked) == [1, 2]
     assert asked[1].startswith("Is each finding from the previous round resolved?")

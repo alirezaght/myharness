@@ -58,6 +58,8 @@ def isolated(tmp_path, monkeypatch):
     (tmp_path / "home").mkdir()
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    # These tests compare whole note lists; a machine without a sandbox would add a note.
+    monkeypatch.setenv("MYHARNESS_TEST_SANDBOX", "0")
 
 
 def mending(monkeypatch):
