@@ -153,7 +153,7 @@ harness evolve --propose           # Evaluate candidates and record proposals
 harness evolve --propose --branch  # Also create review branches for eligible repo proposals
 ```
 
-`harness stats [--all] [--since DAYS] [--json]` reads the recorded runs back, read-only: runs by
+`harness stats [--all] [--since DAYS] [--from-version X.Y.Z] [--before-version X.Y.Z] [--json]` reads the recorded runs back, read-only: runs by
 status, note codes, review coverage, rounds, token and time use, signals, outcomes, memory rows by
 kind, and runs by Harness version and host. It prints codes, counts and rates only, never request
 or finding text. `--from-version X.Y.Z` keeps the runs of that Harness version and newer, and

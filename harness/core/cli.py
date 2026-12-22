@@ -459,10 +459,11 @@ def _launch(store, task, repo, args):
 
 
 def _version(text):
-    """A `--from-version` or `--before-version` value: numbers, as the receipts record them."""
-    if not rollup.version_key(text):
+    """A `--from-version` or `--before-version` value: dotted numbers, as the receipts hold them."""
+    value = text.strip()
+    if not re.fullmatch(r"[vV]?\d+(\.\d+)*", value, re.ASCII) or not rollup.version_key(value):
         raise argparse.ArgumentTypeError(f"not a version such as 0.5.44: {text[:40]}")
-    return text
+    return value
 
 
 def main(argv=None):
@@ -623,6 +624,17 @@ def main(argv=None):
         # A recorded task runs in the repository it was recorded in, wherever this was started.
         where = (args.repository or (task_id and repository_of(task_id)) or Path.cwd()).resolve()
         if args.cmd == "stats":
+            if (
+                args.from_version
+                and args.before_version
+                and rollup.version_key(args.from_version) >= rollup.version_key(args.before_version)
+            ):
+                print(
+                    f"harness: no version is both {args.from_version} or newer and older than "
+                    f"{args.before_version}",
+                    file=sys.stderr,
+                )
+                return 2
             report = rollup.collect(
                 where, args.all, args.since, args.from_version, args.before_version
             )

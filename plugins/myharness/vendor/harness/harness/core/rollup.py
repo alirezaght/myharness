@@ -7,6 +7,7 @@ diff leaves this module; it makes no model or network call.
 
 import json
 import math
+import re
 import statistics
 import time
 from collections import Counter, defaultdict
@@ -87,13 +88,23 @@ def _rows(store, since):
     return rows, signals, outcomes, memory
 
 
+_VERSION = re.compile(r"\s*[vV]?(\d+(?:\.\d+)*)", re.ASCII)
+
+
 def version_key(version):
-    """A version as numbers, for ordering. A run that names no version, or one that is not
-    numbers, was recorded before the receipt named it and sorts before every version."""
-    try:
-        return tuple(int(part) for part in str(version).strip().lstrip("v").split("."))
-    except ValueError:
+    """A version as numbers, for ordering: its leading dotted numbers, so `0.6.0rc1` sorts with
+    `0.6.0`, and `0.5` with `0.5.0`. A run that names no version, or one without leading numbers,
+    was recorded before the receipt named it and sorts before every version."""
+    found = _VERSION.match(version) if isinstance(version, str) else None
+    if not found:
         return ()
+    try:
+        parts = [int(part) for part in found.group(1).split(".")]
+    except ValueError:  # more digits than an int reads
+        return ()
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
 
 
 def _spread(values):
@@ -111,8 +122,10 @@ def _shares(counts):
 def collect(where, everywhere=False, since=None, from_version=None, before_version=None):
     """`from_version` keeps the runs of that harness version and newer, `before_version` those
     older than it, so what a release changed can be read on each side of it."""
-    floor = version_key(from_version) if from_version else None
-    ceiling = version_key(before_version) if before_version else None
+    floor = version_key(from_version) if from_version is not None else None
+    ceiling = version_key(before_version) if before_version is not None else None
+    if floor == () or ceiling == ():
+        raise ValueError("a version bound must be a version such as 0.5.44")
     statuses = Counter()
     notes = defaultdict(Counter)
     review = Counter(with_verdict=0, without_verdict=0, **dict.fromkeys(REVIEW_NOTES, 0))
@@ -193,9 +206,10 @@ def collect(where, everywhere=False, since=None, from_version=None, before_versi
         memory=dict(total=sum(memory.values()), by_kind=dict(sorted(memory.items()))),
         by_version={
             v: {s: c[s] for s in FINISHED}
-            for v, c in sorted(by_version.items(), key=lambda item: version_key(item[0]))
+            for v, c in sorted(by_version.items(), key=lambda item: (version_key(item[0]), item[0]))
         },
         by_host={h: {s: c[s] for s in FINISHED} for h, c in sorted(by_host.items())},
+        filter=dict(since=since, from_version=from_version, before_version=before_version),
     )
 
 
@@ -212,6 +226,11 @@ def text(report):
         for key, counts in groups.items():
             row(key, *(counts[s] for s in FINISHED))
 
+    applied = {k: v for k, v in (report.get("filter") or {}).items() if v is not None}
+    if applied:
+        lines.append("filter")
+        for key, value in applied.items():
+            row(key, value)
     lines.append("runs")
     for key, n in report["runs"].items():
         row(key, n)
@@ -239,7 +258,8 @@ def text(report):
     lines.append("outcomes")
     for key, n in report["outcomes"].items():
         row(key, n)
-    lines.append("memory (rows by kind)")
+    versioned = any(k in applied for k in ("from_version", "before_version"))
+    lines.append("memory (rows by kind" + (", of every version)" if versioned else ")"))
     row("total", report["memory"]["total"])
     for kind, n in report["memory"]["by_kind"].items():
         row(kind, n)
