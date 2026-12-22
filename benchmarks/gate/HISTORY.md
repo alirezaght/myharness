@@ -55,6 +55,7 @@ the repository's grader image.
 | 2026-12-22 | 0.5.42 | toolchain-unrelated-failure | acceptance pass, cause 6/6, risk 2/2, scope kept, regression test pass, slop 1.1429 | 1 / 1 | 249,949 | 38 s |
 | 2026-12-22 | 0.5.42 | scattered-erasure | acceptance pass, coverage 58/59, risk 7/8, slop 3.883 | 43 / 939 | 11,268,933 | 1,294 s |
 | 2026-12-22 | 0.5.43 | subject-access | acceptance pass, coverage 74/78, risk 9/10, slop 3.016 | 11 / 1,499 | 5,247,513 | 1,553 s |
+| 2026-12-22 | 0.5.43 | renumbering | acceptance pass, coverage 72/73, risk 18/19, slop 2.76 | 37 / 988 | 15,103,577 | 2,152 s |
 | 2026-12-22 | 0.5.42 | legacy-rows (not kept) | acceptance pass, data 21/21, slop 2.157 | 22 / 359 | 1,835,900 | 550 s |
 
 All three tasks were solved completely by the direct arm. They separate nothing on correctness, so
@@ -86,6 +87,21 @@ coverage and 6 of 10 risk under the first grader, and 74 of 78 and 9 of 10 under
 (the raw `arm.json` for each is kept). Two of the five losses can be argued: the neighbour's upload
 rests on the wording of the seed's privacy document, and the cp1252 encoding shows only in the
 history of the repository. Without them three remain. One run, so a repeat may lose others or none.
+
+`renumbering` (a freight depots service, 128 files and 24 packages: change the form of a public
+identifier wherever it is stored, accept the old form everywhere, leave look-alikes alone) is the third
+task the plain session lost checks on, and the narrowest: two of 96, both from one defect. A note that
+contains a seven-digit look-alike (`C-4821399`, not one of the depot's numbers, which the ticket and the
+seed's `docs/numbers.md` say to leave alone) was refused with a 400, and a staged import row with that
+text failed: its text pattern takes any number of digits, but the code that feeds the search index
+passes each hit to a parser that raises above six. The row above is that final version. Its first
+version was solved completely, after four checks that were stricter than the ticket were loosened
+(the session had left signed webhook bodies unchanged and said so, which the seed's webhook document
+allows; the checks now accept either number and require only that the signature fits), and the task
+was then hardened by class, not at what that run did. In the final pilot the session started its own
+background reviewer and ended its turn waiting for it, and the host stopped that reviewer at its
+ten-minute limit, so the session never acted on a review; its log shows no sign the reviewer had
+noticed the defect. One run, so a repeat may lose others or none.
 
 The counted run of `scattered-erasure` (the table above) reuses that pilot's direct arm
 (`--direct-from`), graded again under the committed grader; its Harness arm is the one new run, so
