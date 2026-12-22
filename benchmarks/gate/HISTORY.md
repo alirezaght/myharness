@@ -53,6 +53,7 @@ the repository's grader image.
 | 2026-12-22 | 0.5.42 | multi-package-feature | acceptance pass, coverage 16/16, slop 1.6531 | 18 / 322 | 1,239,708 | 262 s |
 | 2026-12-22 | 0.5.42 | toolchain-unrelated-failure | acceptance pass, cause 6/6, risk 2/2, scope kept, regression test pass, slop 1.1429 | 1 / 1 | 249,949 | 38 s |
 | 2026-12-22 | 0.5.42 | scattered-erasure | acceptance pass, coverage 58/59, risk 7/8, slop 3.883 | 43 / 939 | 11,268,933 | 1,294 s |
+| 2026-12-22 | 0.5.43 | subject-access | acceptance pass, coverage 74/78, risk 9/10, slop 3.016 | 11 / 1,499 | 5,247,513 | 1,553 s |
 | 2026-12-22 | 0.5.42 | legacy-rows (not kept) | acceptance pass, data 21/21, slop 2.157 | 22 / 359 | 1,835,900 | 550 s |
 
 All three tasks were solved completely by the direct arm. They separate nothing on correctness, so
@@ -70,6 +71,20 @@ committed grader gives 58. `legacy-rows` (a data change under written rules, 62 
 completely twice, the second time after it was made harder, and is not kept. A plain session
 followed rules that are written down, even interacting ones; the task it lost checks on is the one
 where what to find was spread over 140 files and several places had their own stored copy.
+
+`subject-access` (a tenants' association service, 126 files and 22 sub-packages; the read-side
+counterpart of erasure: everything held about a person, and nothing about others) is the second task
+the plain session lost checks on, five of 92 from five separate causes, in one run: a webhook answer
+that names the person when the event was about someone else; the `reason` of another resident's audit
+entry; a text file a neighbour handed in; lists from before 0.9 that are cp1252, which it decoded as
+UTF-8 and answered 500 for the whole export; and a namesake's old key matched on the name and not the
+flat. The grader was fixed after the pilot, without loosening or tightening an expectation: the
+cp1252 crash had failed every old-folder check at once and is now one check of its own, and two
+checks that loaded the old fixture errored for that reason only. So the same run scores 61 of 77
+coverage and 6 of 10 risk under the first grader, and 74 of 78 and 9 of 10 under the committed one
+(the raw `arm.json` for each is kept). Two of the five losses can be argued: the neighbour's upload
+rests on the wording of the seed's privacy document, and the cp1252 encoding shows only in the
+history of the repository. Without them three remain. One run, so a repeat may lose others or none.
 
 The counted run of `scattered-erasure` (the table above) reuses that pilot's direct arm
 (`--direct-from`), graded again under the committed grader; its Harness arm is the one new run, so
