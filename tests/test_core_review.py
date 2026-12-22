@@ -64,6 +64,30 @@ def test_the_checklist_asks_cause_removal_requirement_and_risk():
     assert '"ownership"' not in text
 
 
+def test_the_severity_bar_rides_every_review_prompt():
+    """What is not a finding is told to the reviewer in the first review, the re-review of a
+    correction and the follow-up that serves unverified code (calibration #374)."""
+    prompts = [
+        review.packet(REQUEST, DIFF),
+        review.packet(REQUEST, DIFF, previous=["x"], correction=DIFF, diff_summary="1 file"),
+        review.follow_up("def fee(x): ...", {}),
+    ]
+    for text in prompts:
+        flat = " ".join(text.split())
+        assert "something the writer must fix before this merges" in flat
+        assert (
+            "a failure that needs an exception, a crash or a race the request does not mention"
+            in flat
+        )
+        assert "tests missing for behavior the request does not state" in flat
+        assert "When every concern you have is of that kind, APPROVE." in flat
+    # a risk finding names the size at which it hurts, and the bar keeps real defects as findings
+    assert "name the size at which it hurts" in " ".join(review.packet(REQUEST, DIFF).split())
+    assert "a concrete input or sequence in the code shown that gives a wrong result" in " ".join(
+        prompts[0].split()
+    )
+
+
 def test_findings_carry_their_kind():
     findings = [
         dict(kind=kind, where=f"calc.py:{n}", problem=f"problem {n}", fix=f"fix {n}")

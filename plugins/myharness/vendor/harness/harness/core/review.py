@@ -39,7 +39,7 @@ CHECKLIST = """Answer four questions, against the request:
 4. Risk (`risk`). Does the change add a security hole, a per-item or unbounded cost, or a
    scalability limit on a real path: a query, network or paid call per item in a loop, an
    unbounded read on a request path, a new route without the guard its sibling routes share? Only
-   with evidence from the diff or the risk signals."""
+   with evidence from the diff or the risk signals, and name the size at which it hurts."""
 
 # A re-review checks the correction, not the whole change again (it was reviewed already).
 RECHECK = """This is a re-review of a correction. Answer only these two questions:
@@ -57,7 +57,14 @@ FORMAT = """Reply with only a JSON object:
 Use REQUEST_CHANGES only for a finding you can point to in the code shown above; list at most 6
 findings, most important first. No other style remarks. You cannot open files: what depends on code
 you were not shown (another file, a service, a caller) is not a finding; list it in one line under
-"unverified" ("unverified": ["…"]) and it does not count against the change."""
+"unverified" ("unverified": ["…"]) and it does not count against the change.
+A finding is something the writer must fix before this merges: a concrete input or sequence in the
+code shown that gives a wrong result, a requirement the request states that is broken, or a cost on
+a path the code shows to be large or unbounded. These are not findings; leave them out or list them
+under "unverified": a failure that needs an exception, a crash or a race the request does not
+mention and the change does not make likelier than the code was before; hardening and style
+preferences; a cost whose size the code does not show; tests missing for behavior the request does
+not state. When every concern you have is of that kind, APPROVE."""
 
 OWNERSHIP_FORMAT = (
     FORMAT.replace(
