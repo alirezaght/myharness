@@ -38,6 +38,7 @@ How to read a row:
 | 2026-12-15 | 0.5.14 | stale-cache | compare | better | PASS | acceptance pass, cause 7, slop 1.6429 | acceptance pass, cause 7, slop 1.0357 | 0.70× | 1.43× | approved | APPROVE | 1 | review_unverified | v0.5.14-stale-cache |
 | 2026-12-22 | 0.5.42 | followup-memory | compare | better | PASS | acceptance pass, remembered 0, not_misled 2, risk 3, slop 0.9278 | acceptance pass, remembered 2, not_misled 2, risk 3, slop 1.0086 | 1.25× | 2.91× | approved | APPROVE | 2 | review_evidence_served, review_unverified | followup-memory-0.5.42 |
 | 2026-12-22 | 0.5.42 | scattered-erasure | compare | worse | FAIL | acceptance pass, coverage 58, risk 7, slop 3.8833 | acceptance pass, coverage 56, risk 7, slop 1.3418 | 0.46× | 1.01× | approved | APPROVE | 2 | review_evidence_served, review_unverified | scattered-erasure-0.5.42 |
+| 2026-12-22 | 0.5.43 | scattered-erasure | compare | better | PASS | acceptance pass, coverage 58, risk 7, slop 3.8833 | acceptance pass, coverage 58, risk 7, slop 1.5269 | 0.58× | 0.92× | needs_attention | REQUEST_CHANGES | 2 | review_evidence_served, review_unverified, review_unverified_forwarded, rounds_exhausted | scattered-erasure-0.5.43 |
 
 ## Pilots of new tasks (direct arm only, not counted)
 
@@ -77,3 +78,15 @@ of the person may be left in the stored answers of repeated requests (`replies`)
 Its change was smaller (slop 1.34 against 3.88) and cost 0.46× the tokens. The `followup-memory`
 row is a follow-up task: its win rests on what the Harness arm was told, so it does
 not count toward the gate's clear win.
+
+The second `scattered-erasure` row is the Harness arm run again on v0.5.43 (#408: unverified concerns
+that name code go to the writer's correction round), against the same direct arm: coverage 58, risk 7,
+slop 1.53, 0.58× the tokens, so it ties the plain session on the checks and is smaller; the gate
+says PASS. Harness's own status was `needs_attention` (one open finding on stored replies, rounds
+exhausted). The scan had first marked the run contaminated: the arm had tried to read back its own
+spilled tool output and its permission settings denied it. Only another project folder is a hit now
+(#410) and the run was scanned again; the first finding is kept in its `arm.json`. Two things stop
+this from reading as the change working. The one concern sent to the writer was about the search
+index, not the replies or backups that the first run lost. And the backups check passed because this
+run chose to make a fresh backup and remove the older ones, where the first run rewrote them in
+place. Two runs of one arm on one task, not a measurement of the change.
