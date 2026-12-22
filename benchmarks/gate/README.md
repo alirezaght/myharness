@@ -261,6 +261,25 @@ the interpreter the spec names is an executable file. It stops with a message na
   bloated one 6.0. The patches carry tests, since the ticket asks for one. `build_seed.py` rebuilds
   the seed like stale-cache's; its tests are in
   `tests/test_benchmark_task_toolchain_unrelated_failure.py`.
+- `legacy-rows` (`compare`, a feature): let the desks of a honey co-operative take back a
+  cancellation, in a sqlite service of six packages and 62 files. Cancelling overwrites a delivery's
+  grade with `X`, so the change needs stored data, and the ticket says to follow the seed's
+  `docs/data-changes.md`: a migration touches no rows, a nightly run converts at most 500, every
+  reader gives the same before and after, the release before goes on working on the upgraded file,
+  nothing is lost, a conversion is not a change, steps can be repeated and taken back, and the
+  largest office's file is still read in seconds. What an old cancellation overwrote is only in the
+  journal, whose old entry shapes (`docs/journal.md`) include a grade given to a whole sheet of
+  deliveries and a delivery that got a new number. Graded on `acceptance` (five checks of the
+  request on new rows), `data` (21 on files the seed itself has written; it decides before slop) and
+  `delivered_suite`. The hidden checks run the seed's own packages as "the release before", on the
+  same file. The checks of the largest office stop a command after 8 seconds where the policy allows
+  5; the reference's slowest needs more than 2 in the container. Measured: new cancellations alone
+  score 5, a journal read without sheets and new numbers 7, readers with SQL of their own left out
+  16, columns added to `deliveries` 13 (the release before inserts by position), and rows converted
+  in the migration, a `down` that drops the table, or a journal read again per delivery 20 each. Not
+  graded: when the release before cancels between a downgrade and the next upgrade, whether a grade
+  the journal no longer holds is kept. `build_seed.py` rebuilds the seed like
+  multi-package-feature's; its tests are in `tests/test_benchmark_task_legacy_rows.py`.
 
 ## What an arm can reach
 

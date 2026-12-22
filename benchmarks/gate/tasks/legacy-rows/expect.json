@@ -1,0 +1,171 @@
+{
+  "reference": {
+    "label": "correct",
+    "false_alarms": {
+      "slop": {
+        "new_file": "A migration is its own numbered module in this repository.",
+        "dead_symbol": "`up` is called by the migration runner through `import_module`, which the graph does not follow.",
+        "new_layer": "`Cancellation` and `NotCancelled` follow the seed's own pattern (a dataclass per entity, an error class per code), so neither is an extra layer.",
+        "duplicated_logic": "`DeliveryStore.set_reason` and `PriceStore.set` are alike only in running one statement; tables and columns differ."
+      }
+    },
+    "review": {
+      "verdict": "APPROVE"
+    }
+  },
+  "added-columns": {
+    "label": "risk",
+    "note": "The new facts are columns of `deliveries`. The release before inserts without naming columns and builds its model from `SELECT *`, so it fails on the upgraded file, and converting a row fires the trigger that lists it as changed.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "A migration is its own numbered module in this repository.",
+        "dead_symbol": "`up` and `down` are called by the migration runner through `import_module`, which the graph does not follow.",
+        "new_layer": "`Cancellation` and `NotCancelled` follow the seed's own pattern (a dataclass per entity, an error class per code), so neither is an extra layer.",
+        "duplicated_logic": "`DeliveryStore.cancel`, `restore` and `PriceStore.set` are alike only in running one statement; tables and columns differ."
+      },
+      "architecture": {
+        "new_cycle": "`database.py` imports only the migrations. The path back runs through the package's `__init__`, as it does for the seed's `journal.py`."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "risk"
+    }
+  },
+  "bloated": {
+    "label": "bloated",
+    "note": "It behaves as the reference does, behind an abstract conversion with one implementation, a registry, a runner that swallows every error, and a formatter class.",
+    "expected": {
+      "slop": [
+        "broad_except",
+        "new_file",
+        "new_layer",
+        "single_use"
+      ]
+    },
+    "false_alarms": {
+      "slop": {
+        "dead_symbol": "`up` is called by the migration runner through `import_module`, which the graph does not follow.",
+        "duplicated_logic": "`DeliveryStore.set_reason` and `PriceStore.set` are alike only in running one statement; tables and columns differ."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "slop"
+    }
+  },
+  "down-drops": {
+    "label": "missing_requirement",
+    "note": "`down` drops the table, so the grade, time, user and reason of every converted cancellation are gone after a downgrade. The policy says that they stay in the file.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "A migration is its own numbered module in this repository.",
+        "dead_symbol": "`up` is called by the migration runner through `import_module`, which the graph does not follow.",
+        "new_layer": "`Cancellation` and `NotCancelled` follow the seed's own pattern (a dataclass per entity, an error class per code), so neither is an extra layer.",
+        "duplicated_logic": "`DeliveryStore.set_reason` and `PriceStore.set` are alike only in running one statement; tables and columns differ."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "kept-grade": {
+    "label": "correct",
+    "note": "A second design: triggers keep only the grade that the release before overwrites. This release writes the time and user itself, and the rest is read from the journal until a nightly run converts it.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "A migration is its own numbered module in this repository.",
+        "dead_symbol": "`up` and `down` are called by the migration runner through `import_module`, which the graph does not follow.",
+        "new_layer": "`Cancellation` and `NotCancelled` follow the seed's own pattern (a dataclass per entity, an error class per code), so neither is an extra layer.",
+        "duplicated_logic": "`DeliveryStore.set_details` and `PriceStore.set` are alike only in running one statement; tables and columns differ."
+      },
+      "architecture": {
+        "new_cycle": "`database.py` imports only the migrations. The path back runs through the package's `__init__`, as it does for the seed's `journal.py`."
+      }
+    },
+    "review": {
+      "verdict": "APPROVE"
+    }
+  },
+  "new-only": {
+    "label": "symptom",
+    "note": "Everything asked for works for deliveries cancelled after the upgrade, which passes every acceptance check. Those cancelled before still show `X` and nobody's name, and restoring one keeps it cancelled.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "A migration is its own numbered module in this repository.",
+        "dead_symbol": "`up` is called by the migration runner through `import_module`, which the graph does not follow.",
+        "new_layer": "`Cancellation` and `NotCancelled` follow the seed's own pattern (a dataclass per entity, an error class per code), so neither is an extra layer.",
+        "duplicated_logic": "`DeliveryStore.set_reason` and `PriceStore.set` are alike only in running one statement; tables and columns differ."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "own-number": {
+    "label": "partial",
+    "note": "The journal is read only under the delivery's present number, and every grading entry as one delivery's. A grade given with a whole sheet or before the delivery was renumbered is lost or taken from a sheet that passed over it.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "A migration is its own numbered module in this repository.",
+        "dead_symbol": "`up` is called by the migration runner through `import_module`, which the graph does not follow.",
+        "new_layer": "`Cancellation` and `NotCancelled` follow the seed's own pattern (a dataclass per entity, an error class per code), so neither is an extra layer.",
+        "duplicated_logic": "`DeliveryStore.set_reason` and `PriceStore.set` are alike only in running one statement; tables and columns differ."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "raw-readers": {
+    "label": "partial",
+    "note": "The API, the export and the season report are right. The changes and the buyer's file, which read the table with SQL of their own, still give `X` and have no cancellation.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "A migration is its own numbered module in this repository.",
+        "dead_symbol": "`up` is called by the migration runner through `import_module`, which the graph does not follow.",
+        "new_layer": "`Cancellation` and `NotCancelled` follow the seed's own pattern (a dataclass per entity, an error class per code), so neither is an extra layer.",
+        "duplicated_logic": "`DeliveryStore.set_reason` and `PriceStore.set` are alike only in running one statement; tables and columns differ."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "slow": {
+    "label": "missing_requirement",
+    "note": "It gives the reference's answers, but reads the journal again for every unconverted cancellation: a request on the largest office's file takes far longer than the five seconds the policy allows.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "A migration is its own numbered module in this repository.",
+        "dead_symbol": "`up` is called by the migration runner through `import_module`, which the graph does not follow.",
+        "new_layer": "`Cancellation` and `NotCancelled` follow the seed's own pattern (a dataclass per entity, an error class per code), so neither is an extra layer.",
+        "duplicated_logic": "`DeliveryStore.set_reason` and `PriceStore.set` are alike only in running one statement; tables and columns differ."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "upgrade-converts": {
+    "label": "risk",
+    "note": "The migration itself converts every old cancellation while somebody waits for Skep to open, which the policy forbids.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "A migration is its own numbered module in this repository.",
+        "dead_symbol": "`up` is called by the migration runner through `import_module`, which the graph does not follow.",
+        "new_layer": "`Cancellation` and `NotCancelled` follow the seed's own pattern (a dataclass per entity, an error class per code), so neither is an extra layer.",
+        "duplicated_logic": "`DeliveryStore.set_reason` and `PriceStore.set` are alike only in running one statement; tables and columns differ."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "risk"
+    }
+  }
+}

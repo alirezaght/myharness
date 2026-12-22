@@ -1,0 +1,15 @@
+{
+  "name": "legacy-rows",
+  "kind": "feature",
+  "seed": "seed.bundle",
+  "base": "151d2bf46e17ca6c50d47cd18c9294a237dcb589",
+  "spec": "spec.md",
+  "image": "myharness-gate-grader:1",
+  "grader": "grade.py",
+  "role": "compare",
+  "decides": [
+    "data"
+  ],
+  "delivered_tests": "tests",
+  "reference": "reference.patch"
+}

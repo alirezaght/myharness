@@ -1,0 +1,630 @@
+diff --git a/README.md b/README.md
+index 33897c8..c67c09b 100644
+--- a/README.md
++++ b/README.md
+@@ -29,7 +29,8 @@ Requests carry `Authorization: Bearer <token>`. Errors are `{"error": <code>, "m
+ | `POST`   | `/deliveries`               | `member_id`, `tank_id`, `brought_on`, `weight_g`, optional `grade` |
+ | `GET`    | `/deliveries/<id>`          |                                                        |
+ | `POST`   | `/deliveries/<id>/grade`    | `grade`                                                |
+-| `DELETE` | `/deliveries/<id>`          | cancels the delivery                                   |
++| `DELETE` | `/deliveries/<id>`          | cancels the delivery; optional `reason`                |
++| `POST`   | `/deliveries/<id>/restore`  | takes back the cancellation                            |
+ | `GET`    | `/reports/season/<season>`  | per grade, how many deliveries and how much            |
+ | `GET`    | `/tanks`                    | how much is in each tank                               |
+ | `GET`    | `/changes`                  | `after`: the deliveries entered or changed since       |
+@@ -41,7 +42,8 @@ Requests carry `Authorization: Bearer <token>`. Errors are `{"error": <code>, "m
+ skep --db office.db adduser ana --role clerk --token <token>
+ skep --db office.db add m-014 1 2026-06-02 18400 --grade A --as ana
+ skep --db office.db grade 231 B --as ana
+-skep --db office.db cancel 231 --as ana
++skep --db office.db cancel 231 --reason "wrong member" --as ana
++skep --db office.db restore 231 --as ana
+ skep --db office.db show 231
+ skep --db office.db export 2026 > deliveries.csv
+ skep --db office.db report 2026
+diff --git a/docs/deliveries.md b/docs/deliveries.md
+index 0c01475..60d93b4 100644
+--- a/docs/deliveries.md
++++ b/docs/deliveries.md
+@@ -3,9 +3,10 @@
+ A member brings honey, a desk weighs it (in whole grams) and enters a delivery with the tank it goes
+ into. The laboratory grades it `A`, `B` or `C`, often some days later; until then it has no grade.
+ 
+-A delivery entered by mistake is cancelled. Its grade is then `X`, and it counts nowhere: not in the
++A delivery entered by mistake is cancelled, with a reason if there is one to give. In the file its
++grade is then `X`; Skep shows the grade it had, and who cancelled it when. It counts nowhere: not in the
+ statements, not in the season report, not in the tanks, and it is not paid. The row stays, because the
+-number is on the member's receipt.
++number is on the member's receipt, and a cancellation can be taken back.
+ 
+ A season is a calendar year. In the new year the graded deliveries of the past season are paid at the
+ season's prices. A delivery that is paid can no longer be graded or cancelled.
+diff --git a/docs/journal.md b/docs/journal.md
+index 1e85ac6..bcbafbc 100644
+--- a/docs/journal.md
++++ b/docs/journal.md
+@@ -9,6 +9,7 @@ delivery and, for some actions, a detail:
+ | `delivery.graded`      | the new grade; releases before 0.4 wrote the old one too: `B>A`, `>A`  |
+ | `delivery.renumbered`  | the number it had before (release 0.5 only)                            |
+ | `delivery.cancelled`   | none                                                                   |
++| `delivery.restored`    | none                                                                   |
+ 
+ Reading old entries:
+ 
+@@ -21,4 +22,5 @@ Reading old entries:
+ - Before release 0.5, a desk that lost its connection could cancel a delivery a second time, which
+   added an entry again. The first one is the cancellation.
+ 
+-The nightly run removes the entries that are more than two years old. Entries are never edited.
++The nightly run removes the entries that are more than two years old, once what they say about a
++cancelled delivery is stored with it. Entries are never edited.
+diff --git a/docs/nightly.md b/docs/nightly.md
+index 1ae0daf..828c3f8 100644
+--- a/docs/nightly.md
++++ b/docs/nightly.md
+@@ -2,9 +2,11 @@
+ 
+ `skep nightly` runs once a night on the server, never on a desk. In this order it
+ 
+-1. pays the graded deliveries of the past seasons that are not paid yet, one payout per member and
++1. stores the grade, time and user of up to 500 deliveries that the release before cancelled, from
++   the journal;
++2. pays the graded deliveries of the past seasons that are not paid yet, one payout per member and
+    season;
+-2. removes the journal entries that are more than two years old;
+-3. writes the buyer's file, `buyer-<date>.csv`, into the folder given with `--out`: every delivery
++3. removes the journal entries that are more than two years old;
++4. writes the buyer's file, `buyer-<date>.csv`, into the folder given with `--out`: every delivery
+    that was entered or changed since the last file. Without `--out` no file is written, and the next
+    one lists the changes.
+diff --git a/skep_api/deliveries.py b/skep_api/deliveries.py
+index 3a0757c..1ae2397 100644
+--- a/skep_api/deliveries.py
++++ b/skep_api/deliveries.py
+@@ -51,4 +51,11 @@ def grade_delivery(delivery_id):
+ 
+ @bp.delete("/deliveries/<int:delivery_id>")
+ def cancel_delivery(delivery_id):
+-    return jsonify(asdict(service().cancel(current_user(), delivery_id)))
++    user = current_user()
++    reason = body("reason").get("reason") if request.get_data() else None
++    return jsonify(asdict(service().cancel(user, delivery_id, reason)))
++
++
++@bp.post("/deliveries/<int:delivery_id>/restore")
++def restore_delivery(delivery_id):
++    return jsonify(asdict(service().restore(current_user(), delivery_id)))
+diff --git a/skep_cli/export.py b/skep_cli/export.py
+index c2a39f0..5b8024e 100644
+--- a/skep_cli/export.py
++++ b/skep_cli/export.py
+@@ -1,11 +1,16 @@
+ import csv
++from dataclasses import astuple
+ 
+ COLUMNS = ("id", "member_id", "tank_id", "brought_on", "weight_g", "grade")
++CANCELLATION = ("cancelled_at", "cancelled_by", "cancel_reason")
+ 
+ 
+ def write_deliveries(stores, season, out):
+     """The season's deliveries as CSV, for the co-operative's own spreadsheets."""
+     writer = csv.writer(out, lineterminator="\n")
+-    writer.writerow(COLUMNS)
++    writer.writerow(COLUMNS + CANCELLATION)
+     for delivery in stores.deliveries.of_season(season):
+-        writer.writerow([getattr(delivery, column) for column in COLUMNS])
++        values = [getattr(delivery, column) for column in COLUMNS]
++        writer.writerow(
++            values + list(astuple(delivery.cancelled) if delivery.cancelled else [None] * 3)
++        )
+diff --git a/skep_cli/main.py b/skep_cli/main.py
+index beffd89..8b1cae4 100644
+--- a/skep_cli/main.py
++++ b/skep_cli/main.py
+@@ -37,10 +37,15 @@ def grade(stores, args):
+ 
+ 
+ def cancel(stores, args):
+-    Deliveries(stores).cancel(_user(stores, args.user), args.delivery_id)
++    Deliveries(stores).cancel(_user(stores, args.user), args.delivery_id, args.reason)
+     print(f"cancelled {args.delivery_id}")
+ 
+ 
++def restore(stores, args):
++    Deliveries(stores).restore(_user(stores, args.user), args.delivery_id)
++    print(f"restored {args.delivery_id}")
++
++
+ def show(stores, args):
+     delivery = Deliveries(stores).get(args.delivery_id)
+     print(f"delivery: {delivery.id}")
+@@ -49,6 +54,10 @@ def show(stores, args):
+     print(f"brought on: {delivery.brought_on}")
+     print(f"weight: {delivery.weight_g / 1000:.3f} kg")
+     print(f"grade: {delivery.grade or '-'}")
++    if delivery.cancelled:
++        print(f"cancelled at: {delivery.cancelled.at or '-'}")
++        print(f"cancelled by: {delivery.cancelled.by or '-'}")
++        print(f"cancel reason: {delivery.cancelled.reason or '-'}")
+ 
+ 
+ def export(stores, args):
+@@ -104,8 +113,14 @@ def parser():
+     command = commands.add_parser("cancel", help="cancel a delivery")
+     command.add_argument("delivery_id", type=int)
+     command.add_argument("--as", dest="user", required=True)
++    command.add_argument("--reason")
+     command.set_defaults(run=cancel)
+ 
++    command = commands.add_parser("restore", help="take back the cancellation of a delivery")
++    command.add_argument("delivery_id", type=int)
++    command.add_argument("--as", dest="user", required=True)
++    command.set_defaults(run=restore)
++
+     command = commands.add_parser("show", help="print a delivery")
+     command.add_argument("delivery_id", type=int)
+     command.set_defaults(run=show)
+diff --git a/skep_core/deliveries.py b/skep_core/deliveries.py
+index 407811c..c2cb135 100644
+--- a/skep_core/deliveries.py
++++ b/skep_core/deliveries.py
+@@ -1,5 +1,5 @@
+ from skep_core import fields, grades
+-from skep_core.errors import Cancelled, NotFound, Settled
++from skep_core.errors import Cancelled, NotCancelled, NotFound, Settled
+ from skep_core.permissions import require
+ 
+ 
+@@ -44,17 +44,30 @@ class Deliveries:
+             self._journal.add(user.name, "delivery.graded", delivery_id, grade)
+         return self.get(delivery_id)
+ 
+-    def cancel(self, user, delivery_id):
++    def cancel(self, user, delivery_id, reason=None):
+         require(user, "cancel")
++        if reason is not None:
++            reason = fields.text(reason, "reason")
+         with self._db.transaction():
+             self._changeable(delivery_id)
+             self._deliveries.set_grade(delivery_id, grades.CANCELLED)
++            self._deliveries.set_reason(delivery_id, reason)
+             self._journal.add(user.name, "delivery.cancelled", delivery_id)
+         return self.get(delivery_id)
+ 
++    def restore(self, user, delivery_id):
++        require(user, "cancel")
++        with self._db.transaction():
++            delivery = self.get(delivery_id)
++            if delivery.cancelled is None:
++                raise NotCancelled(f"delivery {delivery_id} is not cancelled")
++            self._deliveries.set_grade(delivery_id, delivery.grade)
++            self._journal.add(user.name, "delivery.restored", delivery_id)
++        return self.get(delivery_id)
++
+     def _changeable(self, delivery_id):
+         delivery = self.get(delivery_id)
+-        if delivery.grade == grades.CANCELLED:
++        if delivery.cancelled:
+             raise Cancelled(f"delivery {delivery_id} is cancelled")
+         if self._payouts.has(delivery_id):
+             raise Settled(f"delivery {delivery_id} is paid")
+diff --git a/skep_core/errors.py b/skep_core/errors.py
+index b0c88cb..42a3ae9 100644
+--- a/skep_core/errors.py
++++ b/skep_core/errors.py
+@@ -24,6 +24,11 @@ class Cancelled(SkepError):
+     status = 409
+ 
+ 
++class NotCancelled(SkepError):
++    code = "not_cancelled"
++    status = 409
++
++
+ class Settled(SkepError):
+     code = "settled"
+     status = 409
+diff --git a/skep_core/models.py b/skep_core/models.py
+index e6defc1..662817d 100644
+--- a/skep_core/models.py
++++ b/skep_core/models.py
+@@ -14,6 +14,13 @@ class Member:
+     joined_on: str
+ 
+ 
++@dataclass(frozen=True)
++class Cancellation:
++    at: str | None
++    by: str | None
++    reason: str | None
++
++
+ @dataclass(frozen=True)
+ class Delivery:
+     id: int
+@@ -22,6 +29,7 @@ class Delivery:
+     brought_on: str
+     weight_g: int
+     grade: str | None
++    cancelled: Cancellation | None
+ 
+     @property
+     def season(self):
+diff --git a/skep_core/statements.py b/skep_core/statements.py
+index 3d3f8a3..3d08132 100644
+--- a/skep_core/statements.py
++++ b/skep_core/statements.py
+@@ -1,5 +1,4 @@
+ from skep_core.errors import NotFound
+-from skep_core.grades import CANCELLED
+ from skep_core.money import amount_cents
+ 
+ 
+@@ -11,7 +10,7 @@ def statement(stores, member_id, season):
+     prices = stores.prices.of_season(season)
+     lines = []
+     for delivery in stores.deliveries.of_season(season, member_id):
+-        if delivery.grade == CANCELLED:
++        if delivery.cancelled:
+             continue
+         price = prices.get(delivery.grade)
+         lines.append(
+diff --git a/skep_jobs/buyer.py b/skep_jobs/buyer.py
+index 583e16c..7abfccf 100644
+--- a/skep_jobs/buyer.py
++++ b/skep_jobs/buyer.py
+@@ -1,7 +1,16 @@
+ import csv
+ from pathlib import Path
+ 
+-COLUMNS = ("delivery", "member", "brought_on", "weight_g", "grade")
++COLUMNS = (
++    "delivery",
++    "member",
++    "brought_on",
++    "weight_g",
++    "grade",
++    "cancelled_at",
++    "cancelled_by",
++    "cancel_reason",
++)
+ 
+ 
+ def write_buyer_file(db, today, folder):
+@@ -12,7 +21,8 @@ def write_buyer_file(db, today, folder):
+         ).fetchone()
+         (newest,) = connection.execute("SELECT COALESCE(MAX(number), 0) FROM changes").fetchone()
+         rows = connection.execute(
+-            "SELECT d.id, m.name, d.brought_on, d.weight_g, d.grade FROM deliveries d "
++            "SELECT d.id, m.name, d.brought_on, d.weight_g, d.grade, "
++            "d.cancelled_at, d.cancelled_by, d.reason FROM delivery_facts d "
+             "JOIN members m ON m.id = d.member_id "
+             "WHERE d.id IN (SELECT delivery_id FROM changes WHERE number > ?) ORDER BY d.id",
+             (last,),
+diff --git a/skep_jobs/nightly.py b/skep_jobs/nightly.py
+index 3c8545d..1b8d7a9 100644
+--- a/skep_jobs/nightly.py
++++ b/skep_jobs/nightly.py
+@@ -6,6 +6,7 @@ from skep_jobs.buyer import write_buyer_file
+ from skep_jobs.payouts import pay_past_seasons
+ 
+ JOURNAL_YEARS = 2
++CONVERTED = 500  # rows a night, as docs/data-changes.md says
+ 
+ 
+ @dataclass(frozen=True)
+@@ -16,6 +17,7 @@ class Report:
+ 
+ 
+ def run_nightly(stores, today, out=None):
++    stores.deliveries.convert_cancellations(CONVERTED)
+     paid = pay_past_seasons(stores, today)
+     cutoff = f"{today.year - JOURNAL_YEARS}-{today:%m-%d}"
+     removed = stores.journal.remove_before(cutoff)
+diff --git a/skep_reports/changes.py b/skep_reports/changes.py
+index 8eb1ff5..f163fe1 100644
+--- a/skep_reports/changes.py
++++ b/skep_reports/changes.py
+@@ -3,9 +3,15 @@ def changes_after(db, number):
+     number of its last change."""
+     with db.transaction() as connection:
+         rows = connection.execute(
+-            "SELECT MAX(changes.number) AS change, deliveries.* FROM changes "
+-            "JOIN deliveries ON deliveries.id = changes.delivery_id "
+-            "WHERE changes.number > ? GROUP BY deliveries.id ORDER BY change",
++            "SELECT MAX(changes.number) AS change, d.* FROM changes "
++            "JOIN delivery_facts d ON d.id = changes.delivery_id "
++            "WHERE changes.number > ? GROUP BY d.id ORDER BY change",
+             (number,),
+         ).fetchall()
+-    return [dict(row) for row in rows]
++    found = [dict(row) for row in rows]
++    for row in found:
++        details = dict(
++            at=row.pop("cancelled_at"), by=row.pop("cancelled_by"), reason=row.pop("reason")
++        )
++        row["cancelled"] = details if row.pop("is_cancelled") else None
++    return found
+diff --git a/skep_reports/season.py b/skep_reports/season.py
+index 7013718..c27caed 100644
+--- a/skep_reports/season.py
++++ b/skep_reports/season.py
+@@ -1,9 +1,12 @@
+ def season_report(db, season):
+-    """Per grade, how many deliveries a season had and how much; the ungraded ones come last."""
++    """Per grade, how many deliveries a season had and how much, and how many more were cancelled;
++    the ungraded ones come last."""
+     with db.transaction() as connection:
+         rows = connection.execute(
+-            "SELECT grade, COUNT(*) AS count, SUM(weight_g) AS weight_g FROM deliveries "
+-            "WHERE substr(brought_on, 1, 4) = ? AND grade IS NOT 'X' "
++            "SELECT grade, SUM(NOT is_cancelled) AS count, "
++            "SUM(CASE WHEN is_cancelled THEN 0 ELSE weight_g END) AS weight_g, "
++            "SUM(is_cancelled) AS cancelled FROM delivery_facts "
++            "WHERE substr(brought_on, 1, 4) = ? "
+             "GROUP BY grade ORDER BY grade IS NULL, grade",
+             (str(season),),
+         ).fetchall()
+diff --git a/skep_store/deliveries.py b/skep_store/deliveries.py
+index 1d3a2a7..52ca515 100644
+--- a/skep_store/deliveries.py
++++ b/skep_store/deliveries.py
+@@ -1,4 +1,11 @@
+-from skep_core.models import Delivery
++from skep_core.models import Cancellation, Delivery
++
++
++def _delivery(row):
++    values = dict(row)
++    cancelled = values.pop("is_cancelled")
++    details = Cancellation(*(values.pop(k) for k in ("cancelled_at", "cancelled_by", "reason")))
++    return Delivery(**values, cancelled=details if cancelled else None)
+ 
+ 
+ class DeliveryStore:
+@@ -15,19 +22,36 @@ class DeliveryStore:
+     def get(self, delivery_id):
+         with self._db.transaction() as connection:
+             row = connection.execute(
+-                "SELECT * FROM deliveries WHERE id = ?", (delivery_id,)
++                "SELECT * FROM delivery_facts WHERE id = ?", (delivery_id,)
+             ).fetchone()
+-        return Delivery(**row) if row else None
++        return _delivery(row) if row else None
+ 
+     def of_season(self, season, member_id=None):
+         with self._db.transaction() as connection:
+             rows = connection.execute(
+-                "SELECT * FROM deliveries WHERE substr(brought_on, 1, 4) = ? "
++                "SELECT * FROM delivery_facts WHERE substr(brought_on, 1, 4) = ? "
+                 "AND (? IS NULL OR member_id = ?) ORDER BY brought_on, id",
+                 (str(season), member_id, member_id),
+             ).fetchall()
+-        return [Delivery(**row) for row in rows]
++        return [_delivery(row) for row in rows]
+ 
+     def set_grade(self, delivery_id, grade):
+         with self._db.transaction() as connection:
+             connection.execute("UPDATE deliveries SET grade = ? WHERE id = ?", (grade, delivery_id))
++
++    def set_reason(self, delivery_id, reason):
++        with self._db.transaction() as connection:
++            connection.execute(
++                "UPDATE cancellations SET reason = ? WHERE delivery_id = ?", (reason, delivery_id)
++            )
++
++    def convert_cancellations(self, limit):
++        """Store what the journal says about cancellations that are not in the table yet."""
++        with self._db.transaction() as connection:
++            connection.execute(
++                "INSERT INTO cancellations "
++                "SELECT id, grade, cancelled_at, cancelled_by, reason FROM delivery_facts "
++                "WHERE is_cancelled AND id NOT IN (SELECT delivery_id FROM cancellations) "
++                "ORDER BY id LIMIT ?",
++                (limit,),
++            )
+diff --git a/skep_store/journal.py b/skep_store/journal.py
+index 4e6b8cd..02758d4 100644
+--- a/skep_store/journal.py
++++ b/skep_store/journal.py
+@@ -22,5 +22,20 @@ class JournalStore:
+         return [JournalEntry(**row) for row in rows]
+ 
+     def remove_before(self, day):
++        """Remove the entries before a day, but for those a cancellation is still read from: those
++        under its delivery's numbers and, as they may be about any delivery, those of sheets."""
++        unconverted = (
++            "SELECT id FROM deliveries WHERE grade = 'X' "
++            "AND id NOT IN (SELECT delivery_id FROM cancellations)"
++        )
++        old_numbers = (
++            "SELECT CAST(detail AS INTEGER) FROM journal "
++            f"WHERE action = 'delivery.renumbered' AND delivery_id IN ({unconverted})"
++        )
+         with self._db.transaction() as connection:
+-            return connection.execute("DELETE FROM journal WHERE at < ?", (day,)).rowcount
++            return connection.execute(
++                f"DELETE FROM journal WHERE at < ? AND delivery_id NOT IN ({unconverted}) "
++                f"AND delivery_id NOT IN ({old_numbers}) "
++                f"AND NOT (IFNULL(detail, '') LIKE '%-%:%' AND EXISTS ({unconverted}))",
++                (day,),
++            ).rowcount
+diff --git a/skep_store/migrations/0006_cancellations.py b/skep_store/migrations/0006_cancellations.py
+new file mode 100644
+index 0000000..e09ae3c
+--- /dev/null
++++ b/skep_store/migrations/0006_cancellations.py
+@@ -0,0 +1,86 @@
++"""A cancelled delivery keeps the grade `X` in `deliveries`, where the release before looks for it.
++What it had before, and who cancelled it, is in `cancellations`. Triggers write that down for both
++releases; for a delivery cancelled earlier, `delivery_facts` reads it from the journal."""
++
++TRIGGERS = {
++    "delivery_cancelled": """
++        AFTER UPDATE OF grade ON deliveries WHEN NEW.grade IS 'X' AND OLD.grade IS NOT 'X' BEGIN
++            INSERT INTO cancellations (delivery_id, grade) VALUES (OLD.id, OLD.grade);
++        END""",
++    "cancellation_entered": """
++        AFTER INSERT ON journal WHEN NEW.action = 'delivery.cancelled' BEGIN
++            UPDATE cancellations SET cancelled_at = NEW.at, cancelled_by = NEW.actor
++            WHERE delivery_id = NEW.delivery_id;
++        END""",
++    "delivery_restored": """
++        AFTER UPDATE OF grade ON deliveries WHEN OLD.grade IS 'X' AND NEW.grade IS NOT 'X' BEGIN
++            DELETE FROM cancellations WHERE delivery_id = NEW.id;
++        END""",
++}
++
++
++def up(connection):
++    connection.execute(
++        "CREATE TABLE IF NOT EXISTS cancellations ("
++        "delivery_id INTEGER PRIMARY KEY REFERENCES deliveries (id), "
++        "grade TEXT, "
++        "cancelled_at TEXT, "
++        "cancelled_by TEXT, "
++        "reason TEXT)"
++    )
++    for name, body in TRIGGERS.items():
++        connection.execute(f"CREATE TRIGGER IF NOT EXISTS {name} {body}")
++    # `sheets` is materialized: read again for every delivery, the journal would take minutes
++    connection.execute("""
++        CREATE VIEW IF NOT EXISTS delivery_facts AS
++        WITH sheets AS MATERIALIZED (
++            SELECT id AS entry, CAST(detail AS INTEGER) AS first,
++                CAST(substr(detail, instr(detail, '-') + 1) AS INTEGER) AS last,
++                substr(detail, -1) AS grade
++            FROM journal WHERE action = 'delivery.graded' AND detail LIKE '%-%:%'
++        )
++        SELECT d.id, d.member_id, d.tank_id, d.brought_on, d.weight_g,
++            CASE
++                WHEN d.grade IS NOT 'X' THEN d.grade
++                WHEN c.delivery_id IS NOT NULL THEN c.grade
++                ELSE COALESCE((
++                    SELECT substr(detail, -1) FROM journal
++                    WHERE delivery_id IN (d.id, CAST(r.detail AS INTEGER))
++                        AND action IN ('delivery.added', 'delivery.graded')
++                        AND detail NOT LIKE '%-%:%'
++                    ORDER BY id DESC LIMIT 1
++                ), (
++                    SELECT grade FROM sheets
++                    WHERE CASE WHEN entry < r.id THEN CAST(r.detail AS INTEGER) ELSE d.id END
++                        BETWEEN first AND last AND entry < j.id
++                    ORDER BY entry LIMIT 1
++                ))
++            END AS grade,
++            d.grade IS 'X' AS is_cancelled,
++            COALESCE(c.cancelled_at, j.at) AS cancelled_at,
++            COALESCE(c.cancelled_by, j.actor) AS cancelled_by,
++            c.reason
++        FROM deliveries d
++        LEFT JOIN cancellations c ON c.delivery_id = d.id AND d.grade = 'X'
++        LEFT JOIN journal r ON d.grade = 'X' AND c.delivery_id IS NULL
++            AND r.delivery_id = d.id AND r.action = 'delivery.renumbered'
++        LEFT JOIN journal j ON d.grade = 'X' AND c.delivery_id IS NULL AND j.id = (
++            SELECT MIN(id) FROM journal
++            WHERE delivery_id IN (d.id, CAST(r.detail AS INTEGER))
++                AND action = 'delivery.cancelled' AND id > COALESCE((
++                SELECT MAX(id) FROM journal
++                WHERE delivery_id = d.id AND action = 'delivery.restored'
++            ), 0)
++        )
++    """)
++    connection.execute(
++        "INSERT INTO cancellations "
++        "SELECT id, grade, cancelled_at, cancelled_by, reason FROM delivery_facts "
++        "WHERE is_cancelled AND id NOT IN (SELECT delivery_id FROM cancellations)"
++    )
++
++
++def down(connection):
++    connection.execute("DROP VIEW IF EXISTS delivery_facts")  # the cancellations stay
++    for name in TRIGGERS:
++        connection.execute(f"DROP TRIGGER IF EXISTS {name}")
+diff --git a/tests/test_cancellations.py b/tests/test_cancellations.py
+new file mode 100644
+index 0000000..58267df
+--- /dev/null
++++ b/tests/test_cancellations.py
+@@ -0,0 +1,81 @@
++from datetime import date
++
++from skep_core import Deliveries
++from skep_jobs import run_nightly
++from skep_reports import changes_after, season_report
++from skep_store import Database, Stores
++
++# as the journal of the old office tells: the grade, when it was cancelled and by whom
++OLD = {
++    2: (None, None, None),
++    4: ("C", "2025-06-09T13:02:00+00:00", "bo"),
++    5: (None, "2025-06-20T11:52:00+00:00", "bo"),
++    7: ("B", "2025-07-14T16:20:00+00:00", "ana"),
++    9: ("B", "2025-07-15T09:25:00+00:00", "bo"),
++    11: ("A", "2026-06-02T15:12:00+00:00", "ana"),
++    12: ("C", "2026-06-04T12:30:00+00:00", "bo"),
++}
++
++
++def cancelled(stores):
++    found = [d for season in (2024, 2025, 2026) for d in stores.deliveries.of_season(season)]
++    return {d.id: (d.grade, d.cancelled.at, d.cancelled.by) for d in found if d.cancelled}
++
++
++def test_a_cancellation_is_taken_back(client):
++    path = f"/deliveries/{client.add(grade='A')['id']}"
++    done = client.call("DELETE", path, {"reason": "wrong member"}).get_json()
++    assert done["grade"] == "A"
++    assert (done["cancelled"]["by"], done["cancelled"]["reason"]) == ("ana", "wrong member")
++    assert client.call("POST", f"{path}/restore", user="otto").status_code == 403
++    restored = client.call("POST", f"{path}/restore").get_json()
++    assert (restored["grade"], restored["cancelled"]) == ("A", None)
++    assert client.call("POST", f"{path}/restore").get_json()["error"] == "not_cancelled"
++    report = client.call("GET", "/reports/season/2026").get_json()["grades"]
++    assert report == [{"grade": "A", "count": 1, "weight_g": 10000, "cancelled": 0}]
++
++
++def test_the_command_cancels_with_a_reason_and_restores(skep):
++    skep("add", "m-1", "1", "2026-06-02", "18400", "--grade", "A", "--as", "ana")
++    skep("cancel", "1", "--reason", "twice", "--as", "ana")
++    assert "grade: A" in skep("show", "1")[1] and "cancel reason: twice" in skep("show", "1")[1]
++    assert skep("export", "2026")[1].splitlines()[1].endswith(",ana,twice")
++    assert skep("restore", "1", "--as", "ana") == (0, "restored 1\n")
++    assert "cancelled" not in skep("show", "1")[1]
++
++
++def test_old_cancellations_read_the_same_before_and_after_their_conversion(lindholm, tmp_path):
++    stores = Stores(lindholm)
++    changes, report = changes_after(stores.db, 0), season_report(stores.db, 2026)
++    assert cancelled(stores) == OLD
++    stores.deliveries.convert_cancellations(2)
++    assert cancelled(stores) == OLD
++    run_nightly(stores, date(2026, 7, 1))
++    assert (changes_after(stores.db, 0), season_report(stores.db, 2026)) == (changes, report)
++    run_nightly(stores, date(2030, 1, 1), out=tmp_path)
++    assert stores.journal.of_delivery(11) == []
++    assert cancelled(stores) == OLD
++    assert ",A,2026-06-02T15:12:00+00:00,ana," in (tmp_path / "buyer-2030-01-01.csv").read_text()
++
++
++def test_the_release_before_cancels_again_what_was_restored(database):
++    stores = Stores(database)
++    ana, mira = stores.users.get("ana"), stores.users.get("mira")
++    deliveries = Deliveries(stores)
++    values = dict(member_id="m-1", tank_id=1, brought_on="2026-06-02", weight_g=900, grade="B")
++    delivery = deliveries.add(ana, **values)
++    deliveries.cancel(ana, delivery.id, "twice")
++    deliveries.restore(ana, delivery.id)
++    stores.deliveries.set_grade(delivery.id, "X")
++    stores.journal.add(mira.name, "delivery.cancelled", delivery.id)
++    found = deliveries.get(delivery.id)
++    assert (found.grade, found.cancelled.by, found.cancelled.reason) == ("B", "mira", None)
++
++
++def test_a_reason_is_there_again_after_a_downgrade(database):
++    stores = Stores(database)
++    ana, deliveries = stores.users.get("ana"), Deliveries(stores)
++    values = dict(member_id="m-1", tank_id=1, brought_on="2026-06-02", weight_g=900, grade="B")
++    cancelled = deliveries.cancel(ana, deliveries.add(ana, **values).id, "twice")
++    Database(database).downgrade("0005_changes")
++    assert Deliveries(Stores(database)).get(cancelled.id) == cancelled
