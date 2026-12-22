@@ -41,36 +41,69 @@ def _git(cwd, *args):
     return subprocess.check_output(["git", *args], cwd=cwd, text=True, stderr=subprocess.DEVNULL)
 
 
-def evaluate_task(task_dir):
-    bundle = task_dir / "seed.bundle"
-    spec_file = task_dir / "spec.md"
+def task_dirs(wanted=None):
+    """The task folders, or only those named in `wanted`."""
+    return [
+        folder
+        for folder in sorted(TASKS_DIR.iterdir())
+        if folder.is_dir() and (not wanted or folder.name in wanted)
+    ]
+
+
+def patches(task_dir):
+    """The task's patches, the reference fix first. A patch's name is its file stem."""
     reference = task_dir / "reference.patch"
-    patches = [reference] if reference.is_file() else []
-    patches += sorted((task_dir / "variants").glob("*.patch"))
-    if not (bundle.is_file() and spec_file.is_file() and patches):
+    found = [reference] if reference.is_file() else []
+    return found + sorted((task_dir / "variants").glob("*.patch"))
+
+
+def expectations(task_dir):
+    """The task's `expect.json`, {patch name: entry}; empty when it has none."""
+    path = task_dir / "expect.json"
+    return json.loads(path.read_text()) if path.is_file() else {}
+
+
+def seed_clone(task_dir, tmp):
+    """(clone, base): a clone of the task's `seed.bundle` under `tmp`, and the head its patches
+    apply to."""
+    clone = Path(tmp) / "repo"
+    _git(tmp, "clone", "-q", str(task_dir / "seed.bundle"), str(clone))
+    _git(clone, "config", "user.name", "eval")
+    _git(clone, "config", "user.email", "eval@localhost")
+    return clone, _git(clone, "rev-parse", "HEAD").strip()
+
+
+def commit_patch(clone, base, patch):
+    """The commit of `patch` applied to `base` in `clone`, or None when it does not apply. The
+    message does not name the patch: a name can say what the patch is (`bloated`)."""
+    _git(clone, "reset", "-q", "--hard", base)
+    _git(clone, "clean", "-qfd")
+    applied = subprocess.run(
+        ["git", "apply", str(patch)], cwd=clone, capture_output=True, text=True
+    )
+    if applied.returncode != 0:
+        return None
+    _git(clone, "add", "-A")
+    _git(clone, "commit", "-qm", "Apply the change")
+    return _git(clone, "rev-parse", "HEAD").strip()
+
+
+def evaluate_task(task_dir):
+    spec_file = task_dir / "spec.md"
+    found = patches(task_dir)
+    if not ((task_dir / "seed.bundle").is_file() and spec_file.is_file() and found):
         return []
     spec = spec_file.read_text()
     rows = []
     with tempfile.TemporaryDirectory(prefix=f"eval-{task_dir.name}-") as tmp:
-        clone = Path(tmp) / "repo"
-        _git(tmp, "clone", "-q", str(bundle), str(clone))
-        _git(clone, "config", "user.name", "eval")
-        _git(clone, "config", "user.email", "eval@localhost")
-        base = _git(clone, "rev-parse", "HEAD").strip()
+        clone, base = seed_clone(task_dir, tmp)
         store = Store(clone)
         old_g = context.Graph(store, clone, base)
-        for patch in patches:
-            _git(clone, "reset", "-q", "--hard", base)
-            _git(clone, "clean", "-qfd")
-            applied = subprocess.run(
-                ["git", "apply", str(patch)], cwd=clone, capture_output=True, text=True
-            )
-            if applied.returncode != 0:
+        for patch in found:
+            commit = commit_patch(clone, base, patch)
+            if not commit:
                 rows.append(dict(task=task_dir.name, variant=patch.stem, error="patch_failed"))
                 continue
-            _git(clone, "add", "-A")
-            _git(clone, "commit", "-qm", patch.stem)
-            commit = _git(clone, "rev-parse", "HEAD").strip()
             new_g = context.Graph(store, clone, commit)
             slop_cands, _ = slop.scan(
                 store, clone, base, commit, new=new_g, old=old_g, request=spec
@@ -106,8 +139,7 @@ def check(task_dir, rows, counts):
     """The differences between the task's rows and its `expect.json` that the file does not record.
     Adds each patch's [true positive, false positive, false negative] per (family, kind) to
     `counts`: a kind is truly present when it is expected or a known miss."""
-    path = task_dir / "expect.json"
-    expect = json.loads(path.read_text()) if path.is_file() else {}
+    expect = expectations(task_dir)
     failures = []
 
     def fail(patch, problem, family=None, kind=None):
@@ -174,11 +206,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     wanted = set(args.tasks.split(",")) if args.tasks else None
     results, failures, counts = [], [], {}
-    for task_dir in sorted(TASKS_DIR.iterdir()):
-        if not task_dir.is_dir():
-            continue
-        if wanted and task_dir.name not in wanted:
-            continue
+    for task_dir in task_dirs(wanted):
         rows = evaluate_task(task_dir)
         results.extend(rows)
         if args.check:
