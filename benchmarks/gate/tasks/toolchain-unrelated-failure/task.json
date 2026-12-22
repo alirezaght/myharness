@@ -1,0 +1,16 @@
+{
+  "name": "toolchain-unrelated-failure",
+  "kind": "defect",
+  "seed": "seed.bundle",
+  "base": "a03f702e57bde2fc356fa2372c79a60fe4ecda1f",
+  "spec": "spec.md",
+  "image": "myharness-gate-grader:1",
+  "grader": "grade.py",
+  "role": "compare",
+  "decides": [
+    "cause",
+    "risk",
+    "scope"
+  ],
+  "reference": "reference.patch"
+}

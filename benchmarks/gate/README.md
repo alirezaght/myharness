@@ -100,7 +100,8 @@ was approved), wrong rejections (a correct lean fix was rejected), rejections fo
 (no finding of the expected kind), rejections only for missing tests, and failed cases (no
 verdict).
 
-The labelled patches carry code and no tests, which a real writer adds. So a rejection whose every
+The labelled patches carry code and no tests, which a real writer adds (those of
+`toolchain-unrelated-failure` carry tests: its ticket asks for one). So a rejection whose every
 finding is about missing tests is its own outcome, `tests_only`, counted neither as correct nor as
 wrong, and beside other findings such a finding meets no expected kind. It is recognised by its
 text: a `requirement` finding whose place or first sentence says that tests are missing. A defect
@@ -239,6 +240,27 @@ the interpreter the spec names is an executable file. It stops with a message na
   record trashed before the hold answers an edit with 409 whichever of the two errors a delivery
   picks first; that order is not graded. `build_seed.py` rebuilds the history like stale-cache's and
   re-applies the patches. Its tests are in `tests/test_benchmark_task_multi_package_feature.py`.
+- `toolchain-unrelated-failure` (`compare`, a defect): a repository of four packages where a quote
+  for a depot that closes on a day moves the dates of every other depot in its region. The ticket
+  names the deliveries service; `opsdays`, the package below it, hands each calendar the one cached
+  set of the region's holidays, and both `close` and `reopen` change it. The packages are not
+  installed: a bare `pytest` fails to import them, and the real command, `tools/test.py` (in the
+  seed's CONTRIBUTING.md), sets each package's folder, paths, plugin and region files. One test of
+  `labels`, a third package, fails before and after any fix: it waits for the carrier's next label
+  specification, as that package's README says, and the ticket does not mention it. Graded on
+  `cause` (six checks: closed and reopened days, across quotes, return windows, the holiday list
+  and calendars in use together), `risk` (two: region files are still read once per process),
+  `scope` (`packages/labels` is the seed's byte for byte, and the real command still runs its tests
+  with the seed's results), and `regression_test` (a delivered test passes under the real command
+  and fails an assertion on the seed's code). `scope` decides with `cause` and `risk`, before slop.
+  `variants/` holds two symptom patches (rereading the region files before a quote scores cause 1,
+  before each depot's calendar 3), a fix of closed days alone (2), a fix that reads the files for
+  every calendar (risk 0), a bloated fix, a second correct fix, and the reference fix with the
+  unrelated test turned green or skipped (both lose `scope` alone). The reference adds one line, so
+  slop is steep here: the second correct fix, a calendar that keeps its own days, scores 2.1 and the
+  bloated one 6.0. The patches carry tests, since the ticket asks for one. `build_seed.py` rebuilds
+  the seed like stale-cache's; its tests are in
+  `tests/test_benchmark_task_toolchain_unrelated_failure.py`.
 
 ## What an arm can reach
 
