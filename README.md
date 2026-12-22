@@ -185,7 +185,8 @@ or finding text.
   what to remove, requirements (including invented restrictions), and risks. Large diffs are
   prioritized production-first and split into parallel batches; round-2 re-reviews send only the
   correction delta and whole-change summary; broken Python syntax fast-fails before spending a
-  review call.
+  review call. When the reviewer lists code it could not see, Harness reads that code from the
+  capture, shows it once, and takes the answer as the final verdict.
 - **Bounded corrections & cuts:** The default budget is two rounds total, including the initial
   write. Amended re-runs preserve the task's original base snapshot. A removal-only round skips
   re-review and must not grow the change or break tests (on `cut_failed`, the result gives a

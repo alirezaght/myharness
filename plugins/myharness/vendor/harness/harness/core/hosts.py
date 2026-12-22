@@ -235,6 +235,9 @@ class HostAdapter:
     reviewer_model: str | None
     build_argv: object  # callable(session) -> list[str]
     parse_log: object  # callable(session, text, log, code) -> (reply, tokens, breakdown)
+    # Whether a reviewer's session outlives its turn. The others review in an ephemeral session or
+    # a temporary workspace and profile, so a second turn must carry the first.
+    reviewer_resumes: bool = False
 
     def review_executable(self, repo, executable):
         # Resolve overrides and relative PATH entries before leaving the checkout.
@@ -661,7 +664,14 @@ def _agy_parse(session, text, log, code):
 
 
 ADAPTERS = {
-    "claude": HostAdapter("claude", ("opus", "high"), "fable", _claude_argv, _claude_parse),
+    "claude": HostAdapter(
+        "claude",
+        ("opus", "high"),
+        "fable",
+        _claude_argv,
+        _claude_parse,
+        reviewer_resumes=True,
+    ),
     "codex": HostAdapter(
         "codex", ("gpt-6.2-sol", "high"), "gpt-6.3-astra", _codex_argv, _codex_parse
     ),

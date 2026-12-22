@@ -63,6 +63,7 @@ DEGRADED = (
     "reviewer_fallback",
     "reviewer_retried",
     "review_partial",
+    "review_evidence_failed",
     "check_unavailable",
     "context_unavailable",
 )

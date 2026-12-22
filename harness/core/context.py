@@ -19,7 +19,8 @@ Governance:
 The writer's packet comes before its first edit: the code, tests, decisions and earlier findings
 most related to the request. The reviewer's packet comes with each review: what the diff relies on
 and does not show (definitions it calls, shared state, callers, covering tests) and what earlier
-tasks recorded about the files it touches.
+tasks recorded about the files it touches. What a review still could not see is served once,
+from the same capture and under the same rules (`evidence`).
 """
 
 import ast
@@ -43,7 +44,9 @@ MAX_BYTES = 256_000
 MAX_FILES = 20_000
 WRITER_BUDGET = 6_000  # characters, about 1.5k tokens
 REVIEWER_BUDGET = 12_000  # about 3k tokens
+EVIDENCE_BUDGET = 12_000  # the code served once for what a review could not see (#377)
 EXCERPT_LINES = 14
+EVIDENCE_LINES = 60
 AMBIGUOUS = 4  # a call name with more definitions than this is not linked
 TEST_PATH = classify.TEST
 
@@ -1387,6 +1390,37 @@ def _excerpt(text, s, limit=EXCERPT_LINES):
 _REFERENCE = re.compile(r"(?<![\w./-])([\w./-]+\.[\w-]+)(?::([1-9]\d{0,6})\b)?")
 
 
+def _named(g, text):
+    """(the names in `text` with one definition, whether it calls or quotes an ambiguous one)."""
+    names, ambiguous = [], False
+    for name in dict.fromkeys(re.findall(r"\b[A-Za-z_]\w{2,}\b", text)):
+        matches = g.by_name.get(name, ())
+        if len(matches) == 1:
+            names.append(name)
+        elif len(matches) > 1 and (f"`{name}`" in text or f"{name}(" in text):
+            ambiguous = True
+    return names, ambiguous
+
+
+def _near_change(g, sym, changed):
+    return sym.path in changed or any(c.path in changed for c in g.callers.get(sym.id, ()))
+
+
+def _window(g, path, n, rows, limit=EXCERPT_LINES, after=5):
+    """The lines to show for `path:n`: the whole symbol around it when it is short enough."""
+    around = [s for s in g.by_path.get(path, ()) if s.line <= n <= s.end]
+    if around:
+        sym = min(around, key=lambda s: s.end - s.line)
+        if sym.end - sym.line < limit:
+            return sym.line, min(sym.end, len(rows))
+    return max(1, n - 4), min(len(rows), n + after)
+
+
+def _numbered(path, start, end, rows):
+    body = "\n".join(f"{i} {row}" for i, row in enumerate(rows[start - 1 : end], start))
+    return f"- {path}:{start}-{end}\n```\n{body}\n```"
+
+
 def _recheck_sources(g, changed, since, concerns):
     """Prioritize cited locations and correction sites, always from the latest capture."""
     delta = changed_lines(g.repo, since, g.commit)
@@ -1401,15 +1435,12 @@ def _recheck_sources(g, changed, since, concerns):
             if number or path in changed or path in delta or path in g.blobs:
                 line = int(number) if number else min(delta.get(path) or changed.get(path) or {1})
                 candidates.append((path, line))
-        for name in re.findall(r"\b[A-Za-z_]\w{2,}\b", text):
-            matches = g.by_name.get(name, ())
-            if len(matches) == 1:
-                names.add(name)
-            elif len(matches) > 1 and (f"`{name}`" in text or f"{name}(" in text):
-                unresolved = True
+        found, ambiguous = _named(g, text)
+        names.update(found)
+        unresolved |= ambiguous
     for name in sorted(names):
         sym = g.by_name[name][0]
-        if sym.path in changed or any(c.path in changed for c in g.callers.get(sym.id, ())):
+        if _near_change(g, sym, changed):
             candidates.append((sym.path, sym.line))
     for path, lines in delta.items():
         if lines:
@@ -1428,12 +1459,7 @@ def _recheck_sources(g, changed, since, concerns):
         if not rows or n > len(rows):
             unresolved = True
             continue
-        around = [s for s in g.by_path.get(path, ()) if s.line <= n <= s.end]
-        start, end = max(1, n - 4), min(len(rows), n + 5)
-        if around:
-            sym = min(around, key=lambda s: s.end - s.line)
-            if sym.end - sym.line < EXCERPT_LINES:
-                start, end = sym.line, min(sym.end, len(rows))
+        start, end = _window(g, path, n, rows)
         intervals = ranges.setdefault(path, [])
         overlaps = [pair for pair in intervals if start <= pair[1] and end >= pair[0]]
         if overlaps:
@@ -1453,10 +1479,76 @@ def _recheck_sources(g, changed, since, concerns):
         ] = None
     for path, intervals in ranges.items():
         for start, end in intervals:
-            rows = enumerate(sources[path][start - 1 : end], start)
-            body = "\n".join(f"{i} {row}" for i, row in rows)
-            snippets[f"- {path}:{start}-{end}\n```\n{body}\n```"] = (path, range(start, end + 1))
+            snippet = _numbered(path, start, end, sources[path])
+            snippets[snippet] = (path, range(start, end + 1))
     return snippets
+
+
+def _is_code(name, text):
+    """Whether `text` writes `name` as code (quoted, called, a member or a compound name), not as
+    a word of prose that happens to be some function's name."""
+    n = re.escape(name)
+    return bool(
+        "_" in name.strip("_")
+        or re.search(r"[a-z][A-Z]", name)
+        or re.search(rf"`[^`]*\b{n}\b[^`]*`|\b{n}\(|[.:]{n}\b", text)
+    )
+
+
+def _places(g, text, changed):
+    """([(path, line)], {path never read: why}) for the code one unverified item names."""
+    places, refused, rest = [], {}, text
+    words = re.findall(r"\b[A-Za-z_]\w{2,}\b", text)
+    for ref, number in _REFERENCE.findall(text):
+        path = ref.removeprefix("./")
+        if SECRET.search(path) or SKIP.search(path):
+            refused[path] = "secret-like path" if SECRET.search(path) else "vendored folder"
+            rest = rest.replace(ref, " ")
+            continue
+        if path not in g.blobs:  # a file named without its folder
+            named = [p for p in g.blobs if p.endswith("/" + path)]
+            path = named[0] if len(named) == 1 else path
+        lines = [int(number)] if number else []
+        if not number:
+            symbols = {s.name: s.line for s in reversed(g.by_path.get(path, ()))}
+            defined = {**g.module_assigns.get(path, {}), **symbols}
+            lines = [defined[w] for w in dict.fromkeys(words) if w in defined] or [1]
+        places += [(path, n) for n in lines]
+        if path in g.blobs:
+            rest = rest.replace(ref, " ")
+    for name in _named(g, rest)[0]:
+        sym = g.by_name[name][0]
+        if _is_code(name, rest) or (not places and _near_change(g, sym, changed)):
+            places.append((sym.path, sym.line))
+    return list(dict.fromkeys(places)), refused
+
+
+def evidence(g, base, items, budget=EVIDENCE_BUDGET):
+    """The captured code that a review's unverified `items` name (#377), or why it is not served:
+    (text, the items served, {item or path not served: why}). No item served gives no text."""
+    changed = changed_lines(g.repo, base, g.commit)
+    wanted = [(item, *_places(g, item[:1200], changed)) for item in items[:24]]
+    sources = cited_sources(g.repo, g.commit, [p for _, places, _ in wanted for p, _ in places])
+    b = _Budget(budget)
+    shown, served, refused = defaultdict(set), [], {}
+    for item, places, never_read in wanted:
+        refused |= never_read
+        found = [(p, n) for p, n in places if n <= len(sources.get(p, ()))]
+        answered = False
+        for path, n in found[:4]:
+            start, end = _window(g, path, n, sources[path], EVIDENCE_LINES, EVIDENCE_LINES - 5)
+            lines = set(range(start, end + 1))
+            if lines <= shown[path] or b.add(_numbered(path, start, end, sources[path])):
+                shown[path] |= lines
+                answered = True
+        if answered:
+            served.append(item)
+        elif found:
+            refused[item] = "over the size budget"
+        elif not never_read:
+            refused[item] = "names no tracked code in the capture"
+    refused |= dict.fromkeys(items[24:], "over the item limit")
+    return "\n".join(b.lines), served, refused
 
 
 def reviewer_packet(

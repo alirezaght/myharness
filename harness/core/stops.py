@@ -72,6 +72,16 @@ CATALOGUE = {
         "The reviewer could not check these from its packet (code it was not shown); they are "
         "listed, not counted against the change.",
     ),
+    "review_evidence_served": (
+        ADVISORY,
+        "The reviewer was shown the code it had listed as unverified; its answer to that is the "
+        "review's verdict and findings.",
+    ),
+    "review_evidence_failed": (
+        ADVISORY,
+        "The reviewer's follow-up on the code it had listed as unverified failed or gave no "
+        "verdict; its first verdict and findings stand.",
+    ),
     "reviewer_failed": (
         ADVISORY,
         "The reviewer did not finish; the change is reported as unreviewed (needs attention).",
