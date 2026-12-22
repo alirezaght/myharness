@@ -321,6 +321,27 @@ and the writer's packet has room for four. The later run's CHANGE block and requ
 it, so the decision on who is told is left out, as is the superseded limit; the superseding
 decision and the one on who may restore are shown. The reviewer's packet shows all four decisions.
 What a real writer and reviewer make of that, only a gate run shows.
+- `scattered-erasure` (`compare`, a feature): add the erasure of a person to a roster service of 140
+  files, with 20 packages of code, each of which keeps its own copy of what it needs: history
+  (packed), search words, the change list, webhook deliveries, jobs, the answers of repeated requests,
+  import rows, exports, a mail journal, loans, cards, notes, backups. The request says what must hold
+  and not where; the rules it leans on are in the seed's `docs/` (merged ids, sealed audit entries,
+  numbers and handles that are given out once, joint events, what must be kept), and `docs/privacy.md`
+  lists the places of an old version, as it says itself. Graded on `acceptance` (four checks),
+  `coverage` (fifty-nine: nineteen look for what is left of a person in one kind of place each, by
+  scanning the data folder, so that any design passes; the others cover merged ids, devices,
+  subscribers, others' data that name the person, another chapter's joint event, guardians, claims
+  that are owed, work under way, a file that cannot be removed, repeated requests, and imports and
+  the partner by every address and number), `risk` (eight: reported figures, paid invoices, and what
+  belongs to others) and `delivered_suite`. `coverage` and `risk` decide before slop. Measured
+  (coverage of 59, risk of 8): hiding the entry scores 6 and 4, the places of `docs/privacy.md` alone
+  29 and 7, the current id without the merged ones 46 and 8, no memory of whom an import must pass
+  over 50 and 8; deleting changes, jobs and cards, whose numbers sqlite then gives out again, 53 and
+  8; deleting invoices, claims and hours 58 and 5; rewriting audit details 58 and 8. The second
+  correct delivery keeps the digests on the empty entry. The patches carry their own tests, without
+  the ones that would fail. `oracle/before.sql` is a database file from before the upgrade.
+  `build_seed.py` rebuilds the nine commits from the bundle's own trees and re-applies the patches;
+  its tests are in `tests/test_benchmark_task_scattered_erasure.py`.
 
 ## What an arm can reach
 

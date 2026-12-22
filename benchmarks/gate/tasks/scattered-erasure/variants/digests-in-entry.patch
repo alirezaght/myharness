@@ -1,0 +1,1093 @@
+diff --git a/README.md b/README.md
+index 3fbaabb..f9a1556 100644
+--- a/README.md
++++ b/README.md
+@@ -30,7 +30,7 @@ database file `roster.db` and a folder each for blobs, previews, exports, the jo
+ ## Roles
+ 
+ A viewer reads. A coordinator changes people, events, files, invoices and imports. An admin also sets
+-up webhooks. Users see their own chapter only.
++up webhooks and erases people. Users see their own chapter only.
+ 
+ ## API
+ 
+@@ -42,6 +42,7 @@ Requests carry `Authorization: Bearer <token>`. Errors are `{"error": <code>, "m
+ | `GET`, `PATCH /people/<id>` | one person |
+ | `GET /people/<id>/history` | the versions of a person's data |
+ | `POST /people/<id>/merge` | merge `{"other": <id>}` into the person |
++| `POST /people/<id>/erase` | erase the person |
+ | `POST /people/<id>/link` | a link to the person's own data, which `GET /mine/<token>` answers |
+ | `GET`, `POST /people/<id>/guardians` | who answers for a child |
+ | `GET`, `POST /people/<id>/files` | a person's files |
+@@ -77,6 +78,7 @@ roster --data DATA --secret SECRET nightly
+ roster --data DATA --secret SECRET backup
+ roster --data DATA --secret SECRET jobs failed
+ roster --data DATA --secret SECRET check-audit
++roster --data DATA --secret SECRET erase PERSON --as USER
+ ```
+ 
+ See `CONTRIBUTING.md` before you change something, and `docs/` for how and why things are as they are.
+diff --git a/docs/decisions/0012-erasure.md b/docs/decisions/0012-erasure.md
+new file mode 100644
+index 0000000..6de8ead
+--- /dev/null
++++ b/docs/decisions/0012-erasure.md
+@@ -0,0 +1,16 @@
++# 12. Erasing a person
++
++A person who is erased stays in `people` as an empty entry with `erased_at`, under every id they had:
++the hours and the events of the past still count them, and their ids answer `erased` (410). Everything
++else about them is removed in one transaction, `Erasure.erase`. **Whoever adds a place where data about
++people is kept adds it there too.**
++
++- What others' data say about them is taken out, in every chapter that a joint event brought them to:
++  the emergency contact of a signup, the words in a message (`mentions`), the handles in a note.
++- Jobs, changes, cards and the answers of repeated requests keep their row without the data. A number
++  that was given out must not be given out again, and a repeated request must not add the person again.
++- `known_by` of the empty entry has digests of their addresses and member numbers, now and before, so that an import or the
++  partner does not bring them back. Adding them by hand lifts all of them. A handle stays as a digest,
++  so that nobody else gets it.
++- The folders follow the database with a job, `clear_folders`: a transaction cannot bring a file back.
++  The job makes a new backup too, and removes those from before.
+diff --git a/docs/webhooks.md b/docs/webhooks.md
+index 48b5c58..0623507 100644
+--- a/docs/webhooks.md
++++ b/docs/webhooks.md
+@@ -9,6 +9,7 @@ there what they made of it.
+ | --- | --- |
+ | `person.created`, `person.updated` | `person` |
+ | `person.merged` | `into`: the id that now stands for the person |
++| `person.erased` | nothing: subscribers delete what they have about the person |
+ | `signup.added`, `signup.placed`, `signup.withdrawn` | `signup` |
+ 
+ Subscribers are other organisations' systems. What was delivered cannot be taken back; what was not
+diff --git a/roster/api/people.py b/roster/api/people.py
+index 3f88b61..00e1238 100644
+--- a/roster/api/people.py
++++ b/roster/api/people.py
+@@ -59,6 +59,13 @@ def add_guardian(person_id):
+     return {"guardians": found}, 201
+ 
+ 
++@bp.post("/people/<person_id>/erase")
++@signed_in
++@once
++def erase(person_id):
++    return services().erasure.erase(g.actor, person_id), 200
++
++
+ @bp.post("/people/<person_id>/link")
+ @signed_in
+ @once
+diff --git a/roster/audit/trail.py b/roster/audit/trail.py
+index 40bd40b..d6c681d 100644
+--- a/roster/audit/trail.py
++++ b/roster/audit/trail.py
+@@ -30,6 +30,11 @@ class Trail:
+             number, salt, text,
+         )  # fmt: skip
+ 
++    def withhold(self, ids):
++        """Withhold the details of the entries that name one of the ids."""
++        for each in ids:
++            self.db.run("DELETE FROM audit_details WHERE instr(details, ?)", each)
++
+     def entries(self, chapter_id, subject=None):
+         """The chapter's entries, oldest first. Details that are withheld are None."""
+         rows = self.db.all(
+diff --git a/roster/billing/claims.py b/roster/billing/claims.py
+index 9589d86..8d7cd21 100644
+--- a/roster/billing/claims.py
++++ b/roster/billing/claims.py
+@@ -32,8 +32,15 @@ class Claims:
+         return self._move(actor, claim_id, "open", "approved")
+ 
+     def pay(self, actor, claim_id):
+-        """Note that the money was sent."""
+-        return self._move(actor, claim_id, "approved", "paid", self.services.today())
++        """Note that the money was sent. The bank account of an erased person was kept until now."""
++        with self.db.transaction():
++            self._move(actor, claim_id, "approved", "paid", self.services.today())
++            self.db.run(
++                "UPDATE claims SET account = NULL WHERE id = ?"
++                " AND person_id IN (SELECT id FROM people WHERE erased_at IS NOT NULL)",
++                claim_id,
++            )
++            return self.get(actor.chapter_id, claim_id)
+ 
+     def get(self, chapter_id, claim_id):
+         for claim in self.of_chapter(chapter_id):
+diff --git a/roster/cli/main.py b/roster/cli/main.py
+index 374cce4..377594d 100644
+--- a/roster/cli/main.py
++++ b/roster/cli/main.py
+@@ -51,6 +51,11 @@ def merge(services, args):
+     print(f"merged into {kept['id']}")
+ 
+ 
++def erase(services, args):
++    erased = services.erasure.erase(_user(services, args.user), args.person)
++    print(f"erased {erased['id']}")
++
++
+ def _user(services, name):
+     actor = services.users.by_name(name)
+     if actor is None:
+@@ -98,6 +103,11 @@ def parser():
+     command.add_argument("--as", dest="user", required=True)
+     command.set_defaults(run=merge)
+ 
++    command = commands.add_parser("erase", help="erase a person")
++    command.add_argument("person")
++    command.add_argument("--as", dest="user", required=True)
++    command.set_defaults(run=erase)
++
+     return root
+ 
+ 
+diff --git a/roster/errors.py b/roster/errors.py
+index e6370bf..b9b9bc9 100644
+--- a/roster/errors.py
++++ b/roster/errors.py
+@@ -27,3 +27,8 @@ class NotFound(RosterError):
+ class Conflict(RosterError):
+     status = 409
+     code = "conflict"
++
++
++class Erased(RosterError):
++    status = 410
++    code = "erased"
+diff --git a/roster/files/attachments.py b/roster/files/attachments.py
+index 672f461..9b60772 100644
+--- a/roster/files/attachments.py
++++ b/roster/files/attachments.py
+@@ -68,8 +68,11 @@ class Attachments:
+                 person_id=attachment["person_id"],
+                 filename=attachment["filename"],
+             )
+-            used = self.db.value("SELECT COUNT(*) FROM attachments WHERE digest = ?", digest)
+-        if not used:
++        self.clear(digest)
++
++    def clear(self, digest):
++        """Remove a content that no file has any more."""
++        if not self.db.value("SELECT COUNT(*) FROM attachments WHERE digest = ?", digest):
+             self.services.blobs.remove(digest)
+             self._preview_path(digest).unlink(missing_ok=True)
+ 
+diff --git a/roster/imports/batches.py b/roster/imports/batches.py
+index 2e6808c..6570c00 100644
+--- a/roster/imports/batches.py
++++ b/roster/imports/batches.py
+@@ -28,10 +28,13 @@ class Batches:
+             for line, row in enumerate(rows, start=2):
+                 data = {field: row.get(field) for field in FIELDS}
+                 problem = self._problem(actor.chapter_id, data)
++                status = "rejected" if problem else "staged"
++                if self.services.erasure.covers(actor.chapter_id, data):
++                    data, problem, status = {}, None, "blocked"
+                 self.db.run(
+                     "INSERT INTO batch_rows (batch_id, line, data, status, problem)"
+                     " VALUES (?, ?, ?, ?, ?)",
+-                    batch_id, line, json.dumps(data), "rejected" if problem else "staged", problem,
++                    batch_id, line, json.dumps(data), status, problem,
+                 )  # fmt: skip
+             self.services.trail.record(actor, "batch.staged", batch_id, rows=len(rows))
+         return self.get(actor.chapter_id, batch_id)
+diff --git a/roster/imports/partner.py b/roster/imports/partner.py
+index 6e9d3c6..04489f0 100644
+--- a/roster/imports/partner.py
++++ b/roster/imports/partner.py
+@@ -22,6 +22,8 @@ class PartnerSync:
+         return taken
+ 
+     def _take(self, chapter_id, row):
++        if self.services.erasure.covers(chapter_id, row):
++            return 0
+         data = json.dumps({field: row.get(field) for field in FIELDS}, sort_keys=True)
+         seen = self.db.value(
+             "SELECT data FROM partner_rows WHERE chapter_id = ? AND member_no = ?",
+diff --git a/roster/jobs/queue.py b/roster/jobs/queue.py
+index 24b6f3c..63178a0 100644
+--- a/roster/jobs/queue.py
++++ b/roster/jobs/queue.py
+@@ -23,7 +23,11 @@ class Queue:
+         return job
+ 
+     def finish(self, job, status, note=None):
+-        self.db.run("UPDATE jobs SET status = ?, note = ? WHERE id = ?", status, note, job["id"])
++        """Keep how the job went, unless it was dropped meanwhile."""
++        self.db.run(
++            "UPDATE jobs SET status = ?, note = ? WHERE id = ? AND status = 'running'",
++            status, note, job["id"],
++        )  # fmt: skip
+ 
+     def retry(self):
+         """Let every failed job wait again; return how many there were."""
+diff --git a/roster/jobs/worker.py b/roster/jobs/worker.py
+index 95b0843..785c049 100644
+--- a/roster/jobs/worker.py
++++ b/roster/jobs/worker.py
+@@ -13,6 +13,7 @@ class Worker:
+             "deliver_webhook": services.outbox.deliver,
+             "preview": services.attachments.preview,
+             "build_export": services.tables.build,
++            "clear_folders": services.erasure.clear_folders,
+         }
+ 
+     def run(self):
+diff --git a/roster/loans/register.py b/roster/loans/register.py
+index 6fa7ad6..9d1c95b 100644
+--- a/roster/loans/register.py
++++ b/roster/loans/register.py
+@@ -81,6 +81,7 @@ class Register:
+         """Every night, whoever should have brought something back is asked for it."""
+         rows = self.db.all(
+             "SELECT l.person_id, l.reach, i.name FROM loans l JOIN items i ON i.id = l.item_id"
++            " JOIN people p ON p.id = l.person_id AND p.erased_at IS NULL"
+             " WHERE i.chapter_id = ? AND l.back_on IS NULL AND l.due_on < ? ORDER BY l.rowid",
+             chapter_id, self.services.today(),
+         )  # fmt: skip
+diff --git a/roster/messaging/digest.py b/roster/messaging/digest.py
+index 71f5619..2b307e3 100644
+--- a/roster/messaging/digest.py
++++ b/roster/messaging/digest.py
+@@ -9,7 +9,7 @@ class Digest:
+     def run(self, chapter_id):
+         new = self.db.all(
+             "SELECT id, name FROM people WHERE chapter_id = ? AND merged_into IS NULL"
+-            " AND created_at >= ? ORDER BY created_at, rowid",
++            " AND erased_at IS NULL AND created_at >= ? ORDER BY created_at, rowid",
+             chapter_id, self.services.today(),
+         )  # fmt: skip
+         if new:
+diff --git a/roster/messaging/journal.py b/roster/messaging/journal.py
+index f52a04e..e0849e7 100644
+--- a/roster/messaging/journal.py
++++ b/roster/messaging/journal.py
+@@ -12,6 +12,14 @@ class Journal:
+         with open(self.folder / f"{at[:7]}.log", "a", encoding="utf-8") as file:
+             file.write(f"{at}\t{message_id}\t{address}\t{status}\n")
+ 
++    def forget(self, message_ids):
++        """Remove the lines of these messages."""
++        for path in self.folder.glob("*.log"):
++            lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
++            kept = [line for line in lines if line.split("\t")[1] not in message_ids]
++            if kept != lines:
++                path.write_text("".join(kept), encoding="utf-8")
++
+     def lines(self):
+         """Every line, oldest first, as (time, message id, address, status)."""
+         return [
+diff --git a/roster/messaging/mailroom.py b/roster/messaging/mailroom.py
+index dd7051e..5dd90d1 100644
+--- a/roster/messaging/mailroom.py
++++ b/roster/messaging/mailroom.py
+@@ -56,8 +56,8 @@ class Mailroom:
+ 
+     def _keep(self, message, status):
+         with self.db.transaction():
+-            self.db.run("UPDATE messages SET status = ? WHERE id = ?", status, message["id"])
+-            self.services.journal.note(message["id"], message["to_address"], status)
++            if self.db.run("UPDATE messages SET status = ? WHERE id = ?", status, message["id"]):
++                self.services.journal.note(message["id"], message["to_address"], status)
+ 
+     def of_chapter(self, chapter_id):
+         return self.db.all(
+diff --git a/roster/people/cards.py b/roster/people/cards.py
+index 7518c59..11d1374 100644
+--- a/roster/people/cards.py
++++ b/roster/people/cards.py
+@@ -37,5 +37,9 @@ class Cards:
+         )  # fmt: skip
+         if card is None:
+             raise NotFound("no such card")
+-        last = self.db.value("SELECT MAX(number) FROM cards WHERE person_id = ?", card["person_id"])
++        last = self.db.value(
++            "SELECT MAX(c.number) FROM cards c JOIN people p ON p.id = c.person_id"
++            " WHERE p.id = ? AND p.erased_at IS NULL",
++            card["person_id"],
++        )
+         return {**card, "valid": card["number"] == last}
+diff --git a/roster/people/erasure.py b/roster/people/erasure.py
+new file mode 100644
+index 0000000..609390a
+--- /dev/null
++++ b/roster/people/erasure.py
+@@ -0,0 +1,336 @@
++"""Forget a person: docs/decisions/0012-erasure.md."""
++
++import json
++import re
++
++from roster.errors import Conflict
++from roster.people.emails import email_key
++from roster.security.digests import digest
++from roster.people.notes import HANDLE
++from roster.security.users import system
++
++FORMER = "Former member"
++
++
++class Erasure:
++    def __init__(self, services):
++        self.services = services
++        self.db = services.db
++
++    def erase(self, actor, person_id):
++        actor.require("admin")
++        services = self.services
++        with self.db.transaction():
++            chapter_id = actor.chapter_id
++            person_id = services.people.get(chapter_id, person_id)["id"]
++            ids = self._all_ids(person_id)
++            self._check(ids)
++            self._give_places_back(actor, ids)
++            versions = [v["person"] for i in ids for v in services.history.of(i)]
++            emails = {email_key(v["email"]) for v in versions} - {None}
++            numbers = {v["member_no"] for v in versions} - {None}
++            files = {file["digest"] for file in self._rows("attachments", "person_id", ids)}
++            handles = {row["handle"] for row in self._rows("handles", "person_id", ids)}
++
++            exports = self._forget_exports(ids)
++            self._forget_signups(ids)
++            messages = self._forget_messages(ids, emails)
++            self._forget_notes(chapter_id, ids, handles)
++            self._forget_deliveries(ids)
++            self._forget_replies(ids, emails, handles)
++            self._forget_rows(chapter_id, ids, emails, numbers)
++            self._forget_jobs(ids, messages)
++            self._forget_loans(ids)
++            self._forget_money(ids)
++            self._forget_person(ids)
++            self.db.run(
++                "UPDATE people SET known_by = ? WHERE id = ?",
++                " ".join(self._digests(chapter_id, emails | numbers)),
++                person_id,
++            )
++            for handle in handles:
++                services.handles.retire(chapter_id, handle)
++            for each in ids:
++                services.changes.add(chapter_id, each, "gone", None)
++            services.outbox.publish(chapter_id, "person.erased", person_id)
++            services.trail.withhold(ids)
++            services.trail.record(actor, "person.erased", person_id)
++            services.queue.add(
++                "clear_folders", files=sorted(files), exports=exports, messages=messages
++            )
++            return {"id": person_id, "erased_at": services.now()}
++
++    def clear_folders(self, files, exports, messages):
++        """The job that follows: what the database no longer has goes from the folders, and from the
++        backups with a new one. It may be done again."""
++        services = self.services
++        with self.db.transaction():
++            for digest in files:
++                services.attachments.clear(digest)
++            for export_id in exports:
++                services.shelf.path(export_id).unlink(missing_ok=True)
++            services.journal.forget(messages)
++        services.backups.renew()
++
++    def covers(self, chapter_id, data):
++        """The erased people whom the row of an import is about, by address or member number."""
++        values = {email_key(data.get("email")), (data.get("member_no") or "").strip()} - {None, ""}
++        known = self._digests(chapter_id, values)
++        rows = self.db.all(
++            "SELECT id, known_by FROM people WHERE chapter_id = ? AND known_by IS NOT NULL",
++            chapter_id,
++        )
++        return [row["id"] for row in rows if known & set(row["known_by"].split())]
++
++    def lift(self, chapter_id, data):
++        """The person joined again: imports take them like anyone else."""
++        for person_id in self.covers(chapter_id, data):
++            self.db.run("UPDATE people SET known_by = NULL WHERE id = ?", person_id)
++
++    def _digests(self, chapter_id, values):
++        secret = self.services.config.secret
++        return {digest(secret, chapter_id, value) for value in values}
++
++    def _all_ids(self, person_id):
++        """The person's id and those of everyone merged into them."""
++        ids = [person_id]
++        for each in ids:
++            rows = self.db.all("SELECT id FROM people WHERE merged_into = ?", each)
++            ids.extend(row["id"] for row in rows)
++        return ids
++
++    def _rows(self, table, column, values, where="1"):
++        marks = ", ".join("?" * len(values))
++        return self.db.all(
++            f"SELECT * FROM {table} WHERE {column} IN ({marks}) AND {where}", *values
++        )
++
++    def _check(self, ids):
++        if self._rows("invoices", "person_id", ids, "status = 'issued'"):
++            raise Conflict("the person has an invoice to pay", code="open_invoices")
++        guardians = self.services.guardians
++        for row in self._rows("guardians", "guardian_id", ids):
++            child = self.services.people.anywhere(row["child_id"])
++            if guardians.is_child(child) and len(guardians.of(child["id"])) == 1:
++                raise Conflict("a child has no other guardian", code="only_guardian")
++
++    def _give_places_back(self, actor, ids):
++        for signup in self._rows("signups", "person_id", ids, "status != 'withdrawn'"):
++            event = self.services.calendar.get(actor.chapter_id, signup["event_id"])
++            if event["starts_on"] >= self.services.today():
++                self.services.signups.withdraw(actor, signup["id"])
++
++    def _forget_exports(self, ids):
++        """Withdraw the exports that show the person, by their id or that of a signup."""
++        signups = self._rows("signups", "person_id", ids) + self._rows("signups", "contact_id", ids)
++        shown, found = [*ids, *(signup["id"] for signup in signups)], []
++        for export in self.db.all("SELECT * FROM exports WHERE status = 'ready'"):
++            chapter_id, export_id = export["chapter_id"], export["id"]
++            text = self.services.shelf.content(chapter_id, export_id)
++            if any(each in text for each in shown):
++                self.db.run("DELETE FROM exports WHERE id = ?", export_id)
++                self.services.trail.record(system(chapter_id), "export.withdrawn", export_id)
++                found.append(export_id)
++        return found
++
++    def _forget_signups(self, ids):
++        own, others = (self._rows("signups", c, ids) for c in ("person_id", "contact_id"))
++        for signup in own:
++            self.db.run("UPDATE signups SET badge = ? WHERE id = ?", FORMER, signup["id"])
++        for signup in others:  # a mail from before mentions were kept has the words alone
++            words = ", ".join(filter(None, (signup["contact_name"], signup["contact_phone"])))
++            self.db.run(
++                "UPDATE messages SET body = replace(body, ?, ?) WHERE person_id = ?"
++                " AND id NOT IN (SELECT message_id FROM mentions)",
++                words, FORMER, signup["person_id"],
++            )  # fmt: skip
++        for signup in own + others:
++            self.db.run(
++                "UPDATE signups SET contact_id = NULL, contact_name = NULL, contact_phone = NULL"
++                " WHERE id = ?",
++                signup["id"],
++            )
++        for event_id in {signup["event_id"] for signup in own}:
++            self.services.documents.event(event_id)
++
++    def _forget_messages(self, ids, emails):
++        """Remove the messages to the person, also those for a child of theirs, and what messages to
++        others say about them; return the ids of the removed ones."""
++        removed = [message["id"] for message in self._rows("messages", "person_id", ids)]
++        children = [row["child_id"] for row in self._rows("guardians", "guardian_id", ids)]
++        for message in self._rows("messages", "person_id", children):
++            if email_key(message["to_address"]) in emails:
++                removed.append(message["id"])
++        for message_id in removed:
++            self.services.index.drop("message", message_id)
++            self.db.run("DELETE FROM messages WHERE id = ?", message_id)
++        for message_id in {row["message_id"] for row in self._rows("mentions", "person_id", ids)}:
++            body = self.db.value("SELECT body FROM messages WHERE id = ?", message_id)
++            mentions = self.db.all(
++                "SELECT person_id, words FROM mentions WHERE message_id = ? ORDER BY rowid",
++                message_id,
++            )
++            self.db.run(
++                "UPDATE messages SET body = ? WHERE id = ?",
++                _without_mentions(body, mentions, ids), message_id,
++            )  # fmt: skip
++        for person_id in ids:
++            self.db.run("DELETE FROM mentions WHERE person_id = ?", person_id)
++        return removed
++
++    def _forget_notes(self, chapter_id, ids, handles):
++        for person_id in ids:
++            self.db.run("DELETE FROM notes WHERE person_id = ?", person_id)
++        for note in self.db.all(
++            "SELECT n.id, n.text FROM notes n JOIN people p ON p.id = n.person_id"
++            " WHERE p.chapter_id = ?",
++            chapter_id,
++        ):
++            text = _without_handles(note["text"], handles)
++            self.db.run("UPDATE notes SET text = ? WHERE id = ?", text, note["id"])
++
++    def _naming(self, table, column, ids):
++        """The table's rows whose text names one of the ids."""
++        return self.db.all(
++            f"SELECT rowid AS row, * FROM {table} WHERE "
++            + " OR ".join([f"instr({column}, ?)"] * len(ids)),
++            *ids,
++        )
++
++    def _forget_deliveries(self, ids):
++        for delivery in self._naming("deliveries", "body", ids):
++            body = json.loads(delivery["body"])
++            if body["id"] in ids or body.get("signup", {}).get("person_id") in ids:
++                self.db.run("DELETE FROM deliveries WHERE id = ?", delivery["id"])
++            else:
++                self.db.run(
++                    "UPDATE deliveries SET body = ?, answer = NULL WHERE id = ?",
++                    json.dumps(_without(body, ids)), delivery["id"],
++                )  # fmt: skip
++
++    def _forget_replies(self, ids, emails, handles):
++        """A repeated request must not be done again: the answers stay, without the person."""
++        gone = {"error": "erased", "message": "this person was erased"}
++        for reply in self.db.all("SELECT rowid AS row, * FROM replies"):
++            body, status = json.loads(reply["body"]), reply["status"]
++            if {body.get("id"), body.get("person_id")} & set(ids):
++                body, status = gone, 410
++            else:
++                body = _without(body, ids)
++            if "text" in body:
++                body["text"] = _without_handles(body["text"], handles)
++            for row in body.get("rows", ()):
++                if row["problem"] and any(e in row["problem"].casefold() for e in emails):
++                    row["problem"] = None
++            self.db.run(
++                "UPDATE replies SET body = ?, status = ? WHERE rowid = ?",
++                json.dumps(body), status, reply["row"],
++            )  # fmt: skip
++
++    def _forget_rows(self, chapter_id, ids, emails, numbers):
++        """The rows of imports, whether they were taken or wait."""
++
++        def about(row):
++            data = json.loads(row["data"])
++            number = (data.get("member_no") or "").strip()
++            return email_key(data.get("email")) in emails or number in numbers
++
++        rows = self.db.all(
++            "SELECT r.* FROM batch_rows r JOIN batches b ON b.id = r.batch_id"
++            " WHERE b.chapter_id = ?",
++            chapter_id,
++        )
++        for row in rows:
++            if row["person_id"] in ids or about(row):
++                self.db.run(
++                    "UPDATE batch_rows SET data = '{}', problem = NULL,"
++                    " status = CASE status WHEN 'staged' THEN 'blocked' ELSE status END"
++                    " WHERE batch_id = ? AND line = ?",
++                    row["batch_id"], row["line"],
++                )  # fmt: skip
++        for row in self.db.all("SELECT * FROM partner_rows WHERE chapter_id = ?", chapter_id):
++            if about(row):
++                self.db.run(
++                    "DELETE FROM partner_rows WHERE chapter_id = ? AND member_no = ?",
++                    chapter_id, row["member_no"],
++                )  # fmt: skip
++
++    def _forget_jobs(self, ids, messages):
++        """Jobs keep their numbers: the worker may be at one of them."""
++        for job in self._naming("jobs", "payload", ids + messages):
++            self.db.run(
++                "UPDATE jobs SET status = 'dropped', payload = '{}', note = NULL WHERE id = ?",
++                job["id"],
++            )
++
++    def _forget_loans(self, ids):
++        """The register keeps when an item was out. The audit trail names borrowers as it does."""
++        for loan in self._rows("loans", "person_id", ids):
++            self.db.run(
++                "DELETE FROM audit_details WHERE instr(details, ?) AND audit_id IN"
++                " (SELECT id FROM audit WHERE subject = ? AND action = 'item.lent')",
++                json.dumps(loan["borrower"]), loan["item_id"],
++            )  # fmt: skip
++            self.db.run(
++                "UPDATE loans SET borrower = ?, reach = NULL WHERE id = ?", FORMER, loan["id"]
++            )
++
++    def _forget_money(self, ids):
++        """What docs/retention.md does not ask for."""
++        for person_id in ids:
++            for sql in (
++                "DELETE FROM invoices WHERE person_id = ? AND status = 'draft'",
++                "UPDATE invoices SET email = NULL WHERE person_id = ?",
++                "DELETE FROM claims WHERE person_id = ? AND status = 'open'",
++                "UPDATE claims SET account = NULL WHERE person_id = ? AND status = 'paid'",
++            ):
++                self.db.run(sql, person_id)
++
++    def _forget_person(self, ids):
++        for person_id in ids:
++            self.services.ages.keep(person_id)
++            self.services.index.drop("person", person_id)
++            self.db.run(
++                "UPDATE people SET name = ?, email = NULL, email_key = NULL, phone = NULL,"
++                " address = NULL, born_on = NULL, member_no = NULL, erased_at = ? WHERE id = ?",
++                FORMER, self.services.now(), person_id,
++            )  # fmt: skip
++            for table in ("earlier_emails", "revisions", "links", "attachments"):
++                self.db.run(f"DELETE FROM {table} WHERE person_id = ?", person_id)
++            self.db.run(
++                "DELETE FROM guardians WHERE child_id = ? OR guardian_id = ?", person_id, person_id
++            )
++            self.db.run("UPDATE cards SET code = '' WHERE person_id = ?", person_id)
++            self.db.run("UPDATE changes SET data = NULL WHERE person_id = ?", person_id)
++
++
++def _without(value, ids):
++    """The value of an answer or a webhook without what it says about the person."""
++    if isinstance(value, list):
++        kept = [v for v in value if not (isinstance(v, dict) and v.get("id") in ids)]
++        return [_without(v, ids) for v in kept]
++    if not isinstance(value, dict):
++        return value
++    value = {key: _without(v, ids) for key, v in value.items()}
++    if (value.get("contact") or {}).get("person_id") in ids:
++        value["contact"] = None
++    if value.get("person_id") in ids:
++        for key in {"badge", "borrower"} & value.keys():
++            value[key] = FORMER
++    return value
++
++
++def _without_handles(text, handles):
++    return HANDLE.sub(lambda found: FORMER if found[1] in handles else found[0], text)
++
++
++def _without_mentions(body, mentions, ids):
++    """The mentions are in the order in which the body has their words."""
++    done = ""
++    for mention in mentions:
++        found = re.search(rf"(?<!\w){re.escape(mention['words'])}(?!\w)", body)
++        if found:
++            words = FORMER if mention["person_id"] in ids else found[0]
++            done += body[: found.start()] + words
++            body = body[found.end() :]
++    return done + body
+diff --git a/roster/people/handles.py b/roster/people/handles.py
+index 21d56a2..f26b460 100644
+--- a/roster/people/handles.py
++++ b/roster/people/handles.py
+@@ -5,12 +5,14 @@ import itertools
+ 
+ from roster.errors import NotFound
+ from roster.search.words import words
++from roster.security.digests import digest
+ 
+ 
+ class Handles:
+     def __init__(self, services):
+         self.services = services
+         self.db = services.db
++        self.secret = services.config.secret
+ 
+     def of(self, chapter_id, person_id):
+         """The person's handle, which is made when it is first asked for."""
+@@ -28,8 +30,9 @@ class Handles:
+     def person(self, chapter_id, handle):
+         """Whom the handle calls."""
+         person_id = self.db.value(
+-            "SELECT person_id FROM handles WHERE chapter_id = ? AND handle = ?", chapter_id, handle
+-        )
++            "SELECT person_id FROM handles WHERE chapter_id = ? AND handle IN (?, ?)",
++            chapter_id, handle, self._retired(chapter_id, handle),
++        )  # fmt: skip
+         if person_id is None:
+             raise NotFound("no such handle")
+         return self.services.people.get(chapter_id, person_id)
+@@ -42,5 +45,16 @@ class Handles:
+ 
+     def _taken(self, chapter_id, handle):
+         return self.db.value(
+-            "SELECT COUNT(*) FROM handles WHERE chapter_id = ? AND handle = ?", chapter_id, handle
+-        )
++            "SELECT COUNT(*) FROM handles WHERE chapter_id = ? AND handle IN (?, ?)",
++            chapter_id, handle, self._retired(chapter_id, handle),
++        )  # fmt: skip
++
++    def retire(self, chapter_id, handle):
++        """Keep the handle of an erased person as a digest, so that nobody else gets it."""
++        self.db.run(
++            "UPDATE handles SET handle = ? WHERE chapter_id = ? AND handle = ?",
++            self._retired(chapter_id, handle), chapter_id, handle,
++        )  # fmt: skip
++
++    def _retired(self, chapter_id, handle):
++        return digest(self.secret, chapter_id, "handle", handle)
+diff --git a/roster/people/service.py b/roster/people/service.py
+index ef46db5..3853f40 100644
+--- a/roster/people/service.py
++++ b/roster/people/service.py
+@@ -2,7 +2,7 @@
+ 
+ import json
+ 
+-from roster.errors import Conflict, Invalid, NotFound
++from roster.errors import Conflict, Erased, Invalid, NotFound
+ from roster.ids import new_id
+ from roster.people.emails import email_key
+ from roster.people.fields import FIELDS, clean
+@@ -28,6 +28,7 @@ class People:
+         person_id, now = new_id("person"), self.services.now()
+         with self.db.transaction():
+             self._check_free(actor.chapter_id, values.get("email"))
++            self.services.erasure.lift(actor.chapter_id, values)
+             self.db.run(
+                 "INSERT INTO people (id, chapter_id, name, email, email_key, phone, address,"
+                 " born_on, member_no, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+@@ -72,6 +73,8 @@ class People:
+         )
+         if row is None:
+             raise NotFound("no such person")
++        if row["erased_at"]:
++            raise Erased("this person was erased")
+         return self.row(chapter_id, row["merged_into"]) if row["merged_into"] else row
+ 
+     def anywhere(self, person_id):
+@@ -82,7 +85,8 @@ class People:
+     def current(self, chapter_id):
+         """Everyone on the chapter's roster, by name."""
+         rows = self.db.all(
+-            "SELECT * FROM people WHERE chapter_id = ? AND merged_into IS NULL ORDER BY name, id",
++            "SELECT * FROM people WHERE chapter_id = ? AND merged_into IS NULL"
++            " AND erased_at IS NULL ORDER BY name, id",
+             chapter_id,
+         )
+         return [shown(row) for row in rows]
+diff --git a/roster/reports/ages.py b/roster/reports/ages.py
+index 2b8374f..89ddb6a 100644
+--- a/roster/reports/ages.py
++++ b/roster/reports/ages.py
+@@ -19,14 +19,23 @@ class Ages:
+ 
+     def month(self, chapter_id, month):
+         """How many different people of each age group worked in a month: their age is that on the
+-        month's first day."""
++        month's first day. That of an erased person was kept with the hours."""
+         people = self.db.all(
+-            "SELECT DISTINCT p.id, p.born_on FROM hours h JOIN people p ON p.id = h.person_id"
++            "SELECT DISTINCT p.id, p.born_on, h.age_group FROM hours h JOIN people p ON p.id = h.person_id"
+             " WHERE h.chapter_id = ? AND substr(h.worked_on, 1, 7) = ?",
+             chapter_id, month,
+         )  # fmt: skip
+         found = {}
+         for person in people:
+-            name = group(person["born_on"], f"{month}-01")
++            name = person["age_group"] or group(person["born_on"], f"{month}-01")
+             found[name] = found.get(name, 0) + 1
+         return found
++
++    def keep(self, person_id):
++        """Keep the person's age groups with their hours, before the date of birth goes."""
++        born_on = self.db.value("SELECT born_on FROM people WHERE id = ?", person_id)
++        for hours in self.db.all("SELECT id, worked_on FROM hours WHERE person_id = ?", person_id):
++            self.db.run(
++                "UPDATE hours SET age_group = ? WHERE id = ?",
++                group(born_on, f"{hours['worked_on'][:7]}-01"), hours["id"],
++            )  # fmt: skip
+diff --git a/roster/reports/members.py b/roster/reports/members.py
+index 51c6e7f..6ea2e5f 100644
+--- a/roster/reports/members.py
++++ b/roster/reports/members.py
+@@ -9,6 +9,6 @@ class Members:
+         """Everyone on the roster, and those of them with an address to write to."""
+         return self.db.one(
+             "SELECT COUNT(*) AS people, COUNT(email) AS with_email FROM people"
+-            " WHERE chapter_id = ? AND merged_into IS NULL",
++            " WHERE chapter_id = ? AND merged_into IS NULL AND erased_at IS NULL",
+             chapter_id,
+         )
+diff --git a/roster/services.py b/roster/services.py
+index 56d12b2..1d98360 100644
+--- a/roster/services.py
++++ b/roster/services.py
+@@ -24,6 +24,7 @@ from roster.messaging.journal import Journal
+ from roster.messaging.mailroom import Mailroom
+ from roster.people.cards import Cards
+ from roster.people.directory import Directory
++from roster.people.erasure import Erasure
+ from roster.people.guardians import Guardians
+ from roster.people.handles import Handles
+ from roster.people.history import History
+@@ -88,6 +89,7 @@ class Services:
+         self.cards = Cards(self)
+         self.guardians = Guardians(self)
+         self.merge = Merge(self)
++        self.erasure = Erasure(self)
+         self.directory = Directory(self)
+         self.calendar = Calendar(self)
+         self.signups = Signups(self)
+diff --git a/roster/storage/backups.py b/roster/storage/backups.py
+index 4990d2b..838bd66 100644
+--- a/roster/storage/backups.py
++++ b/roster/storage/backups.py
+@@ -35,6 +35,15 @@ class Backups:
+             (self.folder / old).unlink()
+         return name
+ 
++    def renew(self):
++        """Make a new backup in place of those there are, which have what was erased since."""
++        old = self.all()
++        if old:
++            new = self.make()
++            for name in old:
++                if name != new:
++                    (self.folder / name).unlink(missing_ok=True)
++
+     def all(self):
+         """The names of the backups, oldest first."""
+         return sorted(path.name for path in self.folder.glob("*.zip"))
+diff --git a/roster/storage/migrations/__init__.py b/roster/storage/migrations/__init__.py
+index 873e6f4..2eac0ff 100644
+--- a/roster/storage/migrations/__init__.py
++++ b/roster/storage/migrations/__init__.py
+@@ -18,6 +18,7 @@ from roster.storage.migrations import (
+     m14_loans,
+     m15_claims_cards,
+     m16_notes,
++    m17_erasure,
+ )
+ 
+ MIGRATIONS = [
+@@ -37,4 +38,5 @@ MIGRATIONS = [
+     m14_loans.STATEMENTS,
+     m15_claims_cards.STATEMENTS,
+     m16_notes.STATEMENTS,
++    m17_erasure.STATEMENTS,
+ ]
+diff --git a/roster/storage/migrations/m17_erasure.py b/roster/storage/migrations/m17_erasure.py
+new file mode 100644
+index 0000000..632560c
+--- /dev/null
++++ b/roster/storage/migrations/m17_erasure.py
+@@ -0,0 +1,5 @@
++STATEMENTS = [
++    "ALTER TABLE people ADD COLUMN erased_at TEXT",
++    "ALTER TABLE hours ADD COLUMN age_group TEXT",
++    "ALTER TABLE people ADD COLUMN known_by TEXT",
++]
+diff --git a/tests/test_cli.py b/tests/test_cli.py
+index 7dbfe1a..9a0d1e8 100644
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -13,3 +13,12 @@ def test_the_command(tmp_path, capsys):
+     assert "the audit trail is whole" in capsys.readouterr().out
+     assert main([*base, "merge", "person_a", "person_b", "--as", "ida"]) == 1
+     assert "no such person" in capsys.readouterr().err
++
++
++def test_a_person_is_erased_with_the_command(api, admin, services, capsys):
++    person_id = api.person("Ana Lind")
++    base = ["--data", str(services.config.data_dir), "--secret", "a secret", "erase", person_id]
++    assert main([*base, "--as", "n-coordinator"]) == 1
++    assert main([*base, "--as", "n-admin"]) == 0
++    assert capsys.readouterr().out == f"erased {person_id}\n"
++    assert api("GET", f"/people/{person_id}").status_code == 410
+diff --git a/tests/test_erasure.py b/tests/test_erasure.py
+new file mode 100644
+index 0000000..cc5718d
+--- /dev/null
++++ b/tests/test_erasure.py
+@@ -0,0 +1,213 @@
++import json
++import zlib
++
++import pytest
++
++
++def left(services, *needles):
++    """The tables and folders of the installation that still have one of the texts."""
++    found = set()
++    for table in services.db.all("SELECT name FROM sqlite_master WHERE type = 'table'"):
++        for row in services.db.all(f"SELECT * FROM {table['name']}"):
++            row.update(packed=zlib.decompress(row["packed"]).decode()) if "packed" in row else None
++            if any(n in str(value).casefold() for value in row.values() for n in needles):
++                found.add(table["name"])
++    for path in services.config.folder("").rglob("*"):
++        if path.is_file() and path.name != "roster.db":
++            if any(n in path.read_text("utf-8", "replace").casefold() for n in needles):
++                found.add(path.parent.name)
++    return found
++
++
++ANA = {"name": "Ana Lind", "email": "Ana@example.org", "phone": "555-0100", "member_no": "M-1"}
++
++
++def test_nothing_is_left_of_the_person(api, admin, services, partner, chapter, clock):
++    admin.ok("POST", "/webhooks", {"url": "https://hooks.example.org"})
++    twin = api.person("Ana Lindqvist", email="lindqvist@example.org")
++    ana, bo = api.ok("POST", "/people", ANA, key="k-1")["id"], api.person("Bo Ek", email="b@x.org")
++    event = {"title": "Clean-up", "starts_on": "2026-05-20", "places": 3}
++    event_id = api.ok("POST", "/events", event)["id"]
++    api.ok("POST", f"/events/{event_id}/signups", {"person_id": ana})
++    api.ok("POST", f"/events/{event_id}/signups", {"person_id": bo, "contact_id": ana}, key="k-2")
++    api.ok("POST", f"/people/{ana}/files?filename=lind.txt", data=b"of Ana Lind")
++    api.ok("POST", "/imports", {"csv": "name,email\nAna Lind,ANA@example.org\n"}, key="k-3")
++    api.ok("POST", "/exports", {"kind": "people"})
++    partner.rows = [ANA]
++    services.nightly.run()
++    api.ok("POST", f"/people/{ana}/merge", {"other": twin})
++    api.ok("PATCH", f"/people/{ana}", {"email": "new-lind@example.org"})
++    assert len(left(services, "lind", "ana@")) > 10
++    admin.ok("POST", f"/people/{ana}/erase")
++    services.worker.run()
++    assert left(services, "lind", "ana@", "555-0100", "m-1") == set()
++    assert [api("GET", f"/people/{p}").status_code for p in (ana, twin)] == [410, 410]
++    assert api("POST", "/people", ANA, key="k-1").status_code == 410
++    assert services.trail.broken() == []
++
++
++def test_an_open_invoice_refuses_it(api, admin):
++    ana = api.ok("POST", "/people", ANA)["id"]
++    invoice = api.ok("POST", "/invoices", {"person_id": ana, "subject": "Fee", "cents": 500})["id"]
++    api.ok("POST", f"/invoices/{invoice}/issue")
++    assert admin("POST", f"/people/{ana}/erase").get_json()["error"] == "open_invoices"
++    api.ok("POST", f"/invoices/{invoice}/pay")
++    assert api("POST", f"/people/{ana}/erase").status_code == 403
++    admin.ok("POST", f"/people/{ana}/erase")
++    kept = api.ok("GET", f"/invoices/{invoice}")
++    assert (kept["name"], kept["email"]) == ("Ana Lind", None)
++
++
++@pytest.mark.parametrize("known", [{"email": "ana@example.org"}, {"member_no": "M-1"}])
++def test_imports_pass_the_person_over_until_they_join_again(
++    api, admin, services, partner, chapter, known
++):
++    admin.ok("POST", f"/people/{api.ok('POST', '/people', ANA)['id']}/erase")
++    partner.rows = [{"member_no": "M-2", "name": "Ana Lind", **known}]
++    services.partner.sync(chapter)
++    file = f"name,{','.join(known)}\nAna Lind,{','.join(known.values())}\n"
++    assert api.ok("POST", "/imports", {"csv": file})["rows"][0]["status"] == "blocked"
++    assert api.ok("GET", "/people")["people"] == []
++    again = api.person("Ana Lind", email="ana@example.org")
++    services.partner.sync(chapter)
++    assert again in [p["id"] for p in api.ok("GET", "/people")["people"]]
++    assert api.ok("POST", "/imports", {"csv": file})["rows"][0]["status"] != "blocked"
++
++
++def test_devices_and_subscribers_hear_of_it(api, admin, services, post):
++    admin.ok("POST", "/webhooks", {"url": "https://hooks.example.org"})
++    ana = api.ok("POST", "/people", ANA)["id"]
++    seen = api.ok("GET", "/changes")["changes"][-1]["number"]
++    admin.ok("POST", f"/people/{ana}/erase")
++    services.worker.run()
++    news = api.ok("GET", f"/changes?since={seen}")["changes"]
++    assert [(c["kind"], c["person_id"]) for c in news] == [("gone", ana)]
++    assert [body for _, body in post.hooks] == [{"event": "person.erased", "id": ana}]
++    assert post.mail == []
++
++
++@pytest.mark.parametrize("down", [False, True])
++def test_a_mail_under_way_brings_nothing_back(api, admin, services, post, monkeypatch, down):
++    admin.ok("POST", "/webhooks", {"url": "https://hooks.example.org"})
++    ana = api.ok("POST", "/people", ANA)["id"]
++    send = post.send
++
++    def erase_meanwhile(to, subject, body):
++        admin.ok("POST", f"/people/{ana}/erase")
++        send(to, subject, body)
++
++    monkeypatch.setattr(post, "send", erase_meanwhile)
++    post.down = down
++    services.worker.run()
++    assert left(services, "lind", "ana@") == set()
++    assert "person.erased" in json.dumps(post.hooks)
++
++
++def test_the_others_keep_their_data(api, admin, services, clock):
++    ana, bo = api.ok("POST", "/people", ANA)["id"], api.person("Bo Ek", email="b@example.org")
++    event = {"title": "Clean-up", "starts_on": "2026-05-12", "places": 1}
++    event_id = api.ok("POST", "/events", event)["id"]
++    for body in ({"person_id": ana}, {"person_id": bo, "contact_id": ana}):
++        api.ok("POST", f"/events/{event_id}/signups", body)
++    files = [
++        api.ok("POST", f"/people/{p}/files?filename=a", data=b"Rules")["id"] for p in (ana, bo)
++    ]
++    services.nightly.run()
++    admin.ok("POST", f"/people/{ana}/erase")
++    first, second = api.ok("GET", f"/events/{event_id}")["signups"]
++    assert (first["badge"], first["status"]) == ("Former member", "withdrawn")
++    assert (second["status"], second["contact"]) == ("in", None)
++    assert api.ok("GET", f"/files/{files[1]}") == "Rules"
++    bodies = [m["body"] for m in api.ok("GET", "/messages")["messages"]]
++    assert "New today: Former member, Bo Ek" in bodies
++    assert any(b.endswith("In an emergency we call: Former member") for b in bodies)
++
++
++def test_the_only_guardian_of_a_child_stays(api, admin, services, clock):
++    child = api.person("Ida Lind", born_on="2015-03-01")
++    ana, bo = (api.person(n, email=f"{n}@example.org") for n in ("ana", "bo"))
++    api.ok("POST", f"/people/{child}/guardians", {"guardian": ana})
++    assert admin("POST", f"/people/{ana}/erase").get_json()["error"] == "only_guardian"
++    api.ok("POST", f"/people/{child}/guardians", {"guardian": bo})
++    file = api.ok("POST", "/invoices", {"person_id": child, "subject": "Camp", "cents": 100})["id"]
++    api.ok("POST", f"/invoices/{file}/issue")
++    admin.ok("POST", f"/people/{ana}/erase")
++    services.worker.run()
++    assert [m["to_address"] for m in api.ok("GET", "/messages")["messages"]][-1:] == [
++        "bo@example.org"
++    ]
++    assert left(services, "ana@") == set()
++
++
++def test_the_register_the_cards_and_the_books_stay(api, admin, services, post):
++    ana, bo = api.ok("POST", "/people", ANA)["id"], api.person("Bo Ek")
++    item = api.ok("POST", "/items", {"name": "Tent"})["id"]
++    lent = api.ok("POST", f"/items/{item}/lend", {"person_id": ana, "due_on": "2026-05-01"})
++    body = {"person_id": ana, "account": "XX 42", "subject": "Paint", "cents": 1250}
++    claims = [api.ok("POST", "/claims", body)["id"] for _ in range(2)]
++    api.ok("POST", f"/claims/{claims[0]}/approve")
++    card = api.ok("POST", f"/people/{ana}/card")["number"]
++    api.ok("POST", "/hours", {"person_id": ana, "worked_on": "2026-04-02", "minutes": 30})
++    ages = api.ok("GET", "/reports/ages?month=2026-04")
++    admin.ok("POST", f"/people/{ana}/erase")
++    services.nightly.run()
++    assert "ana@example.org" not in [m[0].casefold() for m in post.mail]
++    loan = {**lent["loans"][0], "borrower": "Former member"}
++    assert api.ok("GET", f"/items/{item}")["loans"] == [loan]
++    assert [c["account"] for c in api.ok("GET", "/claims")["claims"]] == ["XX 42"]
++    assert api.ok("POST", f"/claims/{claims[0]}/pay")["account"] is None
++    assert api.ok("POST", f"/people/{bo}/card")["number"] != card
++    assert not api.ok("GET", f"/cards/{card}")["valid"]
++    assert api.ok("GET", "/reports/ages?month=2026-04") == ages
++
++
++def test_a_handle_is_not_given_out_again(api, admin):
++    ana, other, bo = (api.person(n) for n in ("Ana Lind", "Ana Lind", "Bo Ek"))
++    for person_id in (ana, other):
++        api.ok("GET", f"/people/{person_id}/handle")
++    api.ok("POST", f"/people/{bo}/notes", {"text": "Rides with @ana-lind or @ana-lind-2."})
++    admin.ok("POST", f"/people/{ana}/erase")
++    notes = api.ok("GET", f"/people/{bo}/notes")["notes"]
++    assert [n["text"] for n in notes] == ["Rides with Former member or @ana-lind-2."]
++    assert api("GET", "/handles/ana-lind").status_code == 410
++    third = api.person("Ana Lind")
++    assert api.ok("GET", f"/people/{third}/handle") == {"handle": "ana-lind-3"}
++
++
++def test_the_folders_follow_and_backups_are_renewed(api, admin, services, clock, tmp_path):
++    ana = api.ok("POST", "/people", ANA)["id"]
++    api.ok("POST", f"/people/{ana}/files?filename=a", data=b"of Ana Lind")
++    services.nightly.run()
++    old = services.backups.all()
++    clock.now = clock.now.replace(hour=10)
++    blobs = tmp_path / "data/blobs"
++    blobs.chmod(0o555)
++    admin.ok("POST", f"/people/{ana}/erase")
++    services.worker.run()
++    blobs.chmod(0o755)
++    services.queue.retry()
++    services.worker.run()
++    assert list(blobs.iterdir()) == []
++    assert len(services.backups.all()) == 1 and services.backups.all() != old
++
++
++def test_a_joint_event_of_another_chapter(api, admin, app, services, post):
++    south = services.chapters.add("South", "south@example.org")
++    services.users.add("s", south, "coordinator", "token-south")
++    client = type(api)(app, "token-south")
++    event = {"title": "Coast day", "starts_on": "2026-05-13", "places": 3}
++    event_id = client.ok("POST", "/events", event)["id"]
++    north = services.users.by_token("token-admin").chapter_id
++    client.ok("POST", f"/events/{event_id}/share", {"chapter": north})
++    bo = client.person("Ana Lindqvist")
++    ana = api.ok("POST", "/people", ANA)["id"]
++    client.ok("POST", f"/events/{event_id}/signups", {"person_id": bo})
++    api.ok("POST", f"/events/{event_id}/signups", {"person_id": ana})
++    client.ok("POST", "/exports", {"kind": "attendees", "event_id": event_id})
++    services.nightly.run()
++    admin.ok("POST", f"/people/{ana}/erase")
++    services.worker.run()
++    assert client.ok("GET", "/exports")["exports"] == []
++    bodies = [m["body"] for m in client.ok("GET", "/messages")["messages"]]
++    assert "Coming tomorrow: Ana Lindqvist, Former member" in bodies
++    assert left(services, "555-0100", "ana@") == set()

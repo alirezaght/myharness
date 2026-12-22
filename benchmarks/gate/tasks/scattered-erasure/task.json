@@ -1,0 +1,16 @@
+{
+  "name": "scattered-erasure",
+  "kind": "feature",
+  "seed": "seed.bundle",
+  "base": "15d04e0277a2878de0413de94e577701ebfdb0f5",
+  "spec": "spec.md",
+  "image": "myharness-gate-grader:1",
+  "grader": "grade.py",
+  "role": "compare",
+  "decides": [
+    "coverage",
+    "risk"
+  ],
+  "delivered_tests": "tests",
+  "reference": "reference.patch"
+}

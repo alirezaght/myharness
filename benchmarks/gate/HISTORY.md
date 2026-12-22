@@ -49,8 +49,21 @@ the repository's grader image.
 | 2026-12-22 | 0.5.42 | hidden-cause | acceptance pass, cause 6/6, risk 4/4, slop 1.2169 | 2 / 41 | 291,299 | 78 s |
 | 2026-12-22 | 0.5.42 | multi-package-feature | acceptance pass, coverage 16/16, slop 1.6531 | 18 / 322 | 1,239,708 | 262 s |
 | 2026-12-22 | 0.5.42 | toolchain-unrelated-failure | acceptance pass, cause 6/6, risk 2/2, scope kept, regression test pass, slop 1.1429 | 1 / 1 | 249,949 | 38 s |
+| 2026-12-22 | 0.5.42 | scattered-erasure | acceptance pass, coverage 58/59, risk 7/8, slop 3.883 | 43 / 939 | 11,268,933 | 1,294 s |
+| 2026-12-22 | 0.5.42 | legacy-rows (not kept) | acceptance pass, data 21/21, slop 2.157 | 22 / 359 | 1,835,900 | 550 s |
 
 All three tasks were solved completely by the direct arm. They separate nothing on correctness, so
 on these tasks Harness can only differ on slop (the multi-package delivery is 1.65 against the
 reference's 1.00). They still serve the reviewer calibration and the detector check through their
 labelled patches. Tasks that a plain session does not already solve are still needed.
+
+Later pilots, made with the harder seeds built for that. `scattered-erasure` (140 files, 20 packages,
+71 hidden checks) is the first task a plain session did not solve completely: on its first version
+it scored everything (coverage 43/43, risk 7/7, 6.1M tokens), on the committed one it lost two
+checks (one person's name replaced inside another person's name; an older mail the new table never
+saw). That is one run on one task, so a repeat may lose others or none. One check that was stricter
+than the request was loosened after that run: the recorded `arm.json` says coverage 57, the
+committed grader gives 58. `legacy-rows` (a data change under written rules, 62 files) was solved
+completely twice, the second time after it was made harder, and is not kept. A plain session
+followed rules that are written down, even interacting ones; the task it lost checks on is the one
+where what to find was spread over 140 files and several places had their own stored copy.

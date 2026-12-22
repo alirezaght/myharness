@@ -1,0 +1,288 @@
+diff --git a/README.md b/README.md
+index 3fbaabb..f9a1556 100644
+--- a/README.md
++++ b/README.md
+@@ -30,7 +30,7 @@ database file `roster.db` and a folder each for blobs, previews, exports, the jo
+ ## Roles
+ 
+ A viewer reads. A coordinator changes people, events, files, invoices and imports. An admin also sets
+-up webhooks. Users see their own chapter only.
++up webhooks and erases people. Users see their own chapter only.
+ 
+ ## API
+ 
+@@ -42,6 +42,7 @@ Requests carry `Authorization: Bearer <token>`. Errors are `{"error": <code>, "m
+ | `GET`, `PATCH /people/<id>` | one person |
+ | `GET /people/<id>/history` | the versions of a person's data |
+ | `POST /people/<id>/merge` | merge `{"other": <id>}` into the person |
++| `POST /people/<id>/erase` | erase the person |
+ | `POST /people/<id>/link` | a link to the person's own data, which `GET /mine/<token>` answers |
+ | `GET`, `POST /people/<id>/guardians` | who answers for a child |
+ | `GET`, `POST /people/<id>/files` | a person's files |
+@@ -77,6 +78,7 @@ roster --data DATA --secret SECRET nightly
+ roster --data DATA --secret SECRET backup
+ roster --data DATA --secret SECRET jobs failed
+ roster --data DATA --secret SECRET check-audit
++roster --data DATA --secret SECRET erase PERSON --as USER
+ ```
+ 
+ See `CONTRIBUTING.md` before you change something, and `docs/` for how and why things are as they are.
+diff --git a/docs/webhooks.md b/docs/webhooks.md
+index 48b5c58..0623507 100644
+--- a/docs/webhooks.md
++++ b/docs/webhooks.md
+@@ -9,6 +9,7 @@ there what they made of it.
+ | --- | --- |
+ | `person.created`, `person.updated` | `person` |
+ | `person.merged` | `into`: the id that now stands for the person |
++| `person.erased` | nothing: subscribers delete what they have about the person |
+ | `signup.added`, `signup.placed`, `signup.withdrawn` | `signup` |
+ 
+ Subscribers are other organisations' systems. What was delivered cannot be taken back; what was not
+diff --git a/roster/api/people.py b/roster/api/people.py
+index 3f88b61..00e1238 100644
+--- a/roster/api/people.py
++++ b/roster/api/people.py
+@@ -59,6 +59,13 @@ def add_guardian(person_id):
+     return {"guardians": found}, 201
+ 
+ 
++@bp.post("/people/<person_id>/erase")
++@signed_in
++@once
++def erase(person_id):
++    return services().erasure.erase(g.actor, person_id), 200
++
++
+ @bp.post("/people/<person_id>/link")
+ @signed_in
+ @once
+diff --git a/roster/cli/main.py b/roster/cli/main.py
+index 374cce4..377594d 100644
+--- a/roster/cli/main.py
++++ b/roster/cli/main.py
+@@ -51,6 +51,11 @@ def merge(services, args):
+     print(f"merged into {kept['id']}")
+ 
+ 
++def erase(services, args):
++    erased = services.erasure.erase(_user(services, args.user), args.person)
++    print(f"erased {erased['id']}")
++
++
+ def _user(services, name):
+     actor = services.users.by_name(name)
+     if actor is None:
+@@ -98,6 +103,11 @@ def parser():
+     command.add_argument("--as", dest="user", required=True)
+     command.set_defaults(run=merge)
+ 
++    command = commands.add_parser("erase", help="erase a person")
++    command.add_argument("person")
++    command.add_argument("--as", dest="user", required=True)
++    command.set_defaults(run=erase)
++
+     return root
+ 
+ 
+diff --git a/roster/errors.py b/roster/errors.py
+index e6370bf..b9b9bc9 100644
+--- a/roster/errors.py
++++ b/roster/errors.py
+@@ -27,3 +27,8 @@ class NotFound(RosterError):
+ class Conflict(RosterError):
+     status = 409
+     code = "conflict"
++
++
++class Erased(RosterError):
++    status = 410
++    code = "erased"
+diff --git a/roster/loans/register.py b/roster/loans/register.py
+index 6fa7ad6..9d1c95b 100644
+--- a/roster/loans/register.py
++++ b/roster/loans/register.py
+@@ -81,6 +81,7 @@ class Register:
+         """Every night, whoever should have brought something back is asked for it."""
+         rows = self.db.all(
+             "SELECT l.person_id, l.reach, i.name FROM loans l JOIN items i ON i.id = l.item_id"
++            " JOIN people p ON p.id = l.person_id AND p.erased_at IS NULL"
+             " WHERE i.chapter_id = ? AND l.back_on IS NULL AND l.due_on < ? ORDER BY l.rowid",
+             chapter_id, self.services.today(),
+         )  # fmt: skip
+diff --git a/roster/messaging/digest.py b/roster/messaging/digest.py
+index 71f5619..2b307e3 100644
+--- a/roster/messaging/digest.py
++++ b/roster/messaging/digest.py
+@@ -9,7 +9,7 @@ class Digest:
+     def run(self, chapter_id):
+         new = self.db.all(
+             "SELECT id, name FROM people WHERE chapter_id = ? AND merged_into IS NULL"
+-            " AND created_at >= ? ORDER BY created_at, rowid",
++            " AND erased_at IS NULL AND created_at >= ? ORDER BY created_at, rowid",
+             chapter_id, self.services.today(),
+         )  # fmt: skip
+         if new:
+diff --git a/roster/people/erasure.py b/roster/people/erasure.py
+new file mode 100644
+index 0000000..475b08c
+--- /dev/null
++++ b/roster/people/erasure.py
+@@ -0,0 +1,26 @@
++"""Erase a person: they are no longer on the roster."""
++
++from roster.errors import Conflict
++
++
++class Erasure:
++    def __init__(self, services):
++        self.services = services
++        self.db = services.db
++
++    def erase(self, actor, person_id):
++        actor.require("admin")
++        services = self.services
++        with self.db.transaction():
++            person_id = services.people.get(actor.chapter_id, person_id)["id"]
++            if self.db.one(
++                "SELECT id FROM invoices WHERE person_id = ? AND status = 'issued'", person_id
++            ):
++                raise Conflict("the person has an invoice to pay", code="open_invoices")
++            now = services.now()
++            self.db.run("UPDATE people SET erased_at = ? WHERE id = ?", now, person_id)
++            services.index.drop("person", person_id)
++            services.changes.add(actor.chapter_id, person_id, "gone", None)
++            services.outbox.publish(actor.chapter_id, "person.erased", person_id)
++            services.trail.record(actor, "person.erased", person_id)
++        return {"id": person_id, "erased_at": now}
+diff --git a/roster/people/service.py b/roster/people/service.py
+index ef46db5..3ca6257 100644
+--- a/roster/people/service.py
++++ b/roster/people/service.py
+@@ -2,7 +2,7 @@
+ 
+ import json
+ 
+-from roster.errors import Conflict, Invalid, NotFound
++from roster.errors import Conflict, Erased, Invalid, NotFound
+ from roster.ids import new_id
+ from roster.people.emails import email_key
+ from roster.people.fields import FIELDS, clean
+@@ -72,6 +72,8 @@ class People:
+         )
+         if row is None:
+             raise NotFound("no such person")
++        if row["erased_at"]:
++            raise Erased("this person was erased")
+         return self.row(chapter_id, row["merged_into"]) if row["merged_into"] else row
+ 
+     def anywhere(self, person_id):
+@@ -82,7 +84,8 @@ class People:
+     def current(self, chapter_id):
+         """Everyone on the chapter's roster, by name."""
+         rows = self.db.all(
+-            "SELECT * FROM people WHERE chapter_id = ? AND merged_into IS NULL ORDER BY name, id",
++            "SELECT * FROM people WHERE chapter_id = ? AND merged_into IS NULL"
++            " AND erased_at IS NULL ORDER BY name, id",
+             chapter_id,
+         )
+         return [shown(row) for row in rows]
+@@ -90,7 +93,8 @@ class People:
+     def by_email(self, chapter_id, email):
+         """The id of the person with this address, or None."""
+         return self.db.value(
+-            "SELECT id FROM people WHERE chapter_id = ? AND email_key = ? AND merged_into IS NULL",
++            "SELECT id FROM people WHERE chapter_id = ? AND email_key = ? AND merged_into IS NULL"
++            " AND erased_at IS NULL",
+             chapter_id, email_key(email),
+         )  # fmt: skip
+ 
+diff --git a/roster/reports/members.py b/roster/reports/members.py
+index 51c6e7f..6ea2e5f 100644
+--- a/roster/reports/members.py
++++ b/roster/reports/members.py
+@@ -9,6 +9,6 @@ class Members:
+         """Everyone on the roster, and those of them with an address to write to."""
+         return self.db.one(
+             "SELECT COUNT(*) AS people, COUNT(email) AS with_email FROM people"
+-            " WHERE chapter_id = ? AND merged_into IS NULL",
++            " WHERE chapter_id = ? AND merged_into IS NULL AND erased_at IS NULL",
+             chapter_id,
+         )
+diff --git a/roster/services.py b/roster/services.py
+index 56d12b2..6f03862 100644
+--- a/roster/services.py
++++ b/roster/services.py
+@@ -26,6 +26,7 @@ from roster.people.cards import Cards
+ from roster.people.directory import Directory
+ from roster.people.guardians import Guardians
+ from roster.people.handles import Handles
++from roster.people.erasure import Erasure
+ from roster.people.history import History
+ from roster.people.links import Links
+ from roster.people.merge import Merge
+@@ -88,6 +89,7 @@ class Services:
+         self.cards = Cards(self)
+         self.guardians = Guardians(self)
+         self.merge = Merge(self)
++        self.erasure = Erasure(self)
+         self.directory = Directory(self)
+         self.calendar = Calendar(self)
+         self.signups = Signups(self)
+diff --git a/roster/storage/migrations/__init__.py b/roster/storage/migrations/__init__.py
+index 873e6f4..2eac0ff 100644
+--- a/roster/storage/migrations/__init__.py
++++ b/roster/storage/migrations/__init__.py
+@@ -18,6 +18,7 @@ from roster.storage.migrations import (
+     m14_loans,
+     m15_claims_cards,
+     m16_notes,
++    m17_erasure,
+ )
+ 
+ MIGRATIONS = [
+@@ -37,4 +38,5 @@ MIGRATIONS = [
+     m14_loans.STATEMENTS,
+     m15_claims_cards.STATEMENTS,
+     m16_notes.STATEMENTS,
++    m17_erasure.STATEMENTS,
+ ]
+diff --git a/roster/storage/migrations/m17_erasure.py b/roster/storage/migrations/m17_erasure.py
+new file mode 100644
+index 0000000..634a87e
+--- /dev/null
++++ b/roster/storage/migrations/m17_erasure.py
+@@ -0,0 +1 @@
++STATEMENTS = ["ALTER TABLE people ADD COLUMN erased_at TEXT"]
+diff --git a/tests/test_cli.py b/tests/test_cli.py
+index 7dbfe1a..9a0d1e8 100644
+--- a/tests/test_cli.py
++++ b/tests/test_cli.py
+@@ -13,3 +13,12 @@ def test_the_command(tmp_path, capsys):
+     assert "the audit trail is whole" in capsys.readouterr().out
+     assert main([*base, "merge", "person_a", "person_b", "--as", "ida"]) == 1
+     assert "no such person" in capsys.readouterr().err
++
++
++def test_a_person_is_erased_with_the_command(api, admin, services, capsys):
++    person_id = api.person("Ana Lind")
++    base = ["--data", str(services.config.data_dir), "--secret", "a secret", "erase", person_id]
++    assert main([*base, "--as", "n-coordinator"]) == 1
++    assert main([*base, "--as", "n-admin"]) == 0
++    assert capsys.readouterr().out == f"erased {person_id}\n"
++    assert api("GET", f"/people/{person_id}").status_code == 410
+diff --git a/tests/test_erasure.py b/tests/test_erasure.py
+new file mode 100644
+index 0000000..8879368
+--- /dev/null
++++ b/tests/test_erasure.py
+@@ -0,0 +1,9 @@
++def test_an_erased_person_is_gone_from_the_roster(api, admin):
++    person_id = api.person("Ana Lind", email="ana@example.org")
++    assert api("POST", f"/people/{person_id}/erase").status_code == 403
++    admin.ok("POST", f"/people/{person_id}/erase")
++    assert api("GET", f"/people/{person_id}").get_json()["error"] == "erased"
++    assert api.ok("GET", "/people")["people"] == []
++    assert api.ok("GET", "/search?q=ana")["found"] == [
++        hit for hit in api.ok("GET", "/search?q=ana")["found"] if hit["kind"] != "person"
++    ]
