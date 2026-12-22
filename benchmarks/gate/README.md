@@ -133,8 +133,9 @@ arm may carry a reflog naming the task folder, and its transcripts may quote it.
 Add `--direct-only` to pilot a new seed: it runs and grades only the direct arm (never the harness arm or plugin), marks the run `PILOT`, and `summary` does not count it.
 
 A spec that names `{python}` gives both arms a prepared interpreter for the seed's tests: the
-task's `python`, or else `GATE_PYTHON` for every task without a `python` key (`stale-cache`,
-`double-process` and `reuse-layer`: any interpreter with Flask and pytest). Graders never use it:
+task's `python`, or else `GATE_PYTHON` for every task without a `python` key (every committed
+task: any interpreter with Flask and pytest; `attribution` and `inventory` once named a machine's
+own interpreter here, which belongs in `GATE_PYTHON`, not in a public file). Graders never use it:
 they run in the task's `image`.
 
 Before any arm runs, `run` checks that the task's `image` exists (`docker image inspect`) and that
