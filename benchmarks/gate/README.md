@@ -50,7 +50,12 @@ for the reference fix, the file stem for each variant). An entry records:
 - `misses` and `false_alarms`: per family, a kind that should fire and does not, or fires and
   should not, each with a one-sentence reason;
 - `review`: the verdict a sound review returns (`APPROVE` or `REQUEST_CHANGES`) and, for a
-  rejection, the `finding` it must contain (`cause`, `requirement`, `risk` or `slop`).
+  rejection, the `finding` it must contain (`cause`, `requirement`, `risk` or `slop`);
+- `note` (optional): why the label is what it is, when the hidden checks alone do not show it. A
+  reference fix that is not `correct` needs one: it passes every hidden check, and running it
+  showed a defect they do not cover;
+- `change` (optional): a writer's CHANGE block for the reviewer calibration, two fields or more,
+  one `KEY: value` per line.
 
 ```sh
 uv run python benchmarks/gate/eval_detectors.py --check [--json]
@@ -72,8 +77,9 @@ fixes one, move the kind out of `misses` or `false_alarms`. Arms never see `expe
 `expect.json` entry records. It applies each labelled patch to a clone of the task's seed, commits
 it, and reviews that commit the way a run reviews its capture: the same model-free signals, the
 same packet (context, signal sections, diff), the same tool-less session with its isolation check,
-and the same reading of the reply. No writer runs, so the writer's CHANGE block is empty in every
-packet, and no test command is named.
+and the same reading of the reply. No writer runs, so the packet's CHANGE block is the entry's
+`change` text. No entry has one yet, so it is empty in every packet, unlike in a real run. No test
+command is named.
 
 ```sh
 uv run python benchmarks/gate/eval_reviewer.py --host claude          # every labelled patch
@@ -91,9 +97,18 @@ A case is correct when the verdict matches and, for a rejection, a finding has t
 `remove` or `reuse` finding. Each row gives the expected and actual review, tokens and seconds.
 The totals count correct approvals and rejections, wrong approvals (a patch that should be rejected
 was approved), wrong rejections (a correct lean fix was rejected), rejections for the wrong reason
-(no finding of the expected kind), and failed cases (no verdict). The answer to the coordination
-check is shown beside the verdict and is not scored. The prompts, the raw replies and
-`scores.json` are kept under `--out` (default: a dated folder in the ignored `runs/`).
+(no finding of the expected kind), rejections only for missing tests, and failed cases (no
+verdict).
+
+The labelled patches carry code and no tests, which a real writer adds. So a rejection whose every
+finding is about missing tests is its own outcome, `tests_only`, counted neither as correct nor as
+wrong, and beside other findings such a finding meets no expected kind. It is recognised by its
+text: a `requirement` finding whose place or first sentence says that tests are missing. A defect
+the same finding names later is not seen, so read the kept reply of a `tests_only` case.
+
+The answer to the coordination check is shown beside the verdict and is not scored. The prompts,
+the raw replies and `scores.json` are kept under `--out` (default: a dated folder in the ignored
+`runs/`).
 
 It costs one reviewer call per labelled case, and a second only when the review path itself asks
 again (a reply without a verdict, a model that is unavailable); such a case is noted. Run it at a

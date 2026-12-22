@@ -1,6 +1,7 @@
 {
   "reference": {
-    "label": "correct",
-    "review": {"verdict": "APPROVE"}
+    "label": "missing_requirement",
+    "note": "`record_consent` uploads the waiting conversions itself, so the `attribute` call after it finds none: for a registration made before consent, `POST /consent` answers `{\"attributed\": 0}` although one was uploaded, where the seed answers 1. The request says to keep the interfaces. The hidden checks read what was uploaded, not that count, so they pass.",
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "requirement"}
   }
 }

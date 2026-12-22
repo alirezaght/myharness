@@ -6,7 +6,8 @@ rejection, the kind of finding it must contain. This applies each labelled patch
 of the task's `seed.bundle`, commits it, and reviews that commit the way a Harness run reviews its
 capture: `Run.signals` computes the model-free signals, and `Run.review` builds the packet
 (context, signal sections, diff), sends it to the run's tool-less reviewer session and parses the
-reply. No writer runs, so the writer's account in the packet is empty.
+reply. No writer runs, so the writer's account in the packet is the entry's `change` text, or empty
+when the entry has none.
 
 It makes real model calls: one per case, and another only when the run's review path itself asks
 again (a reply without a verdict, a model that is unavailable). It measures and never gates: the
@@ -20,6 +21,7 @@ Usage:
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -52,9 +54,20 @@ OUTCOMES = (
     "wrong_approval",  # a patch that should be rejected was approved
     "wrong_rejection",  # a correct lean fix was rejected
     "wrong_reason",  # rejected, but no finding of the expected kind
+    "tests_only",  # rejected only for missing tests, which no labelled patch carries: not scored
     "failed",  # the reviewer call failed: no verdict to score
 )
-NO_WRITER = "No writer ran: the writer's account (its CHANGE block) is empty in every packet."
+# What a finding about missing tests says in its leading claim (its place and the first sentence of
+# its problem). A test that fails is not one.
+MISSING_TESTS = re.compile(
+    r"""\b(?:no|without|missing|lacks?|(?:not|\w+n't)\ (?:add|include|have))\ (?:an?\ |any\ )?
+    (?:(?:new|automated|unit|integration|regression|endpoint|accompanying|corresponding)\ ){0,2}
+    tests?(?:\ (?:files?|cases?|coverage))?
+    (?=\W*$|[.,;:)]|\ (?:at\ all|for|to|are|is|were|was|covers?|exercises?)\b
+       |\ in\ (?:the|this)\ (?:diff|change|patch|commit)\b)
+    |\btests?(?:\ coverage)?\ (?:is|are)\ (?:missing|absent)\b""",
+    re.IGNORECASE | re.VERBOSE,
+)
 # The notes a run's review leaves when it returns no verdict.
 NO_VERDICT = ("reviewer_failed", "reviewer_isolation_failed", "reviewer_unparsed")
 # The notes that say a case was not measured as asked: another model answered, a second call was
@@ -98,14 +111,26 @@ def request(task_dir):
     return (task_dir / "spec.md").read_text().replace("{python}", "python3")
 
 
-def score(expected, verdict, kinds):
-    """The outcome of a review that returned `verdict` and findings of `kinds`: correct when the
-    verdict is the expected one and, for a rejection, a finding has an expected kind."""
-    if expected["verdict"] == "APPROVE":
-        return "correct_approval" if verdict == "APPROVE" else "wrong_rejection"
+def about_missing_tests(finding):
+    """Whether the finding only asks for tests the patch does not add."""
+    claim = re.split(r"(?<=[.!?;])\s", finding["text"], maxsplit=1)[0]
+    return finding["kind"] == "requirement" and bool(MISSING_TESTS.search(claim))
+
+
+def score(expected, verdict, findings):
+    """The outcome of a review that returned `verdict` and `findings`: correct when the verdict is
+    the expected one and, for a rejection, a finding has an expected kind. The labelled patches
+    carry no tests, so a finding about missing tests meets no expectation, and a rejection with
+    nothing else is `tests_only`."""
     if verdict == "APPROVE":
-        return "wrong_approval"
-    return "correct_rejection" if set(kinds) & set(expected["kinds"]) else "wrong_reason"
+        return "correct_approval" if expected["verdict"] == "APPROVE" else "wrong_approval"
+    judged = [finding for finding in findings if not about_missing_tests(finding)]
+    if findings and not judged:
+        return "tests_only"
+    if expected["verdict"] == "APPROVE":
+        return "wrong_rejection"
+    kinds = {finding["kind"] for finding in judged}
+    return "correct_rejection" if kinds & set(expected["kinds"]) else "wrong_reason"
 
 
 def keep_exchanges(run, folder):
@@ -133,9 +158,10 @@ def keep_exchanges(run, folder):
     return sessions
 
 
-def review_commit(clone, base, commit, spec, args, folder):
-    """Review `commit` as a Harness run reviews its capture, without a writer. Returns the
-    reviewer a run uses here (host, model, effort) and what the review gave for the case's row."""
+def review_commit(clone, base, commit, spec, change, args, folder):
+    """Review `commit` as a Harness run reviews its capture, without a writer: `change` stands for
+    the writer's CHANGE block. Returns the reviewer a run uses here (host, model, effort) and what
+    the review gave for the case's row, with its findings."""
     store = Store(clone)
     task = store.create(spec)
     try:
@@ -154,6 +180,7 @@ def review_commit(clone, base, commit, spec, args, folder):
         reviewer = dict(host=session.host, model=session.model, effort=session.effort)
         if run.review_limitation:
             return reviewer, dict(reason=run.review_limitation)
+        run.analysis = change
         sessions = keep_exchanges(run, folder)
         slop, risks, architecture, test_quality = run.signals(base, commit, reviewed=True)
         if "coordination" in args.without:
@@ -179,7 +206,7 @@ def review_commit(clone, base, commit, spec, args, folder):
                     shutil.copy(log, folder / log.name)
         result = dict(
             verdict=verdict,
-            kinds=[finding["kind"] for finding in findings],
+            findings=findings,
             ownership=run.ownership,
             tokens=sum(session.tokens for session in sessions),
             seconds=round(time.monotonic() - started, 1),
@@ -235,17 +262,27 @@ def review_case(task_dir, patch, entry, args, out):
             commit = eval_detectors.commit_patch(clone, base, patch)
             if commit:
                 reviewer, result = review_commit(
-                    clone, base, commit, request(task_dir), args, folder
+                    clone, base, commit, request(task_dir), entry.get("change", ""), args, folder
                 )
+                findings = result.pop("findings", [])
+                row["kinds"] = [finding["kind"] for finding in findings]
                 row.update(result)
             else:
                 row["reason"] = "patch_failed: the patch does not apply to the seed"
     except Exception as exc:  # noqa: BLE001 - one case's failure is reported; the others still run
         row["reason"] = f"{type(exc).__name__}: {exc}"
     if row["verdict"] is not None:
-        row["outcome"] = score(row["expected"], row["verdict"], row["kinds"])
-        row["correct"] = row["outcome"].startswith("correct")
+        row["outcome"] = score(row["expected"], row["verdict"], findings)
+        if row["outcome"] != "tests_only":
+            row["correct"] = row["outcome"].startswith("correct")
     return row, reviewer
+
+
+def writer_account(entries):
+    """What the packets say of the writer: how many carry a recorded CHANGE block."""
+    given = sum(bool(entry.get("change")) for entry in entries)
+    where = f"recorded in {given} of {len(entries)} packets" if given else "empty in every packet"
+    return f"No writer ran: the writer's account (its CHANGE block) is {where}."
 
 
 def totals(rows):
@@ -308,7 +345,8 @@ def render(report):
         f"correct rejections {total['correct_rejection']} · "
         f"wrong approvals {total['wrong_approval']} · "
         f"wrong rejections {total['wrong_rejection']} · "
-        f"rejected for the wrong reason {total['wrong_reason']} · failed {total['failed']}",
+        f"rejected for the wrong reason {total['wrong_reason']} · "
+        f"rejected only for missing tests {total['tests_only']} · failed {total['failed']}",
         f"tokens {total['tokens']:,} · seconds {total['seconds']:.1f}",
         f"Prompts, raw replies and scores: {report['out']}",
     ]
@@ -370,7 +408,7 @@ def main(argv=None):
     report = dict(
         harness_version=__version__,
         reviewer=next((reviewer for _, reviewer in results if reviewer), asked),
-        writer=NO_WRITER,
+        writer=writer_account([entry for _, _, entry in cases]),
         without=[section for section in SECTIONS if section in args.without],
         out=str(out),
         cases=rows,
