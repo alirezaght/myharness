@@ -1531,6 +1531,14 @@ def _places(g, text, changed):
     return list(dict.fromkeys(places)), refused
 
 
+def named(g, base, items):
+    """The unverified `items` that name tracked code in the capture (a path, a path and line, or
+    a symbol written as code): what the reviewer could not settle about a specific place (#408),
+    as against a remark about what it was not shown or could not run."""
+    changed = changed_lines(g.repo, base, g.commit)
+    return [i for i in items if any(p in g.blobs for p, _ in _places(g, i[:1200], changed)[0])]
+
+
 def evidence(g, base, items, budget=EVIDENCE_BUDGET):
     """The captured code that a review's unverified `items` name (#377), or why it is not served:
     (text, the items served, {item or path not served: why}). No item served gives no text."""

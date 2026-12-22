@@ -156,11 +156,26 @@ def brief(spec, packet, defect):
     return BRIEF.format(request=spec.strip(), context=context, **variant)
 
 
-def correction(findings, cut, change_block, claims, outside=None):
-    """The writer's correction prompt; quoted output in `findings` is already in data blocks."""
+UNPROVEN_LIMIT = 5  # concerns sent, and the characters of each
+UNPROVEN = """
+The reviewer could not confirm the concerns below from what it was shown. They are not findings
+and the review does not count them against you. You can read and run the code: check each one. If
+it holds, fix it within the original request; if it does not, change nothing for it.
+
+{concerns}
+"""
+
+
+def correction(findings, cut, change_block, claims, outside=None, unproven=None):
+    """The writer's correction prompt; quoted output in `findings` is already in data blocks.
+    `unproven` are the reviewer's unverified concerns that name code (#408); a removal round,
+    which adds nothing, gets none."""
     listed = "\n".join(f"{i}. {f}" for i, f in enumerate(findings, 1))
     if f"<{untrusted.TAG}>" in listed:
         listed = f"{untrusted.RULE}\n\n{listed}"
+    if unproven and not cut:
+        shown = [c.strip()[:400] for c in unproven[:UNPROVEN_LIMIT]]
+        listed += UNPROVEN.format(concerns="\n".join(f"- {c}" for c in shown))
     return CORRECT.format(
         task=CUT if cut else FIX,
         outside=OUTSIDE_LINE if outside else "",

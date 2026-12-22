@@ -304,3 +304,76 @@ def test_the_first_ownership_answer_stands_when_the_follow_up_leaves_it_out():
     assert review.parse(review.final(first, says("REQUEST_CHANGES", FINDING))) == review.parse(
         says("REQUEST_CHANGES", FINDING)
     )
+
+
+LIMITS = "def top_limit():\n    return 99\n"
+OPEN = "could not see limits.py:top_limit"  # still unsettled after the follow-up
+
+
+def writers(r):
+    return [c for c in calls(r) if c["role"] == "writer"]
+
+
+def test_an_unverified_concern_that_names_code_goes_to_the_writers_correction(scripted):
+    """#408: the reviewer's concrete doubt that the follow-up could not settle reaches the writer,
+    which can run the code; the verdict and the rounds are the review's own."""
+    r = scripted(
+        says(unverified=[UNSEEN]),
+        says("REQUEST_CHANGES", FINDING, unverified=[OPEN]),
+        says(),
+    )
+    commit(r["repo"], {"limits.py": LIMITS})
+    result = execute(r)[2].execute()
+    first, correction = writers(r)
+    assert "could not confirm the concerns below" not in first["prompt"]
+    assert "could not confirm the concerns below" in correction["prompt"]
+    assert f"- {OPEN}" in correction["prompt"]
+    assert "The fee ignores base_rate." in correction["prompt"], "the finding is still first"
+    assert details(result, "review_unverified_forwarded") == [f"1 of 1 unverified item(s): {OPEN}"]
+    # it is still only listed: the verdicts are the reviewer's, and the second review approves
+    assert [s["verdict"] for s in stages(result)] == ["REQUEST_CHANGES", "APPROVE"]
+    assert result["status"] == "approved" and result["rounds"] == 2
+
+
+@pytest.mark.parametrize(
+    "remark",
+    [
+        "whether the payment service retries",
+        "could not see gone.py:vanished",  # a file the capture does not hold
+        "the test command was not run, so a green suite is not confirmed",
+    ],
+)
+def test_a_remark_that_names_no_captured_code_is_not_sent_to_the_writer(scripted, remark):
+    r = scripted(says("REQUEST_CHANGES", FINDING, unverified=[remark]), says())
+    result = execute(r)[2].execute()
+    assert len(writers(r)) == 2
+    assert "could not confirm the concerns below" not in writers(r)[1]["prompt"]
+    assert not details(result, "review_unverified_forwarded")
+
+
+def test_unverified_concerns_alone_start_no_correction_round(scripted):
+    r = scripted(says(unverified=[UNSEEN]), says(unverified=[OPEN]))
+    commit(r["repo"], {"limits.py": LIMITS})
+    result = execute(r)[2].execute()
+    assert len(writers(r)) == 1 and result["status"] == "approved"
+    assert not details(result, "review_unverified_forwarded")
+    assert details(result, "review_unverified") == [OPEN]
+
+
+def test_without_the_context_graph_no_concern_is_sent(scripted):
+    r = scripted(says("REQUEST_CHANGES", FINDING, unverified=[UNSEEN]), says())
+    result = execute(r, use_context=False)[2].execute()
+    assert len(writers(r)) == 2
+    assert "could not confirm the concerns below" not in writers(r)[1]["prompt"]
+    assert not details(result, "review_unverified_forwarded")
+
+
+def test_the_correction_prompt_caps_the_concerns_and_a_removal_round_gets_none():
+    from harness.core.prompts import UNPROVEN_LIMIT, correction
+
+    many = [f"concern {n} " + "x" * 600 for n in range(UNPROVEN_LIMIT + 3)]
+    prompt = correction(["one finding"], False, False, False, unproven=many)
+    assert prompt.count("\n- concern ") == UNPROVEN_LIMIT and "x" * 401 not in prompt
+    assert f"concern {UNPROVEN_LIMIT} " not in prompt
+    assert "could not confirm" not in correction(["one"], True, False, False, unproven=many)
+    assert "could not confirm" not in correction(["one"], False, False, False)
