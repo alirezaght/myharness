@@ -535,8 +535,16 @@ def main(argv=None):
         "evolve", help="mine recurring findings & noisy checks and propose verified rules (#314)"
     )
     ev.add_argument("--repository", type=Path)
-    ev.add_argument("--report", action="store_true", help="show outcomes and candidates (default)")
-    ev.add_argument("--propose", action="store_true", help="validate via replay & record proposals")
+    ev.add_argument(
+        "--report",
+        action="store_true",
+        help="show outcomes, candidates and learned rules to look at again (default)",
+    )
+    ev.add_argument(
+        "--propose",
+        action="store_true",
+        help="validate on tasks held out of mining & record proposals",
+    )
     ev.add_argument(
         "--branch", action="store_true", help="also create review branch(es) for repo proposals"
     )
@@ -695,8 +703,7 @@ def main(argv=None):
                 print(evolve.format_report(report))
                 if proposals is not None:
                     for item in proposals:
-                        br = f" (branch {item['branch']})" if item.get("branch") else ""
-                        print(f"proposal {item['id']}: {item['status']} → {item['target']}{br}")
+                        print(evolve.format_proposal(item))
             return 0
         spec_text = None
         if args.spec_file:
