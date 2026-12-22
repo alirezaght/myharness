@@ -219,6 +219,30 @@ def test_same_host_model_pairs_run_end_to_end(tmp_path, monkeypatch, host_kind, 
     assert any(rec.get("kind") == "edit" and "calc.py" in rec.get("text", "") for rec in records)
 
 
+def test_codex_reviewer_startup_diagnostic_is_not_tool_activity(tmp_path):
+    reviewer = hosts.Session("codex", "reviewer1", tmp_path, tmp_path)
+    reply = json.dumps(dict(verdict="REQUEST_CHANGES", findings=[]))
+    events = [
+        {
+            "type": "item.completed",
+            "item": {"type": "error", "message": "Code Mode is unavailable"},
+        },
+        {"type": "turn.started"},
+        {"type": "item.completed", "item": {"type": "agent_message", "text": reply}},
+        {"type": "turn.completed"},
+    ]
+    transcript = "\n".join(map(json.dumps, events))
+    parsed, _, _ = reviewer.adapter.parse_log(reviewer, transcript, tmp_path / "log", 0)
+    assert parsed == reply
+
+    events[-1] = {"type": "turn.failed"}
+    with pytest.raises(hosts.Stop) as exc:
+        reviewer.adapter.parse_log(
+            reviewer, "\n".join(map(json.dumps, events)), tmp_path / "log", 0
+        )
+    assert exc.value.code == "writer_failed"
+
+
 @pytest.mark.parametrize(
     "host,event",
     [
@@ -227,6 +251,9 @@ def test_same_host_model_pairs_run_end_to_end(tmp_path, monkeypatch, host_kind, 
         ("gemini", {"type": "tool_use", "tool_name": "read_file"}),
         ("codex", {"type": "item.started", "item": {"type": "command_execution"}}),
         ("codex", {"type": "item.completed", "item": {"type": "mcp_tool_call"}}),
+        ("codex", {"type": "item.completed", "item": {"type": "unknown_tool"}}),
+        ("codex", {"type": "item.completed", "item": {"type": "error"}, "tools": ["shell"]}),
+        ("codex", {"type": "item.completed", "item": {"type": "error"}, "mcp_servers": ["db"]}),
     ],
 )
 def test_tool_activity_invalidates_a_successful_review(tmp_path, host, event):
