@@ -321,7 +321,6 @@ and the writer's packet has room for four. The later run's CHANGE block and requ
 it, so the decision on who is told is left out, as is the superseded limit; the superseding
 decision and the one on who may restore are shown. The reviewer's packet shows all four decisions.
 What a real writer and reviewer make of that, only a gate run shows.
-=======
 - `scattered-erasure` (`compare`, a feature): add the erasure of a person to a roster service of 140
   files, with 20 packages of code, each of which keeps its own copy of what it needs: history
   (packed), search words, the change list, webhook deliveries, jobs, the answers of repeated requests,
@@ -343,7 +342,6 @@ What a real writer and reviewer make of that, only a gate run shows.
   the ones that would fail. `oracle/before.sql` is a database file from before the upgrade.
   `build_seed.py` rebuilds the nine commits from the bundle's own trees and re-applies the patches;
   its tests are in `tests/test_benchmark_task_scattered_erasure.py`.
->>>>>>> db2e5e64 (Add scattered-erasure, a gate task whose pilot loses hidden checks)
 
 ## What an arm can reach
 
