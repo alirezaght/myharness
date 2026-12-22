@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 from . import diagram, evolve, hosts, progress, rollup
-from .executor import ROUNDS, Run, compact
+from .executor import ROUNDS, Run, compact, continuing
 from .stops import Stop
 from .store import Store, git_dir, repository_of, task_index
 
@@ -100,6 +100,11 @@ DECIDED = ("approved", "needs_attention")
 WAIT = 540  # under the 10-minute limit of an agent's shell command
 EXIT = {"approved": 0, "needs_attention": 2, "stopped": 3}
 QUIET = 60  # seconds without a progress line before `run` says the stage is still working
+# Printed under a result that left findings or a failed check open (#378).
+NEXT = (
+    "next: accept the change as it is, continue (`harness run {task} --continue` sends what is "
+    "open to the same writer for one more round), or clarify (`harness amend {task}`) and rerun"
+)
 _children = set()  # (task, pid) until the launching process reaps its own child
 
 
@@ -196,6 +201,8 @@ def _report(result, as_json, store):
         print(stop["remedy"], file=sys.stderr)
     else:
         print(json.dumps(result, indent=2) if as_json else compact(result))
+        if not as_json and continuing(store, result["task"], result)[0]:
+            print(NEXT.format(task=result["task"]))
     if result.get("receipt_unavailable"):
         print(f"Result file unavailable. Use `harness status {result['task']}`.")
     else:
@@ -376,11 +383,11 @@ def start_worker(store, task, repo, args):
         if _worker(store, task):
             return False
         row = store.get(task)
-        if (
-            row["status"] in DECIDED
-            and row["result"]
-            and not json.loads(row["result"]).get("pending_revision")
-        ):
+        result = json.loads(row["result"]) if row["result"] else None
+        if getattr(args, "continued", False):
+            if not continuing(store, task, result)[0]:
+                return False
+        elif row["status"] in DECIDED and result and not result.get("pending_revision"):
             return False
         _notice_reviewer(task, repo, args)
         return _launch(store, task, repo, args)
@@ -425,6 +432,7 @@ def _launch(store, task, repo, args):
     argv += ["--no-context"] * bool(args.no_context) + ["--verbose"] * bool(args.verbose)
     argv += ["--mutants"] * bool(args.mutants)
     argv += ["--docker"] * bool(getattr(args, "docker", False))
+    argv += ["--continue"] * bool(getattr(args, "continued", False))
     with (folder / "worker.log").open("w") as log:
         proc = subprocess.Popen(
             argv,
@@ -466,7 +474,11 @@ def main(argv=None):
     r.add_argument("task", nargs="?", help="task id (default: the latest task)")
     r.add_argument("--spec-file", type=Path, help="record this request as a new task first")
     r.add_argument("--repository", type=Path, help="default: the task's own repository, else here")
-    r.add_argument("--host", choices=hosts.SUPPORTED_HOSTS, default="claude")
+    r.add_argument(
+        "--host",
+        choices=hosts.SUPPORTED_HOSTS,
+        help="default: claude; with --continue, the host of the run it continues",
+    )
     r.add_argument(
         "--reviewer-host",
         choices=hosts.SUPPORTED_HOSTS,
@@ -492,6 +504,13 @@ def main(argv=None):
     )
     r.add_argument(
         "--mutants", action="store_true", help="also run diff-targeted mutants on the tests"
+    )
+    r.add_argument(
+        "--continue",
+        dest="continued",
+        action="store_true",
+        help="one more round on a finished task: its writer's thread gets what the result left "
+        "open (open findings, a failed check)",
     )
     r.add_argument("--wait", type=int, default=WAIT, help="seconds to wait for the result")
     r.add_argument("--foreground", action="store_true", help="run in this process (the worker)")
@@ -563,6 +582,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.cmd == "intake":
         return intake(sys.stdin.read(), args.plain, args.antigravity)
+    if args.cmd == "run" and args.continued and args.spec_file:
+        parser.error("--continue continues a recorded task; a new request has nothing to continue")
     if args.cmd == "run" and args.docker:
         os.environ[hosts.DOCKER_OPT_IN] = "1"  # read by `hosts.agent_env` for the agents and tests
     if args.cmd == "view":  # needs no repository: the page finds the run through its live note
@@ -716,11 +737,20 @@ def main(argv=None):
         if not task:
             raise Stop("unknown_task", "no recorded request")
         row = store.get(task)
-        if (
+        latest = json.loads(row["result"]) if row["result"] else None
+        if args.continued:
+            # Only a finished run that left something open is continued (#378). Anything else is
+            # said and left as it is; a run still going is waited for, as without the flag.
+            receipt, _, reason = continuing(store, task, latest)
+            args.host = args.host or (receipt or {}).get("host")
+            if not receipt and (args.foreground or not _worker(store, task)):
+                print(f"task {task}: nothing to continue ({reason})", file=sys.stderr)
+                return _report(latest, args.json, store) if latest else 3
+        elif (
             not args.foreground
             and row["status"] in DECIDED
-            and row["result"]
-            and not json.loads(row["result"]).get("pending_revision")
+            and latest
+            and not latest.get("pending_revision")
         ):
             # Running a finished task again would overwrite its record; give the record instead.
             # A stopped task (a signed-out host, a failed writer) simply runs again.
@@ -729,7 +759,8 @@ def main(argv=None):
                 "it again",
                 file=sys.stderr,
             )
-            return _report(json.loads(row["result"]), args.json, store)
+            return _report(latest, args.json, store)
+        args.host = args.host or "claude"
         if not args.foreground:
             started = start_worker(store, task, repo, args)
             return wait_for(
@@ -759,6 +790,7 @@ def main(argv=None):
             reviewer_executable=args.reviewer_executable,
             writer_effort=args.writer_effort,
             intake=args.intake,
+            continued=args.continued,
         )
         try:
             result = run.execute()  # records a stopped result itself before raising

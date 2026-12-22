@@ -388,6 +388,15 @@ class Store:
         if not path.exists():
             self._replace(path, result)
 
+    def archived(self, task, attempt):
+        """The receipt `_archive` kept for an earlier attempt of the task, or None."""
+        if not isinstance(attempt, str) or not attempt.isalnum():
+            return None
+        try:
+            return json.loads((self.folder(task) / f"receipt-{attempt}.json").read_text())
+        except (OSError, ValueError):
+            return None
+
     @staticmethod
     def _pending(result, revision):
         result["pending_revision"] = revision

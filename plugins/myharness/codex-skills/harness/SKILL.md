@@ -13,6 +13,6 @@ The developer's message after `$harness` is the request. The prompt hook may alr
 
    If the launcher is gone, find `scripts/harness` in the current sibling version. Retry the same wait from the original checkout.
 
-3. **Report.** The printed result is complete; it starts at `task <task>:`, after the progress lines. Relay it verbatim, with at most two sentences of summary; read no files or diffs and run no commands. It lists removal candidates and, on `cut_failed`, the restore command and files to delete. The change is left uncommitted.
-   - On NEEDS_ATTENTION or open findings, ask how to proceed.
+3. **Report.** The printed result is complete; it starts at `task <task>:`, after the progress lines. Relay it verbatim with at most two summary sentences; read no files or diffs and run no commands. It lists removal candidates and, on `cut_failed`, the restore command and files to delete. The change is left uncommitted.
+   - On NEEDS_ATTENTION or open findings, ask: accept, continue (step 2 with `--continue`: one round), or `amend` and rerun.
    - On a stop, relay its remedy.

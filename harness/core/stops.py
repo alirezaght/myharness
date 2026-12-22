@@ -120,6 +120,11 @@ CATALOGUE = {
         ADVISORY,
         "A correction round did not finish; the last checked change and its findings are reported.",
     ),
+    "continue_thread_unavailable": (
+        ADVISORY,
+        "The earlier writer's thread was not resumed; a fresh writer got the request, the earlier "
+        "account of the change and the open findings instead.",
+    ),
     "rounds_exhausted": (ADVISORY, "Findings remain after the last correction; they are reported."),
     "findings_repeated": (
         ADVISORY,

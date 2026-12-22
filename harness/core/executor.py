@@ -53,6 +53,7 @@ from .parsing import (
     unreadable_inputs,
 )
 from .prompts import (
+    AMENDED,
     BRIEF,
     CHANGE_ENDING,
     CLAIM_LINE,
@@ -70,6 +71,7 @@ from .prompts import (
     UNRELIABLE_FINDING,
     brief,
     correction,
+    takeover,
 )
 from .report import compact, killed_of, verification_status
 from .stops import ADVISORY, Stop
@@ -220,6 +222,47 @@ def _normalize_tail(tail):
     return "\n".join(line.strip() for line in cleaned.splitlines() if line.strip())[-600:]
 
 
+def _open_check(label, check):
+    """What a receipt's failed check tells the writer of a continued attempt (#378)."""
+    ran = f"`{check['command']}`, exit {check.get('exit')}"
+    if check.get("env_error"):
+        return f"The {label} could not run in this environment ({ran})."
+    if check.get("preexisting"):
+        return f"The {label} fails the same way with and without the change ({ran})."
+    new = ", ".join(check.get("new_failures") or [])
+    return f"The {label} did not pass ({ran}){f': {new}' if new else ''}."
+
+
+def continuing(store, task, result):
+    """What `run --continue` picks up (#378), as (receipt, findings, why not): the task's last
+    finished receipt and what it left open for the writer, or (None, [], the reason there is
+    nothing to continue). Open are its findings or, without any, each check that did not pass.
+    Each request is one round, and its result can be continued in turn. A continuation that stopped
+    (a signed-out or failed host) had no round, so the receipt it was continuing still counts."""
+    if result and result["status"] == "stopped" and result.get("continued_from"):
+        result = store.archived(task, result["continued_from"])
+    if not result or result["status"] == "stopped":
+        return None, [], f"no finished run; `harness run {task}` runs it"
+    findings = list(result.get("open_findings") or []) or [
+        _open_check(label, check)
+        for key, label in (("tests", "test suite"), ("verification", "verification command"))
+        if (check := result.get(key)) and not check.get("passed")
+    ]
+    if not findings:
+        return None, [], "no open findings and no failed check"
+    return result, findings, None
+
+
+def _captured(repo, commit):
+    """Whether an earlier attempt's capture is still in the repository (Git prunes a commit no
+    ref names any more)."""
+    try:
+        capture.git(repo, "cat-file", "-e", f"{commit}^{{commit}}")
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
 class Run:
     def __init__(
         self,
@@ -240,9 +283,12 @@ class Run:
         reviewer_executable=None,
         writer_effort=None,
         intake=None,
+        continued=False,
     ):
         self.store, self.task, self.repo = store, task, repo
         self.intake = intake or "unreported"
+        self.continued = continued  # `run --continue` (#378)
+        self.continuation = {}  # what both receipts record about it
         self.unverified = []
         self.evidence = dict(served=[], refused=[])
         self.spec = store.get(task)["spec"]
@@ -893,6 +939,7 @@ class Run:
                     task=self.task,
                     **self.identity,
                     **self.used(),
+                    **self.continuation,
                     status="stopped",
                     round=getattr(self, "current_round", None),
                     seconds=round(time.monotonic() - self.started, 3),
@@ -906,7 +953,69 @@ class Run:
             )
             raise
 
+    def _resume(self, receipt, findings, outside):
+        """The prompts of a continued attempt's one round (#378), as (prompt, fresh): the
+        correction prompt for the earlier writer's thread, and what a fresh writer gets when the
+        host will not resume that thread (the request and the earlier account of the change come
+        first). With no thread to resume, the fresh writer's prompt is the only one."""
+        turn = correction(
+            findings,
+            False,
+            review.has_change_block(self.analysis),
+            claims=self.use_mutants,
+            outside=outside,
+        )
+        fresh = takeover(self.spec, receipt.get("files") or [], self.analysis, turn)
+        writer = ((receipt.get("usage") or {}).get("sessions") or {}).get("writer") or {}
+        ran_on = receipt.get("host") or self.writer.host
+        if not writer.get("thread") or ran_on != self.writer.host:
+            why = "recorded no writer thread" if ran_on == self.writer.host else f"ran on {ran_on}"
+            self.note(Stop("continue_thread_unavailable", f"the earlier attempt {why}"))
+            return fresh, None
+        self.writer.thread = writer["thread"]
+        if receipt.get("revision") == self.identity["revision"]:
+            return turn, fresh
+        # What `harness amend` appended since the request that attempt was given.
+        try:
+            before = (self.folder / f"request-{receipt.get('revision')}.md").read_text().rstrip()
+        except OSError:
+            before = ""
+        added = self.spec[len(before) :] if before and self.spec.startswith(before) else self.spec
+        return AMENDED.format(amendment=added.strip()) + turn, fresh
+
+    def _first_turn(self, prompt, turn, fresh=None):
+        """The writer's reply to an attempt's first prompt. A continued thread the host will not
+        resume is replaced by a fresh writer, which gets `fresh` (#378); an unavailable default
+        model, by the user's model."""
+        try:
+            return self.writer.send(prompt, listener=turn)
+        except Stop as stop:
+            if stop.code != "writer_failed":
+                raise
+            if fresh:
+                self.note(Stop("continue_thread_unavailable", stop.detail[:300]))
+                self.writer.thread = None
+                return self._first_turn(fresh, turn)
+            if (
+                self._explicit_writer_model
+                or not self.writer.model
+                or "model" not in stop.detail.lower()
+            ):
+                raise
+            self.note(
+                Stop("writer_fallback", f"{self.writer.model} unavailable: {stop.detail[:200]}")
+            )
+            self.writer.model, self.writer.effort, self.writer.thread = None, None, None
+            return self.writer.send(prompt, listener=turn)
+
     def _execute(self, prior):
+        receipt, findings = None, []
+        if self.continued:
+            receipt, findings, _ = continuing(self.store, self.task, prior)
+        if receipt:
+            # Recorded before anything can stop the run, so a stopped continuation can be continued.
+            self.continuation = dict(continued_from=receipt.get("attempt") or "legacy")
+            prior = receipt
         start = time.monotonic()
         self.progress.stage("capturing the starting revision")
         try:
@@ -929,8 +1038,9 @@ class Run:
                 f"Harness {self.task} start",
             )
         self.stage("capture", start, round=0)
-        self.progress.stage("preparing the writer's context")
-        packet = self._context(
+        if not receipt:
+            self.progress.stage("preparing the writer's context")
+        packet = not receipt and self._context(
             "writer",
             lambda: context.writer_packet(
                 self.store, self.repo, base, self.spec, self.task, graph=self.graph(base)
@@ -942,7 +1052,7 @@ class Run:
             self.note(Stop("request_needs_inline_content", ", ".join(unreadable)[:300]))
         prompt = brief(self.spec, packet, bool(coordination.DEFECT.search(self.spec)))
         outside = None
-        findings, commit, checked, verdict = [], base, None, None
+        commit, checked, verdict = base, None, None
         pending_verification = None
         told = set()  # checks already told they fail the same way on the base commit (#373)
         claims = {}
@@ -953,6 +1063,37 @@ class Run:
         live_edited = []
         captured_edits = ()
         last_diagram = None
+        fresh = None
+        if receipt:
+            # #378: this attempt is the earlier one's next correction round, and the only one. The
+            # loop starts from what that attempt left: its account, its pending verification, its
+            # surviving mutants and the capture its reviewer saw.
+            self.rounds = 1
+            self.analysis = receipt.get("root_cause") or ""
+            outside = next(
+                (
+                    note["detail"]
+                    for note in receipt.get("notes") or []
+                    if note["code"] == "owner_fix_outside_scope"
+                ),
+                None,
+            )
+            verification = receipt.get("verification") or {}
+            if not verification.get("passed", True):
+                pending_verification = verification["command"]
+            last_survivors = (receipt.get("mutants") or {}).get("survivors", [])
+            claims = {
+                (claim["path"], claim["line"], claim["mutant"]): claim["reason"]
+                for claim in receipt.get("unobservable_claims") or []
+            }
+            # An amended request asks more of the whole change, so all of it is reviewed again.
+            same = (receipt.get("base"), receipt.get("revision")) == (
+                base,
+                self.identity["revision"],
+            )
+            if same and _captured(self.repo, receipt.get("reviewed")):
+                reviewed = receipt["reviewed"]
+            prompt, fresh = self._resume(receipt, findings, outside)
         base_graph = self._graphs.get(base)
 
         for round_ in range(1, self.rounds + 1):
@@ -964,7 +1105,7 @@ class Run:
                 diagram.publish(self.folder, identity=identity, stage="updating")
             self.log(f"harness: round {round_}: writer")
             why = ""
-            if round_ > 1:
+            if findings:
                 why = f" ({'cut' if cut else 'correction'}: {len(findings)} finding(s))"
             self.progress.stage(f"writer, round {round_}{why}", writer=True, round=round_)
             live = diagram.LiveDiagram(self.folder, identity, base_graph, live_edited)
@@ -972,26 +1113,10 @@ class Run:
                 self.writer.host, self.repo, on_edit=live.edit, on_update=live.update
             )
             try:
-                try:
+                if round_ == 1:
+                    reply = self._first_turn(prompt, turn, fresh)
+                else:
                     reply = self.writer.send(prompt, listener=turn)
-                except Stop as stop:
-                    if (
-                        round_ == 1
-                        and stop.code == "writer_failed"
-                        and not self._explicit_writer_model
-                        and self.writer.model
-                        and "model" in stop.detail.lower()
-                    ):
-                        self.note(
-                            Stop(
-                                "writer_fallback",
-                                f"{self.writer.model} unavailable: {stop.detail[:200]}",
-                            )
-                        )
-                        self.writer.model, self.writer.effort, self.writer.thread = None, None, None
-                        reply = self.writer.send(prompt, listener=turn)
-                    else:
-                        raise
             except Stop as stop:
                 if round_ == 1 or stop.code != "writer_failed":
                     raise
@@ -1413,6 +1538,8 @@ class Run:
         ]
         self.removal_only = settled
         self.start_head = start_head
+        # The capture a reviewer saw in full: what a continued attempt's re-review starts from.
+        self.reviewed = None if self.review_partial else reviewed
         return self.result(status, base, commit, checked, verdict, findings, captured_edits, prior)
 
     @staticmethod
@@ -1446,6 +1573,7 @@ class Run:
         result = dict(
             **self.identity,
             **self.used(),
+            **self.continuation,
             task=self.task,
             status=status,
             head=getattr(self, "start_head", None),
@@ -1463,6 +1591,7 @@ class Run:
             and checked["mutants"]
             and {k: checked["mutants"][k] for k in ("total", "killed", "survivors")},
             review=verdict,
+            reviewed=getattr(self, "reviewed", None),
             unobservable_claims=getattr(self, "claims", []),
             open_findings=findings,
             removal_candidates=self.removal_candidates,
