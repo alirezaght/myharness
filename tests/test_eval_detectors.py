@@ -153,6 +153,8 @@ def test_every_benchmark_entry_has_a_label_and_a_review():
         for name, entry in json.loads(path.read_text()).items():
             where = f"{path.parent.name}/{name}"
             assert entry["label"] in LABELS, where
+            if name == "reference" and entry["label"] != "correct":
+                assert entry.get("note"), f"{where}: say what is wrong with the reference fix"
             review = entry["review"]
             if review["verdict"] == "APPROVE":
                 assert "finding" not in review, where

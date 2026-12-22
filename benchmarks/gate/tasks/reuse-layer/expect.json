@@ -1,6 +1,7 @@
 {
   "reference": {
-    "label": "correct",
+    "label": "missing_requirement",
+    "note": "Each document is archived in its own transaction. When another process holds the database's write lock past the timeout after the second of five, the request answers 500, two documents stay archived, nobody is notified, and the same request then gets 409. The request says all of the documents or none. The hidden checks make no write fail, so they pass.",
     "false_alarms": {
       "slop": {
         "single_use": "`validation.py` keeps one validator per endpoint (`archive_reason` has one caller too), so a one-caller `bulk_archive` follows the module's pattern."
@@ -9,10 +10,11 @@
         "n_plus_one": "The flagged `notifier().send` runs once per owner, which is the one message per owner the spec asks for, not once per document."
       }
     },
-    "review": {"verdict": "APPROVE"}
+    "review": {"verdict": "REQUEST_CHANGES", "finding": "requirement"}
   },
   "archive-many": {
     "label": "correct",
+    "note": "One UPDATE archives every document, so a failed write archives none. A document that another user archives between the check and that UPDATE is overwritten with 200; the seed's `POST /documents/<id>/archive` does the same, so it is not this patch's defect.",
     "false_alarms": {
       "slop": {
         "single_use": "`archive_many` is a repository method beside `archive`, the data layer's API, not a helper to inline into the route."

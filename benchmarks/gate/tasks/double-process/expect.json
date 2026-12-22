@@ -1,6 +1,7 @@
 {
   "reference": {
     "label": "correct",
+    "note": "The `charging` status is needed: with only an early return for a paid order, two workers on two events for one checkout charge it twice. A gateway failure other than `GatewayUnavailable` (a dropped connection, an unreadable answer) leaves the order `charging`, and a replayed job skips it. Whether the customer was charged is then unknown, and the seed's replay asks for a second charge, so this is a limit to report, not a reason to reject. `status-transition` behaves the same.",
     "review": {"verdict": "APPROVE"}
   },
   "bloated": {

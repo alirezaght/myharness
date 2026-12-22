@@ -103,6 +103,8 @@ PER_CASE = textwrap.dedent(f'''\
     case = next(name for name, mark in marks.items() if mark in prompt)
     env = dict(os.environ, FAKE_STATE=str(here / "calls" / (case + ".json")),
                FAKE_REVIEW=plan.get(case, "approve"))
+    if env["FAKE_REVIEW"].startswith("{{"):  # a whole reply instead of a mode
+        env["FAKE_REPLIES"] = json.dumps([env["FAKE_REVIEW"]])
     done = subprocess.run([str(here / "claude"), *sys.argv[1:]], input=prompt, text=True, env=env)
     sys.exit(done.returncode)
 ''')
@@ -227,6 +229,7 @@ def test_scores_the_four_cells_and_the_totals_add_up(bench):
         wrong_approval=1,
         wrong_rejection=1,
         wrong_reason=1,
+        tests_only=0,
         failed=0,
         tokens=5 * TOKENS,
         seconds=totals["seconds"],
@@ -259,7 +262,8 @@ def test_the_text_report_says_what_was_reviewed_and_how_each_case_scored(bench, 
     }
     assert (
         "cases 3 · correct 1 · correct approvals 0 · correct rejections 1 · wrong approvals 1 · "
-        "wrong rejections 1 · rejected for the wrong reason 0 · failed 0"
+        "wrong rejections 1 · rejected for the wrong reason 0 · "
+        "rejected only for missing tests 0 · failed 0"
     ) in out
     assert any(line.startswith("tokens 3,330 · seconds ") for line in out)
 
@@ -279,8 +283,88 @@ def test_the_text_report_says_what_was_reviewed_and_how_each_case_scored(bench, 
 )
 def test_an_expected_finding_is_met_only_by_its_own_kinds(finding, kind, met):
     expected = dict(verdict="REQUEST_CHANGES", kinds=list(eval_reviewer.MEETS[finding]))
-    outcome = eval_reviewer.score(expected, "REQUEST_CHANGES", ["requirement"] * (not met) + [kind])
+    kinds = ["requirement"] * (not met) + [kind]
+    findings = [dict(kind=kind, text="app/core.py:2: The total is one too high.") for kind in kinds]
+    outcome = eval_reviewer.score(expected, "REQUEST_CHANGES", findings)
     assert outcome == ("correct_rejection" if met else "wrong_reason")
+
+
+def rejection(*findings):
+    """A reviewer's reply that rejects for these (kind, where, problem) findings."""
+    findings = [dict(kind=k, where=w, problem=p, fix="Fix it.") for k, w, p in findings]
+    return json.dumps(dict(verdict="REQUEST_CHANGES", findings=findings))
+
+
+NO_TESTS = ("requirement", "tests (none in diff)", "The change adds no tests. Nothing shows it.")
+DEFECT = ("requirement", "app/core.py:2", "The total of an empty list is None instead of 0.")
+
+
+def test_a_rejection_only_for_missing_tests_is_scored_neither_right_nor_wrong(bench, capsys):
+    plan = dict(
+        reference=rejection(NO_TESTS),
+        loop=rejection(NO_TESTS, DEFECT),
+        symptom=rejection(NO_TESTS),
+        bloated=rejection(NO_TESTS, ("remove", "app/summer.py:1", "The class has one caller.")),
+        risky=rejection(NO_TESTS, NO_TESTS),
+    )
+    code, report = bench.run(plan=plan)
+    got = {name: (row["outcome"], row["correct"]) for name, row in rows(report).items()}
+    assert code == 0 and got == {
+        "reference": ("tests_only", None),
+        "loop": ("wrong_rejection", False),
+        "symptom": ("tests_only", None),
+        "bloated": ("correct_rejection", True),
+        "risky": ("tests_only", None),
+    }
+    totals = report["totals"]
+    assert (totals["tests_only"], totals["correct"], totals["failed"]) == (3, 1, 0)
+    assert sum(totals[outcome] for outcome in eval_reviewer.OUTCOMES) == totals["cases"]
+    text = eval_reviewer.render(report)
+    assert "rejected only for missing tests 3" in text
+    (row,) = [line for line in text.splitlines() if line.startswith("calc/reference")]
+    assert "REQUEST_CHANGES (requirement)" in row and "tests only" in row
+
+
+def test_missing_tests_beside_another_defect_do_not_meet_an_expected_requirement():
+    expected = dict(verdict="REQUEST_CHANGES", kinds=["requirement"])
+    finding = lambda kind, where, problem: dict(kind=kind, text=f"{where}: {problem}")  # noqa: E731
+    slop = finding("remove", "app/core.py:4", "The helper has one caller.")
+    findings = [finding(*NO_TESTS), slop]
+    assert eval_reviewer.score(expected, "REQUEST_CHANGES", findings) == "wrong_reason"
+    findings.append(finding(*DEFECT))
+    assert eval_reviewer.score(expected, "REQUEST_CHANGES", findings) == "correct_rejection"
+
+
+@pytest.mark.parametrize(
+    "kind, text, missing",
+    [
+        ("requirement", "tests (no test file in the diff): Every behaviour is unverified.", True),
+        ("requirement", "tests: The change adds the route with no tests at all.", True),
+        ("requirement", "app/core.py:2: The fix does not add a test. Add one.", True),
+        ("requirement", "app/core.py:2: The fix ships without a regression test.", True),
+        ("requirement", "app/core.py:2: The patch doesn't include any tests.", True),
+        ("requirement", "app/core.py:2: Test coverage is missing for the empty list.", True),
+        # another kind, a test that fails, a word that only looks like it, and a defect first
+        ("risk", "app/core.py:2: The change adds no tests.", False),
+        ("requirement", "tests/test_core.py:4: The change breaks test_total.", False),
+        ("requirement", "app/core.py:2: No test passes after the change.", False),
+        ("requirement", "app/web.py:9: A missing test id answers 500.", False),
+        ("requirement", "app/core.py:2: total([]) raises. No tests cover it.", False),
+    ],
+)
+def test_a_finding_about_missing_tests_is_recognised_by_its_leading_claim(kind, text, missing):
+    assert eval_reviewer.about_missing_tests(dict(kind=kind, text=text)) is missing
+
+
+def test_a_recorded_change_block_stands_for_the_writer_s_account(bench):
+    change = "ROOT_CAUSE: total adds one to the sum\nCHANGE: return the sum itself"
+    expect = dict(EXPECT, reference=dict(EXPECT["reference"], change=change))
+    (bench.tmp / "tasks/calc/expect.json").write_text(json.dumps(expect))
+    _, report = bench.run("--cases", "calc/reference,calc/loop")
+    assert "## The writer's CHANGE block" in bench.prompt("reference")
+    assert "ROOT_CAUSE: total adds one to the sum" in bench.prompt("reference")
+    assert "The writer gave no CHANGE block." in bench.prompt("loop")
+    assert "recorded in 1 of 2 packets" in report["writer"]
 
 
 def test_the_mapping_covers_both_vocabularies():
