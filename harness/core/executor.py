@@ -1033,9 +1033,25 @@ class Run:
                         self.note(Stop("heavy_build_not_rerun", reported[:200]))
             detected = checks.detect_for_change(self.repo, changed)
             fallbacks = checks.writer_test_commands(turn.ran, turn._edit_seq, self.repo)
+            # Commands that passed before for these packages and are still fresh (#373): the
+            # first runs when the writer reported none, before detection; all are fallbacks.
+            remembered = self.use_context and self.safely(
+                "memory",
+                lambda c=commit, f=changed: context.verified(self.store, self.repo, c, f),
+            )
+            if remembered and not command:
+                command = remembered[0]["command"]
+                used = Stop(
+                    "check_command_remembered",
+                    f"`{command[:160]}` (task {remembered[0]['task']})",
+                )
+                if used.record() not in self.notes:
+                    self.note(used)
             command = command or detected or next(iter(fallbacks), None)
+            fallbacks += [m["command"] for m in remembered or []]
             if detected:
                 fallbacks.append(detected)
+            fallbacks = list(dict.fromkeys(fallbacks))
             recent = analysis(reply)
             self.analysis = merged(self.analysis, recent)
             try:
@@ -1437,6 +1453,16 @@ class Run:
                 self.context_stats["remembered"] = context.remember(
                     self.store, self.repo, self.task, self.spec, result, self.raised
                 )
+                if checked and checked["tests"] and checked["tests"]["passed"]:
+                    # The command Harness itself ran and saw pass in the check copy (#373).
+                    self.context_stats["remembered"] += context.remember_command(
+                        self.store,
+                        self.repo,
+                        self.task,
+                        commit,
+                        files,
+                        checked["command"],
+                    )
             except Exception as exc:  # noqa: BLE001 - memory must never fail a finished run
                 self.note(Stop("context_unavailable", f"write-back: {exc}"[:300]))
                 result["notes"] = [n for n in self.notes if n["kind"] == ADVISORY]

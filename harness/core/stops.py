@@ -134,6 +134,11 @@ CATALOGUE = {
         "The selected test command could not run in the frozen check copy; the checks ran a "
         "different test command.",
     ),
+    "check_command_remembered": (
+        ADVISORY,
+        "The writer reported no usable test command; the checks ran one that passed before in "
+        "this repository for the same package, whose manifest and lock files are unchanged since.",
+    ),
     "coordination_patch": (
         ADVISORY,
         "The fix adds coordination between components; the reviewer was asked who owns the facts.",

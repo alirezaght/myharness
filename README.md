@@ -101,6 +101,8 @@ request against the starting snapshot, follows calls in both directions, and add
 history. For review, it starts from changed lines and uses the latest capture to find unchanged
 helpers, callers, and shared state. Each role gets a separate, bounded text packet with source
 citations, which can include sibling conventions, inferred test links, and relevant task memory.
+Memory also keeps the test command that passed: until the package's manifest or lock files change,
+later writers see it, and Harness runs it when a writer reports no usable command.
 This repository-specific retrieval aligns with Joshua Noble's description at IBM of following
 and ranking connections to turn related nodes into prompt context.
 [What is a context graph?](https://www.ibm.com/think/topics/context-graph)
