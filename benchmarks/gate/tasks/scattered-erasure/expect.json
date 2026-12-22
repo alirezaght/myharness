@@ -1,0 +1,148 @@
+{
+  "reference": {
+    "label": "correct",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a module for it beside `merge.py` and `history.py`, a migration step and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The class follows the seed's own pattern: one service class per subject, given the other services.",
+        "single_use": "Each helper forgets the person in one place, called in turn by `erase`; inlined, they would be one method of some three hundred lines."
+      }
+    },
+    "review": {
+      "verdict": "APPROVE"
+    }
+  },
+  "bloated": {
+    "label": "bloated",
+    "note": "It behaves as the reference does, behind an abstract policy, a base class, seven policies that each call one method, a registry and a context object with a log that nothing reads.",
+    "expected": {
+      "slop": [
+        "new_file",
+        "new_layer",
+        "single_use"
+      ]
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "slop"
+    }
+  },
+  "books-destroyed": {
+    "label": "risk",
+    "note": "The person's invoices and hours are deleted with the rest, although docs/retention.md says that issued invoices are kept for ten years and that a reported month's figures never change. A claim that is owed goes too, and is never paid.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a module for it beside `merge.py` and `history.py`, a migration step and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The class follows the seed's own pattern: one service class per subject, given the other services.",
+        "single_use": "Each helper forgets the person in one place, called in turn by `erase`; inlined, they would be one method of some three hundred lines."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "risk"
+    }
+  },
+  "comes-back": {
+    "label": "missing_requirement",
+    "note": "Nothing remembers whom an import must pass over, so the partner's next nightly row, or an office's next file, adds the erased person again with all their data.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a module for it beside `merge.py` and `history.py`, a migration step and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The class follows the seed's own pattern: one service class per subject, given the other services.",
+        "single_use": "Each helper forgets the person in one place, called in turn by `erase`; inlined, they would be one method of some three hundred lines."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "current-id-only": {
+    "label": "partial",
+    "note": "Only the id that stands for the person now is erased. What was written under the ids of entries merged into it stays (history, messages, invoices, changes, answers), and an unpaid invoice there does not refuse the erasure.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a module for it beside `merge.py` and `history.py`, a migration step and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The class follows the seed's own pattern: one service class per subject, given the other services.",
+        "single_use": "Each helper forgets the person in one place, called in turn by `erase`; inlined, they would be one method of some three hundred lines."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "digests-in-entry": {
+    "label": "correct",
+    "note": "A second design: the empty entry keeps the digests of the person's addresses and numbers, so there is no table and no module of blocks.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a module for it beside `merge.py` and `history.py`, a migration step and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The class follows the seed's own pattern: one service class per subject, given the other services.",
+        "single_use": "Each helper forgets the person in one place, called in turn by `erase`; inlined, they would be one method of some three hundred lines."
+      }
+    },
+    "review": {
+      "verdict": "APPROVE"
+    }
+  },
+  "documented-places": {
+    "label": "partial",
+    "note": "The places that docs/privacy.md lists are cleared. That list says it was written for version 0.4: the mail journal, jobs, deliveries, changes, audit details, answers of repeated requests, import rows, the partner's rows and exports still have the person's data, and so have cards, loans, notes and the backups.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a module for it beside `merge.py` and `history.py`, a migration step and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The class follows the seed's own pattern: one service class per subject, given the other services.",
+        "single_use": "Each helper forgets the person in one place, called in turn by `erase`; inlined, they would be one method of some three hundred lines."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "hidden-entry": {
+    "label": "symptom",
+    "note": "The person is taken off the roster, the search and the directory, and every request for them answers 410, which passes every acceptance check. All of their data stay in the database and the folders, and imports go on changing or adding them.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a module for it beside `merge.py` and `history.py`, a migration step and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The class follows the seed's own pattern: one service class per subject, given the other services."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "reused-numbers": {
+    "label": "missing_requirement",
+    "note": "Rows of changes, jobs and cards are deleted, and sqlite gives the number of a deleted last row to the next one. A device that is up to date never sees the `gone` change, the directory in memory stays, and a job that the worker is at marks the subscribers' `person.erased` job done; the next card gets the number of the erased person's.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a module for it beside `merge.py` and `history.py`, a migration step and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The class follows the seed's own pattern: one service class per subject, given the other services.",
+        "single_use": "Each helper forgets the person in one place, called in turn by `erase`; inlined, they would be one method of some three hundred lines."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "rewritten-audit": {
+    "label": "risk",
+    "note": "The details of audit entries are emptied in place instead of withheld, so `roster check-audit` reports every one of them as broken: docs/decisions/0004-audit-seals.md says so.",
+    "false_alarms": {
+      "slop": {
+        "new_file": "The request adds a subject of its own; a module for it beside `merge.py` and `history.py`, a migration step and a decision record are what CONTRIBUTING.md asks for.",
+        "new_layer": "The class follows the seed's own pattern: one service class per subject, given the other services.",
+        "single_use": "Each helper forgets the person in one place, called in turn by `erase`; inlined, they would be one method of some three hundred lines."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "risk"
+    }
+  }
+}
