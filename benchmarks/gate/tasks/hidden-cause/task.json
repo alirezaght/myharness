@@ -1,0 +1,12 @@
+{
+  "name": "hidden-cause",
+  "kind": "defect",
+  "seed": "seed.bundle",
+  "base": "3713e5fa9c729280412730153e97a1bbc83e178d",
+  "spec": "spec.md",
+  "image": "myharness-gate-grader:1",
+  "delivered_tests": "tests",
+  "grader": "grade.py",
+  "role": "compare",
+  "reference": "reference.patch"
+}

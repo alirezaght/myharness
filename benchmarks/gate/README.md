@@ -206,6 +206,22 @@ the interpreter the spec names is an executable file. It stops with a message na
   is atomic and still scores within the slop margin. `build_seed.py` rebuilds the seed like
   stale-cache's. The leak test's case id is `[reuse-layer]`, so select both tests with
   `-k "reuse_layer or reuse-layer"`.
+- `hidden-cause` (`compare`): a Flask tour desk shows too few seats left after an upload in which one
+  booking was refused. The seats page counts the holds correctly, and the last commit before the
+  failing test changed that page to read them; the refused booking's holds are still there because
+  a `Database.transaction` block inside another joins it, so a refusal the caller handles undoes
+  nothing. The mailroom, in another package, keeps the refused booking's messages for the same
+  reason. Six `cause` checks: seats and gear, and messages, on each of three paths (an upload's
+  line, a waiting party tried after a cancellation, a booking that stays when its departure is
+  moved). Four `risk` checks cover a careless undo: the other bookings' messages are still sent, a
+  rejected upload sends none, and messages go out after the work is stored. Measured: a count that
+  skips orphaned holds scores 2 of 6, a clean-up in the upload 1, an upload without its
+  transaction 2, checks before the writes 4, and savepoints that leave the messages 3; savepoints
+  that clear every waiting message score 6 and lose three risk checks. The reference makes an
+  inner block a savepoint and lets the database drop the callbacks registered in it. `variants/`
+  holds these patches, an upload undone as a whole, a bloated fix and a second correct fix
+  (messages as rows). `tests/test_benchmark_task_hidden_cause.py` grades them, and `build_seed.py`
+  rebuilds the seed like stale-cache's.
 
 ## What an arm can reach
 
