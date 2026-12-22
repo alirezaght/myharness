@@ -499,18 +499,51 @@ def container_unreachable(output):
     return bool(CONTAINER_UNREACHABLE.search(output[-TAIL:])) and not REAL_FAILURE.search(output)
 
 
-def _package_root(repo, rel_path):
-    """Nearest enclosing sub-package directory (not repo root) with a package manifest, or None."""
+MANIFESTS = ("pyproject.toml", "pytest.ini", "package.json", "go.mod", "Cargo.toml")
+
+
+def _package_root(repo, rel_path, tracked=None):
+    """Nearest enclosing sub-package directory (not repo root) with a package manifest, or None.
+    With `tracked` (paths of a commit) the manifest is looked up there, not in the checkout."""
     cur = PurePosixPath(rel_path).parent
     while str(cur) not in ("", "."):
-        folder = repo / cur
         if any(
-            (folder / m).exists()
-            for m in ("pyproject.toml", "pytest.ini", "package.json", "go.mod", "Cargo.toml")
+            (cur / m).as_posix() in tracked if tracked is not None else (repo / cur / m).exists()
+            for m in MANIFESTS
         ):
             return cur.as_posix()
         cur = cur.parent
     return None
+
+
+def packages(repo, commit, paths):
+    """{package root: (its paths, {manifest or lock file: blob})} for `paths` at `commit` (#373).
+
+    A path's package is its `_package_root`, or `.` for the repository root. The package's
+    manifest and lock files are those in its root and in every directory above it: a workspace
+    keeps its lock there, and the test command starts there."""
+    above = sorted({d.as_posix() + "/" for p in paths for d in PurePosixPath(p).parents} - {"./"})
+    listed = git(repo, "ls-tree", "--full-tree", "-z", commit)
+    if above:
+        listed += git(repo, "ls-tree", "--full-tree", "-z", commit, "--", *above)
+    tracked = {}
+    for entry in listed.split("\0"):
+        meta, _, path = entry.partition("\t")
+        if path and meta.split()[1] == "blob":
+            tracked[path] = meta.split()[2]
+    found = {}
+    for path in sorted(paths):
+        root = _package_root(repo, path, tracked) or "."
+        found.setdefault(root, ([], {}))[0].append(path)
+    for root, (_, manifests) in found.items():
+        chain = {".", root, *(d.as_posix() for d in PurePosixPath(root).parents)}
+        for path, blob in sorted(tracked.items()):
+            file = PurePosixPath(path)
+            if file.parent.as_posix() in chain and (
+                file.name in MANIFESTS or classify.is_lockfile(path)
+            ):
+                manifests[path] = blob
+    return found
 
 
 def _detect_in(folder, prefix=None, repo=None):

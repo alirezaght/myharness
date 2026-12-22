@@ -223,7 +223,9 @@ Harness builds a graph of the repository in code, with no model calls: files, fu
 classes, tests, calls, imports, which tests exercise what (by call or by requested route), files
 changed together, and memory of earlier tasks (the developer's clarifications, findings raised by
 tests, mutants and reviewers, and the changes made). Facts are cached by blob hash in the task
-store, so only changed files are read again.
+store, so only changed files are read again. A test command that passed in the check copy is
+remembered for its package: until the package's manifest or lock files change, later writers see it,
+and Harness runs it when the writer reports no usable command or the chosen one cannot start.
 
 - Before the first edit the writer gets the code, tests, decisions and findings most related to
   the request (about 1.5k tokens at most).

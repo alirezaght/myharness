@@ -30,12 +30,14 @@ import subprocess
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
+from . import checks, polyglot
 from . import files as classify
-from . import polyglot
 from .capture import git
 
+VERIFICATION = "verification"  # the memory kind of a test command that passed in the check copy
+CHECKOUT = "{checkout}"  # stands for the checkout's path in it: linked worktrees share memory
 FACTS_VERSION = 5
 MAX_BYTES = 256_000
 MAX_FILES = 20_000
@@ -869,6 +871,8 @@ class Graph:
 MEMORY_PER_FILE = 40
 MEMORY_PER_REPOSITORY = 2_000
 RESOLVED_FINDING_DAYS = 90
+# Test commands are bounded where they are written instead (#373): the newest of each package.
+COMMANDS_PER_PACKAGE = 5
 # What pruning may remove, least valuable first: resolved findings, then changes and the writer's
 # accounts, then findings still open. Every other row has no rank and is never removed: a
 # developer's decision, and any kind or source this code does not know.
@@ -1055,7 +1059,9 @@ def _task_outcomes(store, task_ids, repo=None):
     return {task: outcome for task, outcome in rows if outcome and outcome != "uncommitted"}
 
 
-def recall(store, paths, blobs, exclude_task=None, limit=8, repo=None):
+def recall(store, paths, blobs, exclude_task=None, limit=8, repo=None, kind=None):
+    """Memory about `paths` or their packages, best first. Remembered test commands come only
+    with `kind=VERIFICATION`; `blobs` then maps each package root to its manifest and lock files."""
     _ensure(store)
     paths = set(paths)
     if not paths:
@@ -1075,25 +1081,28 @@ def recall(store, paths, blobs, exclude_task=None, limit=8, repo=None):
         rows = db.execute(
             "select distinct m.id, m.task, m.kind, m.source, m.text, m.paths, m.blobs, "
             f"m.status, m.created from context_memory m "
-            f"join context_memory_paths p on p.memory_id = m.id where {where} "
-            "order by m.created desc limit 500",
-            params,
+            f"join context_memory_paths p on p.memory_id = m.id where ({where}) "
+            f"and m.kind {'=' if kind else '!='} ? order by m.created desc limit 500",
+            [*params, kind or VERIFICATION],
         ).fetchall()
     task_ids = {row[1] for row in rows if row[1] != exclude_task}
     outcomes = _task_outcomes(store, task_ids, repo=repo)
     found = []
-    for _, task, kind, source, text, p, b, status, created in rows:
+    for _, task, item, source, text, p, b, status, created in rows:
         if task == exclude_task:
             continue
         p, b = json.loads(p), json.loads(b)
         overlap = paths & set(p)
         scope_rank = 0 if overlap else 1
-        check_paths = overlap if overlap else (set(p) & set(blobs))
-        stale = any(blobs.get(x) != b.get(x) for x in check_paths)
+        if item == VERIFICATION:  # fresh while its package's manifest and lock files are the same
+            stale = blobs.get(source) != b
+        else:
+            check_paths = overlap if overlap else (set(p) & set(blobs))
+            stale = any(blobs.get(x) != b.get(x) for x in check_paths)
         found.append(
             dict(
                 task=task,
-                kind=kind,
+                kind=item,
                 source=source,
                 text=text,
                 status=status,
@@ -1131,6 +1140,69 @@ def _memory_line(m):
     if m["stale"]:
         label += ", file changed since"
     return f"- [{label}] {' '.join(m['text'].split())[:400]}"
+
+
+def remember_command(store, repo, task, commit, files, command):
+    """Record `command` as a test command that passed in the check copy of `commit` (#373): one
+    `verification` item per command and package, a newer pass replacing the older item, and the
+    newest `COMMANDS_PER_PACKAGE` of a package.
+
+    `source` is the package root, `paths` the changed files in it (so it is recalled for them and
+    their packages, like other memory) and `blobs` the package's manifest and lock files at
+    `commit`: the item is fresh while those are unchanged. Returns the number of items written."""
+    command = (command or "").strip().replace(str(Path(repo).resolve()), CHECKOUT)
+    if not (commit and files and command):
+        return 0
+    _ensure(store)
+    found = checks.packages(repo, commit, files)
+    with store._db() as db:
+        for root, (paths, manifests) in found.items():
+            key = (VERIFICATION, root, command)
+            held = (json.dumps(paths), json.dumps(manifests), commit, "passed", time.time())
+            mid = db.execute(
+                "insert into context_memory (task, kind, source, text, paths, blobs, commit_sha, "
+                "status, created) values (?,?,?,?,?,?,?,?,?)",
+                (task, *key, *held),
+            ).lastrowid
+            db.executemany(
+                "insert into context_memory_paths (memory_id, path, scope) values (?,?,?)",
+                [(mid, p, "file") for p in paths]
+                + [(mid, d, "dir") for d in sorted(_parent_dirs(paths))],
+            )
+            older = db.execute(
+                "select id, text from context_memory where kind = ? and source = ? and id != ? "
+                "order by created desc, id desc",
+                (VERIFICATION, root, mid),
+            ).fetchall()
+            keep = [i for i, text in older if text != command][: COMMANDS_PER_PACKAGE - 1]
+            gone = [(i,) for i, _ in older if i not in keep]
+            db.executemany("delete from context_memory_paths where memory_id = ?", gone)
+            db.executemany("delete from context_memory where id = ?", gone)
+    return len(found)
+
+
+def verified(store, repo, commit, paths):
+    """The remembered test commands for `paths` that are fresh at `commit`, best first as `recall`
+    ranks them: dict(command, task). A command counts when it passed for every package holding
+    code among `paths` (for every package when none is code) and passes the screen a reported
+    command gets (the safety screen and the placeholder check): memory only supplies a candidate."""
+    paths = [p for p in paths if classify.is_source(p) or classify.is_test(p)] or list(paths)
+    if not paths:
+        return []
+    now = {root: manifests for root, (_, manifests) in checks.packages(repo, commit, paths).items()}
+    passed = {}
+    for m in recall(store, paths, now, limit=500, kind=VERIFICATION):
+        if not m["stale"]:
+            command = m["text"].replace(CHECKOUT, str(Path(repo).resolve()))
+            passed.setdefault(command, dict(command=command, task=m["task"], roots=set()))
+            passed[command]["roots"].add(m["source"])
+    return [
+        dict(command=c["command"], task=c["task"])
+        for c in passed.values()
+        if c["roots"] >= set(now)
+        and checks.safe_test_command(c["command"])[0]
+        and not checks.unresolved_placeholder(c["command"])
+    ]
 
 
 # -- packets ------------------------------------------------------------------------------------
@@ -1250,7 +1322,13 @@ def writer_packet(store, repo, commit, request, task=None, budget=WRITER_BUDGET,
             if other not in files:
                 related[(f, other)] = max(related[(f, other)], n)
     memory = recall(store, files, g.blobs, exclude_task=task, repo=repo)
-    if not code and not memory:
+    # Loosely related files can sit in other packages: then the best match decides.
+    commands = verified(store, repo, commit, files) or verified(
+        store, repo, commit, mentioned or {g.by_id[i].path for i in code[:1]}
+    )
+    # shown whole on its one line, or not at all
+    commands = [c for c in commands if "\n" not in c["command"]][:1]
+    if not code and not memory and not commands:
         return "", dict(
             chars=0, symbols=0, tests=0, memory=0, index_seconds=g.seconds, parsed=g.parsed
         )
@@ -1259,6 +1337,11 @@ def writer_packet(store, repo, commit, request, task=None, budget=WRITER_BUDGET,
     b.section("Most related code:", [_symbol_line(g, g.by_id[i]) for i in code], budget * 0.45)
     b.section("Sibling conventions:", sibling_conventions(g, files), budget * 0.1)
     b.section("Inferred test candidates:", [f"- {t.cite()} {t.qual}" for t in tests], budget * 0.2)
+    for c in commands:
+        b.add(
+            f"\nTest command that passed before in this repository (task {c['task']}): "
+            f"`{c['command']}`"
+        )
     b.section(
         "Decisions and findings from earlier tasks:",
         [_memory_line(m) for m in memory],
