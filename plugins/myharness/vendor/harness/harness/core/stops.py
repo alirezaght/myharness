@@ -77,6 +77,11 @@ CATALOGUE = {
         "The reviewer was shown the code it had listed as unverified; its answer to that is the "
         "review's verdict and findings.",
     ),
+    "review_unverified_forwarded": (
+        ADVISORY,
+        "Concerns the reviewer could not confirm, and that name code, were given to the writer's "
+        "correction round to check; the verdict does not depend on them.",
+    ),
     "review_evidence_failed": (
         ADVISORY,
         "The reviewer's follow-up on the code it had listed as unverified failed or gave no "

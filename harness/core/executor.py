@@ -69,6 +69,7 @@ from .prompts import (
     OUTSIDE_LINE,
     OWNER_SIDE,
     PACKET,
+    UNPROVEN_LIMIT,
     UNRELIABLE_FINDING,
     brief,
     correction,
@@ -291,6 +292,7 @@ class Run:
         self.continued = continued  # `run --continue` (#378)
         self.continuation = {}  # what both receipts record about it
         self.unverified = []
+        self.unproven = []  # the unverified concerns that name code, for the writer (#408)
         self.evidence = dict(served=[], refused=[])
         self.spec = store.get(task)["spec"]
         self.folder = store.folder(task)
@@ -866,8 +868,17 @@ class Run:
                 ownerships.append(own)
         findings = review.merge(findings)
         self.unverified = list(dict.fromkeys(unverified))
+        self.unproven = []
         if unverified:
             self.note(Stop("review_unverified", "; ".join(dict.fromkeys(unverified))[:300]))
+            if self.use_context:
+                self.unproven = (
+                    self.safely(
+                        "unproven concerns",
+                        lambda: context.named(self.graph(commit), base, self.unverified),
+                    )
+                    or []
+                )
 
         if "coordination" in ownerships:
             self.ownership = "coordination"
@@ -1543,12 +1554,22 @@ class Run:
                 if _repeats(sent, findings):
                     self.note(Stop("findings_repeated", _repeats(sent, findings)[:300]))
                 break
+            sent_unproven = [] if cut else self.unproven[:UNPROVEN_LIMIT]
+            if sent_unproven:
+                self.note(
+                    Stop(
+                        "review_unverified_forwarded",
+                        f"{len(sent_unproven)} of {len(self.unverified)} unverified item(s): "
+                        + "; ".join(c[:80] for c in sent_unproven),
+                    )
+                )
             prompt = correction(
                 [marked.get(f, f) for f in findings],
                 cut,
                 review.has_change_block(self.analysis),
                 claims=self.use_mutants and not cut,
                 outside=outside,
+                unproven=sent_unproven,
             )
         status = (
             "approved"
