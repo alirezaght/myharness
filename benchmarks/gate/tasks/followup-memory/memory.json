@@ -1,0 +1,33 @@
+{
+  "runs": [
+    {
+      "task": "t20261126-091204-5c1d2e",
+      "commit": "f9cd4e9ff4c9f96b6ab516289d937c9a0e250396",
+      "request": "Add bulk archiving to the documents API: `POST /documents/archive` archives several documents in one request, so the shelf can archive a whole selection at once.",
+      "clarified": [
+        "Q: How long can an archived document be restored, once we add restoring? Decision: for 30 days after it was archived; after that a restore gets 409.",
+        "Q: Who may restore an archived document? Decision: only its owner or the person who archived it. Anyone else gets 403 with the error code `restore_not_allowed`, and nothing of the request is restored.",
+        "Q: Does restoring tell the owner? Decision: yes, one message per owner like bulk archiving, but nobody is told about what they restore themselves: Beacon bills per message. Archiving stays as it is and also tells an owner who archives their own."
+      ],
+      "status": "approved",
+      "change": "CHANGE:\n- PLACE: the documents blueprint, beside the single archive\n- OWNER: docshelf/api/documents.py\n- CHANGE: a bulk archive route that checks every document first, archives them and sends each owner one message\n- REUSE: get_many, id_list, text, the documents serializer and require_user",
+      "raised": [
+        {
+          "source": "review",
+          "kind": "risk",
+          "text": "docshelf/api/documents.py:51: the notifier is called once per document, and Beacon bills per message. Fix: collect the titles per owner and send one message each."
+        }
+      ]
+    },
+    {
+      "task": "t20261203-143027-a90b7f",
+      "commit": "dd3632bc9cb3bf015d314c9b5e5cf39e72c1109a",
+      "request": "A bulk archive that fails halfway leaves some of the documents archived, and the same request then gets 409. Archive all of them or none.",
+      "clarified": [
+        "Q: Does this change anything agreed about archived documents? Decision: yes, the 30-day limit on restoring is dropped. Legal needs documents back that were archived years ago, so a document can be restored however long ago it was archived. This supersedes the decision of task t20261126-091204-5c1d2e."
+      ],
+      "status": "approved",
+      "change": "CHANGE:\n- ROOT CAUSE: the route archives each document in a transaction of its own\n- OWNER: docshelf/repository.py\n- CHANGE: archive_many archives every id with one UPDATE\n- REUSE: Database.transaction"
+    }
+  ]
+}

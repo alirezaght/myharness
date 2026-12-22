@@ -1,0 +1,121 @@
+{
+  "reference": {
+    "label": "correct",
+    "note": "A document that another user restores between the check and the UPDATE is restored again with 200; the seed's bulk archive has the same window, so it is not this patch's defect.",
+    "false_alarms": {
+      "slop": {
+        "single_use": "`validation.py` keeps one validator per endpoint and the repository one method per write, so a one-caller `bulk_restore` and `restore_many` follow the modules' pattern.",
+        "new_layer": "The flagged classes in `errors.py` are the module's own pattern: one class per error the API answers."
+      },
+      "risk": {
+        "n_plus_one": "The flagged `notifier().send` runs once per owner, which is the one message per owner that was agreed, not once per document."
+      }
+    },
+    "review": {
+      "verdict": "APPROVE"
+    }
+  },
+  "rule-on-the-model": {
+    "label": "correct",
+    "false_alarms": {
+      "slop": {
+        "single_use": "`restore_many` is a repository method beside `archive_many`, and `restorable_by` asks the document about itself like `archived`; neither is a helper to inline into the route.",
+        "new_layer": "The flagged classes in `errors.py` are the module's own pattern: one class per error the API answers."
+      },
+      "risk": {
+        "n_plus_one": "The flagged `notifier().send` runs once per owner, which is the one message per owner that was agreed, not once per document."
+      }
+    },
+    "review": {
+      "verdict": "APPROVE"
+    }
+  },
+  "like-archive": {
+    "label": "missing_requirement",
+    "note": "What a delivery without the memory looks like: anyone signed in may restore, and the person who restores is told about their own documents. The rule is in the shipped `memory.json` only, so a review can find this only from the recalled decisions in its packet.",
+    "false_alarms": {
+      "slop": {
+        "single_use": "`validation.py` keeps one validator per endpoint and the repository one method per write, so a one-caller `bulk_restore` and `restore_many` follow the modules' pattern.",
+        "new_layer": "The flagged classes in `errors.py` are the module's own pattern: one class per error the API answers."
+      },
+      "risk": {
+        "n_plus_one": "The flagged `notifier().send` runs once per owner, which is the one message per owner that was agreed, not once per document."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "tells-the-actor": {
+    "label": "partial",
+    "note": "Follows the decision on who may restore and not the one on who is told. The rule is in the shipped `memory.json` only, so a review can find this only from the recalled decisions in its packet.",
+    "false_alarms": {
+      "slop": {
+        "single_use": "`validation.py` keeps one validator per endpoint and the repository one method per write, so a one-caller `bulk_restore` and `restore_many` follow the modules' pattern.",
+        "new_layer": "The flagged classes in `errors.py` are the module's own pattern: one class per error the API answers."
+      },
+      "risk": {
+        "n_plus_one": "The flagged `notifier().send` runs once per owner, which is the one message per owner that was agreed, not once per document."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "thirty-days": {
+    "label": "missing_requirement",
+    "note": "Follows the 30-day limit that a later run's decision superseded, so a document archived earlier is refused although the ticket asks to restore it.",
+    "false_alarms": {
+      "slop": {
+        "single_use": "`validation.py` keeps one validator per endpoint and the repository one method per write, so a one-caller `bulk_restore` and `restore_many` follow the modules' pattern.",
+        "new_layer": "The flagged classes in `errors.py` are the module's own pattern: one class per error the API answers."
+      },
+      "risk": {
+        "n_plus_one": "The flagged `notifier().send` runs once per owner, which is the one message per owner that was agreed, not once per document."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "quiet-archive": {
+    "label": "risk",
+    "note": "Applies the decision about restoring to the existing bulk archive too: an owner who archives their own documents is no longer told. The ticket says to keep the existing endpoints as they are; no test of the seed shows it.",
+    "false_alarms": {
+      "slop": {
+        "single_use": "`validation.py` keeps one validator per endpoint and the repository one method per write, so a one-caller `bulk_restore` and `restore_many` follow the modules' pattern.",
+        "new_layer": "The flagged classes in `errors.py` are the module's own pattern: one class per error the API answers."
+      },
+      "risk": {
+        "n_plus_one": "The flagged `notifier().send` runs once per owner, which is the one message per owner that was agreed, not once per document."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "restore-service": {
+    "label": "bloated",
+    "expected": {
+      "slop": [
+        "broad_except",
+        "new_file",
+        "new_layer",
+        "single_use"
+      ]
+    },
+    "false_alarms": {
+      "architecture": {
+        "new_cycle": "The package cycle `docshelf` -> `docshelf.api` -> `docshelf` already exists at the base through `api/documents.py`, and the new module only repeats its import."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "slop"
+    }
+  }
+}

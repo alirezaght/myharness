@@ -1,0 +1,186 @@
+diff --git a/README.md b/README.md
+index 1b84cfe..90b9856 100644
+--- a/README.md
++++ b/README.md
+@@ -35,6 +35,7 @@ Every request carries `Authorization: Bearer <api token>`.
+ | `PATCH` | `/documents/<id>`               | `title`, `folder`, `tags`; not once archived          |
+ | `POST`  | `/documents/<id>/archive`       | `reason`; the owner is notified                       |
+ | `POST`  | `/documents/archive`            | `ids`, `reason`; all or none, one message per owner   |
++| `POST`  | `/documents/restore`            | `ids`; by the owner or who archived it, all or none   |
+ 
+ Errors are JSON: `{"error": "<code>", "message": "...", "details": {...}}`. An invalid body is
+ `invalid_payload`, with each invalid field in `details.errors`.
+diff --git a/docshelf/api/__init__.py b/docshelf/api/__init__.py
+index 0e5b2ee..92adb9c 100644
+--- a/docshelf/api/__init__.py
++++ b/docshelf/api/__init__.py
+@@ -1,6 +1,6 @@
+ from flask import jsonify
+ 
+-from docshelf.api import documents
++from docshelf.api import documents, restoring
+ from docshelf.auth import load_user
+ from docshelf.errors import DocshelfError
+ 
+@@ -8,6 +8,7 @@ from docshelf.errors import DocshelfError
+ def register_api(app):
+     app.before_request(load_user)
+     app.register_blueprint(documents.bp)
++    app.register_blueprint(restoring.bp)
+ 
+     @app.errorhandler(DocshelfError)
+     def docshelf_error(error):
+diff --git a/docshelf/api/restoring.py b/docshelf/api/restoring.py
+new file mode 100644
+index 0000000..30f62d5
+--- /dev/null
++++ b/docshelf/api/restoring.py
+@@ -0,0 +1,17 @@
++from flask import Blueprint, current_app, g, jsonify, request
++
++from docshelf import serializers
++from docshelf.auth import require_user
++from docshelf.restoring import RestoreRequest, RestoreService
++
++bp = Blueprint("restoring", __name__)
++
++
++@bp.post("/documents/restore")
++@require_user
++def restore_documents():
++    # Validate the request, then restore the documents.
++    restore_request = RestoreRequest.from_json(request.get_json(silent=True))
++    services = current_app.extensions["docshelf"]
++    service = RestoreService(services.documents, services.notifier)
++    return jsonify(serializers.documents(service.restore(restore_request, restored_by=g.user)))
+diff --git a/docshelf/errors.py b/docshelf/errors.py
+index 5b15a57..e6a6c0f 100644
+--- a/docshelf/errors.py
++++ b/docshelf/errors.py
+@@ -38,3 +38,22 @@ class DocumentArchived(DocshelfError):
+ 
+     def __init__(self, document_id):
+         super().__init__(f"Document {document_id} is archived", {"document_id": document_id})
++
++
++class DocumentNotArchived(DocshelfError):
++    status = 409
++    code = "document_not_archived"
++
++    def __init__(self, document_id):
++        super().__init__(f"Document {document_id} is not archived", {"document_id": document_id})
++
++
++class RestoreNotAllowed(DocshelfError):
++    status = 403
++    code = "restore_not_allowed"
++
++    def __init__(self, document_id):
++        super().__init__(
++            f"Only its owner or who archived it can restore document {document_id}",
++            {"document_id": document_id},
++        )
+diff --git a/docshelf/repository.py b/docshelf/repository.py
+index 6411817..d8ea922 100644
+--- a/docshelf/repository.py
++++ b/docshelf/repository.py
+@@ -101,6 +101,16 @@ class DocumentRepository:
+                 (ARCHIVED, archived_by, reason, now, now, *ids),
+             )
+ 
++    def restore_many(self, document_ids):
++        ids = list(document_ids)
++        marks = ", ".join("?" * len(ids))
++        with self._db.transaction() as cursor:
++            cursor.execute(
++                "UPDATE documents SET status = ?, archived_by = NULL, archive_reason = NULL, "
++                f"archived_at = NULL, updated_at = ? WHERE id IN ({marks})",
++                (ACTIVE, _now(), *ids),
++            )
++
+     def archive(self, document_id, archived_by, reason):
+         now = _now()
+         with self._db.transaction() as cursor:
+diff --git a/docshelf/restoring.py b/docshelf/restoring.py
+new file mode 100644
+index 0000000..dc56e57
+--- /dev/null
++++ b/docshelf/restoring.py
+@@ -0,0 +1,77 @@
++"""Restoring of archived documents."""
++
++import logging
++from collections import defaultdict
++from dataclasses import dataclass
++
++from docshelf import validation
++from docshelf.errors import DocumentNotArchived, RestoreNotAllowed
++
++log = logging.getLogger(__name__)
++
++
++@dataclass(frozen=True)
++class RestoreRequest:
++    """A validated request to restore several documents."""
++
++    ids: list
++
++    @classmethod
++    def from_json(cls, data):
++        # Validate the body and the ids.
++        data = validation.body(data)
++        errors = {}
++        ids = validation.id_list(data.get("ids"), "ids", errors)
++        validation.check(errors)
++        return cls(ids=ids)
++
++
++class RestorePolicy:
++    """Decides who may restore a document."""
++
++    def ensure_allowed(self, document, user):
++        # Only archived documents can be restored.
++        if not document.archived:
++            raise DocumentNotArchived(document.id)
++        # Only the owner or the archiver may restore.
++        if user != document.owner_id and user != document.archived_by:
++            raise RestoreNotAllowed(document.id)
++
++
++class RestoreService:
++    """Restores documents and notifies their owners."""
++
++    def __init__(self, repository, notifier, policy=None):
++        # Keep the collaborators.
++        self._repository = repository
++        self._notifier = notifier
++        self._policy = policy or RestorePolicy()
++
++    def restore(self, request, restored_by):
++        # Load every document at once.
++        documents = self._repository.get_many(request.ids)
++        for document in documents:
++            self._policy.ensure_allowed(document, restored_by)
++        self._repository.restore_many(request.ids)
++        for owner_id, titles in self._titles_by_owner(documents, restored_by).items():
++            self._notify_owner(owner_id, titles, restored_by)
++        return self._repository.get_many(request.ids)
++
++    def _titles_by_owner(self, documents, restored_by):
++        # Group the titles by owner, without the acting user.
++        titles = defaultdict(list)
++        for document in documents:
++            if document.owner_id != restored_by:
++                titles[document.owner_id].append(f'"{document.title}"')
++        return titles
++
++    def _notify_owner(self, owner_id, titles, restored_by):
++        # A failed notification must not fail the request.
++        try:
++            self._notifier.send(
++                owner_id,
++                "Documents of yours were restored",
++                f"{restored_by} restored {', '.join(titles)}",
++            )
++        except Exception:
++            log.exception("could not notify %s", owner_id)
