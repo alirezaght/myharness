@@ -917,7 +917,11 @@ class Run:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise Stop("internal_error", "Another worker is running this task") from None
-            return self._run_locked()
+            try:
+                return self._run_locked()
+            finally:
+                for session in (self.writer, *self.reviewers):
+                    session.close()
 
     def _run_locked(self):
         self.started = time.monotonic()

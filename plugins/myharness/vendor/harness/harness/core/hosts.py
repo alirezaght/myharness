@@ -10,7 +10,9 @@ Every agent Harness starts gets only what its role needs:
 - an environment without API keys, GitHub or cloud tokens (exact list plus generic secret-name
   patterns, #325); stored logins (gh, cloud CLIs, Docker, npm, kube) are redirected away, and Git
   has no credential helper, no SSH keys and cannot push;
-- for a Claude writer, deny rules on the user's key and login files and on push-like commands.
+- for a Claude writer, deny rules on the user's key and login files and on push-like commands;
+- for Codex, a private CODEX_HOME that holds only a link to the user's sign-in, and none of the
+  user's skills (#396).
 
 Only adapters with an enforceable packet-only mode can run reviewers. See docs/reviewers.md.
 Check commands run in an OS sandbox that hides the credential folders (checks.resolve_sandbox);
@@ -30,6 +32,7 @@ import tempfile
 import threading
 import time
 import uuid
+import weakref
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -342,6 +345,32 @@ def _claude_parse(session, text, log, code):
     return event.get("result") or "", sum(bd.values()), bd
 
 
+def _user_skills(home):
+    """The SKILL.md files Codex finds in the user's home. It has no switch for that folder alone and
+    a private CODEX_HOME does not hide it. The walk is Codex's own: links are followed, hidden
+    folders are not, six levels deep."""
+    found, seen = [], set()
+    level = [Path(home or Path.home()) / ".agents/skills"]
+    for _ in range(7):
+        below = []
+        for folder in level:
+            real = os.path.realpath(folder)
+            if real in seen:
+                continue
+            seen.add(real)
+            try:
+                entries = sorted(os.scandir(real), key=lambda entry: entry.name)
+            except OSError:
+                continue
+            for entry in entries:
+                if entry.name == "SKILL.md":
+                    found.append(os.path.realpath(entry.path))
+                elif entry.is_dir() and not entry.name.startswith("."):
+                    below.append(entry.path)
+        level = below
+    return found
+
+
 def _codex_argv(session):
     argv = [
         session.executable,
@@ -356,7 +385,17 @@ def _codex_argv(session):
         'web_search="disabled"',
         "-c",
         'forced_login_method="chatgpt"',
+        "-c",
+        "skills.bundled.enabled=false",
     ]
+    if session.role != "writer":
+        argv += ["-c", "skills.include_instructions=false"]
+    elif skills := _user_skills(session.home):
+        # One by one, so the repository's own skills stay available to the writer.
+        rules = (
+            f"{{path={json.dumps(path, ensure_ascii=False)},enabled=false}}" for path in skills
+        )
+        argv += ["-c", f"skills.config=[{','.join(rules)}]"]
     if session.model:
         argv += ["-m", session.model]
     if session.effort:
@@ -755,6 +794,30 @@ class Session:
         self.model, self.effort, self.home = model, effort, home
         self.thread = None
         self.turns = []
+        self._private = None
+
+    def close(self):
+        """Remove the private host home. A session that is never closed removes it when it is
+        collected or the process exits."""
+        if self._private:
+            self._private[1]()
+            self._private = None
+
+    def _isolate_codex(self, env):
+        """Point Codex at a private home instead of the user's CODEX_HOME, whose instructions,
+        skills, rules, plugins and history address the user's own session (#396). Only the sign-in
+        is linked in: Codex writes a renewed sign-in through the link, where a copy would leave the
+        user's own one expired. Without a sign-in file nothing is linked, and Codex says so itself.
+        All turns share the home: a resumed turn finds its thread there."""
+        if not self._private:
+            root = tempfile.mkdtemp(prefix="harness-codex-")
+            self._private = root, weakref.finalize(self, shutil.rmtree, root, ignore_errors=True)
+            user = env.get("CODEX_HOME") or Path.home() / ".codex"
+            login = self.repo.absolute() / user / "auth.json"
+            if login.is_file():
+                Path(root, login.name).symlink_to(login)
+        env["CODEX_HOME"] = self._private[0]
+        env.pop("CODEX_SQLITE_HOME", None)
 
     def _claude(self):
         return _claude_argv(self)
@@ -779,6 +842,8 @@ class Session:
         if self.host == "claude" and not reviewer:
             # Keep the writer's checklist session-local via TodoWrite.
             env["CLAUDE_CODE_ENABLE_TASKS"] = "0"
+        if self.host == "codex":
+            self._isolate_codex(env)
         start = time.monotonic()
         isolated = reviewer and self.host != "claude"
         workspace = (

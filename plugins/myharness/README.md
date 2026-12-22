@@ -297,7 +297,7 @@ the Codex skill's launcher:
 | Command | What it does |
 |---|---|
 | `harness run [task] [--host claude\|codex\|gemini\|agy] [--reviewer-host ...] [--spec-file F\|-] [--docker]` | implement and verify a task (`--docker`: let the agents and the test command reach the local Docker daemon, for tests that start containers; off by default) |
-| `harness run <task> --continue` | one more round, only when you ask for it, on a finished task with open findings or a failed check: the same writer session gets them (and any pending `amend`), then the whole change is checked and re-reviewed. Ask again for another round while something is still open |
+| `harness run <task> --continue` | one more round, only when you ask for it, on a finished task with open findings or a failed check: the same writer session gets them (and any pending `amend`; a Codex writer's session ends with its run, so a fresh writer takes over with the request and the earlier account), then the whole change is checked and re-reviewed. Ask again for another round while something is still open |
 | `harness amend <task>` | append clarifications (stdin) to a task's request |
 | `harness wait [task]` / `harness watch [task]` | wait for or watch a running task's live card & diagram |
 | `harness record` | record the request on stdin as a task and print its id (what the prompt hook does) |
