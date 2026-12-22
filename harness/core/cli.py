@@ -458,6 +458,14 @@ def _launch(store, task, repo, args):
     return True
 
 
+def _version(text):
+    """A `--from-version` or `--before-version` value: dotted numbers, as the receipts hold them."""
+    value = text.strip()
+    if not re.fullmatch(r"[vV]?\d+(\.\d+)*", value, re.ASCII) or not rollup.version_key(value):
+        raise argparse.ArgumentTypeError(f"not a version such as 0.5.44: {text[:40]}")
+    return value
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="harness", description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -578,6 +586,18 @@ def main(argv=None):
     st.add_argument("--repository", type=Path)
     st.add_argument("--all", action="store_true", help="every repository in the task index")
     st.add_argument("--since", type=int, metavar="DAYS", help="only tasks of the last DAYS days")
+    st.add_argument(
+        "--from-version",
+        metavar="X.Y.Z",
+        type=_version,
+        help="only runs of that harness version and newer",
+    )
+    st.add_argument(
+        "--before-version",
+        metavar="X.Y.Z",
+        type=_version,
+        help="only runs older than that harness version, and those that name none",
+    )
     st.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     if args.cmd == "intake":
@@ -604,7 +624,20 @@ def main(argv=None):
         # A recorded task runs in the repository it was recorded in, wherever this was started.
         where = (args.repository or (task_id and repository_of(task_id)) or Path.cwd()).resolve()
         if args.cmd == "stats":
-            report = rollup.collect(where, args.all, args.since)
+            if (
+                args.from_version
+                and args.before_version
+                and rollup.version_key(args.from_version) >= rollup.version_key(args.before_version)
+            ):
+                print(
+                    f"harness: no version is both {args.from_version} or newer and older than "
+                    f"{args.before_version}",
+                    file=sys.stderr,
+                )
+                return 2
+            report = rollup.collect(
+                where, args.all, args.since, args.from_version, args.before_version
+            )
             print(json.dumps(report) if args.json else rollup.text(report))
             return 0
         store = Store(where, read_only=reading)

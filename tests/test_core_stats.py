@@ -9,7 +9,7 @@ import pytest
 from test_core_executor import execute, repo  # noqa: F401 - the stand-in CLI fixture
 
 import harness
-from harness.core import cli, evolve
+from harness.core import cli, context, evolve, rollup
 from harness.core.stops import Stop
 from harness.core.store import Store
 
@@ -228,3 +228,142 @@ def test_all_reads_each_store_once_and_skips_a_repository_that_is_gone(tmp_path,
     report = stats(capsys, "--all", "--repository", str(tmp_path))
 
     assert report["runs"] == dict(total=2, approved=1, needs_attention=0, stopped=1)
+
+
+def versioned_store(tmp_path):
+    store = Store(git_repo(tmp_path / "repo"))
+    plain = dict(rounds=1, review="APPROVE", notes=[], seconds=1)
+    failed = dict(rounds=1, review=None, seconds=1, notes=[note("reviewer_failed")])
+    seed(store, "needs_attention", failed)  # recorded before the receipt named a version
+    seed(store, "needs_attention", dict(failed, harness_version="0.5.9"))
+    seed(store, "needs_attention", dict(failed, harness_version="0.5.39"))
+    seed(store, "approved", dict(plain, harness_version="0.5.40"))
+    seed(store, "approved", dict(plain, harness_version="0.5.44"))
+    seed(store, "needs_attention", dict(plain, harness_version="0.6.0", rounds=2))
+    return store
+
+
+def test_stats_reads_each_side_of_a_release(tmp_path, state, capsys):
+    path = str(versioned_store(tmp_path).repo)
+
+    newer = stats(capsys, "--repository", path, "--from-version", "0.5.40")
+    older = stats(capsys, "--repository", path, "--before-version", "0.5.40")
+
+    # 0.5.9 is older than 0.5.40 as numbers, though it sorts after it as text.
+    assert newer["runs"] == dict(total=3, approved=2, needs_attention=1, stopped=0)
+    assert newer["notes"] == {} and newer["review"]["without_verdict"] == 0
+    assert list(newer["by_version"]) == ["0.5.40", "0.5.44", "0.6.0"]
+    assert newer["rounds"]["two_or_more"] == 1
+    assert older["runs"] == dict(total=3, approved=0, needs_attention=3, stopped=0)
+    assert older["notes"] == {"reviewer_failed": dict(approved=0, needs_attention=3, stopped=0)}
+    assert list(older["by_version"]) == ["unknown", "0.5.9", "0.5.39"]
+    both = stats(capsys, "--repository", path)
+    assert both["runs"]["total"] == newer["runs"]["total"] + older["runs"]["total"]
+
+
+def test_the_two_version_bounds_together_give_one_span(tmp_path, state, capsys):
+    path = str(versioned_store(tmp_path).repo)
+    span = stats(
+        capsys, "--repository", path, "--from-version", "0.5.39", "--before-version", "0.5.44"
+    )
+    assert list(span["by_version"]) == ["0.5.39", "0.5.40"]
+    assert span["runs"]["total"] == 2
+
+
+def test_signals_and_outcomes_follow_the_version_filter(tmp_path, state, capsys):
+    store = Store(git_repo(tmp_path / "repo"))
+    plain = dict(rounds=1, review="APPROVE", notes=[], seconds=1)
+    old = seed(store, "approved", dict(plain, harness_version="0.5.30"))
+    new = seed(store, "approved", dict(plain, harness_version="0.5.44"))
+    evolve._ensure(store)
+    with store._db() as db:
+        db.executemany(
+            "insert into evolve_signals values (?,1,'risk','n_plus_one','x.py',1,1,0,?)",
+            [(old, evolve.AGREEMENT_RULE), (new, evolve.AGREEMENT_RULE)],
+        )
+        db.executemany(
+            "insert into evolve_outcomes (task, commit_sha, outcome, overlap, checked_at) "
+            "values (?,'abc',?,1.0,0)",
+            [(old, "reverted"), (new, "kept")],
+        )
+    report = stats(capsys, "--repository", str(store.repo), "--from-version", "0.5.44")
+    assert report["signals"] == {"n_plus_one": dict(fires=1, judged=1, agreed=1)}
+    assert report["outcomes"]["kept"] == 1 and report["outcomes"]["reverted"] == 0
+
+
+def test_a_version_that_is_not_numbers_counts_as_recorded_before_any(tmp_path, state, capsys):
+    store = Store(git_repo(tmp_path / "repo"))
+    plain = dict(rounds=1, review="APPROVE", notes=[], seconds=1)
+    seed(store, "approved", dict(plain, harness_version="dev"))
+    seed(store, "approved", dict(plain, harness_version="v0.5.44"))
+    report = stats(capsys, "--repository", str(store.repo), "--from-version", "0.5.44")
+    assert list(report["by_version"]) == ["v0.5.44"]
+
+
+def test_a_version_bound_that_is_not_a_version_is_refused(tmp_path, state, capsys):
+    path = str(Store(git_repo(tmp_path / "repo")).repo)
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["stats", "--repository", path, "--from-version", "latest"])
+    assert stopped.value.code == 2
+    assert "not a version" in capsys.readouterr().err
+
+
+def test_versions_order_by_their_leading_numbers():
+    key = rollup.version_key
+    assert key("0.5.9") < key("0.5.40") < key("0.5.44") < key("0.6.0") < key("1.0")
+    assert key("v0.5.44") == key(" 0.5.44 ") == key("0.5.44") == key("0.5.44.0")
+    # a suffixed release sorts with its numbers, not before every version
+    assert key("0.5.44") < key("0.6.0rc1") == key("0.6.0") < key("1.0.0+local")
+    for unnamed in (None, "", "dev", "unknown", 5, ["0.5"], "9" * 5000):
+        assert key(unnamed) == ()
+    assert key("dev") < key("0.0.1")
+
+
+def test_a_bound_that_is_no_version_is_refused_by_collect_too(tmp_path, state):
+    path = Store(git_repo(tmp_path / "repo")).repo
+    for bounds in (dict(from_version="dev"), dict(before_version="dev"), dict(from_version="")):
+        with pytest.raises(ValueError, match="version"):
+            rollup.collect(path, **bounds)
+
+
+@pytest.mark.parametrize("value", ["1_0", "-1", "-0.5", "0. 5.44", "0.5.44rc1", "vv0.5", "٣.١"])
+def test_a_bound_must_be_dotted_numbers(tmp_path, state, capsys, value):
+    path = str(Store(git_repo(tmp_path / "repo")).repo)
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["stats", "--repository", path, f"--from-version={value}"])
+    assert stopped.value.code == 2 and "not a version" in capsys.readouterr().err
+
+
+def test_an_empty_span_is_said_not_shown_as_zero_runs(tmp_path, state, capsys):
+    path = str(versioned_store(tmp_path).repo)
+    for low, high in (("0.6.0", "0.5.40"), ("0.5.40", "0.5.40"), ("0.5.40.0", "0.5.40")):
+        argv = ["stats", "--repository", path, "--from-version", low, "--before-version", high]
+        assert cli.main(argv) == 2
+        captured = capsys.readouterr()
+        assert captured.out == "" and "no version is both" in captured.err
+
+
+def test_the_output_names_the_filter_and_memory_is_of_every_version(tmp_path, state, capsys):
+    store = versioned_store(tmp_path)
+    context._ensure(store)
+    with store._db() as db:
+        db.executemany(
+            "insert into context_memory (task, kind, source, text, paths, blobs, commit_sha, "
+            "status, created) values ('t', 'decision', 'team', ?, '[]', '{}', null, 'agreed', ?)",
+            [(f"decision {n}", time.time()) for n in range(3)],
+        )
+    path = str(store.repo)
+
+    newer = stats(capsys, "--repository", path, "--from-version", "0.5.44")
+    nothing = stats(capsys, "--repository", path, "--from-version", "9.0")
+    assert newer["filter"] == dict(since=None, from_version="0.5.44", before_version=None)
+    assert newer["memory"]["total"] == nothing["memory"]["total"] == 3
+    assert nothing["runs"]["total"] == 0 and nothing["usage"]["tokens_per_approved_run"] is None
+
+    assert cli.main(["stats", "--repository", path, "--from-version", "9.0"]) == 0
+    text = capsys.readouterr().out
+    assert "filter" in text and "from_version" in text and "9.0" in text
+    assert "memory (rows by kind, of every version)" in text
+    assert cli.main(["stats", "--repository", path]) == 0
+    plain = capsys.readouterr().out
+    assert "filter" not in plain and "memory (rows by kind)" in plain
