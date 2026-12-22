@@ -1,0 +1,18 @@
+{
+  "name": "followup-memory",
+  "kind": "feature",
+  "after": "reuse-layer",
+  "memory": "memory.json",
+  "seed": "seed.bundle",
+  "base": "dd3632bc9cb3bf015d314c9b5e5cf39e72c1109a",
+  "spec": "spec.md",
+  "image": "myharness-gate-grader:1",
+  "grader": "grade.py",
+  "role": "compare",
+  "decides": [
+    "remembered",
+    "not_misled",
+    "risk"
+  ],
+  "reference": "reference.patch"
+}

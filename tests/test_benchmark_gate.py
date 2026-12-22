@@ -64,6 +64,15 @@ FAKE = textwrap.dedent('''\
                                             "usage": {"input_tokens": tokens, "output_tokens": 0,
                                                       "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}}}) + "\\n")
     mode = os.environ.get("FAKE_MODE", "")
+    result = {"status": "approved"}
+    if mode == "recall":  # the memory this arm's store holds when the arm starts
+        import sqlite3
+        db, held = Path(".git/myharness/state.db"), None
+        if db.exists():
+            held = sqlite3.connect(db).execute("select count(*) from context_memory").fetchone()[0]
+        with open(os.environ["MEMORY_REPORT"], "a") as f:
+            f.write(json.dumps([prompt.startswith("/myharness:harness"), held]) + "\\n")
+        result["context"] = {"writer": {"memory": held}, "reviewers": [{"memory": held}]}
     if prompt.startswith("/myharness:harness") and mode == "spend":
         for n in range(60):
             call(n, 1000); time.sleep(0.1)
@@ -78,7 +87,7 @@ FAKE = textwrap.dedent('''\
                                                 "usage": {"input_tokens": 0, "output_tokens": 0}}}) + "\\n")
         Path("feature.py").write_text("VALUE = 2\\n")
         done = Path(".git/myharness/tasks/t1"); done.mkdir(parents=True)
-        (done / "result.json").write_text(json.dumps({"status": "approved"}))
+        (done / "result.json").write_text(json.dumps(result))
     elif mode == "term":  # the gate is sent SIGTERM while this arm runs
         call(0, 1000)
         Path("feature.py").write_text("VALUE = 1\\n")
@@ -1016,3 +1025,134 @@ def test_the_interview_and_planning_are_reported_apart_and_not_counted(tmp_path)
         + entry(2, **assistant("m1", 300, 20, bash("git ls-files")))
     )
     assert gate.interview(raw.parent) == {"seconds": 0.0, "tokens": 0}
+
+
+# -- a follow-up task: the harness arm's store is given what earlier runs learned (#404) ---------
+DECISION = "Decision: every value is stored in cents."
+
+
+@pytest.fixture
+def followup(setup, monkeypatch):
+    """The stand-in task as a follow-up of `first`, whose shipped memory names the seed's second
+    commit, and a stand-in CLI that notes what memory each arm's store holds when it starts."""
+    task_file, seed = setup["task"] / "task.json", setup["task"].parent / "seed"
+    (seed / "pay").mkdir()
+    (seed / "pay/amount.py").write_text("CENTS = True\n")
+    commit = delivered_as(seed, "Store amounts in cents")
+    git(seed, "bundle", "create", str(setup["task"] / "seed.bundle"), "HEAD", "main")
+    task = dict(json.loads(task_file.read_text()), base=commit, after="first", memory="memory.json")
+    task_file.write_text(json.dumps(task))
+    run = dict(task="t-first", commit=commit, request="Store amounts.", clarified=[DECISION])
+    run["raised"] = [dict(source="review", kind="risk", text="pay/amount.py:1: a float rounds.")]
+    (setup["task"] / "memory.json").write_text(json.dumps(dict(runs=[run])))
+    monkeypatch.setenv("FAKE_MODE", "recall")
+    monkeypatch.setenv("MEMORY_REPORT", str(setup["task"].parent / "memory.jsonl"))
+    return dict(setup, report=setup["task"].parent / "memory.jsonl", run=run)
+
+
+def delivered_as(repo, message):
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", message)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def test_only_the_harness_arm_starts_with_the_memory_a_followup_ships(followup):
+    from harness.core import context
+    from harness.core.store import Store
+
+    assert run(followup) == 0
+    seen = [json.loads(line) for line in followup["report"].read_text().splitlines()]
+    assert seen == [[False, None], [True, 3]], "the direct arm has no store at all"
+    out = followup["out"]
+    assert not (out / "direct/product/.git/myharness").exists()
+    assert "memory" not in json.loads((out / "direct/arm.json").read_text())
+    # the rows are in the store a Harness run in that repository reads, about the run's files
+    product = out / "harness/product"
+    found = context.recall(Store(product), ["pay/amount.py"], {}, repo=product)
+    assert [(m["kind"], m["source"], m["status"], m["task"]) for m in found] == [
+        ("decision", "developer", "agreed", "t-first"),
+        ("finding", "review", "resolved", "t-first"),
+        ("change", "harness", "approved", "t-first"),
+    ]
+    assert found[0]["text"] == DECISION
+    # nothing in the arm's product stands for a finished run, which would end the arm early
+    assert [p.parent.name for p in gate.harness_results(product)] == ["t1"]
+    # the report and the summary say what was given and what Harness's receipt says it recalled
+    memory = dict(after="first", imported=3, recalled=dict(writer=3, reviews=[3]))
+    assert json.loads((out / "gate.json").read_text())["memory"] == memory
+    assert gate.summary([out], ["t"])["tasks"]["t"]["memory"] == memory
+
+
+def test_a_pilot_of_a_followup_gets_no_memory(followup):
+    argv = ["run", "--task", str(followup["task"]), "--claude", str(followup["fake"])]
+    argv += ["--home", str(followup["home"]), "--direct-only", "--out", str(followup["out"])]
+    assert gate.main(argv) == 0
+    assert [json.loads(line) for line in followup["report"].read_text().splitlines()] == [
+        [False, None]
+    ]
+    assert "memory" not in json.loads((followup["out"] / "gate.json").read_text())
+
+
+def test_a_task_that_follows_none_reports_no_memory(setup):
+    assert run(setup) == 0
+    assert not (setup["out"] / "harness/product/.git/myharness/state.db").exists()
+    assert "memory" not in json.loads((setup["out"] / "gate.json").read_text())
+    assert "memory" not in gate.summary([setup["out"]], ["t"])["tasks"]["t"]
+
+
+@pytest.mark.parametrize(
+    "memory, problem",
+    [
+        (None, "cannot read memory.json"),
+        ("{", "cannot read memory.json"),
+        ({"runs": []}, "non-empty list 'runs'"),
+        ({"runs": [{"task": "t-first", "request": "x"}]}, "run 1: 'commit' must be text"),
+        ({"runs": [dict(task="a", commit="HEAD", request="x", clarified="y")]}, "'clarified'"),
+        ({"runs": [dict(task="a", commit="HEAD", request="x", decision="y")]}, "'decision'"),
+        ({"runs": [dict(task="a", commit="0" * 40, request="x")]}, "not in the seed's history"),
+    ],
+)
+def test_memory_that_cannot_be_remembered_fails_before_any_arm(followup, memory, problem):
+    path = followup["task"] / "memory.json"
+    if memory is None:
+        path.unlink()
+    else:
+        path.write_text(memory if isinstance(memory, str) else json.dumps(memory))
+    with pytest.raises(SystemExit, match="task 't'.*" + problem):
+        run(followup)
+    assert not followup["out"].exists() and not followup["report"].exists(), "no arm ran"
+
+
+def test_a_followup_without_memory_or_memory_without_an_earlier_task_is_refused(followup):
+    task_file = followup["task"] / "task.json"
+    task = json.loads(task_file.read_text())
+    for key in ("after", "memory"):
+        task_file.write_text(json.dumps({k: v for k, v in task.items() if k != key}))
+        with pytest.raises(SystemExit, match="'after' and 'memory'.*go together"):
+            run(followup)
+    assert not followup["out"].exists()
+
+
+def test_a_followups_win_is_never_the_clear_win_and_its_loss_still_fails(tmp_path):
+    ok, low = {"acceptance": True, "remembered": 2}, {"acceptance": True, "remembered": 0}
+
+    def followup_run(name, direct, harness):
+        out = tmp_path / name
+        write_run(out, name, direct, harness, decides=["remembered"], after="first")
+        record = json.loads((out / "harness/arm.json").read_text())
+        record["memory"] = dict(after="first", imported=2)
+        (out / "harness/arm.json").write_text(json.dumps(record))
+        v = gate.report(out)
+        # an arm that kept no receipt says nothing about what was recalled
+        assert v["memory"] == dict(after="first", imported=2, recalled=None)
+        return out, v
+
+    won, v = followup_run("won", low, ok)
+    assert (v["outcome"], v["gate"]) == ("better", "PASS")
+    assert gate.summary([won], ["won"])["gate"] == "FAIL", "the direct arm was not told"
+    other = tmp_path / "other"
+    write_run(other, "other", dict(ok, cause=0), dict(ok, cause=1))
+    assert gate.summary([won, other], ["won", "other"])["gate"] == "PASS"
+    lost, v = followup_run("lost", ok, low)
+    assert v["outcome"] == "worse"
+    assert gate.summary([lost, other], ["lost", "other"])["gate"] == "FAIL"

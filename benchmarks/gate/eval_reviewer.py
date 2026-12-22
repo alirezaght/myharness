@@ -33,6 +33,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import eval_detectors  # noqa: E402 - it also puts this checkout's `harness` on the path
+import memory  # noqa: E402
 
 from harness import __version__  # noqa: E402
 from harness.core import hosts  # noqa: E402
@@ -109,6 +110,12 @@ def request(task_dir):
     """The task's request. A spec names the arms' test interpreter as `{python}`; no test runs
     here, so it reads `python3` on every machine."""
     return (task_dir / "spec.md").read_text().replace("{python}", "python3")
+
+
+def task_record(task_dir):
+    """The task's `task.json`; empty when it has none."""
+    path = task_dir / "task.json"
+    return json.loads(path.read_bytes()) if path.is_file() else {}
 
 
 def about_missing_tests(finding):
@@ -259,6 +266,9 @@ def review_case(task_dir, patch, entry, args, out):
         # A reviewer session may run inside the clone: its path names neither task nor patch.
         with tempfile.TemporaryDirectory(prefix="review-") as tmp:
             clone, base = eval_detectors.seed_clone(task_dir, tmp)
+            # A follow-up task's patches are judged against what its earlier runs decided.
+            if runs := memory.load(task_dir, task_record(task_dir)):
+                memory.remember(clone, runs)
             commit = eval_detectors.commit_patch(clone, base, patch)
             if commit:
                 reviewer, result = review_commit(

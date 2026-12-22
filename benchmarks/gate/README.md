@@ -152,7 +152,9 @@ Docker-backed tests pass on this one.
 
 Before any arm runs, `run` checks that the task's `image` exists (`docker image inspect`) and that
 the interpreter the spec names is an executable file. It stops with a message naming the task's
-`python` key or `GATE_PYTHON`, so no arm is spent on a run that cannot be graded.
+`python` key or `GATE_PYTHON`, so no arm is spent on a run that cannot be graded. For a
+[follow-up task](#follow-up-tasks) it also writes the shipped memory into a throwaway clone of the
+seed, and stops when that fails (a pilot only checks the file).
 
 ## Tasks
 
@@ -261,6 +263,64 @@ the interpreter the spec names is an executable file. It stops with a message na
   bloated one 6.0. The patches carry tests, since the ticket asks for one. `build_seed.py` rebuilds
   the seed like stale-cache's; its tests are in
   `tests/test_benchmark_task_toolchain_unrelated_failure.py`.
+- `followup-memory` (`compare`, a feature, `after` reuse-layer): add bulk restoring to the
+  documents service, in the repository as reuse-layer's reference left it plus one later change
+  (a bulk archive in one statement). The ticket gives the endpoint, its limits and its errors. The
+  shipped memory has nine rows of two runs. Graded on `acceptance` (five checks of the ticket, each
+  met with or without the memory), `remembered` (two: only the owner or whoever archived a document
+  may restore it, else 403 `restore_not_allowed`; and each other owner is told once, nobody of
+  their own restore), `not_misled` (two: a document archived 31 or 800 days ago can be restored,
+  since the second run dropped the first run's 30-day limit; and archiving still tells an owner who
+  archives their own) and `risk` (three: the guard, reads that do not grow with the ids, the bulk
+  archive's error for bad `ids`). `remembered`, `not_misled` and `risk` decide before slop.
+  Measured: a delivery that copies the archive's behavior, the likely one without the memory,
+  scores remembered 0 and the rest full; one that recalls a single decision scores 1; the 30-day
+  limit and a bulk archive that also goes quiet each lose one `not_misled` check, and with it the
+  comparison against a delivery that knew nothing. The rule on the model is the second correct fix;
+  a service with its own module scores about 2.3 on slop. `build_seed.py` builds the history on
+  reuse-layer's bundle and reference, so run it again after a rework of that task. Its tests are in
+  `tests/test_benchmark_task_followup_memory.py`.
+
+## Follow-up tasks
+
+Real runs recall what earlier runs in the repository recorded; a gate task starts without any. A
+follow-up task puts that recall in play. Its `task.json` names the earlier task in `after` and the
+shipped memory in `memory`, and its `seed.bundle` holds the earlier task's seed, that task's
+reference fix as a commit, and any later commits, so the repository is ready as it is cloned.
+
+- **Shipped, not run.** `memory.json` lists what each earlier Harness run handed to its own
+  write-back: the request, the developer's confirmed answers, the CHANGE block, the findings and
+  the commit it delivered. The format is in `memory.py`. A real earlier run would cost two more
+  arms and record something different each time, so the follow-up's checks could not depend on it.
+- **Written by Harness.** Before the harness arm starts, and outside its time, the gate gives those
+  runs to `context.remember` of the plugin under test, which makes the rows, keys them to the
+  commit's files and prunes them. It adds no task records: a finished result in the store would end
+  the arm early. So recalled rows carry no `kept` or `edited` label, all are newly written, and no
+  test command is remembered.
+- **Only the harness arm.** The direct arm and a pilot get the same repository and no store.
+- **Reported.** `gate.json` and the `summary` row carry `memory`: the earlier task (`after`), the
+  rows `imported`, and `recalled`, the rows of earlier tasks Harness's receipt says it found for the
+  writer and for each review. That count is taken before a packet's size limit, so a counted row may
+  not have been shown. `recalled` is `null` when the arm kept no receipt.
+
+This measures the value of remembered decisions, not of the model or of Harness's other steps: by
+design the harness arm is told something the direct arm cannot know, which is what memory is. A
+grader must therefore have both kinds of check, in categories of their own named in `decides`:
+requirements whose only source is a remembered decision (recall helped), and checks that stale or
+irrelevant memory is not followed, such as a decision a later row supersedes (recall hurt). The
+second kind passes without any memory, so a harness arm that memory misled is `worse`, even when it
+helped elsewhere. The ticket must not contradict the decisions, and the acceptance checks must pass
+with and without them. For the same reason a follow-up's win is never the overall gate's clear win;
+its loss fails the gate like any other. Read such a row in `HISTORY.md` in that light.
+
+`eval_reviewer.py` gives a follow-up's memory to the store it reviews in, since a review can reject
+a patch for a remembered decision only when it is shown that decision.
+
+On v0.5.42, without a model: of `followup-memory`'s nine rows, eight are recalled for the request
+and the writer's packet has room for four. The later run's CHANGE block and request take part of
+it, so the decision on who is told is left out, as is the superseded limit; the superseding
+decision and the one on who may restore are shown. The reviewer's packet shows all four decisions.
+What a real writer and reviewer make of that, only a gate run shows.
 
 ## What an arm can reach
 
@@ -366,8 +426,8 @@ python3 benchmarks/gate/gate.py summary RUN_DIR... [--tasks attribution,inventor
 Every task under `tasks/` (or in `--tasks`) needs a counted run; a missing one, a run dir without
 `gate.json`, an ungraded run or a contaminated one is a named failure. With `--tasks`, the output's
 `left_out` lists the task folders the subset skipped. It passes when Harness is clearly better on
-at least one task, worse on none, and within the target on every task. `--record` also adds the
-counted runs to `HISTORY.md` (see [History](#history)).
+at least one task (a follow-up task does not count for that), worse on none, and within the target
+on every task. `--record` also adds the counted runs to `HISTORY.md` (see [History](#history)).
 
 ## The target
 

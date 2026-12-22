@@ -26,6 +26,10 @@ whose container produced no result is `ungraded`, never a score. A harness arm w
 read other sessions' transcripts, the run dir, the task folder or the other arm is `contaminated`
 and not counted.
 
+A task that follows an earlier one (`after`) ships what Harness learned there (`memory`): the
+harness arm's store is given it before the arm starts, the direct arm never is, and the report
+says how much was given and recalled (see `memory.py`).
+
 `report` and `summary` show what Harness itself concluded in its arm beside the grade
 (`harness_result`: its status, the reviewer's verdict, the rounds and the note codes), so an
 approval with a worse grade is visible. `summary --record` adds the counted runs to HISTORY.md,
@@ -52,6 +56,7 @@ from statistics import median
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import memory  # noqa: E402
 import meter  # noqa: E402
 import oracle  # noqa: E402
 import slop_score  # noqa: E402
@@ -185,6 +190,44 @@ def preflight(folder, task):
                 f"task {name!r}: {source} names {python!r}, which is not an executable file; "
                 "give an interpreter with the seed's test dependencies"
             )
+    try:
+        memory.load(folder, task)
+    except ValueError as exc:
+        raise SystemExit(f"task {name!r}: {exc}") from None
+
+
+def import_memory(folder, task, plugin, product):
+    """Give `product`'s Harness store the memory a follow-up task ships, written by the plugin
+    under test itself. Returns the rows written, or None for a task that ships none."""
+    runs = memory.load(folder, task)
+    if runs is None:
+        return None
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    # The interpreter the plugin's own launcher picks: Harness may need a newer one than the gate.
+    check = dict(env, MYHARNESS_HARNESS_CHECK_ONLY="1")
+    launcher = [sys.executable, str(plugin / "scripts/harness")]
+    python = subprocess.run(launcher, env=check, capture_output=True, text=True)
+    proc = subprocess.run(
+        [python.stdout.strip() or sys.executable, str(HERE / "memory.py"), str(product)],
+        input=json.dumps(dict(runs=runs)),
+        env=dict(env, PYTHONPATH=str(plugin / "vendor/harness")),
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode or not int(proc.stdout):
+        raise SystemExit(
+            f"task {task['name']!r}: {task['memory']} could not be remembered: "
+            f"{(python.stderr + proc.stderr).strip()[-600:] or 'no row was written'}"
+        )
+    return int(proc.stdout)
+
+
+def rehearse_memory(folder, task, plugin):
+    """Before any arm runs: the shipped memory can be written into a clone of the seed."""
+    if task.get("after"):
+        with tempfile.TemporaryDirectory(prefix="gate-memory-") as temp:
+            seed(folder, task, Path(temp) / "product")
+            import_memory(folder, task, plugin, Path(temp) / "product")
 
 
 def arm_env(environ):
@@ -337,11 +380,12 @@ def stop_all(proc, product, sig=signal.SIGTERM, pids=None):
     return pids
 
 
-def run_arm(name, out, folder, task, first, argv, env, home, harness=False):
+def run_arm(name, out, folder, task, first, argv, env, home, plugin=None):
     """Run one arm and move it to `out/name`. The arm works in a fresh temporary directory outside
     the run dir, so nothing of the other arm, the task folder or the run's records is in it or on
     its path, and the run dir is closed (mode 000) while it runs, wherever it lives. The arm's
-    product and evidence move into the run dir once it is done."""
+    product and evidence move into the run dir once it is done. The harness arm is the one given
+    the `plugin` under test."""
     workspace = Path(tempfile.mkdtemp(prefix="gate-arm-"))
     mode = stat.S_IMODE(out.stat().st_mode)
     print(
@@ -350,7 +394,7 @@ def run_arm(name, out, folder, task, first, argv, env, home, harness=False):
     )
     out.chmod(0)
     try:
-        record = _run_arm(name, workspace, folder, task, first, argv, env, home, harness)
+        record = _run_arm(name, workspace, folder, task, first, argv, env, home, plugin)
     except BaseException:
         _land(out, mode, workspace, name, raise_error=False)  # the arm's own error goes on
         raise
@@ -391,10 +435,12 @@ def interruptible():
             signal.signal(s, handler)
 
 
-def _run_arm(name, arm, folder, task, first, argv, env, home, harness):
+def _run_arm(name, arm, folder, task, first, argv, env, home, plugin):
+    harness = plugin is not None
     product = arm / "product"
     env = dict(env, PWD=str(product))
     seed(folder, task, product)
+    remembered = import_memory(folder, task, plugin, product) if harness else None
     start = time.time()
     proc = None
     session = None
@@ -483,6 +529,8 @@ def _run_arm(name, arm, folder, task, first, argv, env, home, harness):
     )
     if harness:
         record["interview"] = interview(raw)
+        if remembered is not None:
+            record["memory"] = dict(after=task["after"], imported=remembered)
     for path in harness_results(product):
         record.setdefault("harness_results", []).append(json.loads(path.read_bytes()))
     (arm / "arm.json").write_text(json.dumps(record, indent=2))
@@ -640,6 +688,23 @@ def harness_result(record):
     )
 
 
+def memory_result(record):
+    """What memory a follow-up task's harness arm had: the earlier task, the rows its store was
+    given, and `recalled`, the rows of earlier tasks Harness found for its writer's packet and for
+    each review's, from its last receipt (None without one). A packet's size limit may still leave
+    some of those out. None for a task that ships no memory."""
+    given = (record or {}).get("memory")
+    if not given:
+        return None
+    results = [r for r in record.get("harness_results") or [] if isinstance(r, dict)]
+    context = (results[-1].get("context") if results else None) or {}
+    recalled = dict(
+        writer=(context.get("writer") or {}).get("memory"),
+        reviews=[(stats or {}).get("memory") for stats in context.get("reviewers") or []],
+    )
+    return dict(given, recalled=recalled if context else None)
+
+
 def _read(path):
     """A JSON record, or None when it is missing or cannot be read."""
     try:
@@ -716,6 +781,7 @@ def verdict(out):
         harness_result=harness_result(h),
         clearly_better=result == "better",
         gate=gate,
+        **(dict(memory=given) if (given := memory_result(h)) else {}),
         **(dict(ungraded=ungraded) if ungraded else {}),
         **(dict(contaminated=h["contaminated"]) if h.get("contaminated") else {}),
     )
@@ -763,6 +829,7 @@ def _aggregate_rows(group):
         ratio=med_ratio,
         gate="PASS" if within and outcome in ("better", "equal") else "FAIL",
         harness_results=[r["harness_result"] for r in group],
+        **(dict(memory=[r.get("memory") for r in group]) if group[0].get("memory") else {}),
     )
 
 
@@ -802,6 +869,7 @@ def summary(runs, tasks=None, aggregate=False):
             ratio_with_interview=v.get("ratio_with_interview"),
             gate=v["gate"],
             harness_result=reported_result(run, v),
+            **(dict(memory=v["memory"]) if v.get("memory") else {}),
         )
         if v.get("ungraded"):
             arms = " and ".join(sorted(v["ungraded"]))
@@ -824,7 +892,8 @@ def summary(runs, tasks=None, aggregate=False):
     passed = (
         bool(rows)
         and all(t["within_budget"] and t["outcome"] in ("better", "equal") for t in rows.values())
-        and any(t["outcome"] == "better" for t in rows.values())
+        # A follow-up's win is what its harness arm was told, so it is never the clear win.
+        and any(t["outcome"] == "better" and not t.get("memory") for t in rows.values())
     )
     left_out = sorted(set(task_names()) - set(tasks)) if tasks is not None else []
     return dict(tasks=rows, left_out=left_out, gate="PASS" if passed else "FAIL")
@@ -1058,6 +1127,8 @@ def run_gate(args):
         )
     folder, task, spec, grader = load_task(args.task)
     preflight(folder, task)
+    if not args.direct_only:
+        rehearse_memory(folder, task, args.plugin.resolve())
     out = args.out.resolve()
     out.mkdir(parents=True)
     env = arm_env(os.environ)
@@ -1096,7 +1167,7 @@ def run_gate(args):
             harness_argv,
             env,
             args.home,
-            harness=True,
+            plugin=plugin,
         )
     # The guards cover what an arm reaches by accident; this catches a read that went further.
     record = json.loads((out / "harness/arm.json").read_bytes())

@@ -199,6 +199,22 @@ def test_each_labelled_patch_is_reviewed_once_with_its_diff_and_the_request(benc
     assert "No writer ran" in report["writer"]
 
 
+def test_the_patches_of_a_followup_task_are_reviewed_with_its_shipped_memory(bench):
+    """What an earlier run decided is in no diff: a rejection for it needs the recalled decision."""
+    seed, folder = bench.tmp / "seed", bench.tmp / "tasks/calc"
+    write(seed, {"app/units.py": "CENTS = True\n"})
+    git(seed, "add", "-A")
+    git(seed, "commit", "-qm", "Count in cents")
+    git(seed, "bundle", "create", "-q", str(folder / "seed.bundle"), "--all")
+    decision = "Decision: totals are in cents."
+    run = dict(task="t-first", request="Count in cents.", clarified=[decision])
+    run["commit"] = git(seed, "rev-parse", "HEAD").strip()
+    (folder / "memory.json").write_text(json.dumps(dict(runs=[run])))
+    (folder / "task.json").write_text(json.dumps(dict(after="first", memory="memory.json")))
+    code, _ = bench.run("--cases", "calc/reference")
+    assert code == 0 and decision in bench.prompt("reference")
+
+
 def test_scores_the_four_cells_and_the_totals_add_up(bench):
     plan = dict(loop="remove", bloated="remove", symptom="risk", risky="approve")
     code, report = bench.run(plan=plan)
