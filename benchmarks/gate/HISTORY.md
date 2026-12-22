@@ -37,6 +37,7 @@ How to read a row:
 | 2026-12-15 | 0.5.14 | reuse-layer | compare | equal | FAIL | acceptance pass, risk 4, slop 1.8492 | acceptance pass, risk 4, slop 1.6772 | 0.86× | 1.73× | approved | APPROVE | 2 | review_unverified | v0.5.14-reuse-layer |
 | 2026-12-15 | 0.5.14 | stale-cache | compare | better | PASS | acceptance pass, cause 7, slop 1.6429 | acceptance pass, cause 7, slop 1.0357 | 0.70× | 1.43× | approved | APPROVE | 1 | review_unverified | v0.5.14-stale-cache |
 | 2026-12-22 | 0.5.42 | followup-memory | compare | better | PASS | acceptance pass, remembered 0, not_misled 2, risk 3, slop 0.9278 | acceptance pass, remembered 2, not_misled 2, risk 3, slop 1.0086 | 1.25× | 2.91× | approved | APPROVE | 2 | review_evidence_served, review_unverified | followup-memory-0.5.42 |
+| 2026-12-22 | 0.5.44 | renumbering | compare | better | PASS | acceptance pass, coverage 72, risk 18, slop 2.7568 | acceptance pass, coverage 72, risk 19, slop 1.4944 | 1.05× | 0.90× | approved | APPROVE | 2 | review_evidence_served, review_unverified, review_unverified_forwarded | renumbering-0.5.44 |
 | 2026-12-22 | 0.5.42 | scattered-erasure | compare | worse | FAIL | acceptance pass, coverage 58, risk 7, slop 3.8833 | acceptance pass, coverage 56, risk 7, slop 1.3418 | 0.46× | 1.01× | approved | APPROVE | 2 | review_evidence_served, review_unverified | scattered-erasure-0.5.42 |
 | 2026-12-22 | 0.5.43 | scattered-erasure | compare | better | PASS | acceptance pass, coverage 58, risk 7, slop 3.8833 | acceptance pass, coverage 58, risk 7, slop 1.5269 | 0.58× | 0.92× | needs_attention | REQUEST_CHANGES | 2 | review_evidence_served, review_unverified, review_unverified_forwarded, rounds_exhausted | scattered-erasure-0.5.43 |
 | 2026-12-22 | 0.5.43 | subject-access | compare | worse | FAIL | acceptance pass, coverage 74, risk 9, slop 3.0163 | acceptance pass, coverage 71, risk 9, slop 3.7841 | 1.46× | 0.98× | needs_attention | APPROVE | 2 | review_evidence_served, review_partial, review_unverified, review_unverified_forwarded | subject-access-0.5.43 |
@@ -102,6 +103,24 @@ was then hardened by class, not at what that run did. In the final pilot the ses
 background reviewer and ended its turn waiting for it, and the host stopped that reviewer at its
 ten-minute limit, so the session never acted on a review; its log shows no sign the reviewer had
 noticed the defect. One run, so a repeat may lose others or none.
+
+The Harness arm of `renumbering` (v0.5.44, against the final pilot's direct arm graded again) is the
+first hard task on which Harness scored better: it lost one of 96 hidden checks against two (coverage
+72 and 72 of 73, risk 19 against 18 of 19), with slop 1.49 against 2.76, 1.05× the tokens and 0.90× the
+time (the machine was shared with other work, so the time is noisy). It did not make the plain
+session's mistake (a seven-digit look-alike refused with a 400) and made another: it kept the old
+number in the stored replies' `path` column on purpose and said so. Its own status was `approved`
+after one correction round. Five of thirteen unverified concerns went to the writer (#408): it
+confirmed one (a line text that is not a string had become an error, which it reverted) and answered
+the others, two of them about the stored replies, though not about the column that lost the check.
+
+What the review and the correction round added, measured by grading the first round's capture of each
+hard-task Harness run with the same hidden checks (no model call): on `renumbering` the first round
+scored coverage 71 and the final 72 (the reviewer's finding about url-encoded saved searches fixed the
+`views` check); on `subject-access` (v0.5.43) and on both runs of `scattered-erasure` (v0.5.42 and
+v0.5.43) the first round and the final scored the same on every hidden check. So in four runs the
+second round fixed one hidden check and broke none, and what separates Harness from the plain session
+on these tasks is mostly the writer's first round. One run per arm each.
 
 The counted run of `scattered-erasure` (the table above) reuses that pilot's direct arm
 (`--direct-from`), graded again under the committed grader; its Harness arm is the one new run, so
