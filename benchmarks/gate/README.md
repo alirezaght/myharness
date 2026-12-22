@@ -371,8 +371,9 @@ After the arms, the gate checks for such a read. It scans the harness arm's copi
 (`raw/`) for tool calls that name `.claude/projects`, the run dir, the task folder or the direct
 arm's workspace. A hit marks the run **contaminated**: `gate.json` lists the calls under
 `contaminated`, its gate is `CONTAMINATED (not counted)`, and `summary` shows it as a named row
-that is not counted. Text the model only wrote is not a read; a false hit costs a rerun of that
-task.
+that is not counted. Text the model only wrote is not a read, and neither is a call on the arm's own
+project folder under `~/.claude/projects` (where Claude Code spills a large tool result for the
+arm to read back): only another project folder is a hit. A false hit costs a rerun of that task.
 
 ## Measured
 
