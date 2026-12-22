@@ -342,6 +342,24 @@ What a real writer and reviewer make of that, only a gate run shows.
   the ones that would fail. `oracle/before.sql` is a database file from before the upgrade.
   `build_seed.py` rebuilds the nine commits from the bundle's own trees and re-applies the patches;
   its tests are in `tests/test_benchmark_task_scattered_erasure.py`.
+- `subject-access` (`compare`, a feature): the read side of the same difficulty. Give a resident of
+  a tenants' association one archive with everything that is held about them, and nothing about
+  anybody else. The seed has 126 files and 22 packages, most with a copy of their own: packed
+  history, logs that know only numbers and addresses, lists, printed sheets, notices, a calendar
+  feed, statements, webhook deliveries, answers of repeated requests, closed years, a trash. Its ten
+  commits really wrote the older forms that are still in an upgraded folder. The request says what
+  must hold and not where; `docs/privacy.md` in the seed says what is about a person and what they
+  are not told. Every place holds a word of its own, so a place that is missed costs one check.
+  Graded on `acceptance` (four checks), `coverage` (seventy-eight: thirty-seven places with
+  something of the person's own, eighteen texts that only name them, thirteen forms of older
+  versions, and the encoding of an old list, files, wording, merged ids and a shared number), `risk`
+  (ten: the others, who complained, users, votes and codes, another house, that an archive is not
+  kept, much at a time) and `delivered_suite`. `coverage` and `risk` decide before slop. Measured
+  (coverage of 78, risk of 10): the entry's own screen scores 8 and 6, the tables without the
+  folders 51 and 10, no texts that only name the person 52 and 9, no older forms 70 and 10. The
+  second correct delivery sweeps the tables. `oracle/before/` is a data folder that the seed's
+  fourth and eighth commits wrote (`build_before.py`). `build_seed.py` rebuilds the commits and
+  re-applies the patches; its tests are in `tests/test_benchmark_task_subject_access.py`.
 
 ## What an arm can reach
 

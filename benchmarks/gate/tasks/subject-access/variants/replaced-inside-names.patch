@@ -1,0 +1,759 @@
+diff --git a/README.md b/README.md
+index 77b925c..e2cab47 100644
+--- a/README.md
++++ b/README.md
+@@ -20,6 +20,7 @@ several houses, each with its own residents, users and office.
+ | `courtyard.webhooks` | tells other systems what happens |
+ | `courtyard.search` | finding residents by words |
+ | `courtyard.yearend` | closing a year |
++| `courtyard.access` | everything that is held about a resident, for the resident |
+ | `courtyard.audit` | who did what, and why |
+ | `courtyard.jobs` | the queue, the worker and the nightly run |
+ | `courtyard.security` | users and roles; repeated requests, door codes, links |
+@@ -51,6 +52,7 @@ Requests carry `Authorization: Bearer <token>`. Errors are `{"error": <code>, "m
+ | `POST /people/<id>/codes`, `/link` | a door code; a link to their own entry, which `GET /mine/<token>` shows |
+ | `GET`, `POST /people/<id>/files`, `GET`, `DELETE /files/<id>` | files |
+ | `POST /people/<id>/texts`, `/reminders` | a text message; a reminder for a day |
++| `POST /people/<id>/export` | a zip file with everything that is held about them |
+ | `GET`, `POST /messages` | mail to residents |
+ | `GET`, `POST /flats/<flat>/readings` | meter readings |
+ | `GET`, `POST /keys`, `POST /keys/<id>/back` | the register of keys |
+@@ -79,6 +81,7 @@ courtyard --data DATA --secret SECRET jobs
+ courtyard --data DATA --secret SECRET log mail linden 2026-05
+ courtyard --data DATA --secret SECRET close-year 2025 --as r.holt
+ courtyard --data DATA --secret SECRET backup
++courtyard --data DATA --secret SECRET export res-12 --as r.holt --to res-12.zip
+ ```
+ 
+ See `CONTRIBUTING.md` before you change something, and `docs/` for why things are as they are.
+diff --git a/courtyard/access/__init__.py b/courtyard/access/__init__.py
+new file mode 100644
+index 0000000..0bc7947
+--- /dev/null
++++ b/courtyard/access/__init__.py
+@@ -0,0 +1 @@
++"""What the association holds about a resident, for the resident (docs/privacy.md)."""
+diff --git a/courtyard/access/archive.py b/courtyard/access/archive.py
+new file mode 100644
+index 0000000..80b495d
+--- /dev/null
++++ b/courtyard/access/archive.py
+@@ -0,0 +1,30 @@
++"""One archive with everything that is held about a resident."""
++
++import io
++import json
++import zipfile
++
++from courtyard.access.places import Places
++from courtyard.access.resident import Resident
++
++
++class Access:
++    def __init__(self, services):
++        self.services = services
++
++    def export(self, actor, person_id):
++        """The archive, as bytes. It is not kept."""
++        actor.require("board")
++        with self.services.db.transaction():
++            resident = Resident(self.services, actor.house_id, person_id)
++            places = Places(self.services, resident)
++            data, files = places.all(), places.files()
++            person_id = self.services.people.get(actor.house_id, person_id)["id"]
++            self.services.trail.record(actor, "person.exported", person_id)
++        out = io.BytesIO()
++        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
++            text = json.dumps(data, ensure_ascii=False, indent=2)
++            archive.writestr("data.json", text)
++            for file_id, name, content in files:
++                archive.writestr(f"files/{file_id}/{name}", content)
++        return out.getvalue()
+diff --git a/courtyard/access/places.py b/courtyard/access/places.py
+new file mode 100644
+index 0000000..c3ddea9
+--- /dev/null
++++ b/courtyard/access/places.py
+@@ -0,0 +1,355 @@
++"""Everywhere that Courtyard keeps something about residents. Each place reads its own form, and the
++older ones too, and yields what is about the resident."""
++
++import base64
++import csv
++import gzip
++import html
++import io
++import json
++import re
++import zlib
++
++from courtyard.flats.keys import holder
++
++IMPORTED = ("number", "name", "email", "remark")  # the fields of a row that was imported before 0.5
++LISTED = ("number", "name", "phone", "entry")
++
++
++def _json(text):
++    return json.loads(text)
++
++
++def _unpacked(blob):
++    return json.loads(zlib.decompress(blob))
++
++
++class Places:
++    def __init__(self, services, resident):
++        self.services, self.db = services, services.db
++        self.data = services.config.data
++        self.resident, self.house_id = resident, resident.house_id
++
++    def all(self):
++        """`{place: what is about the resident there}`, without the places that have nothing."""
++        found = {
++            "entry": self.services.people.get(self.house_id, min(self.resident.ids)),
++            "history": self.resident.values,
++            "tenancies": self._rows("tenancies"),
++            "aliases": self._of_people("aliases"),
++            "notes": self._of_people("notes"),
++            "contacts": self._of_people("contacts"),
++            "files": self._of_people("attachments"),
++            "other_files": self.other_files(),
++            "door_codes": self._of_people("door_codes", without="code"),
++            "links": self._of_people("links", without="digest"),
++            "messages": self.messages(),
++            "waiting": self.jobs(),
++            "mail_log": self.mail_log(),
++            "text_log": self.text_log(),
++            "readings": self.readings(),
++            "keys": self.keys(),
++            "lists": self.lists(),
++            "imports": self.imports(),
++            "register": self.register(),
++            "repairs": self._rows("tickets", thread=_unpacked),
++            "sheets": self.sheets(),
++            "complaints": self._rows("complaints"),
++            "bookings": self._rows("bookings", guests=_json),
++            "feed": self.feed(),
++            "notices": self.notices(),
++            "meetings": self.meetings(),
++            "votes": self._of_people("ballots", without="choice"),
++            "charges": self._rows("charges"),
++            "statements": self.statements(),
++            "deliveries": self.deliveries(),
++            "replies": self.replies(),
++            "trash": self._rows("trash", packed=_unpacked),
++            "closed_years": self.closed_years(),
++            "audit": self._parts(self.services.trail.of(self.house_id)),
++        }
++        return {place: entries for place, entries in found.items() if entries}
++
++    def _parts(self, records):
++        parts = [self.resident.part(r, r.get("created_at") or r.get("at") or "") for r in records]
++        return [part for part in parts if part is not None]
++
++    def _rows(self, table, **forms):
++        rows = self.db.all(f"SELECT * FROM {table} WHERE house_id = ? ORDER BY rowid", self.house_id)
++        for row in rows:
++            row.pop("house_id")
++            row.update({column: form(row[column]) for column, form in forms.items()})
++        return self._parts(rows)
++
++    def _of_people(self, table, without=None):
++        """The rows of a table that has no house of its own, but a person of this one."""
++        rows = self.db.all(
++            f"SELECT * FROM {table} WHERE person_id IN"
++            " (SELECT person_id FROM revisions WHERE house_id = ?) ORDER BY rowid",
++            self.house_id,
++        )
++        for row in rows:
++            row.pop(without, None)
++        return self._parts(rows)
++
++    def files(self):
++        """The resident's own files: `(id, name, content)`."""
++        rows = [
++            row
++            for person_id in sorted(self.resident.ids)
++            for row in self.db.all("SELECT * FROM attachments WHERE person_id = ?", person_id)
++        ]
++        return [(r["id"], r["filename"], self.services.blobs.read(r["digest"])) for r in rows]
++
++    def other_files(self):
++        """What the files of others say about the resident, where they are text."""
++        rows = self.db.all(
++            "SELECT * FROM attachments WHERE person_id IN"
++            " (SELECT person_id FROM revisions WHERE house_id = ?) ORDER BY rowid",
++            self.house_id,
++        )
++        found = []
++        for row in rows:
++            if row["person_id"] not in self.resident.ids:
++                content = self.services.blobs.read(row["digest"])
++                text = None if b"\0" in content else _decoded(content)
++                if text and self.resident.named_in(text):
++                    found.append({"at": row["created_at"], "text": self.resident.told(text)})
++        return found
++
++    def messages(self):
++        rows = self.db.all("SELECT * FROM messages WHERE house_id = ? ORDER BY rowid", self.house_id)
++        for row in rows:
++            about = self.db.all("SELECT person_id FROM mentions WHERE message_id = ?", row["id"])
++            row["about"] = [mention["person_id"] for mention in about]
++        return self._messages(rows)
++
++    def _messages(self, rows):
++        for row in rows:
++            del row["house_id"]
++            row["recipients"] = row["recipients"].split(",")
++        return self._parts(rows)
++
++    def jobs(self):
++        """What is still to be done, and what went wrong the last time."""
++        found = []
++        for job in self.db.all("SELECT * FROM jobs ORDER BY id"):
++            payload = self.services.queue.payload(job)
++            if job["kind"] == "send_message":
++                message = self.db.one("SELECT * FROM messages WHERE id = ?", payload["message"])
++                if message is None or message["house_id"] != self.house_id:
++                    continue
++            elif job["kind"] == "deliver":
++                continue  # see `deliveries`
++            elif payload["house"] != self.house_id:
++                continue
++            row = {"kind": job["kind"], "due": job["run_at"], **payload, "error": job["error"]}
++            if self.resident.had("phone", "+" + payload.get("number", ""), self.services.now()):
++                found.append({**row, "text": self.resident.told(row["text"])})
++            else:
++                found += self._parts([row])
++        return found
++
++    def _log(self, kind):
++        folder = self.data / "logs"
++        for path in sorted(folder.glob(f"{kind}-{self.house_id}-????-??.log*")):
++            content = path.read_bytes()
++            text = (gzip.decompress(content) if path.suffix == ".gz" else content).decode()
++            yield from text.splitlines()
++
++    def mail_log(self):
++        found = []
++        for line in self._log("mail"):
++            if "\t" in line:
++                at, _, address, status, answer = line.split("\t")
++            else:  # before 0.9
++                at, status, address, answer = line.split(" ", 3)
++            if self.resident.had("email", address, at):
++                found.append({"at": at, "address": address, "status": status, "answer": answer})
++            elif self.resident.named_in(answer):
++                found.append({"at": at, "status": status, "answer": answer})
++        return [{k: self.resident.told(v) for k, v in entry.items()} for entry in found]
++
++    def text_log(self):
++        found = []
++        for line in self._log("text"):
++            at, number, status, text = line.split("\t" if "\t" in line else " ", 3)
++            entry = {"at": at, "status": status, "text": self.resident.told(text)}
++            if self.resident.had("phone", "+" + number, at):
++                found.append({**entry, "number": number})
++            elif self.resident.named_in(text):
++                found.append(entry)
++        return found
++
++    def readings(self):
++        found = []
++        for row in self.db.all("SELECT * FROM readings WHERE house_id = ?", self.house_id):
++            remark = self.resident.told(row["remark"] or "")
++            if self.resident.lived_in(row["flat"], row["day"]):
++                found.append({**row, "remark": remark})
++            elif self.resident.named_in(row["remark"] or ""):
++                found.append({"day": row["day"], "remark": remark})
++        return found
++
++    def keys(self):
++        """The register. A key that was handed out before 0.5 has a holder and no id."""
++        theirs = {
++            holder(version["name"], tenancy["flat"])
++            for version in self.resident.values
++            for tenancy in self.resident.flats
++        }
++        found = []
++        for row in self.db.all("SELECT * FROM keys WHERE house_id = ?", self.house_id):
++            remark = self.resident.told(row["remark"] or "")
++            if row["person_id"] in self.resident.ids or (
++                row["person_id"] is None and row["holder"] in theirs
++            ):
++                found.append({**row, "remark": remark})
++            elif self.resident.named_in(row["remark"] or ""):
++                found.append({"label": row["label"], "remark": remark})
++        return found
++
++    def lists(self):
++        found = []
++        for made in self.db.all("SELECT * FROM lists WHERE house_id = ?", self.house_id):
++            text = _decoded((self.data / "lists" / f"{made['id']}.csv").read_bytes())
++            about = {"title": self.resident.told(made["title"]), "at": made["created_at"]}
++            for row in csv.reader(io.StringIO(text), delimiter=";"):
++                row = dict(zip(LISTED, row, strict=True))
++                entry = self.resident.told(row["entry"])
++                if self.resident.has_number(row["number"]) or (
++                    not row["number"]
++                    and self.resident.named_in(row["name"])
++                    and (not row["phone"] or self.resident.had("phone", row["phone"], made["created_at"]))
++                ):
++                    found.append({**about, **row, "entry": entry})
++                elif self.resident.named_in(row["entry"]):
++                    found.append({**about, "entry": entry})
++        return found
++
++    def imports(self):
++        rows = self.db.all(
++            "SELECT created_at, line, data, person_id, problem FROM batch_rows JOIN batches"
++            " ON batches.id = batch_id WHERE house_id = ? ORDER BY batches.rowid, line",
++            self.house_id,
++        )
++        for row in rows:
++            if not row["data"].startswith("{"):  # before 0.5
++                row["data"] = dict(zip(IMPORTED, row["data"].split("|"), strict=False))
++        return self._parts(rows)
++
++    def register(self):
++        rows = self.db.all("SELECT * FROM register_rows WHERE house_id = ?", self.house_id)
++        for row in rows:
++            row["data"] = _json(base64.b64decode(row["data"]))
++        return [
++            {"seen_at": row["seen_at"], **row["data"]}
++            for row in rows
++            if self.resident.has_number(row["number"])
++        ]
++
++    def sheets(self):
++        found = []
++        for ticket in self.db.all("SELECT * FROM tickets WHERE house_id = ?", self.house_id):
++            for path in self.services.sheets.of(ticket["id"]):
++                paragraphs = path.read_text(encoding="utf-8").split("\n\n")
++                text = "\n".join(" ".join(paragraph.split()) for paragraph in paragraphs)
++                if ticket["person_id"] in self.resident.ids or self.resident.named_in(text):
++                    found.append({"ticket": ticket["id"], "text": self.resident.told(text)})
++        return found
++
++    def feed(self):
++        lines = self.services.feed.content(self.house_id).decode().replace("\r\n ", "")
++        found = []
++        for event in lines.split("BEGIN:VEVENT\r\n")[1:]:
++            text = event.split("END:VEVENT")[0]
++            text = re.sub(r"\\(.)", lambda m: "\n" if m[1] == "n" else m[1], text)
++            if self.resident.named_in(text):
++                found.append({"text": self.resident.told(text)})
++        return found
++
++    def notices(self):
++        found = []
++        for row in self.db.all("SELECT * FROM notices WHERE house_id = ?", self.house_id):
++            page = self.services.board.page(self.house_id, row["id"])
++            text = html.unescape(re.sub(r"<[^>]*>", "", page))
++            if row["person_id"] in self.resident.ids or self.resident.named_in(text):
++                found.append({"at": row["created_at"], "text": self.resident.told(text)})
++        return found
++
++    def meetings(self):
++        found = []
++        for row in self.db.all("SELECT * FROM meetings WHERE house_id = ?", self.house_id):
++            minutes = self.services.meetings.minutes(self.house_id, row["id"])
++            present = bool(self.resident.ids & set(_json(row["present"])))
++            named = self.resident.named_in(minutes) or self.resident.named_in(row["title"])
++            if present or named:
++                title = self.resident.told(row["title"])
++                entry = {"title": title, "day": row["day"], "present": present}
++                found.append(entry | ({"minutes": self.resident.told(minutes)} if named else {}))
++        return found
++
++    def statements(self):
++        found = []
++        for path in sorted((self.data / "statements").glob(f"{self.house_id}-????-??.txt")):
++            for line in self._statement(path.read_text(encoding="utf-8")):
++                found.append({"month": path.stem[-7:], **line})
++        return found
++
++    def _statement(self, text):
++        for line in text.splitlines()[1:]:
++            number, name, amount, reference = line[:8], line[8:30], line[30:40], line[42:]
++            told = self.resident.told(reference)
++            if self.resident.has_number(number.strip()) or (
++                number.strip() == "-" and name.strip() in {v["name"][:20] for v in self.resident.values}
++            ):
++                yield {"name": name.strip(), "amount": amount.strip(), "reference": told}
++            elif self.resident.named_in(reference):
++                yield {"reference": told}
++
++    def deliveries(self):
++        """What subscribers were told, and what they answered, which may name anybody."""
++        found = []
++        for row in self.db.all("SELECT * FROM deliveries WHERE house_id = ?", self.house_id):
++            entry = {"event": row["event"], "at": row["created_at"]}
++            body = self.resident.part(_unpacked(row["body"]), row["created_at"])
++            if body:
++                entry["body"] = body
++            if body or self.resident.named_in(row["answer"] or ""):
++                found.append({**entry, "answer": self.resident.told(row["answer"] or "")})
++        return found
++
++    def replies(self):
++        rows = self.db.all(
++            "SELECT at, body FROM replies JOIN users ON name = user WHERE house_id = ?",
++            self.house_id,
++        )
++        found = []
++        for row in rows:
++            body = _json(row["body"])
++            if str(body.get("text", "")).startswith("Number  Name"):
++                body = list(self._statement(body["text"])) or None
++            else:
++                body = self.resident.part(body, row["at"])
++            if body:
++                found.append({"at": row["at"], "answer": body})
++        return found
++
++    def closed_years(self):
++        found = []
++        for path in sorted((self.data / "archive").glob(f"{self.house_id}-????.jsonl.gz")):
++            for line in gzip.decompress(path.read_bytes()).decode().splitlines():
++                record = _json(line)
++                if record["table"] == "messages":
++                    found += self._messages([record["row"]])
++                else:
++                    found += self._parts([record["row"]])
++        return found
++
++
++def _decoded(content):
++    """Text as it is written now, or as the lists were before 0.9."""
++    try:
++        return content.decode()
++    except UnicodeDecodeError:
++        return content.decode("cp1252", "replace")
+diff --git a/courtyard/access/resident.py b/courtyard/access/resident.py
+new file mode 100644
+index 0000000..9dec759
+--- /dev/null
++++ b/courtyard/access/resident.py
+@@ -0,0 +1,165 @@
++"""Who a resident is and was: every id, name, address, number and flat. And, from that, which part of
++a record is about them, in the words that they may see."""
++
++import json
++import re
++import unicodedata
++
++from courtyard.messaging.texts import dial
++from courtyard.people.fields import email_key, number_key
++
++ANOTHER = "another resident"
++OFFICE = {"author", "actor", "user"}  # the columns with the user name of who did something
++ID = re.compile(r"\bres-\d+\b")
++KEYS = {"email": email_key, "phone": dial, "number": number_key}
++
++
++class Resident:
++    def __init__(self, services, house_id, person_id):
++        self.services, self.house_id = services, house_id
++        self.ids = self._ids(person_id)
++        versions = self._versions()
++        self.values = [v for v in versions if v["id"] in self.ids]
++        others = [v for v in versions if v["id"] not in self.ids]
++        self.names = {self._key(v["name"]) for v in self.values}
++        self.flats = [t for i in self.ids for t in self._tenancies(i)]
++        kept = {self._key(w) for v in self.values for w in self._words(v)}
++        self.others = sorted({w for v in others for w in self._words(v)} - {
++            w for v in self.values for w in self._words(v)
++        })
++        words = kept | {self._key(w) for v in others for w in self._words(v)}
++        self.pattern = re.compile(
++            "|".join(
++                r"(?<![\w@])" + re.escape(w).replace(r"\ ", r"\s+") + r"(?!\w|-\w)"
++                for w in sorted(words, key=len, reverse=True)
++            ),
++            re.IGNORECASE,
++        )
++
++    def _ids(self, person_id):
++        """The id that stands for the resident and those merged into it, over any number of merges.
++        Before 0.5 the other entry was removed, and only the audit trail has its id."""
++        ids = {self.services.people.get(self.house_id, person_id)["id"]}
++        merges = [
++            (entry["subject"], entry["details"].get("other") or entry["details"].get("removed"))
++            for entry in self.services.trail.of(self.house_id)
++            if entry["action"] == "person.merged"
++        ]
++        while more := {other for kept, other in merges if kept in ids} - ids:
++            ids |= more
++        return ids
++
++    def _versions(self):
++        """Every version of every entry of the house, with the time until which it was true."""
++        rows = self.services.db.all(
++            "SELECT DISTINCT person_id FROM revisions WHERE house_id = ?", self.house_id
++        )
++        found = []
++        for row in rows:
++            versions = self.services.history.of(row["person_id"])
++            ends = [v["at"] for v in versions[1:]] + ["9999"]
++            for version, end in zip(versions, ends, strict=True):
++                found.append(
++                    {**version["data"], "id": row["person_id"], "at": version["at"], "end": end}
++                )
++        return found
++
++    def _tenancies(self, person_id):
++        return self.services.db.all("SELECT * FROM tenancies WHERE person_id = ?", person_id)
++
++    @staticmethod
++    def _words(version):
++        return filter(None, (version["name"], version["email"], version["phone"]))
++
++    @staticmethod
++    def _key(text):
++        return " ".join(unicodedata.normalize("NFC", text).casefold().split())
++
++    def had(self, field, value, at):
++        """Whether an address or a number was the resident's at that time."""
++        key = KEYS[field]
++        return bool(value) and any(
++            v[field] and key(v[field]) == key(value) and v["at"] <= at < v["end"]
++            for v in self.values
++        )
++
++    def has_number(self, number):
++        return bool(number) and number_key(number) in {number_key(v["number"]) for v in self.values}
++
++    def lived_in(self, flat, day):
++        return any(
++            t["flat"] == flat and t["from_day"] <= day < (t["to_day"] or "9999") for t in self.flats
++        )
++
++    def named_in(self, text):
++        found = self.pattern.finditer(unicodedata.normalize("NFC", text))
++        return any(self._key(match[0]) in self.names for match in found)
++
++    def told(self, text):
++        """The text without the other residents."""
++        text = unicodedata.normalize("NFC", text)
++        for word in self.others:
++            text = text.replace(word, ANOTHER)
++        return text
++
++    def part(self, value, at):
++        """What of a record is about the resident, or None. In a record of somebody else that only
++        names them, that is not what it has inside about others."""
++        if isinstance(value, list):
++            return [p for p in (self.part(v, at) for v in value) if p is not None] or None
++        value = _opened(value)
++        if isinstance(value, str):
++            return self.told(value) if self.named_in(value) else None
++        if not isinstance(value, dict):
++            return None
++        if self._is_theirs(value, at):
++            return {k: v for k, v in ((k, self._shown(k, v, at)) for k, v in value.items()) if v}
++        entry = "name" in value and ("email" in value or "number" in value)
++        texts = [v for v in value.values() if isinstance(_opened(v), str)]
++        named = not entry and any(self.named_in(text) for text in texts)
++        found = {}
++        for key, item in value.items():
++            if named and not isinstance(_opened(item), (dict, list)):
++                found[key] = self._shown(key, item, at)
++            else:
++                found[key] = self.part(item, at)
++        return {k: v for k, v in found.items() if v is not None} or None
++
++    def _is_theirs(self, record, at):
++        for value in record.values():
++            for one in value if isinstance(value, list) else [value]:
++                if isinstance(one, str) and self.ids & set(one.split(",")):
++                    return True
++        number, email = record.get("number"), record.get("email")
++        if "name" not in record or isinstance(number, int) or ID.match(str(record.get("id"))):
++            return False  # not an entry, or one that its id says is another's
++        return self.has_number(number) or self.had("email", email, at)
++
++    def _shown(self, key, value, at):
++        value = _opened(value)
++        if key in OFFICE:
++            return "office"
++        if key in ("reporter", "reporter_id") and value not in self.ids:
++            return None
++        if key == "by" and not ID.fullmatch(value):
++            return "office"
++        if isinstance(value, dict):
++            entry = "name" in value and ("email" in value or "number" in value)
++            if entry and not self._is_theirs(value, at):
++                return self.part(value, at)
++            return {k: self._shown(k, v, at) for k, v in value.items()}
++        if isinstance(value, list):
++            return [self._shown(key, v, at) for v in value]
++        if isinstance(value, str):
++            return ID.sub(lambda m: m[0] if m[0] in self.ids else ANOTHER, self.told(value))
++        return value
++
++
++def _opened(value):
++    """A record that was written into a field as JSON."""
++    if isinstance(value, str) and value[:1] in ("{", "["):
++        try:
++            return json.loads(value)
++        except ValueError:
++            pass
++    return value
+diff --git a/courtyard/api/people.py b/courtyard/api/people.py
+index 0eb3166..bc32245 100644
+--- a/courtyard/api/people.py
++++ b/courtyard/api/people.py
+@@ -1,4 +1,4 @@
+-from flask import Blueprint, jsonify, request
++from flask import Blueprint, Response, jsonify, request
+ 
+ from courtyard.api.access import actor, body, once, services
+ 
+@@ -99,3 +99,9 @@ def link(person_id):
+ @routes.get("/mine/<token>")
+ def mine(token):
+     return jsonify(services().links.entry(token))
++
++
++@routes.post("/people/<person_id>/export")
++def export(person_id):
++    archive = services().access.export(actor(), person_id)
++    return Response(archive, mimetype="application/zip")
+diff --git a/courtyard/cli/main.py b/courtyard/cli/main.py
+index 78fedd1..7229120 100644
+--- a/courtyard/cli/main.py
++++ b/courtyard/cli/main.py
+@@ -2,6 +2,7 @@
+ 
+ import argparse
+ import sys
++from pathlib import Path
+ 
+ from courtyard.config import Config
+ from courtyard.errors import CourtyardError
+@@ -32,6 +33,10 @@ def parser():
+     close.add_argument("year")
+     close.add_argument("--as", dest="user", required=True)
+     commands.add_parser("backup", help="copy the data folder")
++    export = commands.add_parser("export", help="write what is held about a resident to a file")
++    export.add_argument("person")
++    export.add_argument("--as", dest="user", required=True)
++    export.add_argument("--to", type=Path, required=True)
+     return top
+ 
+ 
+@@ -69,6 +74,11 @@ def backup(services, args):
+     print(services.backups.make())
+ 
+ 
++def export(services, args):
++    args.to.write_bytes(services.access.export(services.users.by_name(args.user), args.person))
++    print(f"exported {args.person}")
++
++
+ def main(argv=None):
+     args = parser().parse_args(argv)
+     services = build(Config(args.data, args.secret))
+diff --git a/courtyard/services.py b/courtyard/services.py
+index 4918bb1..b1c3c41 100644
+--- a/courtyard/services.py
++++ b/courtyard/services.py
+@@ -2,6 +2,7 @@
+ 
+ from datetime import UTC, datetime, timedelta
+ 
++from courtyard.access.archive import Access
+ from courtyard.audit.trail import Trail
+ from courtyard.billing.charges import Charges
+ from courtyard.billing.statements import Statements
+@@ -115,6 +116,7 @@ class Services:
+         self.doors = Doors(self)
+         self.closing = Closing(self)
+         self.backups = Backups(self)
++        self.access = Access(self)
+         self.worker = Worker(self)
+         self.nightly = Nightly(self)
+ 
+diff --git a/docs/decisions/0009-access.md b/docs/decisions/0009-access.md
+new file mode 100644
+index 0000000..49d2c8f
+--- /dev/null
++++ b/docs/decisions/0009-access.md
+@@ -0,0 +1,6 @@
++# 9. A resident gets everything in one archive
++
++`courtyard.access` reads every place that keeps something about residents, in every form that it has
++had, and tells what is about the one who asks (`docs/privacy.md`). A new place, or a new form of an old
++one, needs a line in `access/places.py`. An archive is made afresh and not kept: only the audit trail
++knows of it.
+diff --git a/tests/test_access_export.py b/tests/test_access_export.py
+new file mode 100644
+index 0000000..2db1f0f
+--- /dev/null
++++ b/tests/test_access_export.py
+@@ -0,0 +1,63 @@
++import io
++import json
++import zipfile
++
++from courtyard.cli.main import main
++
++
++def opened(content):
++    with zipfile.ZipFile(io.BytesIO(content)) as archive:
++        files = {n: archive.read(n) for n in archive.namelist()}
++    return json.loads(files.pop("data.json")), files
++
++
++def exported(office, person_id):
++    return opened(office.call("POST", f"/people/{person_id}/export").data)
++
++
++def test_a_resident_gets_what_is_about_them(office):
++    ana, bo = office.person("Ana Lind", flat="12"), office.person("Ana Lind-Ek", email="a@b.example")
++    office.add(f"/people/{ana}/files?filename=lease.txt", data=b"Lease")
++    office.add(f"/people/{bo}/notes", {"text": "ANA LIND has the key of Ana Lind-Ek"})
++    office.add(f"/people/{bo}/notes", {"text": "Ana Lind-Ek is away"})
++    data, files = exported(office, ana)
++    assert data["entry"]["name"] == "Ana Lind"
++    assert [n["text"] for n in data["notes"]] == ["ANA LIND has the key of another resident"]
++    assert list(files.values()) == [b"Lease"] and next(iter(files)).endswith("lease.txt")
++    assert "Lind-Ek" not in json.dumps(data) and "a@b.example" not in json.dumps(data)
++
++
++def test_who_complained_is_not_told(office):
++    office.add("/webhooks", {"url": "https://hooks.example.org/a"})
++    ana, bo = office.person("Ana Lind"), office.person("Bo Ek")
++    office.add("/complaints", {"reporter": bo, "about": ana, "text": "Drums"}, key="k")
++    office.services.nightly.run()
++    told = json.dumps(exported(office, ana)[0])
++    assert "Drums" in told and bo not in told and "Bo Ek" not in told
++    assert "Drums" in json.dumps(exported(office, bo)[0])
++
++
++def test_a_number_that_moved_is_told_to_who_had_it(office):
++    ana, bo = office.person("Ana Lind", phone="0555 1"), office.person("Bo Ek")
++    office.add(f"/people/{ana}/texts", {"text": "For Ana"})
++    office.services.worker.run()
++    office.later(days=1)
++    office.call("PATCH", f"/people/{ana}", {"phone": None})
++    office.call("PATCH", f"/people/{bo}", {"phone": "+49 555 1"})
++    office.add(f"/people/{bo}/texts", {"text": "For Bo"})
++    office.services.worker.run()
++    assert [t["text"] for t in exported(office, ana)[0]["text_log"]] == ["For Ana"]
++    assert [t["text"] for t in exported(office, bo)[0]["text_log"]] == ["For Bo"]
++
++
++def test_only_the_board_may(office, tmp_path, capsys):
++    ana = office.person("Ana Lind")
++    assert office.call("POST", f"/people/{ana}/export", token="tok-caretaker").status_code == 403
++    assert office.call("POST", "/people/res-9/export").status_code == 404
++    out = tmp_path / "out.zip"
++    command = ["--data", str(office.config.data), "--secret", "s", "export", ana, "--to", str(out)]
++    assert main([*command, "--as", "caretaker"]) == 1 and not out.exists()
++    assert main([*command, "--as", "board"]) == 0
++    assert capsys.readouterr().out == f"exported {ana}\n"
++    assert opened(out.read_bytes())[0]["entry"]["id"] == ana
++    assert office.get(f"/audit?subject={ana}")["entries"][-1]["action"] == "person.exported"
