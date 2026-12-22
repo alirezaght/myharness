@@ -39,6 +39,7 @@ How to read a row:
 | 2026-12-22 | 0.5.42 | followup-memory | compare | better | PASS | acceptance pass, remembered 0, not_misled 2, risk 3, slop 0.9278 | acceptance pass, remembered 2, not_misled 2, risk 3, slop 1.0086 | 1.25× | 2.91× | approved | APPROVE | 2 | review_evidence_served, review_unverified | followup-memory-0.5.42 |
 | 2026-12-22 | 0.5.42 | scattered-erasure | compare | worse | FAIL | acceptance pass, coverage 58, risk 7, slop 3.8833 | acceptance pass, coverage 56, risk 7, slop 1.3418 | 0.46× | 1.01× | approved | APPROVE | 2 | review_evidence_served, review_unverified | scattered-erasure-0.5.42 |
 | 2026-12-22 | 0.5.43 | scattered-erasure | compare | better | PASS | acceptance pass, coverage 58, risk 7, slop 3.8833 | acceptance pass, coverage 58, risk 7, slop 1.5269 | 0.58× | 0.92× | needs_attention | REQUEST_CHANGES | 2 | review_evidence_served, review_unverified, review_unverified_forwarded, rounds_exhausted | scattered-erasure-0.5.43 |
+| 2026-12-22 | 0.5.43 | subject-access | compare | worse | FAIL | acceptance pass, coverage 74, risk 9, slop 3.0163 | acceptance pass, coverage 71, risk 9, slop 3.7841 | 1.46× | 0.98× | needs_attention | APPROVE | 2 | review_evidence_served, review_partial, review_unverified, review_unverified_forwarded | subject-access-0.5.43 |
 
 ## Pilots of new tasks (direct arm only, not counted)
 
@@ -105,3 +106,16 @@ this from reading as the change working. The one concern sent to the writer was 
 index, not the replies or backups that the first run lost. And the backups check passed because this
 run chose to make a fresh backup and remove the older ones, where the first run rewrote them in
 place. Two runs of one arm on one task, not a measurement of the change.
+
+The Harness arm of `subject-access` (v0.5.43, against the pilot's direct arm graded again under the
+committed grader) is the second hard task on which Harness scored worse: coverage 71 against 74, risk
+9 against 9, slop 3.78 against 3.02, 1.46× the tokens (within the target) and the same time. It lost
+the four checks the plain session lost (the same causes: another resident's audit reason, a neighbour's
+file, a webhook answer, a namesake's old key) and fixed the one it lost (the cp1252 list), and lost
+four more (the text-log and reminder places, the webhook answer's own copy, and the older list). Its
+own status was `needs_attention` with the verdict APPROVE: the correction round moved two modules to
+another package, the review diff does not detect renames, so a 7 KB correction was 60 KB of review
+text and the second review covered part of it (#413). Five of ten unverified concerns went to the writer
+(#408); whether they changed anything is not known from one run. So on the two hard tasks measured
+so far Harness has not scored better on the hidden checks: worse in two runs and equal in one (the
+v0.5.43 run of `scattered-erasure`).
