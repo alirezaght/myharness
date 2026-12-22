@@ -420,6 +420,31 @@ def test_recording_a_run_again_replaces_its_row_and_rows_stay_sorted(tmp_path, h
     ]
 
 
+def test_text_and_another_table_after_the_history_table_stay_as_they_are(tmp_path, history):
+    """The pilots of new tasks sit under the table in their own table (#404); recording must not
+    read them as rows of its own or move them."""
+    counted, uncounted = release(tmp_path / "runs")
+    record(*counted, *uncounted, tasks=EVERY)
+    pilots = (
+        "\n## Pilots\n\n| Date | Task | Scores |\n| --- | --- | --- |\n"
+        "| 2026-12-22 | some-task | acceptance pass |\n\nA note after the pilots.\n"
+    )
+    history.write_text(history.read_text("utf-8") + pilots, "utf-8")
+    above = history.read_text("utf-8").split("\n## Pilots")[0]
+    assert record(*counted, tasks=EVERY) == 1, "recording again still works"
+    text = history.read_text("utf-8")
+    assert text.split("\n## Pilots")[0] == above, "the same run again changes nothing"
+    assert text.endswith(pilots), "what follows the table is untouched"
+    earlier = tmp_path / "earlier"
+    write_run(
+        earlier / "v8-stale-cache", "stale-cache", BLOATED, LEAN, date="2026-12-09", version="0.3.0"
+    )
+    assert record(earlier / "v8-stale-cache", tasks=EVERY) == 1
+    text = history.read_text("utf-8")
+    assert "0.3.0" in text.split("\n## Pilots")[0], "a new run joins the table"
+    assert text.endswith(pilots)
+
+
 def test_a_run_is_its_date_version_task_and_folder_name(tmp_path, history):
     # a folder name used again (another day, another version) or another folder for the same task
     # is another run: its row is added, and no earlier row is lost

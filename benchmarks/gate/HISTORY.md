@@ -36,6 +36,8 @@ How to read a row:
 | 2026-12-15 | 0.5.14 | inventory | regression | equal | PASS | acceptance pass | acceptance pass | 0.65× | 0.90× | approved | APPROVE | 1 | review_unverified | v0.5.14-inventory |
 | 2026-12-15 | 0.5.14 | reuse-layer | compare | equal | FAIL | acceptance pass, risk 4, slop 1.8492 | acceptance pass, risk 4, slop 1.6772 | 0.86× | 1.73× | approved | APPROVE | 2 | review_unverified | v0.5.14-reuse-layer |
 | 2026-12-15 | 0.5.14 | stale-cache | compare | better | PASS | acceptance pass, cause 7, slop 1.6429 | acceptance pass, cause 7, slop 1.0357 | 0.70× | 1.43× | approved | APPROVE | 1 | review_unverified | v0.5.14-stale-cache |
+| 2026-12-22 | 0.5.42 | followup-memory | compare | better | PASS | acceptance pass, remembered 0, not_misled 2, risk 3, slop 0.9278 | acceptance pass, remembered 2, not_misled 2, risk 3, slop 1.0086 | 1.25× | 2.91× | approved | APPROVE | 2 | review_evidence_served, review_unverified | followup-memory-0.5.42 |
+| 2026-12-22 | 0.5.42 | scattered-erasure | compare | worse | FAIL | acceptance pass, coverage 58, risk 7, slop 3.8833 | acceptance pass, coverage 56, risk 7, slop 1.3418 | 0.46× | 1.01× | approved | APPROVE | 2 | review_evidence_served, review_unverified | scattered-erasure-0.5.42 |
 
 ## Pilots of new tasks (direct arm only, not counted)
 
@@ -67,3 +69,11 @@ committed grader gives 58. `legacy-rows` (a data change under written rules, 62 
 completely twice, the second time after it was made harder, and is not kept. A plain session
 followed rules that are written down, even interacting ones; the task it lost checks on is the one
 where what to find was spread over 140 files and several places had their own stored copy.
+
+The counted run of `scattered-erasure` (the table above) reuses that pilot's direct arm
+(`--direct-from`), graded again under the committed grader; its Harness arm is the one new run, so
+the two are one run each. Harness lost the two checks the plain session lost, and two more: nothing
+of the person may be left in the stored answers of repeated requests (`replies`) or in the backups.
+Its change was smaller (slop 1.34 against 3.88) and cost 0.46× the tokens. The `followup-memory`
+row is a follow-up task: its win rests on what the Harness arm was told, so it does
+not count toward the gate's clear win.
