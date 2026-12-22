@@ -1,0 +1,1475 @@
+diff --git a/docs/decisions/0011-numbers-with-the-year.md b/docs/decisions/0011-numbers-with-the-year.md
+new file mode 100644
+index 0000000..a0840ae
+--- /dev/null
++++ b/docs/decisions/0011-numbers-with-the-year.md
+@@ -0,0 +1,17 @@
++# 11. Numbers with the year
++
++The carriers' association wants the year in a consignment number. `quay convert` writes the new number
++wherever Quay has a copy of an old one (`quay.conversions.numbers`), so a new kind of copy that is made
++from a consignment's row needs nothing more.
++
++The register, `former_numbers`, says which new number stands for a depot's old one. `quay.consignments.register`
++is the only place that reads it: `current` for a text, `renew` for JSON, `names` for what a consignment may
++be called in what is stored. Whoever stores a text of somebody's puts it through `current` first. Whoever
++finds something by a number looks for all of its `names`, since a conversion takes a while.
++
++Some copies are not the number itself. A photo's name is a hash of it, so the file gets another name. A
++stocktake has the counts, and says the numbers that they have now. The digests of scans cannot be made
++again, so a scan is looked for under all of its names.
++
++What keeps the old numbers: the sealed entries of the audit trail (0001), the paper of an issued invoice
++(0007), backups (0010), and what customers call their consignments themselves.
+diff --git a/docs/numbers.md b/docs/numbers.md
+index 58ee66f..d5ae727 100644
+--- a/docs/numbers.md
++++ b/docs/numbers.md
+@@ -1,11 +1,15 @@
+ # Consignment numbers
+ 
+-A consignment number is `C-` and a count, filled up with zeros to five digits: `C-00731`, `C-48213`.
+-Every depot counts for itself. So two depots may both have a `C-00731`, and they are different
+-consignments: a number is always that of the depot whose data it stands in, unless it is said to be
+-another's.
++A consignment number is `CN-`, the year in which it was booked and a count, filled up with zeros to six
++digits: `CN-2025-000731`, `CN-2026-048213`. Every depot counts for itself, and the count goes on from one
++year to the next. So two depots may both have a `CN-2026-048213`, and they are different consignments: a
++number is always that of the depot whose data it stands in, unless it is said to be another's.
+ 
+-A parcel's code is the number of its consignment and its position: `C-48213-02`.
++A parcel's code is the number of its consignment and its position: `CN-2026-048213-02`.
++
++Up to 0.9 a number was `C-` and the count, with zeros to five digits: `C-00731`, `C-48213`. Those are still
++taken wherever a number can be given, and stand for the new ones
++(`docs/decisions/0011-numbers-with-the-year.md`). What follows is about them.
+ 
+ People write numbers in texts. In a text, a number is ours when
+ 
+diff --git a/pyproject.toml b/pyproject.toml
+index 7230da7..d99d4f1 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1,6 +1,6 @@
+ [project]
+ name = "quay"
+-version = "0.9.0"
++version = "0.10.0"
+ requires-python = ">=3.12"
+ dependencies = ["flask>=3"]
+ 
+diff --git a/quay/archive/store.py b/quay/archive/store.py
+index d611bfe..207e375 100644
+--- a/quay/archive/store.py
++++ b/quay/archive/store.py
+@@ -6,7 +6,6 @@ from datetime import timedelta
+ 
+ from quay.calendar import STAMP
+ from quay.consignments.desk import shown
+-from quay.consignments.numbers import clean
+ from quay.errors import NotFound
+ from quay.storage.files import write
+ 
+@@ -32,14 +31,14 @@ class Archive:
+ 
+     def get(self, depot_id, number):
+         """Everything about an archived consignment, as it was on its last day."""
+-        number = clean(number)
+-        row = self.db.one(
+-            "SELECT file FROM archived WHERE depot_id = ? AND number = ?", depot_id, number
+-        )
+-        records = self._read(self.folder / row["file"]) if row else []
+-        for record in records:
+-            if record["consignment"]["number"] == number:
+-                return record
++        names = self.services.register.find(depot_id, number)
++        for name in names:
++            row = self.db.one(
++                "SELECT file FROM archived WHERE depot_id = ? AND number = ?", depot_id, name
++            )
++            for record in self.read(row["file"]) if row else ():
++                if record["consignment"]["number"] in names:
++                    return record
+         raise NotFound("it is not in the archive")
+ 
+     def _put_away(self, row):
+@@ -51,10 +50,7 @@ class Archive:
+             "history": services.history.of(row["id"]),
+         }
+         file = f"{depot_id}/{services.depots.day(depot_id)[:4]}.jsonl.gz"  # the year of today
+-        path = self.folder / file
+-        records = [*self._read(path), record]
+-        text = "".join(json.dumps(record) + "\n" for record in records)
+-        write(path, gzip.compress(text.encode()))
++        self.write(file, [*self.read(file), record])
+         self.db.run(
+             "INSERT INTO archived (depot_id, number, file) VALUES (?, ?, ?)", depot_id, number, file
+         )
+@@ -67,6 +63,12 @@ class Archive:
+         services.pages.drop(depot_id, number)
+         services.trail.record(depot_id, "quay", "consignment.archived", number)
+ 
+-    def _read(self, path):
++    def read(self, file):
++        """The records of a file, which is named as in `archived`."""
++        path = self.folder / file
+         lines = gzip.decompress(path.read_bytes()).splitlines() if path.exists() else []
+         return [json.loads(line) for line in lines]
++
++    def write(self, file, records):
++        text = "".join(json.dumps(record) + "\n" for record in records)
++        write(self.folder / file, gzip.compress(text.encode()))
+diff --git a/quay/audit/trail.py b/quay/audit/trail.py
+index 722d683..0404b60 100644
+--- a/quay/audit/trail.py
++++ b/quay/audit/trail.py
+@@ -31,10 +31,12 @@ class Trail:
+             )  # fmt: skip
+ 
+     def of(self, depot_id, subject):
+-        """The entries about a subject, oldest first."""
++        """The entries about a subject, oldest first, under all the names that it had."""
++        names = self.services.register.subjects(depot_id, subject)
+         rows = self.db.all(
+-            "SELECT * FROM audit WHERE depot_id = ? AND subject = ? ORDER BY seq",
+-            depot_id, subject,
++            f"SELECT * FROM audit WHERE depot_id = ? AND subject IN ({', '.join('?' * len(names))})"
++            " ORDER BY seq",
++            depot_id, *names,
+         )  # fmt: skip
+         return [_shown(row) for row in rows]
+ 
+diff --git a/quay/billing/invoices.py b/quay/billing/invoices.py
+index a365d5f..7560e43 100644
+--- a/quay/billing/invoices.py
++++ b/quay/billing/invoices.py
+@@ -24,6 +24,7 @@ class Invoices:
+                     raise Invalid("a line has number, text and cents")
+                 row = self.services.desk.row(actor.depot_id, line.get("number"))
+                 text = line.get("text") or f"{row['number']} to {row['to_town']}"
++                text = self.services.register.current(actor.depot_id, text)
+                 self.db.run(
+                     "INSERT INTO invoice_lines (invoice_id, number, text, cents)"
+                     " VALUES (?, ?, ?, ?)",
+diff --git a/quay/consignments/desk.py b/quay/consignments/desk.py
+index d8ef1ae..7ad6718 100644
+--- a/quay/consignments/desk.py
++++ b/quay/consignments/desk.py
+@@ -24,7 +24,9 @@ class Desk:
+             raise Invalid("a consignment needs customer and to_town")
+         now = self.services.now()
+         with self.db.transaction():
+-            number = numbers.make(self.services.depots.next_number(actor.depot_id))
++            count = self.services.depots.next_number(actor.depot_id)
++            year = self.services.depots.day(actor.depot_id, now)[:4]
++            number = numbers.make(count, year)
+             row_id = self.db.insert(
+                 "INSERT INTO consignments (depot_id, number, customer, customer_ref, email,"
+                 " to_town, weight_kg, status, booked_at, updated_at)"
+@@ -57,6 +59,7 @@ class Desk:
+             raise Invalid("detail is a text")
+         with self.db.transaction():
+             row = self.row(actor.depot_id, number)
++            detail = self.services.register.current(actor.depot_id, detail)
+             if STATUSES.index(status) < STATUSES.index(row["status"]):
+                 raise Conflict(f"{row['number']} is {row['status']} already")
+             self.db.run(
+@@ -72,13 +75,13 @@ class Desk:
+         return shown(self.row(depot_id, number))
+ 
+     def row(self, depot_id, number):
+-        row = self.db.one(
+-            "SELECT * FROM consignments WHERE depot_id = ? AND number = ?",
+-            depot_id, numbers.clean(number),
+-        )  # fmt: skip
+-        if row is None:
+-            raise NotFound(f"no consignment {number}")
+-        return row
++        for name in self.services.register.find(depot_id, number):
++            row = self.db.one(
++                "SELECT * FROM consignments WHERE depot_id = ? AND number = ?", depot_id, name
++            )
++            if row:
++                return row
++        raise NotFound(f"no consignment {number}")
+ 
+     def current(self, depot_id):
+         """Every consignment of the depot, in the order of their booking."""
+diff --git a/quay/consignments/notes.py b/quay/consignments/notes.py
+index e8028d9..e604e1d 100644
+--- a/quay/consignments/notes.py
++++ b/quay/consignments/notes.py
+@@ -14,6 +14,7 @@ class Notes:
+             raise Invalid("a note has a text")
+         with self.db.transaction():
+             row, now = self.services.desk.row(actor.depot_id, number), self.services.now()
++            text = self.services.register.current(actor.depot_id, text)
+             note_id = self.db.insert(
+                 "INSERT INTO notes (consignment_id, at, user, text) VALUES (?, ?, ?, ?)",
+                 row["id"], now, actor.name, text,
+diff --git a/quay/consignments/numbers.py b/quay/consignments/numbers.py
+index 51948e8..7d7ccfe 100644
+--- a/quay/consignments/numbers.py
++++ b/quay/consignments/numbers.py
+@@ -4,20 +4,34 @@ import re
+ 
+ from quay.errors import Invalid
+ 
+-NUMBER = re.compile(r"C-0*(\d{1,6})", re.IGNORECASE)
++NUMBER = re.compile(r"CN-(\d{4})-(\d{6})", re.IGNORECASE)
++OLD = re.compile(r"C-0*(\d{1,6})", re.IGNORECASE)
+ PARCEL = re.compile(r"(.+)-(\d\d)")
+ 
+ 
+-def make(count):
++def make(count, year):
++    return f"CN-{year}-{count:06d}"
++
++
++def old(count):
++    """The number as it was up to 0.9."""
+     return f"C-{count:05d}"
+ 
+ 
++def count(number):
++    """The consignment's own part of a number, in either form."""
++    return int(number.rpartition("-")[2])
++
++
+ def clean(text):
+-    """The number in the way that we write it: `c-731` is `C-00731`."""
+-    found = NUMBER.fullmatch(text.strip()) if isinstance(text, str) else None
++    """The number in the way that we write it, in the form that it has: `c-731` is `C-00731`."""
++    text = text.strip() if isinstance(text, str) else ""
++    if NUMBER.fullmatch(text):
++        return text.upper()
++    found = OLD.fullmatch(text)
+     if found is None:
+         raise Invalid(f"{text} is not a consignment number")
+-    return make(int(found[1]))
++    return old(int(found[1]))
+ 
+ 
+ def parcel(number, position):
+diff --git a/quay/consignments/register.py b/quay/consignments/register.py
+new file mode 100644
+index 0000000..220492a
+--- /dev/null
++++ b/quay/consignments/register.py
+@@ -0,0 +1,69 @@
++"""Which new number stands for an old one. `quay convert` fills it, so before that every text is
++left as it is (docs/decisions/0011-numbers-with-the-year.md)."""
++
++import re
++
++from quay.consignments import numbers
++from quay.errors import Invalid
++
++# docs/numbers.md says when a number in a text is ours; a line with the customer's reference is not
++MENTION = re.compile(
++    r"^Your reference: .*$|(?<![^\W_])(?<!-)C-0*(\d{1,6})(?![^\W_])", re.IGNORECASE | re.MULTILINE
++)
++KEPT = {"customer_ref", "paper"}  # the customer's own, and an issued invoice's
++
++
++class Register:
++    def __init__(self, services):
++        self.db = services.db
++
++    def add(self, depot_id, old, new):
++        self.db.run(
++            "INSERT OR IGNORE INTO former_numbers (depot_id, old, new) VALUES (?, ?, ?)",
++            depot_id, old, new,
++        )  # fmt: skip
++
++    def new(self, depot_id, old):
++        """The number that stands for an old one, or None."""
++        row = self.db.one(
++            "SELECT new FROM former_numbers WHERE depot_id = ? AND old = ?", depot_id, old
++        )
++        return row and row["new"]
++
++    def names(self, depot_id, number):
++        """What a consignment may be called in what is stored: its number and the old one."""
++        old = self.db.one(
++            "SELECT old FROM former_numbers WHERE depot_id = ? AND new = ?", depot_id, number
++        )
++        other = old["old"] if old else self.new(depot_id, number)
++        return [number, other] if other else [number]
++
++    def current(self, depot_id, text):
++        """The text with the depot's new numbers in place of its old ones."""
++
++        def renewed(found):
++            new = found[1] and self.new(depot_id, numbers.old(int(found[1])))
++            return new or found[0]
++
++        return MENTION.sub(renewed, text) if text else text
++
++    def renew(self, depot_id, value):
++        """The same for all texts of a JSON value, but not for what is kept to the letter."""
++        if isinstance(value, str):
++            return self.current(depot_id, value)
++        if isinstance(value, list):
++            return [self.renew(depot_id, item) for item in value]
++        if isinstance(value, dict):
++            return {k: v if k in KEPT else self.renew(depot_id, v) for k, v in value.items()}
++        return value
++
++    def find(self, depot_id, text):
++        """The names of the consignment that a person means, as `names` gives them."""
++        return self.names(depot_id, numbers.clean(text))
++
++    def subjects(self, depot_id, text):
++        """The same, for a text that may be the name of something else."""
++        try:
++            return self.find(depot_id, text)
++        except Invalid:
++            return [text]
+diff --git a/quay/conversions/__init__.py b/quay/conversions/__init__.py
+index 5d0f069..8ff8773 100644
+--- a/quay/conversions/__init__.py
++++ b/quay/conversions/__init__.py
+@@ -1,11 +1,12 @@
+ """Bring what is stored to the shape that this release writes (docs/upgrades.md)."""
+ 
++from quay.conversions.numbers import Numbers
+ from quay.conversions.towns import Towns
+ 
+ 
+ class Conversions:
+     def __init__(self, services):
+-        self.all = [Towns(services)]
++        self.all = [Towns(services), Numbers(services)]
+ 
+     def batches(self):
+         """Do the conversions, one after the other. Yields after each batch, when its transaction
+diff --git a/quay/conversions/numbers.py b/quay/conversions/numbers.py
+new file mode 100644
+index 0000000..6a0c519
+--- /dev/null
++++ b/quay/conversions/numbers.py
+@@ -0,0 +1,317 @@
++"""Consignment numbers have the year and six digits since 0.10: `C-48213` is `CN-2026-048213`
++(docs/decisions/0011-numbers-with-the-year.md).
++
++The register of numbers is filled first, then the consignments get theirs, then everything that has
++a copy. So what is written meanwhile from a consignment's row has the new number already, and each
++step finds by itself what still has an old one."""
++
++import csv
++import gzip
++import io
++import json
++import zlib
++from base64 import b64decode, b64encode
++from email import message_from_bytes, policy
++from urllib.parse import parse_qsl, urlencode
++
++from quay.consignments import numbers
++from quay.consignments.desk import shown
++from quay.exports.shelf import COLUMNS, ENCODING
++from quay.floor import scanlog
++from quay.storage.files import write
++
++BATCH = 100
++OLD = "C-%"  # LIKE; a new number starts with CN-
++OF_CONSIGNMENT = "(SELECT depot_id FROM consignments WHERE id = consignment_id)"
++OF_USER = "(SELECT depot_id FROM users WHERE name = user)"
++OF_INVOICE = "(SELECT depot_id FROM invoices WHERE id = invoice_id)"
++OF_SUBSCRIBER = "(SELECT depot_id FROM subscribers WHERE id = subscriber_id)"
++
++
++class Numbers:
++    def __init__(self, services):
++        self.services = services
++        self.db = services.db
++        self.data = services.config.data
++        self.register = services.register
++        self.current = services.register.current
++        self.renew = services.register.renew
++
++    def batches(self):
++        yield from self._rows("consignments", "depot_id", self._registered, f"number LIKE '{OLD}'")
++        for file in self._archive_files():
++            with self.db.transaction():
++                for record in self.services.archive.read(file):
++                    self._new_number(file.partition("/")[0], record["consignment"])
++            yield
++        yield from self._rows("consignments", "depot_id", self._consignment)
++        yield from self._rows("labels", "depot_id", self._label)
++        yield from self._rows("notes", OF_CONSIGNMENT, self._texts("text"))
++        yield from self._rows("events", OF_CONSIGNMENT, self._texts("text"))
++        yield from self._rows("revisions", OF_CONSIGNMENT, self._revision)
++        yield from self._rows("changes", "depot_id", self._json("data"))
++        yield from self._rows("loads", "depot_id", self._json("stops"))
++        yield from self._rows("watchlists", "depot_id", self._texts("numbers"))
++        yield from self._rows("views", OF_USER, self._view)
++        yield from self._rows("invoice_lines", OF_INVOICE, self._texts("number", "text"))
++        yield from self._rows("handovers", "from_depot", self._texts("their_number", "remark"))
++        yield from self._rows("imports", "depot_id", self._import)
++        yield from self._rows("deliveries", OF_SUBSCRIBER, self._delivery)
++        yield from self._rows("jobs", "depot_id", self._job)
++        yield from self._rows("messages", "depot_id", self._texts("number", "subject", "body"))
++        yield from self._rows("documents", "depot_id", self._document)
++        for row in self.db.all("SELECT * FROM messages WHERE file IS NOT NULL"):
++            yield from self._file(self.data / "mail" / row["file"], self._mail, row["depot_id"])
++        for path in self._paths("journal/*.log"):
++            yield from self._file(path, self._journal_with_tabs)
++        for path in self._paths("journal/*.jsonl.gz"):
++            yield from self._file(path, self._journal)
++        for path in self._paths("scans/*/*.log"):
++            yield from self._file(path, self._scans, path.parent.name)
++        for path in self._paths("slips/*/*.txt"):
++            with self.db.transaction():
++                self._slip(path)
++            yield
++        for file in self._archive_files():
++            with self.db.transaction():
++                self._archived(file)
++            yield
++        for row in self.db.all("SELECT * FROM exports"):
++            with self.db.transaction():
++                self._export(row)
++            yield
++        yield from self._leftovers()
++        yield from self._rows("replies", OF_USER, self._reply)
++
++    # rows
++
++    def _rows(self, table, depot, change, condition="true"):
++        """Update a table batch by batch. `depot` is SQL for the depot whose data a row is, and
++        `change` returns the row's new values by their columns."""
++        last = 0
++        while True:
++            with self.db.transaction():
++                rows = self.db.all(
++                    f"SELECT *, rowid AS place, {depot} AS depot FROM {table}"
++                    f" WHERE rowid > ? AND {condition} ORDER BY rowid LIMIT {BATCH}",
++                    last,
++                )
++                for row in rows:
++                    new = {k: v for k, v in change(row).items() if v != row[k]}
++                    if new:
++                        columns = ", ".join(f"{column} = ?" for column in new)
++                        self.db.run(
++                            f"UPDATE {table} SET {columns} WHERE rowid = ?",
++                            *new.values(), row["place"],
++                        )  # fmt: skip
++            yield
++            if len(rows) < BATCH:
++                return
++            last = rows[-1]["place"]
++
++    def _texts(self, *columns):
++        return lambda row: {name: self.current(row["depot"], row[name]) for name in columns}
++
++    def _json(self, column):
++        return lambda row: {column: self._renewed(row["depot"], row[column])}
++
++    def _renewed(self, depot, text):
++        """JSON text with new numbers. It is parsed, since in JSON a letter may stand before a
++        number that has none before it: the `n` of a new line."""
++        value = json.loads(text)
++        new = self.renew(depot, value)
++        return text if new == value else json.dumps(new)
++
++    def _new_number(self, depot, consignment):
++        """Register what a consignment is called from now on, and return it."""
++        old = consignment["number"]
++        if not old.startswith("C-"):
++            return old
++        year = self.services.depots.day(depot, consignment["booked_at"])[:4]
++        new = numbers.make(int(old.removeprefix("C-")), year)
++        self.register.add(depot, old, new)
++        return new
++
++    def _registered(self, row):
++        self._new_number(row["depot"], row)
++        return {}
++
++    def _consignment(self, row):
++        depot, new = row["depot"], self._new_number(row["depot"], row)
++        if new != row["number"]:
++            after = shown(row | {"number": new})
++            self.services.changes.add(depot, row["id"], "renamed", after)
++            self._renamed(depot, row["number"], new)
++        return {"number": new, "log": self._renewed(depot, row["log"])}
++
++    def _renamed(self, depot, old, new):
++        self.services.trail.record(
++            depot, "quay", "consignment.renamed", new, **{"from": old, "to": new}
++        )
++
++    def _label(self, row):
++        return {
++            "parcel": self.current(row["depot"], row["parcel"]),
++            "code": self._square(row["code"]),
++        }
++
++    def _square(self, square):
++        text = b64decode(square).decode()
++        return b64encode(self.current(text.split("|")[2], text).encode()).decode()
++
++    def _revision(self, row):
++        if isinstance(row["body"], str):
++            return {"body": self._renewed(row["depot"], row["body"])}
++        return {"body": self._packed(row["depot"], row["body"])}
++
++    def _packed(self, depot, body):
++        text = zlib.decompress(body).decode()
++        new = self._renewed(depot, text)
++        return body if new == text else zlib.compress(new.encode())
++
++    def _view(self, row):
++        asked = parse_qsl(row["query"], keep_blank_values=True)
++        return {"query": urlencode([(k, self.current(row["depot"], v)) for k, v in asked])}
++
++    def _import(self, row):
++        return {"rows": self._packed(row["depot"], row["rows"])}
++
++    def _delivery(self, row):
++        return {"body": self._renewed(row["depot"], row["body"])}
++
++    def _job(self, row):
++        key = self.current(row["depot"], row["key"])
++        if key != row["key"] and self.db.one("SELECT id FROM jobs WHERE key = ?", key):
++            key = None  # a machine with the previous release added it a second time
++        return {
++            "key": key,
++            "payload": self._renewed(row["depot"], row["payload"]),
++            "note": self.current(row["depot"], row["note"]),
++        }
++
++    def _document(self, row):
++        text = self.current(row["depot"], row["text"])
++        if row["kind"] == "consignment":
++            text = self.services.index.text(
++                self.db.one("SELECT * FROM consignments WHERE id = ?", row["ref"])
++            )
++        if text != row["text"]:
++            self.services.index.change(row["id"], text)
++        return {}
++
++    def _reply(self, row):
++        depot, body = row["depot"], json.loads(row["body"])
++        new = self.renew(depot, body)
++        for label in new.get("labels", ()):
++            label["code"] = self._square(label["code"])
++        if "token" in new:
++            new["token"] = self.services.links.make(*self.services.links.read(new["token"]))
++        return {
++            "path": self.current(depot, row["path"]),
++            "body": row["body"] if new == body else json.dumps(new),
++        }
++
++    # files
++
++    def _paths(self, pattern):
++        return sorted(self.data.glob(pattern))
++
++    def _file(self, path, change, *args):
++        """Rewrite one file if `change` returns other bytes for it."""
++        with self.db.transaction():
++            if path.exists():
++                before = path.read_bytes()
++                after = change(before, *args)
++                if after != before:
++                    write(path, after)
++        yield
++
++    def _mail(self, data, depot):
++        mail = message_from_bytes(data, policy=policy.default)
++        subject, body = mail["Subject"], mail.get_content()
++        new = self.current(depot, subject), self.current(depot, body)
++        if new == (subject, body):
++            return data
++        del mail["Subject"]
++        mail["Subject"] = new[0]
++        mail.set_content(new[1], cte="base64")
++        return mail.as_bytes()
++
++    def _journal_with_tabs(self, data):
++        lines = [line.split("\t") for line in data.decode().splitlines()]
++        return "".join(
++            "\t".join([at, depot, to, self.current(depot, subject)]) + "\n"
++            for at, depot, to, subject in lines
++        ).encode()
++
++    def _journal(self, data):
++        lines = [json.loads(line) for line in gzip.decompress(data).splitlines()]
++        new = [self.renew(line["depot"], line) for line in lines]
++        if new == lines:
++            return data
++        return b"".join(gzip.compress(json.dumps(line).encode() + b"\n") for line in new)
++
++    def _scans(self, data, depot):
++        records = scanlog.records(data.decode())
++        return "".join(
++            scanlog.line(*(self.current(depot, field) for field in record)) for record in records
++        ).encode()
++
++    def _slip(self, path):
++        """The old file goes last: whoever is stopped before that finds both the next time."""
++        depot = path.parent.name
++        there = path.with_name(f"{self.current(depot, path.stem)}.txt")
++        text = path.read_bytes().decode()
++        new = self.current(depot, text)
++        if there == path and new != text or there != path and not there.exists():
++            write(there, new.encode())
++        if there != path:
++            path.unlink()
++
++    def _archive_files(self):
++        rows = self.db.all("SELECT DISTINCT file FROM archived ORDER BY file")
++        return [row["file"] for row in rows]
++
++    def _archived(self, file):
++        depot = file.partition("/")[0]
++        records = self.services.archive.read(file)
++        new = self.renew(depot, records)
++        if new != records:
++            self.services.archive.write(file, new)
++        for row in self.db.all(
++            "SELECT number FROM archived WHERE file = ? AND number LIKE ?", file, OLD
++        ):
++            number = self.register.new(depot, row["number"])
++            self.db.run(
++                "UPDATE archived SET number = ? WHERE depot_id = ? AND number = ?",
++                number, depot, row["number"],
++            )  # fmt: skip
++            self._renamed(depot, row["number"], number)
++
++    def _export(self, row):
++        path = self.services.shelf.folder / row["file"]
++        if not self.services.shelf.whole(row):
++            return
++        lines = list(csv.reader(io.StringIO(path.read_bytes().decode(ENCODING), ""), delimiter=";"))
++        theirs = COLUMNS.index("customer_ref")
++        new = [
++            [v if i == theirs else self.current(row["depot_id"], v) for i, v in enumerate(line)]
++            for line in lines
++        ]
++        if new != lines:
++            out = io.StringIO()
++            csv.writer(out, delimiter=";").writerows(new)
++            data = out.getvalue().encode(ENCODING)
++            write(path, data)
++
++    def _leftovers(self):
++        """Exports that no row names any more, and pages that are made again when they are asked
++        for."""
++        with self.db.transaction():
++            named = {row["file"] for row in self.db.all("SELECT file FROM exports")}
++            for path in self._paths("exports/*"):
++                if path.name not in named:
++                    path.unlink()
++            for path in self._paths("cache/*/*"):
++                path.unlink()
++        yield
+diff --git a/quay/exports/shelf.py b/quay/exports/shelf.py
+index 15ba51d..cfcf829 100644
+--- a/quay/exports/shelf.py
++++ b/quay/exports/shelf.py
+@@ -29,14 +29,20 @@ class Shelf:
+                 writer.writerow(shown | {"last_note": notes[-1]["text"] if notes else ""})
+             data = out.getvalue().encode(ENCODING, "replace")
+             export_id = self.db.insert(
+-                "INSERT INTO exports (depot_id, file, sha256, made_at) VALUES (?, '', ?, ?)",
+-                actor.depot_id, hashlib.sha256(data).hexdigest(), self.services.now(),
++                "INSERT INTO exports (depot_id, file, sha256, made_at) VALUES (?, '', '', ?)",
++                actor.depot_id, self.services.now(),
+             )  # fmt: skip
+-            name = f"{export_id}.csv"
+-            write(self.folder / name, data)
+-            self.db.run("UPDATE exports SET file = ? WHERE id = ?", name, export_id)
++            self.put(export_id, f"{export_id}.csv", data)
+         return self.row(actor.depot_id, export_id)
+ 
++    def put(self, export_id, name, data):
++        """Write the file of an export and note its checksum."""
++        write(self.folder / name, data)
++        self.db.run(
++            "UPDATE exports SET file = ?, sha256 = ? WHERE id = ?",
++            name, _digest(data), export_id,
++        )  # fmt: skip
++
+     def row(self, depot_id, export_id):
+         row = self.db.one(
+             "SELECT id, sha256, made_at FROM exports WHERE depot_id = ? AND id = ?",
+@@ -48,9 +54,17 @@ class Shelf:
+ 
+     def read(self, depot_id, export_id):
+         """The file's bytes. One that is not as it was written is not handed out."""
+-        row = self.row(depot_id, export_id)
+-        file = self.db.one("SELECT file FROM exports WHERE id = ?", export_id)["file"]
+-        data = (self.folder / file).read_bytes()
+-        if hashlib.sha256(data).hexdigest() != row["sha256"]:
++        self.row(depot_id, export_id)
++        row = self.db.one("SELECT file, sha256 FROM exports WHERE id = ?", export_id)
++        if not self.whole(row):
+             raise Damaged("the file is not as it was written")
+-        return data
++        return (self.folder / row["file"]).read_bytes()
++
++    def whole(self, row):
++        """Whether an export's file is as it was written."""
++        path = self.folder / row["file"]
++        return path.exists() and _digest(path.read_bytes()) == row["sha256"]
++
++
++def _digest(data):
++    return hashlib.sha256(data).hexdigest()
+diff --git a/quay/floor/scans.py b/quay/floor/scans.py
+index 63e66c6..5949e3a 100644
+--- a/quay/floor/scans.py
++++ b/quay/floor/scans.py
+@@ -65,7 +65,10 @@ class Scans:
+         now = self.services.now()
+         path = self._path(depot_id, self.services.depots.day(depot_id, now))
+         path.parent.mkdir(exist_ok=True)
+-        place, remark = str(scan.get("place") or ""), str(scan.get("remark") or "")
++        current = self.services.register.current
++        place, remark = (
++            current(depot_id, str(scan.get(name) or "")) for name in ("place", "remark")
++        )
+         with path.open("a", encoding="utf-8", newline="") as file:
+             file.write(scanlog.line(parcel, place, now, remark))
+         number, position = numbers.split(parcel)
+diff --git a/quay/floor/slips.py b/quay/floor/slips.py
+index 951a524..83f70e1 100644
+--- a/quay/floor/slips.py
++++ b/quay/floor/slips.py
+@@ -16,15 +16,21 @@ class Slips:
+             raise Invalid("the slip is empty")
+         with self.db.transaction():
+             row = self.services.desk.row(actor.depot_id, number)
+-            write(self._path(row), text.encode())
++            text = self.services.register.current(actor.depot_id, text)
++            path, *others = self._paths(row)
++            write(path, text.encode())
++            for other in others:
++                other.unlink(missing_ok=True)
+             self.services.trail.record(actor.depot_id, actor.name, "slip.kept", row["number"])
+         return {"number": row["number"]}
+ 
+     def get(self, depot_id, number):
+-        path = self._path(self.services.desk.row(depot_id, number))
+-        if not path.exists():
+-            raise NotFound("there is no slip")
+-        return path.read_text(encoding="utf-8")
++        for path in self._paths(self.services.desk.row(depot_id, number)):
++            if path.exists():
++                return path.read_text(encoding="utf-8")
++        raise NotFound("there is no slip")
+ 
+-    def _path(self, row):
+-        return self.folder / row["depot_id"] / f"{row['number']}.txt"
++    def _paths(self, row):
++        """Where the slip belongs, and where it may be from before the number was converted."""
++        names = self.services.register.names(row["depot_id"], row["number"])
++        return [self.folder / row["depot_id"] / f"{name}.txt" for name in names]
+diff --git a/quay/floor/stocktakes.py b/quay/floor/stocktakes.py
+index ee8e153..d903604 100644
+--- a/quay/floor/stocktakes.py
++++ b/quay/floor/stocktakes.py
+@@ -1,5 +1,5 @@
+ """Stocktakes: what stood in the depot at a moment, for the insurance. They are kept for good, and
+-there are many, so only the counts are stored: the rest of a number is always the same."""
++there are many, so only the counts are stored: a depot gives each of them out once."""
+ 
+ import json
+ from array import array
+@@ -17,7 +17,7 @@ class Stocktakes:
+         actor.require("clerk")
+         with self.db.transaction():
+             there = [c for c in self.services.desk.current(actor.depot_id) if c["status"] == "in"]
+-            counts = [int(consignment["number"].removeprefix("C-")) for consignment in there]
++            counts = [numbers.count(consignment["number"]) for consignment in there]
+             stocktake_id = self.db.insert(
+                 "INSERT INTO stocktakes (depot_id, at, counts) VALUES (?, ?, ?)",
+                 actor.depot_id, self.services.now(), array("I", counts).tobytes(),
+@@ -30,9 +30,18 @@ class Stocktakes:
+         )
+         if row is None:
+             raise NotFound("no such stocktake")
+-        found = [numbers.make(count) for count in self._counts(row["counts"])]
++        found = [self._number(depot_id, count) for count in self._counts(row["counts"])]
+         return {"id": row["id"], "at": row["at"], "numbers": found}
+ 
++    def _number(self, depot_id, count):
++        """What the consignment with this count is called now, also when it is in the archive."""
++        return self.db.one(
++            "SELECT number FROM (SELECT depot_id, number FROM consignments"
++            " UNION ALL SELECT depot_id, number FROM archived)"
++            " WHERE depot_id = ? AND (number = ? OR number LIKE ?)",
++            depot_id, numbers.old(count), numbers.make(count, "____"),
++        )["number"]  # fmt: skip
++
+     def _counts(self, stored):
+         if isinstance(stored, str):  # as they were up to 0.4
+             return json.loads(stored)
+diff --git a/quay/handover/transfers.py b/quay/handover/transfers.py
+index 5f0fa7d..c8a557b 100644
+--- a/quay/handover/transfers.py
++++ b/quay/handover/transfers.py
+@@ -15,6 +15,7 @@ class Transfers:
+         actor.require("clerk")
+         if to_depot == actor.depot_id or not isinstance(remark, str):
+             raise Invalid("hand it over to another depot, with a text as the remark")
++        remark = self.services.register.current(actor.depot_id, remark)
+         with self.db.transaction():
+             self.services.depots.get(to_depot)
+             row = self.services.desk.row(actor.depot_id, number)
+diff --git a/quay/imports/batches.py b/quay/imports/batches.py
+index e2a67eb..17e7fd5 100644
+--- a/quay/imports/batches.py
++++ b/quay/imports/batches.py
+@@ -25,6 +25,7 @@ class Batches:
+         if not set(reader.fieldnames or ()) <= set(COLUMNS):
+             raise Invalid(f"the columns are {', '.join(COLUMNS)}")
+         rows = [{k: v for k, v in row.items() if v} | {"status": "staged"} for row in reader]
++        rows = self.services.register.renew(actor.depot_id, rows)
+         batch_id = self.db.insert(
+             "INSERT INTO imports (depot_id, state, rows) VALUES (?, 'staged', ?)",
+             actor.depot_id, _packed(rows),
+diff --git a/quay/jobs/queue.py b/quay/jobs/queue.py
+index 4607c8a..e09ce4d 100644
+--- a/quay/jobs/queue.py
++++ b/quay/jobs/queue.py
+@@ -8,13 +8,16 @@ TRIES = 3
+ class Queue:
+     def __init__(self, services):
+         self.db = services.db
++        self.register = services.register
+ 
+-    def add(self, depot_id, kind, payload, key=None):
+-        """`key` names what is done once only: a job with a key that was there before, done or
+-        not, is not added again."""
++    def add(self, depot_id, kind, payload, *keys):
++        """`keys` name what is done once only, by every name that it has: when there was a job
++        with one of them before, done or not, this one is not added. The first is kept."""
++        if any(self.db.one("SELECT id FROM jobs WHERE key = ?", key) for key in keys):
++            return
+         self.db.run(
+-            "INSERT OR IGNORE INTO jobs (depot_id, kind, key, payload) VALUES (?, ?, ?, ?)",
+-            depot_id, kind, key, json.dumps(payload),
++            "INSERT INTO jobs (depot_id, kind, key, payload) VALUES (?, ?, ?, ?)",
++            depot_id, kind, keys[0] if keys else None, json.dumps(payload),
+         )  # fmt: skip
+ 
+     def waiting(self):
+@@ -28,10 +31,11 @@ class Queue:
+         self.db.run("UPDATE jobs SET state = 'done', note = NULL WHERE id = ?", job_id)
+ 
+     def failed(self, job_id, error):
++        depot_id = self.get(job_id)["depot_id"]
+         self.db.run(
+             "UPDATE jobs SET tries = tries + 1, note = ?,"
+             " state = CASE WHEN tries + 1 < ? THEN 'waiting' ELSE 'failed' END WHERE id = ?",
+-            str(error), TRIES, job_id,
++            self.register.current(depot_id, str(error)), TRIES, job_id,
+         )  # fmt: skip
+ 
+     def troubled(self):
+diff --git a/quay/labels/printer.py b/quay/labels/printer.py
+index e5efae3..092fb9b 100644
+--- a/quay/labels/printer.py
++++ b/quay/labels/printer.py
+@@ -34,10 +34,11 @@ class Labels:
+ 
+     def get(self, depot_id, parcel):
+         number, position = numbers.split(parcel)
+-        label = self.db.one(
+-            "SELECT parcel, code FROM labels WHERE depot_id = ? AND parcel = ?",
+-            depot_id, numbers.parcel(number, position),
+-        )  # fmt: skip
+-        if label is None:
+-            raise NotFound("no such parcel")
+-        return label
++        for name in self.services.register.names(depot_id, number):
++            label = self.db.one(
++                "SELECT parcel, code FROM labels WHERE depot_id = ? AND parcel = ?",
++                depot_id, numbers.parcel(name, position),
++            )  # fmt: skip
++            if label:
++                return label
++        raise NotFound("no such parcel")
+diff --git a/quay/messaging/mailroom.py b/quay/messaging/mailroom.py
+index 02efc53..6af19fe 100644
+--- a/quay/messaging/mailroom.py
++++ b/quay/messaging/mailroom.py
+@@ -3,7 +3,6 @@
+ import json
+ from email import message_from_bytes, policy
+ 
+-from quay.consignments.numbers import clean
+ from quay.errors import NotFound
+ from quay.messaging import texts
+ 
+@@ -20,8 +19,9 @@ class Mailroom:
+         """Have the customer told, once for each status."""
+         if row["email"]:
+             payload = {"number": row["number"], "status": status, "detail": detail}
+-            key = f"notice:{row['number']}:{status}"
+-            self.services.queue.add(row["depot_id"], "notice", payload, key)
++            names = self.services.register.names(row["depot_id"], row["number"])
++            keys = [f"notice:{name}:{status}" for name in names]
++            self.services.queue.add(row["depot_id"], "notice", payload, *keys)
+ 
+     def notice(self, job):
+         payload = json.loads(job["payload"])
+@@ -36,7 +36,8 @@ class Mailroom:
+         """The depot's messages, or those about one consignment."""
+         rows = self.db.all("SELECT * FROM messages WHERE depot_id = ? ORDER BY id", depot_id)
+         if number:
+-            rows = [row for row in rows if row["number"] == clean(number)]
++            names = self.services.register.find(depot_id, number)
++            rows = [row for row in rows if row["number"] in names]
+         return [{name: row[name] for name in SHOWN} for row in rows]
+ 
+     def get(self, depot_id, message_id):
+@@ -48,12 +49,16 @@ class Mailroom:
+         return {name: row[name] for name in SHOWN} | {"body": self._body(row)}
+ 
+     def _keep(self, row, subject, body):
+-        now = self.services.now()
++        """The numbers may have been converted while the mail was sent."""
++        now, current = self.services.now(), self.services.register.current
+         with self.db.transaction():
++            number, subject, body = (
++                current(row["depot_id"], text) for text in (row["number"], subject, body)
++            )
+             message_id = self.db.insert(
+                 "INSERT INTO messages (depot_id, number, address, subject, body, sent_at)"
+                 " VALUES (?, ?, ?, ?, ?, ?)",
+-                row["depot_id"], row["number"], row["email"], subject, body, now,
++                row["depot_id"], number, row["email"], subject, body, now,
+             )  # fmt: skip
+             self.services.index.message(row["depot_id"], message_id, f"{subject}\n{body}")
+             self.services.journal.add(now, row["depot_id"], row["email"], subject, body)
+diff --git a/quay/search/index.py b/quay/search/index.py
+index c339c74..505ec16 100644
+--- a/quay/search/index.py
++++ b/quay/search/index.py
+@@ -6,10 +6,20 @@ from quay.search.words import words
+ class Index:
+     def __init__(self, services):
+         self.db = services.db
++        self.register = services.register
+ 
+     def consignment(self, row):
++        self._put(row["depot_id"], "consignment", row["id"], self.text(row))
++
++    def text(self, row):
++        """What a consignment is found by."""
+         fields = (row["number"], row["customer"], row["customer_ref"], row["to_town"])
+-        self._put(row["depot_id"], "consignment", row["id"], "\n".join(f for f in fields if f))
++        return "\n".join(field for field in fields if field)
++
++    def change(self, document_id, text):
++        self.db.run("UPDATE documents SET text = ? WHERE id = ?", text, document_id)
++        self.db.run("DELETE FROM words WHERE document_id = ?", document_id)
++        self._words(document_id, text)
+ 
+     def note(self, depot_id, note_id, text):
+         self._put(depot_id, "note", note_id, text)
+@@ -18,20 +28,27 @@ class Index:
+         self._put(depot_id, "message", message_id, text)
+ 
+     def find(self, depot_id, query):
+-        """The documents that have every word of the query, as `kind`, `id` and `text`."""
++        """The documents that have every word of the query, as `kind`, `id` and `text`. Numbers in
++        it are looked for in the form that they have now, and as they were typed."""
++        query = query or ""
++        found = self._with(query) | self._with(self.register.current(depot_id, query))
++        rows = self.db.all("SELECT * FROM documents WHERE depot_id = ? ORDER BY id", depot_id)
++        return [
++            {"kind": row["kind"], "id": row["ref"], "text": row["text"]}
++            for row in rows
++            if row["id"] in found
++        ]
++
++    def _with(self, query):
++        """The numbers of the documents that have every word of the query."""
+         found = None
+-        for word in words(query or ""):
++        for word in words(query):
+             rows = self.db.all(
+                 "SELECT document_id FROM words WHERE word >= ? AND word < ?", word, word + "~"
+             )
+             ids = {row["document_id"] for row in rows}
+             found = ids if found is None else found & ids
+-        rows = self.db.all("SELECT * FROM documents WHERE depot_id = ? ORDER BY id", depot_id)
+-        return [
+-            {"kind": row["kind"], "id": row["ref"], "text": row["text"]}
+-            for row in rows
+-            if row["id"] in (found or ())
+-        ]
++        return found or set()
+ 
+     def _put(self, depot_id, kind, ref, text):
+         self.db.run("DELETE FROM documents WHERE kind = ? AND ref = ?", kind, ref)
+@@ -39,5 +56,8 @@ class Index:
+             "INSERT INTO documents (depot_id, kind, ref, text) VALUES (?, ?, ?, ?)",
+             depot_id, kind, ref, text,
+         )  # fmt: skip
++        self._words(document_id, text)
++
++    def _words(self, document_id, text):
+         for word in words(text):
+             self.db.run("INSERT INTO words (word, document_id) VALUES (?, ?)", word, document_id)
+diff --git a/quay/search/views.py b/quay/search/views.py
+index 80658b2..d15bdc7 100644
+--- a/quay/search/views.py
++++ b/quay/search/views.py
+@@ -13,6 +13,7 @@ class Views:
+     def save(self, actor, name, q, status=None):
+         if not isinstance(name, str) or not isinstance(q, str):
+             raise Invalid("a view needs name and q")
++        q = self.services.register.current(actor.depot_id, q)
+         query = urlencode({"q": q} | ({"status": status} if status else {}))
+         view_id = self.db.insert(
+             "INSERT INTO views (user, name, query) VALUES (?, ?, ?)", actor.name, name, query
+diff --git a/quay/security/replies.py b/quay/security/replies.py
+index c7585dd..4827de1 100644
+--- a/quay/security/replies.py
++++ b/quay/security/replies.py
+@@ -8,6 +8,7 @@ from quay.errors import Conflict
+ 
+ class Replies:
+     def __init__(self, services):
++        self.services = services
+         self.db = services.db
+ 
+     def find(self, user, key, path, asked):
+@@ -15,15 +16,20 @@ class Replies:
+         row = self.db.one("SELECT * FROM replies WHERE user = ? AND key = ?", user, key)
+         if row is None:
+             return None
+-        if row["path"] != path or row["asked"] != _digest(asked):
++        same = self._current(user, row["path"]) == self._current(user, path)
++        if not same or row["asked"] != _digest(asked):
+             raise Conflict("this key was used for another request", code="key_reused")
+         return json.loads(row["body"]), row["status"]
+ 
++    def _current(self, user, value):
++        """A request is the same one when it is repeated after its number was converted."""
++        return self.services.register.renew(self.services.users.by_name(user).depot_id, value)
++
+     def keep(self, user, key, path, asked, body, status):
+         self.db.run(
+             "INSERT OR IGNORE INTO replies (user, key, path, asked, status, body)"
+             " VALUES (?, ?, ?, ?, ?, ?)",
+-            user, key, path, _digest(asked), status, json.dumps(body),
++            user, key, path, _digest(asked), status, json.dumps(self._current(user, body)),
+         )  # fmt: skip
+ 
+ 
+diff --git a/quay/services.py b/quay/services.py
+index 5aedb91..b160a16 100644
+--- a/quay/services.py
++++ b/quay/services.py
+@@ -9,6 +9,7 @@ from quay.calendar import STAMP
+ from quay.consignments.desk import Desk
+ from quay.consignments.history import History
+ from quay.consignments.notes import Notes
++from quay.consignments.register import Register
+ from quay.conversions import Conversions
+ from quay.depots import Depots
+ from quay.exports.shelf import Shelf
+@@ -58,6 +59,7 @@ class Services:
+         self.db.migrate()
+         self.depots = Depots(self)
+         self.users = Users(self)
++        self.register = Register(self)
+         self.trail = Trail(self)
+         self.replies = Replies(self)
+         self.queue = Queue(self)
+diff --git a/quay/storage/migrations/__init__.py b/quay/storage/migrations/__init__.py
+index ad37777..3fc85f3 100644
+--- a/quay/storage/migrations/__init__.py
++++ b/quay/storage/migrations/__init__.py
+@@ -10,6 +10,7 @@ from quay.storage.migrations import (
+     m06_followers,
+     m07_office,
+     m08_archive,
++    m09_former_numbers,
+ )
+ 
+ MIGRATIONS = [
+@@ -21,4 +22,5 @@ MIGRATIONS = [
+     m06_followers.STATEMENTS,
+     m07_office.STATEMENTS,
+     m08_archive.STATEMENTS,
++    m09_former_numbers.STATEMENTS,
+ ]
+diff --git a/quay/storage/migrations/m09_former_numbers.py b/quay/storage/migrations/m09_former_numbers.py
+new file mode 100644
+index 0000000..24330cb
+--- /dev/null
++++ b/quay/storage/migrations/m09_former_numbers.py
+@@ -0,0 +1,5 @@
++STATEMENTS = [
++    "CREATE TABLE former_numbers (depot_id TEXT NOT NULL, old TEXT NOT NULL, new TEXT NOT NULL,"
++    " PRIMARY KEY (depot_id, old))",
++    "CREATE INDEX former_numbers_new ON former_numbers (depot_id, new)",
++]
+diff --git a/quay/tracking/pages.py b/quay/tracking/pages.py
+index bcc442f..ae41380 100644
+--- a/quay/tracking/pages.py
++++ b/quay/tracking/pages.py
+@@ -21,7 +21,8 @@ class Pages:
+         return path.read_text(encoding="utf-8")
+ 
+     def drop(self, depot_id, number):
+-        self._path(depot_id, number).unlink(missing_ok=True)
++        for name in self.services.register.names(depot_id, number):
++            self._path(depot_id, name).unlink(missing_ok=True)
+ 
+     def _page(self, row):
+         events = self.services.history.events(row)
+diff --git a/quay/watch/lists.py b/quay/watch/lists.py
+index 9e5f01d..19f11d2 100644
+--- a/quay/watch/lists.py
++++ b/quay/watch/lists.py
+@@ -11,7 +11,7 @@ class Watchlists:
+         self.db = services.db
+ 
+     def put(self, actor, wanted):
+-        """The list is stored as `|C-00017|C-00203|`, so that `LIKE` finds a number in it."""
++        """The list is stored as `|C-00017|C-00203|`, so that a number is found as a whole."""
+         if not isinstance(wanted, list):
+             raise Invalid("numbers is a list")
+         with self.db.transaction():
+@@ -28,15 +28,18 @@ class Watchlists:
+ 
+     def tell(self, row, status):
+         """Have the users told who watch a consignment, once for each status."""
++        names = self.services.register.names(row["depot_id"], row["number"])
+         users = self.db.all(
+-            "SELECT users.name, users.email FROM watchlists JOIN users ON users.name = user"
+-            " WHERE watchlists.depot_id = ? AND numbers LIKE ? AND email IS NOT NULL",
+-            row["depot_id"], f"%|{row['number']}|%",
+-        )  # fmt: skip
++            "SELECT users.name, users.email, numbers FROM watchlists JOIN users"
++            " ON users.name = user WHERE watchlists.depot_id = ? AND email IS NOT NULL",
++            row["depot_id"],
++        )
+         for user in users:
++            if not any(f"|{name}|" in user["numbers"] for name in names):
++                continue
+             payload = {"to": user["email"], "text": f"{row['number']} is {status} now"}
+-            key = f"watch:{user['name']}:{row['number']}:{status}"
+-            self.services.queue.add(row["depot_id"], "watch", payload, key)
++            keys = [f"watch:{user['name']}:{name}:{status}" for name in names]
++            self.services.queue.add(row["depot_id"], "watch", payload, *keys)
+ 
+     def mail(self, job):
+         payload = json.loads(job["payload"])
+diff --git a/tests/test_archive.py b/tests/test_archive.py
+index 2870877..9962634 100644
+--- a/tests/test_archive.py
++++ b/tests/test_archive.py
+@@ -11,7 +11,7 @@ def test_what_was_delivered_long_ago_is_put_away(services, api, manager, clock):
+     clock.now += timedelta(days=401)
+     services.nightly.run()
+     assert api("GET", f"/consignments/{number}").status_code == 404
+-    record = api.ok("GET", "/archive/c-1")
++    record = api.ok("GET", "/archive/cn-2026-000001")
+     assert record["consignment"]["number"] == number
+     assert [note["text"] for note in record["notes"]] == ["Ring twice"]
+     assert [event["text"] for event in record["events"]] == ["in", "delivered"]
+@@ -25,9 +25,9 @@ def test_a_consignment_goes_on_from_another_depot(api, south):
+     api.book()
+     number = api.book(customer_ref="PO 7")
+     handover = api.ok("POST", f"/consignments/{number}/handover", {"depot": "south"})
+-    assert handover["their_number"] == "C-00002"
++    assert handover["their_number"] == "CN-2026-000002"
+     assert south.ok("GET", f"/handovers/{handover['id']}") == handover
+-    assert south.ok("GET", "/consignments/C-00001")["customer_ref"] == "PO 7"
++    assert south.ok("GET", "/consignments/CN-2026-000001")["customer_ref"] == "PO 7"
+     assert api.ok("GET", f"/consignments/{number}")["status"] == "out"
+ 
+ 
+diff --git a/tests/test_consignments.py b/tests/test_consignments.py
+index 5ff80fd..90e3de0 100644
+--- a/tests/test_consignments.py
++++ b/tests/test_consignments.py
+@@ -5,17 +5,21 @@ from quay.errors import Invalid
+ 
+ 
+ def test_a_depot_counts_its_consignments(api, south):
+-    assert [api.book(), api.book(), south.book()] == ["C-00001", "C-00002", "C-00001"]
++    assert [api.book(), api.book(), south.book()] == [
++        "CN-2026-000001",
++        "CN-2026-000002",
++        "CN-2026-000001",
++    ]
+     assert [c["number"] for c in api.ok("GET", "/consignments")["consignments"]] == [
+-        "C-00001",
+-        "C-00002",
++        "CN-2026-000001",
++        "CN-2026-000002",
+     ]
+ 
+ 
+ def test_a_depot_may_start_with_another_number(services, app, api):
+     services.depots.add("west", first=48213)
+     services.users.add("w", "west", "clerk", "west-token")
+-    assert type(api)(app, "west-token").book() == "C-48213"
++    assert type(api)(app, "west-token").book() == "CN-2026-048213"
+ 
+ 
+ def test_amend_keeps_what_was_before(api):
+@@ -36,13 +40,13 @@ def test_a_consignment_goes_forward_only(api):
+     assert [e["text"] for e in events] == ["in: gate 3", "out"]
+ 
+ 
+-@pytest.mark.parametrize("text", ["c-1", " C-00001 ", "C-1"])
++@pytest.mark.parametrize("text", ["cn-2026-000001", " CN-2026-000001 "])
+ def test_numbers_are_taken_as_people_type_them(api, text):
+     api.book()
+-    assert api.ok("GET", f"/consignments/{text}")["number"] == "C-00001"
++    assert api.ok("GET", f"/consignments/{text}")["number"] == "CN-2026-000001"
+ 
+ 
+-@pytest.mark.parametrize("text", ["XC-00001", "C-1x", "1", "", None])
++@pytest.mark.parametrize("text", ["XC-00001", "C-1x", "CN-26-1", "1", "", None])
+ def test_other_things_are_no_numbers(text):
+     with pytest.raises(Invalid):
+         numbers.clean(text)
+diff --git a/tests/test_conventions.py b/tests/test_conventions.py
+index 65a6440..54fdcbf 100644
+--- a/tests/test_conventions.py
++++ b/tests/test_conventions.py
+@@ -40,5 +40,5 @@ def test_a_repeated_request_is_done_once(api):
+ 
+ def test_other_depots_are_not_seen(api, south):
+     api.book()
+-    assert south("GET", "/consignments/C-00001").status_code == 404
++    assert south("GET", "/consignments/CN-2026-000001").status_code == 404
+     assert south.ok("GET", "/consignments")["consignments"] == []
+diff --git a/tests/test_floor.py b/tests/test_floor.py
+index dd519db..9c585e7 100644
+--- a/tests/test_floor.py
++++ b/tests/test_floor.py
+@@ -8,23 +8,24 @@ def test_labels_are_numbered(api):
+     number = api.book()
+     first = api.ok("POST", f"/consignments/{number}/labels", {"count": 2})["labels"]
+     [third] = api.ok("POST", f"/consignments/{number}/labels", {"count": 1})["labels"]
+-    assert [label["parcel"] for label in [*first, third]] == [f"C-00001-0{n}" for n in (1, 2, 3)]
+-    assert api.ok("GET", "/labels/c-1-03") == third
+-    assert code.read(third["code"]) == ("C-00001-03", "north", "Arl")
++    parcels = [label["parcel"] for label in [*first, third]]
++    assert parcels == [f"CN-2026-000001-0{n}" for n in (1, 2, 3)]
++    assert api.ok("GET", "/labels/cn-2026-000001-03") == third
++    assert code.read(third["code"]) == ("CN-2026-000001-03", "north", "Arl")
+ 
+ 
+ def test_scans_take_the_square_code_or_the_parcel(api):
+     number = api.book()
+     [label] = api.ok("POST", f"/consignments/{number}/labels", {"count": 1})["labels"]
+-    damaged = base64.b64encode(b"Q1|C-00001-01|north|Bex|00000000").decode()
++    damaged = base64.b64encode(b"Q1|CN-2026-000001-01|north|Bex|00000000").decode()
+     scans = [
+         {"code": label["code"], "place": "gate"},
+         {"code": label["parcel"], "place": "bay 4", "remark": "wet, but whole\n2:x,"},
+         {"code": damaged, "place": "gate"},
+-        {"code": "C-00001-09", "place": "gate"},
++        {"code": "CN-2026-000001-09", "place": "gate"},
+     ]
+     answers = api.ok("POST", "/scans", {"scans": scans})["scans"]
+-    assert answers[:2] == [{"parcel": "C-00001-01"}] * 2
++    assert answers[:2] == [{"parcel": "CN-2026-000001-01"}] * 2
+     assert [a["error"] for a in answers[2:]] == ["invalid", "not_found"]
+     seen = api.ok("GET", "/scans?day=2026-05-12")["scans"]
+     assert [(s["place"], s["remark"]) for s in seen] == [
+@@ -42,10 +43,10 @@ def test_a_load(api, south):
+     wanted = [api.book(), api.book(to_town="Bex")]
+     data = {"truck": "T 12", "leaves_on": "2026-05-13", "numbers": wanted}
+     load = api.ok("POST", "/loads", data)
+-    assert "C-00002" in str(load)
++    assert "CN-2026-000002" in str(load)
+     assert api.ok("GET", f"/loads/{load['id']}") == load
+     assert south("GET", f"/loads/{load['id']}").status_code == 404
+-    assert api("POST", "/loads", data | {"numbers": ["C-00009"]}).status_code == 404
++    assert api("POST", "/loads", data | {"numbers": ["CN-2026-000009"]}).status_code == 404
+ 
+ 
+ def test_a_delivery_slip(api):
+diff --git a/tests/test_followers.py b/tests/test_followers.py
+index 978fcdf..613a47d 100644
+--- a/tests/test_followers.py
++++ b/tests/test_followers.py
+@@ -6,7 +6,7 @@ from quay.security.signing import sign
+ def test_devices_get_what_came_after(api, south):
+     api.book()
+     [first] = api.ok("GET", "/changes")["changes"]
+-    api.ok("PATCH", "/consignments/C-1", {"to_town": "Bex"})
++    api.ok("PATCH", "/consignments/CN-2026-000001", {"to_town": "Bex"})
+     [second] = api.ok("GET", f"/changes?since={first['seq']}")["changes"]
+     assert (second["id"], second["kind"]) == (first["id"], "amended")
+     assert second["data"]["to_town"] == "Bex"
+diff --git a/tests/test_messages.py b/tests/test_messages.py
+index 1f2d3f4..86468b5 100644
+--- a/tests/test_messages.py
++++ b/tests/test_messages.py
+@@ -11,8 +11,8 @@ def test_a_customer_is_told(services, api, post):
+     number = arrive(api, customer_ref="PO 7")
+     assert services.worker.run() == 1
+     [(to, subject, body)] = post.mail
+-    assert (to, subject) == ("oz@example.org", "Consignment C-00001 is in our depot")
+-    assert "\nC-00001 is in our depot.\ngate 3\nYour reference: PO 7\n" in body
++    assert (to, subject) == ("oz@example.org", "Consignment CN-2026-000001 is in our depot")
++    assert "\nCN-2026-000001 is in our depot.\ngate 3\nYour reference: PO 7\n" in body
+     [message] = api.ok("GET", f"/messages?number={number}")["messages"]
+     assert api.ok("GET", f"/messages/{message['id']}")["body"] == body
+ 
+@@ -21,7 +21,7 @@ def test_the_journal_has_a_line(services, api, south):
+     arrive(api)
+     services.worker.run()
+     [line] = api.ok("GET", "/journal?month=2026-05")["lines"]
+-    assert line["to"] == "oz@example.org" and "C-00001" in line["subject"]
++    assert line["to"] == "oz@example.org" and "CN-2026-000001" in line["subject"]
+     assert south.ok("GET", "/journal?month=2026-05")["lines"] == []
+ 
+ 
+diff --git a/tests/test_new_numbers.py b/tests/test_new_numbers.py
+new file mode 100644
+index 0000000..46ef41a
+--- /dev/null
++++ b/tests/test_new_numbers.py
+@@ -0,0 +1,85 @@
++"""Old numbers are converted, and still taken (docs/decisions/0011-numbers-with-the-year.md)."""
++
++import json
++import zlib
++from datetime import UTC, datetime
++
++import pytest
++
++from quay.consignments import numbers
++
++
++@pytest.fixture
++def old(api, services, monkeypatch):
++    """Books a consignment as the previous release did."""
++
++    def book(customer="Ana Lind", client=api, **values):
++        with monkeypatch.context() as patch:
++            patch.setattr(numbers, "make", lambda count, year: numbers.old(count))
++            return client.book(customer, **values)
++
++    return book
++
++
++def test_the_year_is_the_depots_and_the_count_goes_on(api, south, clock):
++    clock.now = datetime(2026, 12, 31, 23, 30, tzinfo=UTC)
++    assert (api.book(), south.book()) == ("CN-2027-000001", "CN-2026-000001")
++    clock.now = datetime(2027, 6, 1, tzinfo=UTC)
++    assert api.book() == "CN-2027-000002"
++
++
++def test_each_depot_has_its_own_numbers(api, south, services, old, clock):
++    clock.now = datetime(2026, 12, 31, 23, 30, tzinfo=UTC)
++    assert old() == old(client=south) == "C-00001"
++    for client in (api, south):
++        client.ok("POST", "/consignments/C-1/notes", {"text": "As c-1"})
++    services.conversions.run()
++    assert api.ok("GET", "/consignments/c-1/notes")["notes"][0]["text"] == "As CN-2027-000001"
++    assert south.ok("GET", "/consignments/c-1/notes")["notes"][0]["text"] == "As CN-2026-000001"
++
++
++@pytest.mark.parametrize(
++    "text",
++    ["XC-00001", "C-1x", "C-000012", "C-9", "0049-00001", "B-C-1", "Your reference: C-1", "1 kg"],
++)
++def test_what_is_not_ours_stays(api, services, old, text):
++    number = old()
++    services.conversions.run()
++    api.ok("POST", f"/consignments/{number}/notes", {"text": text})
++    assert api.ok("GET", f"/consignments/{number}/notes")["notes"][0]["text"] == text
++
++
++def test_numbers_in_json_are_found_after_a_new_line(services, old, api):
++    number = old(customer_ref="C-1")
++    api.ok("POST", f"/consignments/{number}/notes", {"text": "\nC-1"}, key="k")
++    services.conversions.run()
++    [reply] = services.db.all("SELECT path, body FROM replies")
++    assert reply["path"] == "/consignments/CN-2026-000001/notes"
++    assert json.loads(reply["body"])["text"] == "\nCN-2026-000001"
++    data = json.loads(zlib.decompress(services.db.one("SELECT body FROM revisions")["body"]))
++    assert (data["number"], data["customer_ref"]) == ("CN-2026-000001", "C-1")
++    again = api.ok("POST", f"/consignments/{number}/notes", {"text": "\nC-1"}, key="k")
++    assert again["number"] == "CN-2026-000001"
++
++
++def test_devices_and_the_trail_hear_of_it_and_nobody_else(services, old, api, manager, post):
++    number = old(email="ana@example.org")
++    services.conversions.run()
++    change = api.ok("GET", "/changes?since=1")["changes"][-1]
++    assert change["data"] == api.ok("GET", f"/consignments/{number}")
++    entries = manager.ok("GET", f"/audit?subject={number}")["entries"]
++    assert [entry["subject"] for entry in entries] == ["C-00001", "CN-2026-000001"]
++    assert entries[1]["details"] == {"from": "C-00001", "to": "CN-2026-000001"}
++    assert services.trail.broken() == []
++    services.worker.run()
++    assert post.mail == [] and services.conversions.run() > 0
++    assert len(manager.ok("GET", f"/audit?subject={number}")["entries"]) == 2
++
++
++def test_a_mail_that_is_under_way_is_kept_with_the_new_number(services, old, api, post):
++    number = old(email="ana@example.org")
++    api.ok("POST", f"/consignments/{number}/status", {"status": "in"})
++    post.send = lambda *mail: services.conversions.run()
++    services.worker.run()
++    [message] = api.ok("GET", f"/messages?number={number}")["messages"]
++    assert message["subject"] == "Consignment CN-2026-000001 is in our depot"
+diff --git a/tests/test_office.py b/tests/test_office.py
+index 781af20..9c95de4 100644
+--- a/tests/test_office.py
++++ b/tests/test_office.py
+@@ -5,9 +5,9 @@ def test_an_issued_invoice_does_not_change(api):
+     number = api.book()
+     lines = [{"number": number, "cents": 1250}, {"number": number, "text": "Storage", "cents": 300}]
+     invoice = api.ok("POST", "/invoices", {"customer": "Ana Lind", "lines": lines})
+-    assert [line["text"] for line in invoice["lines"]] == ["C-00001 to Arl", "Storage"]
++    assert [line["text"] for line in invoice["lines"]] == ["CN-2026-000001 to Arl", "Storage"]
+     issued = api.ok("POST", f"/invoices/{invoice['id']}/issue")
+-    assert issued["paper"].splitlines()[2:] == ["C-00001 to Arl: 12.50", "Storage: 3.00"]
++    assert issued["paper"].splitlines()[2:] == ["CN-2026-000001 to Arl: 12.50", "Storage: 3.00"]
+     assert api("POST", f"/invoices/{invoice['id']}/issue").status_code == 409
+ 
+ 
+@@ -21,8 +21,8 @@ def test_an_import_books_and_amends(api):
+     assert {row["status"] for row in batch["rows"]} == {"staged"}
+     done = api.ok("POST", f"/imports/{batch['id']}/commit")
+     assert [(r.get("number"), r["status"]) for r in done["rows"]] == [
+-        ("C-00001", "done"),
+-        ("C-00002", "done"),
++        ("CN-2026-000001", "done"),
++        ("CN-2026-000002", "done"),
+         (None, "invalid"),
+         (None, "invalid"),
+     ]
+@@ -37,7 +37,7 @@ def test_an_export_has_a_checksum(services, api, south):
+     answer = api("GET", f"/exports/{export['id']}")
+     assert answer.headers["X-Sha256"] == hashlib.sha256(answer.data).hexdigest()
+     row = answer.data.decode("cp1252").splitlines()[1]
+-    assert row == 'C-00001;Jürgen Öz;"PO;7";Arl;;booked;Ring twice'
++    assert row == 'CN-2026-000001;Jürgen Öz;"PO;7";Arl;;booked;Ring twice'
+     assert south("GET", f"/exports/{export['id']}").status_code == 404
+     (services.config.folder("exports") / f"{export['id']}.csv").write_text("number\n")
+     assert api("GET", f"/exports/{export['id']}").get_json()["error"] == "damaged"
+diff --git a/tests/test_search.py b/tests/test_search.py
+index 79f5d39..8d77aa2 100644
+--- a/tests/test_search.py
++++ b/tests/test_search.py
+@@ -27,5 +27,5 @@ def test_a_watchlist_tells_its_user(services, api, post):
+         api.ok("POST", f"/consignments/{number}/status", {"status": "in"})
+     services.worker.run()
+     assert [(to, body) for to, _, body in post.mail] == [
+-        ("clerk@north.example.org", "C-00002 is in now")
++        ("clerk@north.example.org", "CN-2026-000002 is in now")
+     ]

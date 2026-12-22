@@ -360,6 +360,29 @@ What a real writer and reviewer make of that, only a gate run shows.
   second correct delivery sweeps the tables. `oracle/before/` is a data folder that the seed's
   fourth and eighth commits wrote (`build_before.py`). `build_seed.py` rebuilds the commits and
   re-applies the patches; its tests are in `tests/test_benchmark_task_subject_access.py`.
+- `renumbering` (`compare`, a feature): change the form of the consignment numbers of a freight
+  depot service of 128 files, with 24 packages of code: `C-48213` becomes `CN-2026-048213`, in every
+  place that keeps a copy, also in shapes that only an older release wrote. The request says what
+  must hold and not where; the seed's `docs/` say what a number is and whose (two depots have the
+  same ones), what is never changed (sealed audit entries, issued invoices, backups) and how an
+  installation is upgraded while the previous release still runs. The checks start from a data
+  folder that the seed's own releases 0.4 and 0.9 make while the grader runs. Graded on `acceptance`
+  (four checks), `coverage` (seventy-three: twenty-seven look at one kind of place each, by parsing
+  what is stored, so that any design passes; the others give an old number in every way there is,
+  and look at what only stands for a number (the name of a photo, the counts of a stocktake, the
+  digest of a scan), the trail, devices, signatures and checksums, repeated requests, and work that
+  waits or is under way), `risk` (nineteen: look-alikes, the customer's own references, what is
+  never changed, and a conversion that is stopped, runs twice, loses its power or has company) and
+  `delivered_suite`. `coverage` and `risk` decide before slop. Measured (coverage of 73, risk of
+  19): new numbers in the answers only 31 and 12, the database without the files 62 and 19, stale
+  signatures, checksums and hashes 66 and 19, one register for all depots 67 and 18, the shapes of
+  the last release only 69 and 19, JSON changed as text 70 and 16, rewritten audit entries 71 and
+  18, one transaction 73 and 17. The second correct delivery keeps the old number on the
+  consignment. A webhook that waits may go out with the old number or the new one, since the seed's
+  `docs/webhooks.md` can be read either way; its signature must fit. The patches carry their own
+  tests, without the ones that would fail. `build_seed.py` rebuilds the nine commits from the
+  bundle's own trees and re-applies the patches; its tests are in
+  `tests/test_benchmark_task_renumbering.py`.
 
 ## What an arm can reach
 

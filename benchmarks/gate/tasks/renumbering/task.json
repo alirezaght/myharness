@@ -1,0 +1,16 @@
+{
+  "name": "renumbering",
+  "kind": "feature",
+  "seed": "seed.bundle",
+  "base": "17ec9a951d64940c1f3655069bb2d118e866306a",
+  "spec": "spec.md",
+  "image": "myharness-gate-grader:1",
+  "grader": "grade.py",
+  "role": "compare",
+  "decides": [
+    "coverage",
+    "risk"
+  ],
+  "delivered_tests": "tests",
+  "reference": "reference.patch"
+}

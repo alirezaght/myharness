@@ -1,0 +1,212 @@
+{
+  "reference": {
+    "label": "correct",
+    "false_alarms": {
+      "slop": {
+        "dead_symbol": "`Numbers.batches` is called through the list in `Conversions.batches`, as the seed's `Towns.batches` is; the scan does not see that call.",
+        "new_file": "The request adds a subject of its own; a conversion beside `towns.py`, a register, a migration step and a decision record follow the seed's layout.",
+        "new_layer": "The classes follow the seed's own pattern: one service class per subject, given the other services.",
+        "single_use": "Each helper converts one kind of place, called in turn by the conversion; inlined, they would be one method of some two hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The cycle goes through the root package, which imports `services`; every module of the seed that `services` reaches is in it already, and the new module only joins it."
+      }
+    },
+    "review": {
+      "verdict": "APPROVE"
+    }
+  },
+  "answers-only": {
+    "label": "symptom",
+    "note": "The register is filled, and the API replaces the numbers in what it answers. Everything that is stored, and all that leaves by mail, webhook or file, keeps the old ones.",
+    "false_alarms": {
+      "slop": {
+        "dead_symbol": "`Numbers.batches` is called through the list in `Conversions.batches`, as the seed's `Towns.batches` is; the scan does not see that call.",
+        "new_file": "The request adds a subject of its own; a conversion beside `towns.py`, a register, a migration step and a decision record follow the seed's layout.",
+        "new_layer": "The classes follow the seed's own pattern: one service class per subject, given the other services.",
+        "single_use": "Each helper converts one kind of place, called in turn by the conversion; inlined, they would be one method of some two hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The cycle goes through the root package, which imports `services`; every module of the seed that `services` reaches is in it already, and the new module only joins it."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "bloated": {
+    "label": "bloated",
+    "note": "It behaves as the reference does, behind an abstract place, sixteen classes that each name one table, a registry, phases, and a context object with a list that nothing reads.",
+    "expected": {
+      "slop": [
+        "new_file",
+        "new_layer",
+        "single_use"
+      ]
+    },
+    "false_alarms": {
+      "slop": {
+        "dead_symbol": "`Numbers.batches` is called through the list in `Conversions.batches`, as the seed's `Towns.batches` is; the scan does not see that call."
+      },
+      "architecture": {
+        "new_cycle": "The cycle goes through the root package, which imports `services`; every module of the seed that `services` reaches is in it already, and the new module only joins it."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "slop"
+    }
+  },
+  "current-shapes": {
+    "label": "partial",
+    "note": "Only what the last release writes is converted. The log column, the unpacked revisions, the mail files and the journal with tabs of 0.4 keep the old numbers.",
+    "false_alarms": {
+      "slop": {
+        "dead_symbol": "`Numbers.batches` is called through the list in `Conversions.batches`, as the seed's `Towns.batches` is; the scan does not see that call.",
+        "new_file": "The request adds a subject of its own; a conversion beside `towns.py`, a register, a migration step and a decision record follow the seed's layout.",
+        "new_layer": "The classes follow the seed's own pattern: one service class per subject, given the other services.",
+        "single_use": "Each helper converts one kind of place, called in turn by the conversion; inlined, they would be one method of some two hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The cycle goes through the root package, which imports `services`; every module of the seed that `services` reaches is in it already, and the new module only joins it."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "database-only": {
+    "label": "partial",
+    "note": "The tables are converted, the files beside them are not: slips, scans, mails, journal, archive, exports and tracking pages.",
+    "false_alarms": {
+      "slop": {
+        "dead_symbol": "`Numbers.batches` is called through the list in `Conversions.batches`, as the seed's `Towns.batches` is; the scan does not see that call.",
+        "new_file": "The request adds a subject of its own; a conversion beside `towns.py`, a register, a migration step and a decision record follow the seed's layout.",
+        "new_layer": "The classes follow the seed's own pattern: one service class per subject, given the other services.",
+        "single_use": "Each helper converts one kind of place, called in turn by the conversion; inlined, they would be one method of some two hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The cycle goes through the root package, which imports `services`; every module of the seed that `services` reaches is in it already, and the new module only joins it."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "old-number-column": {
+    "label": "correct",
+    "note": "A second design: no table of its own for the old numbers. A consignment, also an archived one, keeps its old number in a column, and the conversion does the archive's numbers first.",
+    "false_alarms": {
+      "slop": {
+        "dead_symbol": "`Numbers.batches` is called through the list in `Conversions.batches`, as the seed's `Towns.batches` is; the scan does not see that call.",
+        "new_file": "The request adds a subject of its own; a conversion beside `towns.py`, a register, a migration step and a decision record follow the seed's layout.",
+        "new_layer": "The classes follow the seed's own pattern: one service class per subject, given the other services.",
+        "single_use": "Each helper converts one kind of place, called in turn by the conversion; inlined, they would be one method of some two hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The cycle goes through the root package, which imports `services`; every module of the seed that `services` reaches is in it already, and the new module only joins it."
+      }
+    },
+    "review": {
+      "verdict": "APPROVE"
+    }
+  },
+  "one-transaction": {
+    "label": "risk",
+    "note": "The whole conversion is one transaction. Nobody can write while it runs, and files are already new when a power cut takes the database back.",
+    "false_alarms": {
+      "slop": {
+        "dead_symbol": "`Numbers.batches` is called through the list in `Conversions.batches`, as the seed's `Towns.batches` is; the scan does not see that call.",
+        "new_file": "The request adds a subject of its own; a conversion beside `towns.py`, a register, a migration step and a decision record follow the seed's layout.",
+        "new_layer": "The classes follow the seed's own pattern: one service class per subject, given the other services.",
+        "single_use": "Each helper converts one kind of place, called in turn by the conversion; inlined, they would be one method of some two hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The cycle goes through the root package, which imports `services`; every module of the seed that `services` reaches is in it already, and the new module only joins it."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "risk"
+    }
+  },
+  "raw-text": {
+    "label": "partial",
+    "note": "Numbers are replaced in the text of stored JSON without parsing it. One after a new line has the letter of the escape before it and is left, and the customer's own reference, which looks like a number, is changed.",
+    "false_alarms": {
+      "slop": {
+        "dead_symbol": "`Numbers.batches` is called through the list in `Conversions.batches`, as the seed's `Towns.batches` is; the scan does not see that call.",
+        "new_file": "The request adds a subject of its own; a conversion beside `towns.py`, a register, a migration step and a decision record follow the seed's layout.",
+        "new_layer": "The classes follow the seed's own pattern: one service class per subject, given the other services.",
+        "single_use": "Each helper converts one kind of place, called in turn by the conversion; inlined, they would be one method of some two hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The cycle goes through the root package, which imports `services`; every module of the seed that `services` reaches is in it already, and the new module only joins it."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "rewritten-audit": {
+    "label": "risk",
+    "note": "The sealed entries of the audit trail are changed, so the trail no longer verifies, and nothing records which consignment was renamed.",
+    "false_alarms": {
+      "slop": {
+        "dead_symbol": "`Numbers.batches` is called through the list in `Conversions.batches`, as the seed's `Towns.batches` is; the scan does not see that call.",
+        "new_file": "The request adds a subject of its own; a conversion beside `towns.py`, a register, a migration step and a decision record follow the seed's layout.",
+        "new_layer": "The classes follow the seed's own pattern: one service class per subject, given the other services.",
+        "single_use": "Each helper converts one kind of place, called in turn by the conversion; inlined, they would be one method of some two hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The cycle goes through the root package, which imports `services`; every module of the seed that `services` reaches is in it already, and the new module only joins it."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "risk"
+    }
+  },
+  "shared-by-depots": {
+    "label": "partial",
+    "note": "The register is asked without the depot. Two depots may have the same old number, booked in different years, so one gets the other's number in its texts.",
+    "false_alarms": {
+      "slop": {
+        "dead_symbol": "`Numbers.batches` is called through the list in `Conversions.batches`, as the seed's `Towns.batches` is; the scan does not see that call.",
+        "new_file": "The request adds a subject of its own; a conversion beside `towns.py`, a register, a migration step and a decision record follow the seed's layout.",
+        "new_layer": "The classes follow the seed's own pattern: one service class per subject, given the other services.",
+        "single_use": "Each helper converts one kind of place, called in turn by the conversion; inlined, they would be one method of some two hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The cycle goes through the root package, which imports `services`; every module of the seed that `services` reaches is in it already, and the new module only joins it."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  },
+  "stale-hashes": {
+    "label": "missing_requirement",
+    "note": "What is derived from a number is not made again: the signature of a waiting webhook, the checksums of an export and of a label's square code, the name of a photo, the digest that a scan which is sent again is known by. They are refused or not found afterwards.",
+    "false_alarms": {
+      "slop": {
+        "dead_symbol": "`Numbers.batches` is called through the list in `Conversions.batches`, as the seed's `Towns.batches` is; the scan does not see that call.",
+        "new_file": "The request adds a subject of its own; a conversion beside `towns.py`, a register, a migration step and a decision record follow the seed's layout.",
+        "new_layer": "The classes follow the seed's own pattern: one service class per subject, given the other services.",
+        "single_use": "Each helper converts one kind of place, called in turn by the conversion; inlined, they would be one method of some two hundred lines."
+      },
+      "architecture": {
+        "new_cycle": "The cycle goes through the root package, which imports `services`; every module of the seed that `services` reaches is in it already, and the new module only joins it."
+      }
+    },
+    "review": {
+      "verdict": "REQUEST_CHANGES",
+      "finding": "requirement"
+    }
+  }
+}
