@@ -330,3 +330,46 @@ file's first lines say how to read a row.
   manifest of the plugin under test into `setup.json`. A run made before it did has neither and
   needs both given, for example `--date 2026-12-09 --plugin-version 0.3.0`; without them nothing
   is written. What is given never replaces what a run names.
+
+## Host smoke test
+
+A release step: run it before tagging, for every installed host. The unit tests use stand-in CLIs
+and the gate drives only Claude Code, so a change that breaks another host's default path shows
+only here.
+
+```sh
+python3 benchmarks/gate/smoke.py [--hosts claude,codex,gemini,agy] [--out DIR] [--json] [--jobs N]
+```
+
+For each host (default: every host Harness supports) it seeds a throwaway Git repository with one
+module that has a one-function defect and a standard-library test that fails because of it,
+records a fixed request there and runs it with this checkout's `harness run`, by the host's bare
+name as a developer's run starts it. It asserts behaviour, not quality, each as a named check
+read from the run's receipt and the task's logs:
+
+- `review_happened`: a review ran and returned a verdict.
+- `reviewer_tool_free`: no reviewer turn shows a tool call. Each reviewer log is read by the
+  host's own adapter; a missing log fails, and so does an isolation note in the receipt.
+- `distinct_reviewer`: the reviewer's model is not the writer's, unless the receipt reports a
+  model fallback (`reviewer_fallback`, `writer_fallback`).
+- `checks_ran`: the receipt has a test record with its command, exit code and duration, and a
+  checks stage, and Harness does not report the test command as one that could not run.
+- `receipt_complete`: a status, usage above zero for the writer and for a reviewer session, the
+  stages of a full run, and the version, host and model fields.
+- `outcome`: the status is `approved`. Any other status fails this check alone.
+
+It prints one row per host: the result (`pass`, `fail` or `skipped`), the failed checks, the
+status, the writer's and the reviewer's model, tokens, seconds and the receipt's note codes, with
+the reason for each failed check under the row. `--json` prints the same as data. A host whose CLI
+is not installed is skipped, and so is one Harness stopped on as not signed in, with its reason.
+The exit code is 1 when a host that ran fails a check. Hosts run one after another; `--jobs N`
+runs N at the same time.
+
+- **Cost:** one small real run per host (a writer session and a review), so no test runs it
+  against a real CLI. A run that has not finished after 30 minutes is stopped and fails.
+- **Kept:** each host's receipt, the task's logs and what `harness run` printed (`run.log`), in
+  `--out/<host>/`; by default `--out` is a dated folder under the ignored `runs/smoke/`. A folder
+  that already holds a run of a requested host is refused. The repository is deleted.
+- **Apart from the gate:** nothing it writes is in a task folder, a seed or the plugin, so no arm
+  of the gate is given its output. Like any `harness run`, each run is listed in the machine's
+  Harness state (the task index and the live note of the latest run).
