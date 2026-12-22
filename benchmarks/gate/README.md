@@ -66,6 +66,41 @@ A label says what the patch is, not what the detectors print. Record a miss or f
 reason. Do not tune it away by changing the label or the expected kinds. When a detector change
 fixes one, move the kind out of `misses` or `false_alarms`. Arms never see `expect.json`.
 
+## Reviewer calibration
+
+`eval_reviewer.py` measures the reviewer on its own: whether it returns the `review` each
+`expect.json` entry records. It applies each labelled patch to a clone of the task's seed, commits
+it, and reviews that commit the way a run reviews its capture: the same model-free signals, the
+same packet (context, signal sections, diff), the same tool-less session with its isolation check,
+and the same reading of the reply. No writer runs, so the writer's CHANGE block is empty in every
+packet, and no test command is named.
+
+```sh
+uv run python benchmarks/gate/eval_reviewer.py --host claude          # every labelled patch
+uv run python benchmarks/gate/eval_reviewer.py --host codex --cases stale-cache/client-retry
+```
+
+`--host`, `--executable`, `--reviewer-model` and `--reviewer-effort` choose the reviewer, with the
+defaults a run uses on that host. `--tasks` and `--cases task/patch,...` choose the patches.
+`--without SECTION` (repeatable: `context`, `slop`, `risk`, `coordination`, `architecture`,
+`test_quality`) leaves that section out of the packet, to see what it changes. `--jobs` is how many
+cases are reviewed at the same time (default 4). `--json` prints the report as data.
+
+A case is correct when the verdict matches and, for a rejection, a finding has the expected kind:
+`cause`, `requirement` and `risk` are the reviewer's kinds of the same name, and `slop` is a
+`remove` or `reuse` finding. Each row gives the expected and actual review, tokens and seconds.
+The totals count correct approvals and rejections, wrong approvals (a patch that should be rejected
+was approved), wrong rejections (a correct lean fix was rejected), rejections for the wrong reason
+(no finding of the expected kind), and failed cases (no verdict). The answer to the coordination
+check is shown beside the verdict and is not scored. The prompts, the raw replies and
+`scores.json` are kept under `--out` (default: a dated folder in the ignored `runs/`).
+
+It costs one reviewer call per labelled case, and a second only when the review path itself asks
+again (a reply without a verdict, a model that is unavailable); such a case is noted. Run it at a
+release for each host pair, and before and after a change to the reviewer's packet or checklist.
+It is a measurement, not a gate: it exits 0 when every case got a verdict, whatever the scores, and
+it is not a repeat of the gate's arms. No arm is given `expect.json` or this output.
+
 ## End-to-end gate
 
 The release gate for Harness. It compares plain direct use of the model with `/harness`, run through
