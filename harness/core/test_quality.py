@@ -11,7 +11,7 @@ to the reviewer (never hard blocks):
 import ast
 import re
 
-from . import context, coordination
+from . import context, coordination, untrusted
 from . import files as classify
 from .coordination import added_lines
 
@@ -179,5 +179,6 @@ def reviewer_section(sigs):
         return ""
     return (
         "## Test quality signals (Harness, from the diff)\n"
-        "Each is a question for you, not a finding.\n\n" + evidence(sigs, SECTION_LIMIT)
+        "Each is a question for you, not a finding.\n\n"
+        + untrusted.data(evidence(sigs, SECTION_LIMIT))
     )

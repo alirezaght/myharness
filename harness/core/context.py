@@ -33,7 +33,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from . import checks, polyglot
+from . import checks, polyglot, untrusted
 from . import files as classify
 from .capture import git
 
@@ -1210,9 +1210,18 @@ def verified(store, repo, commit, paths):
 
 # -- packets ------------------------------------------------------------------------------------
 class _Budget:
-    def __init__(self, chars):
-        self.left = chars
+    """A packet's text: `header`, then one data block whose markers count against `chars`."""
+
+    def __init__(self, chars, header):
+        self.header = header
+        self.left = chars - len(f"{header}\n{untrusted.data('')}")
         self.lines = []
+
+    def text(self):
+        if not self.lines:
+            return ""
+        body = "\n".join(self.lines).strip()
+        return f"{self.header}\n{untrusted.data(body)}"
 
     def add(self, line):
         if len(line) + 1 > self.left:
@@ -1335,8 +1344,7 @@ def writer_packet(store, repo, commit, request, task=None, budget=WRITER_BUDGET,
         return "", dict(
             chars=0, symbols=0, tests=0, memory=0, index_seconds=g.seconds, parsed=g.parsed
         )
-    b = _Budget(budget)
-    b.add(HEADER.format(commit=commit[:10]))
+    b = _Budget(budget, HEADER.format(commit=commit[:10]))
     b.section("Most related code:", [_symbol_line(g, g.by_id[i]) for i in code], budget * 0.45)
     b.section("Sibling conventions:", sibling_conventions(g, files), budget * 0.1)
     b.section("Inferred test candidates:", [f"- {t.cite()} {t.qual}" for t in tests], budget * 0.2)
@@ -1354,7 +1362,7 @@ def writer_packet(store, repo, commit, request, task=None, budget=WRITER_BUDGET,
         "Files often changed together:",
         [f"- {o} (with {f}, {n} commits)" for (f, o), n in related.most_common(4)],
     )
-    text = "\n".join(b.lines)
+    text = b.text()
     return text, dict(
         chars=len(text),
         symbols=len(code),
@@ -1529,7 +1537,7 @@ def evidence(g, base, items, budget=EVIDENCE_BUDGET):
     changed = changed_lines(g.repo, base, g.commit)
     wanted = [(item, *_places(g, item[:1200], changed)) for item in items[:24]]
     sources = cited_sources(g.repo, g.commit, [p for _, places, _ in wanted for p, _ in places])
-    b = _Budget(budget)
+    b = _Budget(budget, "")  # review.follow_up puts the block around it
     shown, served, refused = defaultdict(set), [], {}
     for item, places, never_read in wanted:
         refused |= never_read
@@ -1664,8 +1672,7 @@ def reviewer_packet(
             index_seconds=g.seconds,
             parsed=g.parsed,
         )
-    b = _Budget(budget)
-    b.add(HEADER.format(commit=commit[:10]))
+    b = _Budget(budget, HEADER.format(commit=commit[:10]))
     before = b.left
     shown = defaultdict(set)
     for snippet in b.section(
@@ -1708,7 +1715,7 @@ def reviewer_packet(
         "Decisions and findings from earlier tasks on these files:",
         [_memory_line(m) for m in memory],
     )
-    text = "\n".join(b.lines)
+    text = b.text()
     return text, dict(
         chars=len(text),
         recheck_chars=focus_chars,

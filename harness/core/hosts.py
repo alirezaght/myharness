@@ -13,7 +13,8 @@ Every agent Harness starts gets only what its role needs:
 - for a Claude writer, deny rules on the user's key and login files and on push-like commands.
 
 Only adapters with an enforceable packet-only mode can run reviewers. See docs/reviewers.md.
-Shell file reads by writers rely on optional OS sandboxing (MYHARNESS_TEST_SANDBOX=1).
+Check commands run in an OS sandbox that hides the credential folders (checks.resolve_sandbox);
+the writer's own shell does not.
 
 Outward actions (issues, pushes, releases) are left to the developer's own session.
 """

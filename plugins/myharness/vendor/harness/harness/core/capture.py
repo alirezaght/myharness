@@ -12,8 +12,11 @@ import tempfile
 from pathlib import Path
 
 from . import files as classify
+from . import untrusted
 from .stops import Stop
 
+# Characters of diff in one review packet; the data block around it counts against them.
+DIFF_LIMIT = 60_000 - len(untrusted.data(""))
 # What points Git at one repository; a command meant for a check copy must not inherit it.
 LOCAL_GIT_ENV = frozenset(
     "GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY "
@@ -262,7 +265,7 @@ def _file_diff(repo, base, commit, path):
     )
 
 
-def review_diff(repo, base, commit, limit=60000):
+def review_diff(repo, base, commit, limit=DIFF_LIMIT):
     """(text, complete): the diff a reviewer reads, prioritized production-first. Lockfiles and
     generated/snapshot files are summarized, not shown, so they cannot crowd the code out;
     `complete` is False when the rest still exceeds `limit`."""
@@ -275,7 +278,7 @@ def review_diff(repo, base, commit, limit=60000):
     return text[:limit] + "\n[diff truncated: the rest was not shown]\n", False
 
 
-def review_diff_batches(repo, base, commit, limit=60000, max_batches=4):
+def review_diff_batches(repo, base, commit, limit=DIFF_LIMIT, max_batches=4):
     """Split a large diff into prioritized bounded batches so every file is reviewed (#317).
 
     Returns `(batches, complete)` where each batch is `(paths, diff_text)`. For diffs that fit in

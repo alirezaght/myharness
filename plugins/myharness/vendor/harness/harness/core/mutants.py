@@ -25,7 +25,7 @@ from pathlib import Path
 from . import files as classify
 from . import polyglot
 from .capture import git
-from .checks import frozen_copy, inside, run_tests
+from .checks import frozen_copy, inside, resolve_sandbox, run_tests
 
 LIMIT = 24
 TEST_PATH = classify.TEST
@@ -377,6 +377,7 @@ def run(
     baseline_seconds=None,
     targeted=None,
     changed=None,
+    sandbox=None,
 ):
     """Run the tests against each mutant, reusing one frozen copy per worker (#327).
 
@@ -388,6 +389,7 @@ def run(
     workers = workers or max(1, min(8, (os.cpu_count() or 2) // 2))
     limit = int(5 * (baseline_seconds or 60) + 60)
     targeted = targeted or {}
+    sandbox = sandbox or resolve_sandbox(repo)[0]
 
     with ExitStack() as stack:
         pool_copies = queue.Queue()
@@ -407,11 +409,11 @@ def run(
                 try:
                     target_file.write_text(source)
                     for _ in range(repeats):
-                        res = run_tests(cmd, tree, repo, timeout=limit)
+                        res = run_tests(cmd, tree, repo, timeout=limit, sandbox=sandbox)
                         if not res["passed"]:
                             # Exit 5 in pytest means no tests collected; fall back to full command.
                             if cmd != command and res["exit"] == 5:
-                                res = run_tests(command, tree, repo, timeout=limit)
+                                res = run_tests(command, tree, repo, timeout=limit, sandbox=sandbox)
                                 if not res["passed"]:
                                     return False
                             else:

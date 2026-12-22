@@ -22,7 +22,7 @@ from pathlib import Path, PurePosixPath
 
 from . import files as classify
 from .capture import LOCAL_GIT_ENV, git, materialize
-from .hosts import agent_env
+from .hosts import DOCKER_OPT_IN, agent_env
 
 TAIL = 4000
 # Ignored folders that hold mutable state, build outputs, or IDE/agent metadata; each copy gets
@@ -205,6 +205,7 @@ _SENSITIVE_HOME_DIRS = (
     ".gnupg",
 )
 _SENSITIVE_HOME_FILES = (".netrc",)
+_DENIED = re.compile(r"operation not permitted|permission denied|EPERM|EACCES", re.IGNORECASE)
 
 
 def reported_command(reply):
@@ -743,40 +744,133 @@ def inside(tree, path):
     return target.is_relative_to(Path(tree).resolve())
 
 
-def _seatbelt_profile(home):
-    """macOS Seatbelt profile denying credential dirs and non-loopback network (#325)."""
+def _protected(level):
+    """(relative path, resolved path, is a folder) of what checks at `level` may not read. With the
+    Docker opt-in the floor leaves the Docker client's folder readable."""
+    docker = level == "floor" and os.environ.get(DOCKER_OPT_IN) == "1"
+    home = Path.home()
+    return [
+        (rel, (home / rel).resolve(), rel in _SENSITIVE_HOME_DIRS)
+        for rel in (*_SENSITIVE_HOME_DIRS, *_SENSITIVE_HOME_FILES)
+        if not (docker and rel == ".docker")
+    ]
+
+
+def _repo_inside(level, repo):
+    """(protected folder, repo) when the checkout itself lies inside a protected folder (a host's
+    worktrees): the copy links its dependency folders, so the floor leaves the checkout readable."""
+    if level != "floor" or repo is None:
+        return None
+    repo = Path(repo).resolve()
+    for _, path, _ in _protected(level):
+        if path in repo.parents:
+            return path, repo
+    return None
+
+
+def _seatbelt_profile(level, repo=None):
+    """macOS Seatbelt profile: no credential reads, and at `full` no non-loopback network (#325)."""
+
+    def rule(verb, kind, path):
+        escaped = str(path).replace("\\", "\\\\").replace('"', '\\"')
+        return f'({verb} ({kind} "{escaped}"))'
+
     lines = ["(version 1)", "(allow default)"]
-    for rel in _SENSITIVE_HOME_DIRS:
-        p = str((home / rel).resolve()).replace("\\", "\\\\").replace('"', '\\"')
-        lines.append(f'(deny file-read* (subpath "{p}"))')
-    for rel in _SENSITIVE_HOME_FILES:
-        p = str((home / rel).resolve()).replace("\\", "\\\\").replace('"', '\\"')
-        lines.append(f'(deny file-read* (literal "{p}"))')
-    lines.append("(deny network-outbound)")
-    lines.append('(allow network-outbound (remote ip "localhost:*"))')
-    lines.append('(allow network-outbound (remote ip "127.0.0.1:*"))')
-    lines.append('(allow network-outbound (remote ip "[::1]:*"))')
-    lines.append("(allow network-outbound (remote unix-socket))")
+    for _, path, folder in _protected(level):
+        lines.append(rule("deny file-read*", "subpath" if folder else "literal", path))
+    if inside_protected := _repo_inside(level, repo):
+        folder, repo = inside_protected
+        lines.append(rule("allow file-read*", "subpath", repo))
+        # Tools resolve a path by looking at each of its parents.
+        for parent in (p for p in repo.parents if p.is_relative_to(folder)):
+            lines.append(rule("allow file-read-metadata", "literal", parent))
+    # macOS refuses setuid programs in a sandbox; test suites that manage processes need `ps`.
+    lines.append('(allow process-exec (with no-sandbox) (literal "/bin/ps"))')
+    if level == "full":
+        lines.append("(deny network-outbound)")
+        # `localhost` covers 127.0.0.1 and ::1; a profile that names an address is rejected.
+        lines.append('(allow network-outbound (remote ip "localhost:*"))')
+        lines.append("(allow network-outbound (remote unix-socket))")
     return "\n".join(lines) + "\n"
 
 
-def sandbox_argv(command, env=None):
-    """Wrap `command` in an OS sandbox when enabled via `MYHARNESS_TEST_SANDBOX=1` (#325)."""
+def sandbox_level(env=None):
+    """The level `MYHARNESS_TEST_SANDBOX` asks for: `1` full, `0` none, otherwise the floor."""
     source = os.environ if env is None else env
-    if source.get(SANDBOX_ENV) != "1":
-        return ["bash", "-c", command]
+    return {"1": "full", "0": "none"}.get(source.get(SANDBOX_ENV, ""), "floor")
+
+
+def sandbox_argv(command, env, repo=None):
+    """`command` wrapped in the OS sandbox for the resolved setting in `env`: `1` for the full
+    profile (#325), `floor` for the credential reads only (#380), anything else for none."""
+    level = {"1": "full", "floor": "floor"}.get(env.get(SANDBOX_ENV))
+    plain = ["bash", "-c", command]
+    if not level:
+        return plain
     if sys.platform == "darwin" and shutil.which("sandbox-exec"):
-        profile = _seatbelt_profile(Path.home())
-        return ["sandbox-exec", "-p", profile, "bash", "-c", command]
+        return ["sandbox-exec", "-p", _seatbelt_profile(level, repo), *plain]
     if sys.platform.startswith("linux") and shutil.which("bwrap"):
-        home = Path.home()
-        argv = ["bwrap", "--dev-bind", "/", "/", "--unshare-net"]
-        for rel in _SENSITIVE_HOME_DIRS:
-            p = home / rel
-            if p.exists():
-                argv += ["--tmpfs", str(p)]
-        return [*argv, "bash", "-c", command]
-    return ["bash", "-c", command]
+        argv = ["bwrap", "--dev-bind", "/", "/"]
+        if level == "full":
+            argv.append("--unshare-net")
+        for _, path, folder in _protected(level):
+            if folder and path.is_dir():
+                argv += ["--tmpfs", str(path)]
+            elif not folder and path.is_file():
+                argv += ["--ro-bind", os.devnull, str(path)]
+        if inside_protected := _repo_inside(level, repo):
+            argv += ["--dev-bind", str(inside_protected[1]), str(inside_protected[1])]
+        return [*argv, *plain]
+    return plain
+
+
+def _wrap(command, level, repo):
+    return sandbox_argv(command, {SANDBOX_ENV: "1" if level == "full" else level}, repo)
+
+
+def resolve_sandbox(repo=None):
+    """(level, reason): the level the checks can run at. When the sandbox asked for cannot start
+    (no platform tool, or already inside a sandbox) that is `none`, with the reason."""
+    level = sandbox_level()
+    if level == "none":
+        return level, None
+    argv = _wrap("exit 0", level, repo)
+    if argv[0] == "bash":
+        tool = {"darwin": "sandbox-exec", "linux": "bwrap"}.get(sys.platform)
+        missing = f"{tool} is not installed" if tool else f"no OS sandbox on {sys.platform}"
+        return "none", missing
+    try:
+        probe = subprocess.run(
+            argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "none", f"{argv[0]}: {type(exc).__name__}"
+    if probe.returncode:
+        return "none", probe.stderr.strip()[-200:] or f"{argv[0]} exited {probe.returncode}"
+    return level, None
+
+
+def denied_reads(output, level, repo=None):
+    """What the sandbox kept a failing command from, as its output shows it: the protected paths it
+    could not read, and a sandbox of its own that a tool could not start inside this one."""
+    if level == "none":
+        return []
+    denied = _DENIED
+    if sys.platform.startswith("linux"):  # bwrap hides a folder instead of refusing the read
+        denied = re.compile(f"{_DENIED.pattern}|no such file or directory|ENOENT", re.IGNORECASE)
+    lines = [ln for ln in _ANSI.sub("", output or "").splitlines() if denied.search(ln)]
+    if _repo_inside(level, repo):
+        for root in {str(repo), str(Path(repo).resolve())}:
+            lines = [ln.replace(root, "") for ln in lines]
+    found = []
+    for rel, path, _ in _protected(level):
+        spellings = {str(Path.home() / rel), str(path), f"~/{rel}"}
+        named = re.compile(f"(?:{'|'.join(map(re.escape, spellings))})(?![\\w-]|\\.\\w)")
+        if any(named.search(ln) for ln in lines):
+            found.append(f"~/{rel}")
+    if any("sandbox_apply" in ln for ln in lines):
+        found.append("a tool's own sandbox")
+    return found
 
 
 def _kill_group(proc):
@@ -789,13 +883,14 @@ def _kill_group(proc):
             pass
 
 
-def run_tests(command, tree, repo, timeout=900):
-    """Run `command` in `tree`. Paths naming the original checkout are pointed at the copy."""
+def run_tests(command, tree, repo, timeout=900, sandbox=None):
+    """Run `command` in `tree`. Paths naming the original checkout are pointed at the copy.
+    `sandbox` is the level the run resolved (resolve_sandbox); None resolves it here."""
+    sandbox = sandbox or resolve_sandbox(repo)[0]
     command = command.replace(str(Path(repo).resolve()), str(tree))
-    sandbox_on = os.environ.get(SANDBOX_ENV) == "1"
     env = {k: v for k, v in agent_env().items() if k not in LOCAL_GIT_ENV}
     env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(tree))
-    argv = sandbox_argv(command, {SANDBOX_ENV: "1"} if sandbox_on else {})
+    argv = _wrap(command, sandbox, repo)
     start = time.time()
     proc = subprocess.Popen(
         argv,
@@ -831,6 +926,8 @@ def run_tests(command, tree, repo, timeout=900):
         tail=output[-TAIL:],
         failed=failed_tests(output),
         ran=tests_ran(output, code),
+        sandbox=sandbox,
+        denied=denied_reads(output, sandbox, repo) if code else [],
     )
 
 

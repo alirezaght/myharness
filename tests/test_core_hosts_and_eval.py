@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from harness.core import checks, cli, executor, hosts, progress
+from harness.core import checks, cli, executor, hosts, progress, untrusted
 from harness.core.store import Store
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -565,7 +565,7 @@ def test_cross_host_reviewer_and_default_writer_fallback(tmp_path, monkeypatch, 
         result["base"],
         result["commit"],
     )
-    assert captured_diff and packet_diff.startswith(captured_diff + "\n\n")
+    assert captured_diff and packet_diff.startswith(untrusted.data(captured_diff + "\n") + "\n\n")
 
     # Background worker forwarding preserves --reviewer-host / --reviewer-executable
     from types import SimpleNamespace

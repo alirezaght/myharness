@@ -17,7 +17,7 @@ import re
 from collections import defaultdict, deque
 from pathlib import PurePosixPath
 
-from . import context
+from . import context, untrusted
 from . import files as classify
 from .coordination import added_lines
 
@@ -317,5 +317,6 @@ def reviewer_section(sigs):
         return ""
     return (
         "## Architecture & boundary signals (Harness, from the diff)\n"
-        "Each is a question for you, not a finding.\n\n" + evidence(sigs, SECTION_LIMIT)
+        "Each is a question for you, not a finding.\n\n"
+        + untrusted.data(evidence(sigs, SECTION_LIMIT))
     )

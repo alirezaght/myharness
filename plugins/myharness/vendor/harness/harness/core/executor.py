@@ -36,6 +36,7 @@ from . import (
     risk,
     slop,
     test_quality,
+    untrusted,
 )
 from . import files as classify
 from .hosts import REVIEWER_MODEL, WRITER_MODEL, Session
@@ -351,6 +352,7 @@ class Run:
         self.scans = {}
         self._graphs = {}  # commit -> Graph, cached per run (#321)
         self._fingerprints = {}  # Git blob and line range, shared across corrections
+        self.sandbox = None  # the level its checks run at, resolved once per run (#380)
         self.base_runs = {}  # command -> its result on the base commit, run once per run (#373)
         self.context_stats = dict(writer=None, reviewers=[], remembered=0)
         self.progress_meta = dict(
@@ -450,6 +452,17 @@ class Run:
                 by_file[m.path] = sorted({t.path for t in tests})
         return by_file
 
+    def run_check(self, command, tree):
+        """Run one check command at the sandbox level this run resolved once (#380)."""
+        return checks.run_tests(command, tree, self.repo, sandbox=self.sandbox_level())
+
+    def sandbox_level(self):
+        if self.sandbox is None:
+            self.sandbox, reason = checks.resolve_sandbox(self.repo)
+            if reason:
+                self.note(Stop("checks_sandbox_unavailable", reason))
+        return self.sandbox
+
     def _against_base(self, base, command, outcome, changed):
         """Run `command` on `base`, once per run, as the control for a failing check (#373).
 
@@ -458,7 +471,7 @@ class Run:
         """
         if command not in self.base_runs:
             with checks.frozen_copy(self.repo, base, changed=changed) as tree:
-                self.base_runs[command] = checks.run_tests(command, tree, self.repo)
+                self.base_runs[command] = self.run_check(command, tree)
         on_base = outcome["base"] = self.base_runs[command]
         on_base_failed = {_normalize_tail(t) for t in on_base["failed"]}
         outcome["new_failures"] = [
@@ -477,18 +490,20 @@ class Run:
         started = time.monotonic()
         tests = evidence = None
         if verified:
-            evidence = dict(command=verification, exit=0, passed=True, source="writer")
+            evidence = dict(
+                command=verification, exit=0, passed=True, source="writer", sandbox="none"
+            )
         if command or (verification and not verified):
             with checks.frozen_copy(self.repo, commit, changed=changed) as tree:
                 if verification and not verified:
-                    evidence = checks.run_tests(verification, tree, self.repo)
+                    evidence = self.run_check(verification, tree)
                 if command:
-                    tests = checks.run_tests(command, tree, self.repo)
+                    tests = self.run_check(command, tree)
                     if tests.get("env_error") and not tests.get("container"):
                         for alternative in fallbacks:
                             if alternative == command:
                                 continue
-                            alt_tests = checks.run_tests(alternative, tree, self.repo)
+                            alt_tests = self.run_check(alternative, tree)
                             if alt_tests.get("env_error") and not alt_tests.get("container"):
                                 continue
                             self.note(
@@ -499,6 +514,9 @@ class Run:
                             )
                             command, tests = alternative, alt_tests
                             break
+        denied = [d for o in (tests, evidence) if o for d in o.get("denied", ())]
+        if denied:
+            self.note(Stop("checks_sandbox_denied", ", ".join(dict.fromkeys(denied))))
         result = dict(
             tests=tests, verification=evidence, mutants=None, unverified=[], command=command
         )
@@ -527,6 +545,7 @@ class Run:
                         baseline_seconds=tests["seconds"],
                         targeted=targeted,
                         changed=changed,
+                        sandbox=self.sandbox_level(),
                     )
                 except (OSError, subprocess.SubprocessError) as exc:
                     self.note(Stop("mutants_failed", f"{type(exc).__name__}: {exc}"[:300]))
@@ -1356,6 +1375,7 @@ class Run:
                 self.note(Stop("no_test_command"))
             sent, findings, sources, kinds = findings, [], [], []
             failed_check = None
+            marked = {}  # a finding that quotes output -> its text for the writer, output marked
             if evidence and evidence["passed"]:
                 pending_verification = None
             for source, label, outcome in (
@@ -1365,7 +1385,7 @@ class Run:
                 if not outcome or outcome["passed"]:
                     continue
                 tail, on_base = outcome["tail"], outcome.get("base")
-                found = None
+                found = None  # Harness's words and the output they quote, in turn
                 if source == "tests" and outcome.get("container"):
                     code = "checks_container_unreachable"
                 elif outcome.get("env_error"):
@@ -1392,7 +1412,8 @@ class Run:
                         found = (
                             f"The {label} fails after your change the same way it fails on the "
                             f"base commit (`{outcome['command']}`). If your change was meant to "
-                            f"fix it, it has not:\n{tail[-2000:]}"
+                            "fix it, it has not:\n",
+                            tail[-2000:],
                         )
                 else:
                     code = "tests_failed" if source == "tests" else "verification_failed"
@@ -1402,25 +1423,31 @@ class Run:
                         shown = [ln for ln in tail.splitlines() if any(t in ln for t in new)]
                         found = (
                             f"The {label} has {len(new)} new failing test(s) on your change "
-                            f"(`{outcome['command']}`): {', '.join(new[:20])}. "
-                            f"{len(outcome['failed']) - len(new)} other failure(s) also occur "
-                            "on the base commit, before your change.\n" + "\n".join(shown)[-2000:]
+                            f"(`{outcome['command']}`): ",
+                            ", ".join(new[:20]),
+                            f". {len(outcome['failed']) - len(new)} other failure(s) also occur "
+                            "on the base commit, before your change.\n",
+                            "\n".join(shown)[-2000:],
                         )
                     elif on_base and not on_base["passed"]:
                         found = (
                             f"The {label} fails on your change (`{outcome['command']}`); it also "
-                            "fails on the base commit, differently. The end of the base output:\n"
-                            f"{on_base['tail'][-1000:]}\nOn your change:\n{tail[-2000:]}"
+                            "fails on the base commit, differently. The end of the base output:\n",
+                            on_base["tail"][-1000:],
+                            "\nOn your change:\n",
+                            tail[-2000:],
                         )
                     else:
                         found = (
-                            f"The {label} fails on your change (`{outcome['command']}`):\n"
-                            f"{tail[-2000:]}"
+                            f"The {label} fails on your change (`{outcome['command']}`):\n",
+                            tail[-2000:],
                         )
                 if found:
                     if source == "verification":
                         pending_verification = verification
-                    findings.append(found)
+                    text = "".join(found)
+                    marked[text] = untrusted.data_parts(found)
+                    findings.append(text)
                     sources.append(source)
                 self.note(Stop(code, tail[-300:]))
             if checked and checked["mutants"]:
@@ -1452,12 +1479,13 @@ class Run:
                 and self.ownership == "coordination"
                 and not outside
             ):
-                findings.append(
-                    COORDINATION_FINDING.format(
-                        keys=", ".join(self.coordination["keys"]) or "a side channel",
-                        evidence=coordination.evidence(self.coordination),
-                    )
+                keys = ", ".join(self.coordination["keys"]) or "a side channel"
+                cited = coordination.evidence(self.coordination)
+                text = COORDINATION_FINDING.format(keys=keys, evidence=cited)
+                marked[text] = COORDINATION_FINDING.format(
+                    keys=keys, evidence=untrusted.data(cited)
                 )
+                findings.append(text)
                 sources.append("coordination")
                 kinds.append("cause")
             self.raised += [
@@ -1512,7 +1540,7 @@ class Run:
                     self.note(Stop("findings_repeated", _repeats(sent, findings)[:300]))
                 break
             prompt = correction(
-                findings,
+                [marked.get(f, f) for f in findings],
                 cut,
                 review.has_change_block(self.analysis),
                 claims=self.use_mutants and not cut,
@@ -1548,7 +1576,7 @@ class Run:
             return None
         summary = {
             k: outcome.get(k)
-            for k in ("command", "exit", "passed", "env_error", "seconds", "container")
+            for k in ("command", "exit", "passed", "env_error", "seconds", "container", "sandbox")
         }
         summary["preexisting"] = outcome.get("preexisting", False)
         if on_base := outcome.get("base"):
