@@ -1,0 +1,107 @@
+diff --git a/tours/messages/mailroom.py b/tours/messages/mailroom.py
+index 0a575dc..67f2a92 100644
+--- a/tours/messages/mailroom.py
++++ b/tours/messages/mailroom.py
+@@ -1,5 +1,6 @@
+ import logging
+ from dataclasses import dataclass, field
++from functools import partial
+ 
+ log = logging.getLogger(__name__)
+ 
+@@ -16,19 +17,14 @@ class Mailroom:
+     is dropped with work that is not."""
+ 
+     def __init__(self, database, transport):
++        self._db = database
+         self._transport = transport
+-        self._waiting = []
+-        database.on_commit(self._send_waiting)
+-        database.on_rollback(self._waiting.clear)
+ 
+     def post(self, to, kind, **fields):
+-        self._waiting.append(Message(to, kind, fields))
+-
+-    def _send_waiting(self):
+-        messages = list(self._waiting)
+-        self._waiting.clear()
+-        for message in messages:
+-            try:
+-                self._transport.send(message)
+-            except OSError:
+-                log.exception("could not send %s to %s", message.kind, message.to)
++        self._db.after_commit(partial(self._send, Message(to, kind, fields)))
++
++    def _send(self, message):
++        try:
++            self._transport.send(message)
++        except OSError:
++            log.exception("could not send %s to %s", message.kind, message.to)
+diff --git a/tours/storage/database.py b/tours/storage/database.py
+index 29f7dd3..a2116f7 100644
+--- a/tours/storage/database.py
++++ b/tours/storage/database.py
+@@ -6,22 +6,19 @@ from tours.storage.schema import SCHEMA
+ 
+ 
+ class Database:
+-    """One sqlite connection per app, shared by its request threads. Whoever keeps something in
+-    memory that belongs to the stored data can ask to be told when a transaction ends."""
++    """One sqlite connection per app, shared by its request threads."""
+ 
+     def __init__(self, path):
+         self._lock = threading.RLock()
+-        self._on_commit = []
+-        self._on_rollback = []
++        self._after_commit = []
+         self._connection = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+         self._connection.row_factory = sqlite3.Row
+         self._connection.executescript(SCHEMA)
+ 
+-    def on_commit(self, listener):
+-        self._on_commit.append(listener)
+-
+-    def on_rollback(self, listener):
+-        self._on_rollback.append(listener)
++    def after_commit(self, callback):
++        """Call back once the open transaction is stored. A block that raises takes the callbacks
++        it registered with it."""
++        self._after_commit.append(callback)
+ 
+     def query(self, sql, parameters=()):
+         with self._lock:
+@@ -34,21 +31,21 @@ class Database:
+     @contextmanager
+     def transaction(self):
+         """Store what the block writes, or nothing of it if the block raises. Services call each
+-        other inside their blocks; a block joins the transaction that is already open."""
++        other inside their blocks; one that raises inside another undoes only its own work."""
+         with self._lock:
+-            if self._connection.in_transaction:
+-                yield self._connection
+-                return
+-            self._connection.execute("BEGIN IMMEDIATE")
++            outermost = not self._connection.in_transaction
++            registered = len(self._after_commit)
++            self._connection.execute("BEGIN IMMEDIATE" if outermost else "SAVEPOINT block")
+             try:
+                 yield self._connection
+             except BaseException:
+-                self._connection.execute("ROLLBACK")
+-                self._tell(self._on_rollback)
++                if not outermost:
++                    self._connection.execute("ROLLBACK TO block")
++                self._connection.execute("ROLLBACK" if outermost else "RELEASE block")
++                del self._after_commit[registered:]
+                 raise
+-            self._connection.execute("COMMIT")
+-            self._tell(self._on_commit)
+-
+-    def _tell(self, listeners):
+-        for listener in listeners:
+-            listener()
++            self._connection.execute("COMMIT" if outermost else "RELEASE block")
++            if outermost:
++                callbacks, self._after_commit = self._after_commit, []
++                for callback in callbacks:
++                    callback()

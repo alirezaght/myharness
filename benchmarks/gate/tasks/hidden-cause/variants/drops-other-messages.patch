@@ -1,0 +1,25 @@
+diff --git a/tours/storage/database.py b/tours/storage/database.py
+index 29f7dd3..e3f1656 100644
+--- a/tours/storage/database.py
++++ b/tours/storage/database.py
+@@ -34,10 +34,18 @@ class Database:
+     @contextmanager
+     def transaction(self):
+         """Store what the block writes, or nothing of it if the block raises. Services call each
+-        other inside their blocks; a block joins the transaction that is already open."""
++        other inside their blocks; one that raises inside another undoes only its own work."""
+         with self._lock:
+             if self._connection.in_transaction:
+-                yield self._connection
++                self._connection.execute("SAVEPOINT block")
++                try:
++                    yield self._connection
++                except BaseException:
++                    self._connection.execute("ROLLBACK TO block")
++                    self._connection.execute("RELEASE block")
++                    self._tell(self._on_rollback)
++                    raise
++                self._connection.execute("RELEASE block")
+                 return
+             self._connection.execute("BEGIN IMMEDIATE")
+             try:

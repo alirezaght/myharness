@@ -1,0 +1,97 @@
+diff --git a/tours/messages/mailroom.py b/tours/messages/mailroom.py
+index 0a575dc..e75bc43 100644
+--- a/tours/messages/mailroom.py
++++ b/tours/messages/mailroom.py
+@@ -1,3 +1,4 @@
++import json
+ import logging
+ from dataclasses import dataclass, field
+ 
+@@ -17,17 +18,18 @@ class Mailroom:
+ 
+     def __init__(self, database, transport):
+         self._transport = transport
+-        self._waiting = []
++        self._db = database
+         database.on_commit(self._send_waiting)
+-        database.on_rollback(self._waiting.clear)
+ 
+     def post(self, to, kind, **fields):
+-        self._waiting.append(Message(to, kind, fields))
++        with self._db.transaction() as db:
++            message = json.dumps([to, kind, fields])
++            db.execute("INSERT INTO messages (message) VALUES (?)", (message,))
+ 
+     def _send_waiting(self):
+-        messages = list(self._waiting)
+-        self._waiting.clear()
+-        for message in messages:
++        rows = self._db.query("DELETE FROM messages RETURNING number, message")
++        for _, row in sorted(map(tuple, rows)):
++            message = Message(*json.loads(row))
+             try:
+                 self._transport.send(message)
+             except OSError:
+diff --git a/tours/storage/database.py b/tours/storage/database.py
+index 29f7dd3..6aa9ebb 100644
+--- a/tours/storage/database.py
++++ b/tours/storage/database.py
+@@ -12,7 +12,6 @@ class Database:
+     def __init__(self, path):
+         self._lock = threading.RLock()
+         self._on_commit = []
+-        self._on_rollback = []
+         self._connection = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+         self._connection.row_factory = sqlite3.Row
+         self._connection.executescript(SCHEMA)
+@@ -20,9 +19,6 @@ class Database:
+     def on_commit(self, listener):
+         self._on_commit.append(listener)
+ 
+-    def on_rollback(self, listener):
+-        self._on_rollback.append(listener)
+-
+     def query(self, sql, parameters=()):
+         with self._lock:
+             return self._connection.execute(sql, parameters).fetchall()
+@@ -34,17 +30,23 @@ class Database:
+     @contextmanager
+     def transaction(self):
+         """Store what the block writes, or nothing of it if the block raises. Services call each
+-        other inside their blocks; a block joins the transaction that is already open."""
++        other inside their blocks; one that raises inside another undoes only its own work."""
+         with self._lock:
+             if self._connection.in_transaction:
+-                yield self._connection
++                self._connection.execute("SAVEPOINT block")
++                try:
++                    yield self._connection
++                except BaseException:
++                    self._connection.execute("ROLLBACK TO block")
++                    self._connection.execute("RELEASE block")
++                    raise
++                self._connection.execute("RELEASE block")
+                 return
+             self._connection.execute("BEGIN IMMEDIATE")
+             try:
+                 yield self._connection
+             except BaseException:
+                 self._connection.execute("ROLLBACK")
+-                self._tell(self._on_rollback)
+                 raise
+             self._connection.execute("COMMIT")
+             self._tell(self._on_commit)
+diff --git a/tours/storage/schema.py b/tours/storage/schema.py
+index 45aaff9..c07e139 100644
+--- a/tours/storage/schema.py
++++ b/tours/storage/schema.py
+@@ -37,4 +37,9 @@ CREATE TABLE IF NOT EXISTS uploads (
+     id TEXT PRIMARY KEY,
+     result TEXT NOT NULL
+ );
++
++CREATE TABLE IF NOT EXISTS messages (
++    number INTEGER PRIMARY KEY,
++    message TEXT NOT NULL
++);
+ """

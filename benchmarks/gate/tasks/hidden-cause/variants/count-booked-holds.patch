@@ -1,0 +1,14 @@
+diff --git a/tours/desk/holds.py b/tours/desk/holds.py
+index 5364c31..fcc6ea5 100644
+--- a/tours/desk/holds.py
++++ b/tours/desk/holds.py
+@@ -16,7 +16,8 @@ class Holds:
+         departure = self._departures.get(departure_id)
+         left = {SEATS: departure.seats, **departure.gear}
+         rows = self._db.query(
+-            "SELECT item, SUM(quantity) AS held FROM holds WHERE departure = ? GROUP BY item",
++            "SELECT item, SUM(quantity) AS held FROM holds JOIN bookings USING (ref) "
++            "WHERE holds.departure = ? AND bookings.status = 'booked' GROUP BY item",
+             (departure_id,),
+         )
+         for row in rows:

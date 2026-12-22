@@ -1,0 +1,36 @@
+diff --git a/tours/desk/bookings.py b/tours/desk/bookings.py
+index 43d0c2b..7f3a4f9 100644
+--- a/tours/desk/bookings.py
++++ b/tours/desk/bookings.py
+@@ -53,6 +53,10 @@ class Bookings:
+             )
+         return self.get(request.ref)
+ 
++    def withdraw(self, request):
++        """Give back what a refused booking had already set aside."""
++        self._holds.release(request.ref, request.departure)
++
+     def cancel(self, ref):
+         with self._db.transaction() as db:
+             booking = self._booked(ref)
+diff --git a/tours/desk/uploads.py b/tours/desk/uploads.py
+index 10c5d62..2e75d6a 100644
+--- a/tours/desk/uploads.py
++++ b/tours/desk/uploads.py
+@@ -1,6 +1,6 @@
+ import json
+ 
+-from tours.errors import Refused
++from tours.errors import DuplicateRef, Refused, UnknownDeparture
+ from tours.validation import booking_request
+ 
+ 
+@@ -24,6 +24,8 @@ class Uploads:
+                 try:
+                     self._bookings.place(request)
+                 except Refused as refusal:
++                    if not isinstance(refusal, (DuplicateRef, UnknownDeparture)):
++                        self._bookings.withdraw(request)
+                     refused.append({"ref": request.ref, "reason": refusal.code})
+                 else:
+                     booked.append(request.ref)

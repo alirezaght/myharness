@@ -1,0 +1,37 @@
+diff --git a/tours/desk/uploads.py b/tours/desk/uploads.py
+index 10c5d62..5aefa1d 100644
+--- a/tours/desk/uploads.py
++++ b/tours/desk/uploads.py
+@@ -14,20 +14,19 @@ class Uploads:
+     def receive(self, upload_id, lines):
+         """Book the lines in order and store the answer with them. An upload that was received
+         before gets its first answer again."""
++        known = self._db.first("SELECT result FROM uploads WHERE id = ?", (upload_id,))
++        if known:
++            return json.loads(known["result"])
++        booked, refused = [], []
++        for request in [booking_request(line) for line in lines]:
++            try:
++                self._bookings.place(request)
++            except Refused as refusal:
++                refused.append({"ref": request.ref, "reason": refusal.code})
++            else:
++                booked.append(request.ref)
++        result = {"id": upload_id, "booked": booked, "refused": refused}
+         with self._db.transaction() as db:
+-            known = self._db.first("SELECT result FROM uploads WHERE id = ?", (upload_id,))
+-            if known:
+-                return json.loads(known["result"])
+-            booked, refused = [], []
+-            for line in lines:
+-                request = booking_request(line)
+-                try:
+-                    self._bookings.place(request)
+-                except Refused as refusal:
+-                    refused.append({"ref": request.ref, "reason": refusal.code})
+-                else:
+-                    booked.append(request.ref)
+-            result = {"id": upload_id, "booked": booked, "refused": refused}
+             db.execute(
+                 "INSERT INTO uploads (id, result) VALUES (?, ?)", (upload_id, json.dumps(result))
+             )

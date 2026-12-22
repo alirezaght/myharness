@@ -1,0 +1,38 @@
+diff --git a/tours/desk/holds.py b/tours/desk/holds.py
+index 5364c31..1d260b9 100644
+--- a/tours/desk/holds.py
++++ b/tours/desk/holds.py
+@@ -26,11 +26,17 @@ class Holds:
+     def take(self, ref, departure_id, party, gear):
+         with self._db.transaction():
+             departure = self._departures.get(departure_id)
+-            seats = self._take(ref, departure_id, SEATS, party, SoldOut)
++            left = self.left(departure_id)
++            if left[SEATS] < party:
++                raise SoldOut(f"departure {departure_id} has not enough seats left")
++            for kind, quantity in gear.items():
++                if left.get(kind, 0) < quantity:
++                    raise NoGear(f"departure {departure_id} has not enough {kind} left")
++            seats = self._take(ref, departure_id, SEATS, party)
+             if seats == 0:
+                 self._mailroom.post(departure.guide, "departure_full", departure=departure_id)
+             for kind, quantity in gear.items():
+-                self._take(ref, departure_id, kind, quantity, NoGear)
++                self._take(ref, departure_id, kind, quantity)
+ 
+     def release(self, ref, departure_id):
+         with self._db.transaction() as db:
+@@ -40,11 +46,9 @@ class Holds:
+             if was_full:
+                 self._mailroom.post(departure.guide, "seats_open", departure=departure_id)
+ 
+-    def _take(self, ref, departure_id, item, quantity, refusal):
++    def _take(self, ref, departure_id, item, quantity):
+         """Set the item aside and return how much of it is left."""
+-        left = self.left(departure_id).get(item, 0) - quantity
+-        if left < 0:
+-            raise refusal(f"departure {departure_id} has not enough {item} left")
++        left = self.left(departure_id)[item] - quantity
+         with self._db.transaction() as db:
+             db.execute(
+                 "INSERT INTO holds (ref, departure, item, quantity) VALUES (?, ?, ?, ?)",
