@@ -331,7 +331,7 @@ def test_evolve_end_to_end_mine_replay_branch_propose_outcomes_and_reject(
     proposals = evolve.propose(store, repo, report, create_branch=True)
     repo_prop = next(p for p in proposals if p["id"] == prom["id"])
     assert repo_prop["status"] == "proposed"
-    assert repo_prop["replay"]["target_hits"] == 3
+    assert (repo_prop["replay"]["mined_hits"], repo_prop["replay"]["held_out_hits"]) == (2, 1)
     assert repo_prop["replay"]["false_alarm_rate"] == 0.0
     assert repo_prop["branch"] and repo_prop["branch"].startswith("evolve/")
     # Active working tree was NOT dirtied; rule lives on the review branch

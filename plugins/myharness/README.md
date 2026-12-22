@@ -275,7 +275,7 @@ the Codex skill's launcher:
 | `harness record` | record the request on stdin as a task and print its id (what the prompt hook does) |
 | `harness view [task]` | print the address of the live page (Progress, How it works, Summary) |
 | `harness diagram [task]` | explain behavior and verification. Use `--flow` for file relationships, `--mermaid` for the graph export or `--json` for the snapshot |
-| `harness evolve [--report\|--propose [--branch]\|--reject ID]` | mine recurring findings & noisy checks; propose verified repo-local or core rules |
+| `harness evolve [--report\|--propose [--branch]\|--reject ID]` | mine recurring findings & noisy checks; propose repo-local or core rules replayed on tasks they were not mined from (`needs_evidence` when there are too few), each with its source tasks and a 90-day review date; the report lists learned rules past their date, undated or with low reviewer agreement |
 | `harness status [task]` | the stored result of a task |
 | `harness stats [--all] [--since DAYS] [--json]` | read-only roll-up of recorded runs: status, note codes, review coverage, rounds, usage, signals, outcomes, memory rows by kind, by version and host |
 | `harness context [task]` | the context packet a writer would get (request on stdin without a task) |

@@ -125,22 +125,27 @@ rule proposals. These features map to Nixon Kurian's levels.
 | --- | --- |
 | 1 · Within a run | Sends actionable findings back to the same writer if a correction round remains. |
 | 2 · Across tasks | Saves clarifications, decisions, and findings from captured changes for later tasks on the same file or package. Recalled entries indicate when the file has changed. Each write prunes the memory to a cap per file and per repository, resolved findings first; the developer's decisions are kept. |
-| 3 · Harness changes (partial) | Runs `harness evolve` offline in code to mine recurring reviewer findings and static checks with low reviewer agreement. It can replay candidate regex checks on captured diffs and record proposals. |
+| 3 · Harness changes (partial) | Runs `harness evolve` offline in code to mine recurring reviewer findings and static checks with low reviewer agreement. It replays candidate regex checks on captured diffs of tasks they were not mined from and records proposals. |
 
 `harness evolve` reports whether changes were kept, edited, reverted, or left uncommitted.
 It proposes changes to repository rules (`.myharness/rules.json` or `AGENTS.md`) or core checks.
-Kurian's full Level 3 also evaluates changes on held-out tasks and autonomously adopts successful
-rewrites. Harness runs its benchmark separately, and a person reviews and decides which proposals
-to adopt. The self-evolve design credits Böckeler's steering loop, where recurring problems
+A candidate check is mined from the older two thirds of its tasks and must hit at least half of the
+newer third it has not seen. A candidate without enough evidence is reported as `needs_evidence`
+and gets no branch, and a checklist line, which has no pattern to replay, is recorded as recurrence
+only. Each proposal and learned rule carries the tasks it came from and a review date 90 days later;
+the report lists learned rules that are past that date, undated, or rarely agreed with by the
+reviewer. Kurian's full Level 3 also autonomously adopts successful rewrites. Harness runs its
+benchmark separately, and a person reviews and decides which proposals to adopt. The self-evolve design credits Böckeler's steering loop, where recurring problems
 guide improvements to a harness's guides and checks.
 [Self-evolve design](docs/superpowers/specs/2026-12-08-self-evolve-design.md)
 
 In the evolve test, repeated findings about `raw_sql` without a tenant filter lead to a
-proposed repository check. Replay finds the pattern in the three flagged diffs and finds
-no matches in the two clean diffs. [Evolve test](tests/test_core_tier4.py)
+proposed repository check. Replay finds the pattern in the two flagged diffs it was mined from and
+in the held-out third one, and finds no matches in the two clean diffs.
+[Evolve test](tests/test_core_tier4.py)
 
 ```sh
-harness evolve --report            # Show outcomes and candidates
+harness evolve --report            # Show outcomes, candidates and rules to review
 harness evolve --propose           # Evaluate candidates and record proposals
 harness evolve --propose --branch  # Also create review branches for eligible repo proposals
 ```
