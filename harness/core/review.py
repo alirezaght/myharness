@@ -67,6 +67,15 @@ OWNERSHIP_FORMAT = (
 )
 
 
+# The one follow-up to a review that listed code it could not see (#377).
+FOLLOW_UP = """Harness read this code from the captured commit because you listed it as unverified.
+An excerpt of long code stops before its end.
+Settle each item you listed: when the code shows a defect, make it a finding; when it does not,
+drop the item; when it still does not tell, keep the item under "unverified". This is the only
+follow-up, and its reply replaces your first one: repeat every earlier finding that still stands,
+and give your final verdict."""
+
+
 def has_change_block(analysis):
     """Whether the writer's analysis (executor.analysis) is a CHANGE block: two fields or more.
     One matched field is a prose line that happens to start with a field name, not a block."""
@@ -151,6 +160,34 @@ def packet(
         ]
     parts += [CHECKLIST if correction is None else RECHECK, OWNERSHIP_FORMAT if asked else FORMAT]
     return "\n\n".join(p for p in parts if p)
+
+
+def follow_up(code, refused, ownership=False, first=None):
+    """The prompt that serves a reviewer the `code` it listed as unverified. `first` is (packet,
+    reply) of its first turn, for a host whose reviewer cannot resume its session."""
+    parts = [
+        *(
+            [first[0], "## Your reply to the packet above (your first verdict)\n" + first[1]]
+            if first
+            else []
+        ),
+        "## The code you listed as unverified",
+        code,
+        "Not served:\n" + "\n".join(f"- {what}: {why}" for what, why in refused.items())
+        if refused
+        else None,
+        FOLLOW_UP,
+        OWNERSHIP_FORMAT if ownership else FORMAT,
+    ]
+    return "\n\n".join(p for p in parts if p)
+
+
+def final(first, reply):
+    """The follow-up's `reply` as the review's reply; the first answer to the coordination check
+    stands when the follow-up does not repeat it."""
+    if ownership(first) and not ownership(reply):
+        return json.dumps(dict(_data(reply), ownership=ownership(first)))
+    return reply
 
 
 def _kind(value):

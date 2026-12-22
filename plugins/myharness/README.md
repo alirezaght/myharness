@@ -77,6 +77,10 @@ Prerequisites: `git` and Python 3.13 or later.
      diffs are prioritized production-first and split into parallel review batches; round-2
      re-reviews send only the correction diff plus a whole-change summary. Mutants run too, only
      with `harness run --mutants` (reusing one frozen copy per worker and targeting covering tests).
+   - When a review lists code it could not see, Harness finds that code in the capture and shows it
+     to the same reviewer once (about 3k tokens at most; tracked files only, never secret-like or
+     vendored paths). That answer is the review's final verdict. The result notes how many items
+     were served and what was not; the follow-up uses no correction round.
    - Findings go back to the same writer session (2 rounds by default). A round that only removes
      code is not reviewed again. It must add nothing. With no round left, Harness lists the removal
      candidates and approves the change.

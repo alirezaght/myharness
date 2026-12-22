@@ -244,6 +244,7 @@ class Run:
         self.store, self.task, self.repo = store, task, repo
         self.intake = intake or "unreported"
         self.unverified = []
+        self.evidence = dict(served=[], refused=[])
         self.spec = store.get(task)["spec"]
         self.folder = store.folder(task)
         writer_adapter = hosts.get_adapter(host)
@@ -627,16 +628,52 @@ class Run:
             session.model, session.thread = None, None
             return session.send(text)
 
-    def _review_batch(self, session, text):
+    def _review_batch(self, session, text, evidence=None):
         """One batch's reply; asked once more, by a fresh reviewer, when it had no verdict (a
-        reply cut off or off-format is a failed call, not a review)."""
+        reply cut off or off-format is a failed call, not a review). `evidence` finds the code
+        that the reply's unverified items name."""
         reply = self._send_review(session, text)
-        if review.parse(reply)[0] is not None:
+        if review.parse(reply)[0] is None:
+            self.note(Stop("reviewer_retried", reply[:300]))
+            session = self.make_reviewer(len(self.reviewers) + 1)
+            self.reviewers.append(session)
+            reply = self._send_review(session, text)
+        return self._settle(session, text, reply, evidence) if evidence else reply
+
+    def _settle(self, session, text, reply, evidence):
+        """The reviewer's final reply (#377): when its unverified items name code in the capture,
+        it is shown that code once. The first reply stands when that is not possible."""
+        items = list(dict.fromkeys(review.unverified(reply)))
+        found = items and self.safely("review evidence", lambda: evidence(items))
+        if not found:
             return reply
-        self.note(Stop("reviewer_retried", reply[:300]))
-        again = self.make_reviewer(len(self.reviewers) + 1)
-        self.reviewers.append(again)
-        return self._send_review(again, text)
+        code, served, refused = found
+        self.evidence["refused"] += [f"{what[:200]}: {why}" for what, why in refused.items()]
+        if not served:
+            return reply
+        first = None
+        if not session.adapter.reviewer_resumes:
+            session.thread, first = None, (text, reply)
+        asked = bool(self.coordination and self.coordination["suspected"])
+        prompt = review.follow_up(code, refused, asked, first)
+        (self.folder / f"evidence-{session.role}.md").write_text(code)
+        try:
+            # Not `_send_review`: its model fallback starts a session that never saw the packet.
+            answer = session.send(prompt)
+        except Stop as stop:
+            if stop.code == "reviewer_isolation_failed":
+                raise
+            self.note(Stop("review_evidence_failed", stop.detail[:300]))
+            return reply
+        if review.parse(answer)[0] is None:
+            self.note(Stop("review_evidence_failed", f"no verdict: {answer[:280]}"))
+            return reply
+        self.evidence["served"] += served
+        detail = f"{len(served)} of {len(items)} unverified item(s) served"
+        if refused:
+            detail += "; not served: " + "; ".join(f"{w[:80]} ({y})" for w, y in refused.items())
+        self.note(Stop("review_evidence_served", detail[:300]))
+        return review.final(reply, answer)
 
     def review(
         self,
@@ -671,6 +708,7 @@ class Run:
             self.context_stats["reviewers"].append(stats)
 
         self.ownership = None
+        self.evidence = dict(served=[], refused=[])
         if slim_recheck:
             delta, whole = capture.review_diff(self.repo, since, commit)
             self.review_partial = not whole
@@ -721,6 +759,12 @@ class Run:
                 )
             )
 
+        def evidence(items):
+            return context.evidence(self.graph(commit), base, items)
+
+        def ask(session, prompt):
+            return self._review_batch(session, prompt, evidence if self.use_context else None)
+
         sessions = []
         for _ in prompts:
             s = self.make_reviewer(len(self.reviewers) + 1)
@@ -729,10 +773,10 @@ class Run:
 
         try:
             if len(sessions) == 1:
-                replies = [self._review_batch(sessions[0], prompts[0])]
+                replies = [ask(sessions[0], prompts[0])]
             else:
                 with ThreadPoolExecutor(len(sessions)) as pool:
-                    replies = list(pool.map(self._review_batch, sessions, prompts))
+                    replies = list(pool.map(ask, sessions, prompts))
         except Stop as stop:
             if stop.code == "reviewer_isolation_failed":
                 self.review_limitation = stop.detail
@@ -783,6 +827,8 @@ class Run:
             repeated=repeated,
             unverified=len(self.unverified),
             recheck=slim_recheck,
+            evidence_served=len(self.evidence["served"]),
+            evidence_refused=self.evidence["refused"],
         )
         kinds = {}
         for f in findings:

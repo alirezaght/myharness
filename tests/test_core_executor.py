@@ -233,6 +233,11 @@ FAKE = textwrap.dedent(f'''\
                             "1 failed, 1 passed in 0.01s")]))))
     else:
         review = os.environ.get("FAKE_REVIEW", "approve")
+        nth = len([c for c in calls if c["role"] == "reviewer"])
+        # FAKE_REPLIES: what each reviewer turn answers, in order: a reply, "fail" or "tool-used".
+        scripted = json.loads(os.environ.get("FAKE_REPLIES", "[]"))[nth - 1:nth]
+        if scripted and scripted[0] in ("fail", "tool-used"):
+            review = scripted[0]
         tools = ["DUMMY"] if review == "tools-enabled" else []
         servers = [dict(name="DUMMY")] if review == "mcp-enabled" else []
         print(json.dumps(dict(type="system", subtype="init", tools=tools, mcp_servers=servers)))
@@ -251,9 +256,10 @@ FAKE = textwrap.dedent(f'''\
         # "risk+remove": the first review raises both. Later reviews approve. FAKE_OWNERSHIP adds
         # that answer to every reply.
         rounds = review.split(",") if review in ("remove", "risk") or "," in review or "+" in review else []
-        nth = len([c for c in calls if c["role"] == "reviewer"])
         owner = os.environ.get("FAKE_OWNERSHIP")
-        if review == "correction-context":
+        if scripted:
+            reply = scripted[0]
+        elif review == "correction-context":
             finding = dict(kind="risk", where="route.py:4",
                            problem="Selected state is dropped.",
                            fix="Preserve state using keep_state in helper.py:2 for template.astro:1.")
@@ -1366,9 +1372,11 @@ def test_correction_reviewer_sees_current_helper_and_unchanged_consumer(repo, mo
     _, _, run = execute(repo)
     result = run.execute()
     assert result["rounds"] == 2 and result["status"] == "approved"
-    assert [c["role"] for c in calls(repo)] == ["writer", "reviewer", "writer", "reviewer"]
-    first, second = [c["prompt"] for c in calls(repo) if c["role"] == "reviewer"]
+    roles = ["writer", "reviewer", "reviewer", "writer", "reviewer"]
+    assert [c["role"] for c in calls(repo)] == roles
+    first, evidence, second = [c["prompt"] for c in calls(repo) if c["role"] == "reviewer"]
     assert template not in first
+    assert f"template.astro:1-1\n```\n1 {template}" in evidence, "served in the first review (#377)"
     assert ("## Diff\n" in second) is partial
     assert ("## Whole change summary\n" in second) is not partial
     assert ("-    return {'selected': False}" in second) is partial
@@ -1385,7 +1393,7 @@ def test_correction_reviewer_sees_current_helper_and_unchanged_consumer(repo, mo
     )
     assert correction["chars"] <= context.REVIEWER_BUDGET
     reviews = [stage for stage in result["stages"] if stage["stage"] == "review"]
-    assert [stage["unverified"] for stage in reviews] == [1, 0]
+    assert [stage["unverified"] for stage in reviews] == [0, 0]
     assert [stage["repeated"] for stage in reviews] == [0, 0]
 
 
