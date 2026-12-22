@@ -195,6 +195,31 @@ def changed_files(repo, base, commit):
     return [p for p in out.split("\0") if p]
 
 
+def review_files(repo, base, commit):
+    """(paths, moved): the changed paths as a reviewer reads them, and `{new: old}` for each file
+    that git detects as moved. A moved file is listed once, under its new path, so it costs its
+    edits and not a full deletion plus a full addition (#413). `changed_files` stays one path per
+    change for the code that maps paths to history."""
+    out = git(repo, "diff", "--name-status", "-M", "-z", base, commit)
+    fields = [f for f in out.split("\0") if f]
+    paths, moved = [], {}
+    i = 0
+    while i < len(fields):
+        status = fields[i]
+        if status[:1] in ("R", "C") and i + 2 < len(fields):
+            old, new = fields[i + 1], fields[i + 2]
+            if status[:1] == "R":
+                moved[new] = old
+            paths.append(new)
+            i += 3
+        elif i + 1 < len(fields):
+            paths.append(fields[i + 1])
+            i += 2
+        else:
+            break
+    return paths, moved
+
+
 def possible_concurrent_files(repo, files, edits, prior=None):
     """Compare paths only. Shell commands and generators can also leave unobserved edits."""
     seen = set()
@@ -215,7 +240,7 @@ def possible_concurrent_files(repo, files, edits, prior=None):
 
 def stat_summary(repo, base, commit):
     """Compact `--stat` overview of all files changed from `base` to `commit`."""
-    return git(repo, "diff", "--stat", "--no-color", "--no-renames", base, commit).strip()
+    return git(repo, "diff", "--stat", "--no-color", "-M", base, commit).strip()
 
 
 LOCKFILE = classify.LOCKFILE
@@ -259,19 +284,22 @@ def _summary_tail(repo, base, commit, locks, generated):
     return ("\n" + "\n\n".join(parts) + "\n") if parts else ""
 
 
-def _file_diff(repo, base, commit, path):
-    return git(
-        repo, "diff", "--no-color", "--no-ext-diff", "--no-renames", base, commit, "--", path
-    )
+def _file_diff(repo, base, commit, path, moved=None):
+    """One file's diff. A moved file is diffed with its old path, so git pairs the two and shows
+    the move with only its edits."""
+    old = (moved or {}).get(path)
+    paths = (old, path) if old else (path,)
+    flag = "-M" if old else "--no-renames"
+    return git(repo, "diff", "--no-color", "--no-ext-diff", flag, base, commit, "--", *paths)
 
 
 def review_diff(repo, base, commit, limit=DIFF_LIMIT):
     """(text, complete): the diff a reviewer reads, prioritized production-first. Lockfiles and
     generated/snapshot files are summarized, not shown, so they cannot crowd the code out;
     `complete` is False when the rest still exceeds `limit`."""
-    files = changed_files(repo, base, commit)
+    files, moved = review_files(repo, base, commit)
     ordered, locks, generated = _partition_review_files(files)
-    chunks = [_file_diff(repo, base, commit, f) for f in ordered]
+    chunks = [_file_diff(repo, base, commit, f, moved) for f in ordered]
     text = "".join(chunks) + _summary_tail(repo, base, commit, locks, generated)
     if len(text) <= limit:
         return text, True
@@ -284,10 +312,10 @@ def review_diff_batches(repo, base, commit, limit=DIFF_LIMIT, max_batches=4):
     Returns `(batches, complete)` where each batch is `(paths, diff_text)`. For diffs that fit in
     one batch (`<= limit`), returns a single batch with zero extra overhead.
     """
-    files = changed_files(repo, base, commit)
+    files, moved = review_files(repo, base, commit)
     ordered, locks, generated = _partition_review_files(files)
     tail = _summary_tail(repo, base, commit, locks, generated)
-    per_file = [(f, _file_diff(repo, base, commit, f)) for f in ordered]
+    per_file = [(f, _file_diff(repo, base, commit, f, moved)) for f in ordered]
     full = "".join(chunk for _, chunk in per_file) + tail
     if len(full) <= limit:
         return [(ordered, full)], True
