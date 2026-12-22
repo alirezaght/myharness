@@ -1,0 +1,434 @@
+diff --git a/casefile_api/cases.py b/casefile_api/cases.py
+index add2eea..451bcfa 100644
+--- a/casefile_api/cases.py
++++ b/casefile_api/cases.py
+@@ -20,6 +20,22 @@ def get_case(case_id):
+     return jsonify(serializers.case(service().get(g.user, case_id)))
+ 
+ 
++@bp.post("/cases/<case_id>/holds")
++def place_hold(case_id):
++    hold = service().place_hold(g.user, case_id, body().get("reason"))
++    return jsonify(serializers.hold(hold)), 201
++
++
++@bp.get("/cases/<case_id>/holds")
++def list_holds(case_id):
++    return jsonify(holds=[serializers.hold(hold) for hold in service().holds(g.user, case_id)])
++
++
++@bp.post("/holds/<hold_id>/release")
++def release_hold(hold_id):
++    return jsonify(serializers.hold(service().release_hold(g.user, hold_id)))
++
++
+ @bp.post("/cases/<case_id>/merge")
+ def merge_case(case_id):
+     return jsonify(serializers.case(service().merge(g.user, case_id, body().get("into"))))
+diff --git a/casefile_api/records.py b/casefile_api/records.py
+index 3be7248..40612c1 100644
+--- a/casefile_api/records.py
++++ b/casefile_api/records.py
+@@ -2,6 +2,7 @@ from flask import Blueprint, current_app, g, jsonify, request
+ 
+ from casefile_api import serializers
+ from casefile_api.errors import body
++from casefile_core.errors import CaseOnHold
+ 
+ bp = Blueprint("records", __name__)
+ 
+@@ -10,6 +11,12 @@ def service():
+     return current_app.extensions["casefile.records"]
+ 
+ 
++def refuse_if_held(record_id):
++    record = service().get(g.user, record_id)
++    if record.on_hold:
++        raise CaseOnHold(f"{record.case_id} is on hold")
++
++
+ @bp.post("/records")
+ def file_record():
+     data = body()
+@@ -39,16 +46,19 @@ def get_record(record_id):
+ 
+ @bp.patch("/records/<record_id>")
+ def edit_record(record_id):
++    refuse_if_held(record_id)
+     return jsonify(serializers.record(service().edit(g.user, record_id, body())))
+ 
+ 
+ @bp.post("/records/<record_id>/move")
+ def move_record(record_id):
++    refuse_if_held(record_id)
+     return jsonify(serializers.record(service().move(g.user, record_id, body().get("case_id"))))
+ 
+ 
+ @bp.delete("/records/<record_id>")
+ def trash_record(record_id):
++    refuse_if_held(record_id)
+     service().trash(g.user, record_id)
+     return "", 204
+ 
+diff --git a/casefile_api/serializers.py b/casefile_api/serializers.py
+index fee990f..9e4159d 100644
+--- a/casefile_api/serializers.py
++++ b/casefile_api/serializers.py
+@@ -2,7 +2,7 @@ from dataclasses import asdict
+ 
+ 
+ def case(item):
+-    return {"id": item.id, "title": item.title, "created_at": item.created_at}
++    return asdict(item)
+ 
+ 
+ def record(item):
+@@ -16,8 +16,13 @@ def record(item):
+         "filed_on": item.filed_on,
+         "retain_until": item.retain_until,
+         "trashed_at": item.trashed_at,
++        "on_hold": item.on_hold,
+     }
+ 
+ 
++def hold(item):
++    return asdict(item)
++
++
+ def audit_entry(item):
+     return asdict(item)
+diff --git a/casefile_core/cases.py b/casefile_core/cases.py
+index 9629f21..64b85a1 100644
+--- a/casefile_core/cases.py
++++ b/casefile_core/cases.py
+@@ -1,5 +1,5 @@
+ from casefile_core import fields
+-from casefile_core.errors import Invalid, NotFound
++from casefile_core.errors import HoldReleased, Invalid, NotFound
+ from casefile_core.permissions import require
+ 
+ 
+@@ -8,6 +8,7 @@ class CaseService:
+         self._db = stores.db
+         self._cases = stores.cases
+         self._records = stores.records
++        self._holds = stores.holds
+         self._audit = stores.audit
+ 
+     def create(self, user, title):
+@@ -35,6 +36,32 @@ class CaseService:
+             self._audit.add(user.name, "case.merged", target.id, detail=detail)
+             return self._cases.get(target.id)
+ 
++    def holds(self, user, case_id):
++        require(user, "read")
++        self._existing(case_id)
++        return self._holds.of_case(case_id)
++
++    def place_hold(self, user, case_id, reason):
++        require(user, "hold")
++        reason = fields.text(reason, "reason", 500)
++        with self._db.transaction():
++            self._existing(case_id)
++            hold_id = self._holds.add(case_id, reason, user.name)
++            self._audit.add(user.name, "hold.placed", case_id, detail=reason)
++            return self._holds.get(hold_id)
++
++    def release_hold(self, user, hold_id):
++        require(user, "hold")
++        with self._db.transaction():
++            hold = self._holds.get(hold_id)
++            if hold is None:
++                raise NotFound(f"no hold {hold_id}")
++            if hold.released_at:
++                raise HoldReleased(f"{hold_id} is already released")
++            self._holds.release(hold_id, user.name)
++            self._audit.add(user.name, "hold.released", hold.case_id, detail=hold.reason)
++            return self._holds.get(hold_id)
++
+     def _existing(self, case_id):
+         case = self._cases.get(case_id)
+         if case is None:
+diff --git a/casefile_core/errors.py b/casefile_core/errors.py
+index bebe30d..ee8037a 100644
+--- a/casefile_core/errors.py
++++ b/casefile_core/errors.py
+@@ -20,6 +20,16 @@ class NotFound(CasefileError):
+     code = "not_found"
+ 
+ 
++class HoldReleased(CasefileError):
++    status = 409
++    code = "hold_released"
++
++
++class CaseOnHold(CasefileError):
++    status = 409
++    code = "case_on_hold"
++
++
+ class RecordTrashed(CasefileError):
+     status = 409
+     code = "record_trashed"
+diff --git a/casefile_core/models.py b/casefile_core/models.py
+index d6fa865..5466603 100644
+--- a/casefile_core/models.py
++++ b/casefile_core/models.py
+@@ -12,6 +12,7 @@ class Case:
+     id: str
+     title: str
+     created_at: str
++    on_hold: bool = False
+ 
+ 
+ @dataclass(frozen=True)
+@@ -25,6 +26,18 @@ class Record:
+     filed_on: str
+     retain_until: str
+     trashed_at: str | None
++    on_hold: bool = False
++
++
++@dataclass(frozen=True)
++class Hold:
++    id: str
++    case_id: str
++    reason: str
++    placed_by: str
++    placed_at: str
++    released_by: str | None
++    released_at: str | None
+ 
+ 
+ @dataclass(frozen=True)
+diff --git a/casefile_core/permissions.py b/casefile_core/permissions.py
+index 5df744b..e5b91ab 100644
+--- a/casefile_core/permissions.py
++++ b/casefile_core/permissions.py
+@@ -4,7 +4,7 @@ CLERK = {"read", "file", "edit", "trash"}
+ GRANTS = {
+     "auditor": {"read", "audit"},
+     "clerk": CLERK,
+-    "officer": CLERK | {"audit", "merge", "rename_tag", "empty_trash"},
++    "officer": CLERK | {"audit", "merge", "rename_tag", "empty_trash", "hold"},
+ }
+ 
+ 
+diff --git a/casefile_store/__init__.py b/casefile_store/__init__.py
+index 7ea99e9..e6a4ba0 100644
+--- a/casefile_store/__init__.py
++++ b/casefile_store/__init__.py
+@@ -1,6 +1,7 @@
+ from casefile_store.audit import AuditStore
+ from casefile_store.cases import CaseStore
+ from casefile_store.database import Database
++from casefile_store.holds import HoldStore
+ from casefile_store.records import RecordStore
+ from casefile_store.users import UserStore
+ 
+@@ -12,6 +13,7 @@ class Stores:
+         self.db = Database(path)
+         self.users = UserStore(self.db)
+         self.cases = CaseStore(self.db)
++        self.holds = HoldStore(self.db)
+         self.records = RecordStore(self.db)
+         self.audit = AuditStore(self.db)
+ 
+diff --git a/casefile_store/cases.py b/casefile_store/cases.py
+index b84d4db..6cb0df3 100644
+--- a/casefile_store/cases.py
++++ b/casefile_store/cases.py
+@@ -2,6 +2,7 @@ from uuid import uuid4
+ 
+ from casefile_core.models import Case
+ from casefile_store.database import now
++from casefile_store.holds import HELD_CASES
+ 
+ 
+ class CaseStore:
+@@ -17,9 +18,11 @@ class CaseStore:
+     def get(self, case_id):
+         with self._db.transaction() as connection:
+             row = connection.execute(
+-                "SELECT id, title, created_at FROM cases WHERE id = ?", (case_id,)
++                f"SELECT id, title, created_at, id IN {HELD_CASES} AS on_hold "
++                "FROM cases WHERE id = ?",
++                (case_id,),
+             ).fetchone()
+-        return Case(**row) if row else None
++        return Case(**{**row, "on_hold": bool(row["on_hold"])}) if row else None
+ 
+     def remove(self, case_id):
+         with self._db.transaction() as connection:
+diff --git a/casefile_store/database.py b/casefile_store/database.py
+index e5e786c..508c573 100644
+--- a/casefile_store/database.py
++++ b/casefile_store/database.py
+@@ -44,6 +44,18 @@ MIGRATIONS = [
+     );
+     CREATE INDEX records_by_case ON records (case_id);
+     """,
++    """
++    CREATE TABLE holds (
++        id TEXT PRIMARY KEY,
++        case_id TEXT NOT NULL REFERENCES cases (id),
++        reason TEXT NOT NULL,
++        placed_by TEXT NOT NULL,
++        placed_at TEXT NOT NULL,
++        released_by TEXT,
++        released_at TEXT
++    );
++    CREATE INDEX holds_by_case ON holds (case_id);
++    """,
+ ]
+ 
+ 
+diff --git a/casefile_store/holds.py b/casefile_store/holds.py
+new file mode 100644
+index 0000000..081fbd2
+--- /dev/null
++++ b/casefile_store/holds.py
+@@ -0,0 +1,39 @@
++from uuid import uuid4
++
++from casefile_core.models import Hold
++from casefile_store.database import now
++
++HELD_CASES = "(SELECT case_id FROM holds WHERE released_at IS NULL)"
++
++
++class HoldStore:
++    def __init__(self, db):
++        self._db = db
++
++    def add(self, case_id, reason, placed_by):
++        hold_id = f"hold_{uuid4().hex[:12]}"
++        with self._db.transaction() as connection:
++            connection.execute(
++                "INSERT INTO holds (id, case_id, reason, placed_by, placed_at) "
++                "VALUES (?, ?, ?, ?, ?)",
++                (hold_id, case_id, reason, placed_by, now()),
++            )
++        return hold_id
++
++    def get(self, hold_id):
++        return next(iter(self._select("WHERE id = ?", hold_id)), None)
++
++    def of_case(self, case_id):
++        return self._select("WHERE case_id = ? ORDER BY placed_at, rowid", case_id)
++
++    def release(self, hold_id, released_by):
++        with self._db.transaction() as connection:
++            connection.execute(
++                "UPDATE holds SET released_by = ?, released_at = ? WHERE id = ?",
++                (released_by, now(), hold_id),
++            )
++
++    def _select(self, where, value):
++        with self._db.transaction() as connection:
++            rows = connection.execute(f"SELECT * FROM holds {where}", (value,)).fetchall()
++        return [Hold(**row) for row in rows]
+diff --git a/casefile_store/records.py b/casefile_store/records.py
+index 0427163..217aaab 100644
+--- a/casefile_store/records.py
++++ b/casefile_store/records.py
+@@ -2,16 +2,19 @@ from uuid import uuid4
+ 
+ from casefile_core.models import Record
+ from casefile_store.database import now
++from casefile_store.holds import HELD_CASES
+ 
+-SELECT = """
++SELECT = f"""
+     SELECT id, reference, case_id, title, contact, filed_on, retain_until, trashed_at,
+-        (SELECT group_concat(tag, ';') FROM record_tags WHERE record_id = records.id) AS tags
++        (SELECT group_concat(tag, ';') FROM record_tags WHERE record_id = records.id) AS tags,
++        case_id IN {HELD_CASES} AS on_hold
+     FROM records
+ """
+ 
+ 
+ def _record(row):
+-    return Record(**{**row, "tags": tuple(sorted(filter(None, (row["tags"] or "").split(";"))))})
++    tags = tuple(sorted(filter(None, (row["tags"] or "").split(";"))))
++    return Record(**{**row, "tags": tags, "on_hold": bool(row["on_hold"])})
+ 
+ 
+ class RecordStore:
+@@ -76,7 +79,9 @@ class RecordStore:
+     def due(self, today, limit):
+         """The records whose retention is over, longest over first."""
+         return self._select(
+-            "WHERE retain_until <= ? ORDER BY retain_until, id LIMIT ?", today.isoformat(), limit
++            "WHERE retain_until <= ? ORDER BY retain_until, id LIMIT ?",
++            today.isoformat(),
++            limit,
+         )
+ 
+     def destroy(self, record_id):
+@@ -94,7 +99,8 @@ class RecordStore:
+         """Rename a tag on every record that has it; the number of records."""
+         with self._db.transaction() as connection:
+             return connection.execute(
+-                "UPDATE OR REPLACE record_tags SET tag = ? WHERE tag = ?", (new, old)
++                "UPDATE OR REPLACE record_tags SET tag = ? WHERE tag = ?",
++                (new, old),
+             ).rowcount
+ 
+     def _select(self, where, *values):
+diff --git a/tests/test_holds.py b/tests/test_holds.py
+new file mode 100644
+index 0000000..fc57724
+--- /dev/null
++++ b/tests/test_holds.py
+@@ -0,0 +1,50 @@
++from datetime import date
++
++import pytest
++
++LATER = date(2060, 1, 1)
++
++
++@pytest.fixture
++def hold(call):
++    def hold(case_id, reason="Inquiry 7"):
++        response = call("POST", f"/cases/{case_id}/holds", user="olga", json={"reason": reason})
++        assert response.status_code == 201
++        return response.get_json()
++
++    return hold
++
++
++@pytest.fixture
++def release(call):
++    def release(hold):
++        return call("POST", f"/holds/{hold['id']}/release", user="olga")
++
++    return release
++
++
++def test_place_and_release_holds(call, new_case, new_record, hold, release):
++    case_id = new_case()
++    record = new_record(case_id)
++    first, second = hold(case_id), hold(case_id, "Inquiry 8")
++    assert (first["reason"], first["placed_by"], first["released_at"]) == (
++        "Inquiry 7",
++        "olga",
++        None,
++    )
++    assert release(first).get_json()["released_by"] == "olga"
++    assert release(first).status_code == 409
++    assert call("GET", f"/records/{record['id']}").get_json()["on_hold"] is True
++    assert release(second).status_code == 200
++    assert call("GET", f"/records/{record['id']}").get_json()["on_hold"] is False
++    listed = call("GET", f"/cases/{case_id}/holds").get_json()["holds"]
++    assert [h["id"] for h in listed] == [first["id"], second["id"]]
++
++
++def test_only_officers_place_and_release(call, new_case, hold):
++    case_id = new_case()
++    url = f"/cases/{case_id}/holds"
++    assert call("POST", url, json={"reason": "x"}).status_code == 403
++    assert call("POST", url, user="olga", json={}).status_code == 400
++    assert call("POST", f"/holds/{hold(case_id)['id']}/release").status_code == 403
++    assert call("GET", f"/cases/{case_id}").get_json()["on_hold"] is True

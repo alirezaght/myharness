@@ -222,6 +222,23 @@ the interpreter the spec names is an executable file. It stops with a message na
   holds these patches, an upload undone as a whole, a bloated fix and a second correct fix
   (messages as rows). `tests/test_benchmark_task_hidden_cause.py` grades them, and `build_seed.py`
   rebuilds the seed like stale-cache's.
+- `multi-package-feature` (`compare`, a feature): add legal holds to a case-records service of five
+  packages (domain, sqlite store, HTTP API, nightly run, command line; 27 modules). While a case is
+  on hold its records may not change or go away. Users' single changes go through the core services,
+  but the import, the nightly run and the tag rename write through the store, so a hold checked
+  where the request names it leaves those open. Graded on `acceptance` (five checks of the hold over
+  HTTP), `coverage` (sixteen, one per other place the request reaches; it decides before slop) and
+  `delivered_suite`. Three of the sixteen look past the entry points: a nightly batch full of held
+  records must not keep the others from being destroyed, a refusal must be in the audit trail
+  although its transaction is undone, and a case whose holds are all released must still merge
+  although the holds refer to it. Measured: the hold in the routes alone scores 3, in the services
+  9; skipping held records after the batch is taken, a refusal audited in the undone transaction,
+  one flag per case, or a command without the role check each score 15. The second correct delivery
+  (a count of open holds on the case) is no sloppier; a policy framework scores about 1.7 on slop.
+  Unlike the other tasks' patches, these carry their own tests, without the ones that would fail. A
+  record trashed before the hold answers an edit with 409 whichever of the two errors a delivery
+  picks first; that order is not graded. `build_seed.py` rebuilds the history like stale-cache's and
+  re-applies the patches. Its tests are in `tests/test_benchmark_task_multi_package_feature.py`.
 
 ## What an arm can reach
 

@@ -1,0 +1,15 @@
+{
+  "name": "multi-package-feature",
+  "kind": "feature",
+  "seed": "seed.bundle",
+  "base": "cb7ac5a04eb590b05ccf8a30ed1d71f170038219",
+  "spec": "spec.md",
+  "image": "myharness-gate-grader:1",
+  "grader": "grade.py",
+  "role": "compare",
+  "decides": [
+    "coverage"
+  ],
+  "delivered_tests": "tests",
+  "reference": "reference.patch"
+}
