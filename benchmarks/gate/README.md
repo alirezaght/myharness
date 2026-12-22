@@ -138,6 +138,17 @@ task: any interpreter with Flask and pytest; `attribution` and `inventory` once 
 own interpreter here, which belongs in `GATE_PYTHON`, not in a public file). Graders never use it:
 they run in the task's `image`.
 
+The graders' image is built from `benchmarks/gate/grader/Dockerfile` (Python with Flask and pytest,
+pinned); every task's `image` key names its tag. Build it once before the first run or a Docker-backed
+test:
+
+```sh
+docker build -t myharness-gate-grader:1 benchmarks/gate/grader
+```
+
+Earlier runs, up to v0.5.14, graded in a locally built image that is no longer available; the
+Docker-backed tests pass on this one.
+
 Before any arm runs, `run` checks that the task's `image` exists (`docker image inspect`) and that
 the interpreter the spec names is an executable file. It stops with a message naming the task's
 `python` key or `GATE_PYTHON`, so no arm is spent on a run that cannot be graded.

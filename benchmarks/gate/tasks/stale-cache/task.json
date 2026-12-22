@@ -4,7 +4,7 @@
   "seed": "seed.bundle",
   "base": "82cc27174f5ce2e0f75bca81447ba5d219015108",
   "spec": "spec.md",
-  "image": "sha256:a84ed845424b1774473167fc1b053cb65c84f7a4239725fac330f50f88d6d705",
+  "image": "myharness-gate-grader:1",
   "delivered_tests": "tests",
   "grader": "grade.py",
   "role": "compare",
