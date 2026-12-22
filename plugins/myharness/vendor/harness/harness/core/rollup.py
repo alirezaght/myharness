@@ -87,6 +87,15 @@ def _rows(store, since):
     return rows, signals, outcomes, memory
 
 
+def version_key(version):
+    """A version as numbers, for ordering. A run that names no version, or one that is not
+    numbers, was recorded before the receipt named it and sorts before every version."""
+    try:
+        return tuple(int(part) for part in str(version).strip().lstrip("v").split("."))
+    except ValueError:
+        return ()
+
+
 def _spread(values):
     if not values:
         return dict(median=None, p90=None)
@@ -99,7 +108,11 @@ def _shares(counts):
     return {key: round(n / total, 3) if total else None for key, n in counts.items()}
 
 
-def collect(where, everywhere=False, since=None):
+def collect(where, everywhere=False, since=None, from_version=None, before_version=None):
+    """`from_version` keeps the runs of that harness version and newer, `before_version` those
+    older than it, so what a release changed can be read on each side of it."""
+    floor = version_key(from_version) if from_version else None
+    ceiling = version_key(before_version) if before_version else None
     statuses = Counter()
     notes = defaultdict(Counter)
     review = Counter(with_verdict=0, without_verdict=0, **dict.fromkeys(REVIEW_NOTES, 0))
@@ -118,6 +131,11 @@ def collect(where, everywhere=False, since=None):
             try:
                 res = json.loads(raw)
             except ValueError:
+                continue
+            version = version_key(res.get("harness_version"))
+            if (floor is not None and version < floor) or (
+                ceiling is not None and version >= ceiling
+            ):
                 continue
             counted.add(task)
             statuses[status] += 1
@@ -173,7 +191,10 @@ def collect(where, everywhere=False, since=None):
         signals={rule: dict(c) for rule, c in sorted(signals.items())},
         outcomes=dict(outcomes),
         memory=dict(total=sum(memory.values()), by_kind=dict(sorted(memory.items()))),
-        by_version={v: {s: c[s] for s in FINISHED} for v, c in sorted(by_version.items())},
+        by_version={
+            v: {s: c[s] for s in FINISHED}
+            for v, c in sorted(by_version.items(), key=lambda item: version_key(item[0]))
+        },
         by_host={h: {s: c[s] for s in FINISHED} for h, c in sorted(by_host.items())},
     )
 

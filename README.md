@@ -156,7 +156,9 @@ harness evolve --propose --branch  # Also create review branches for eligible re
 `harness stats [--all] [--since DAYS] [--json]` reads the recorded runs back, read-only: runs by
 status, note codes, review coverage, rounds, token and time use, signals, outcomes, memory rows by
 kind, and runs by Harness version and host. It prints codes, counts and rates only, never request
-or finding text.
+or finding text. `--from-version X.Y.Z` keeps the runs of that Harness version and newer, and
+`--before-version X.Y.Z` those older than it (with the runs that name no version), so what a
+release changed can be read on each side of it; the memory rows are not runs and are not filtered.
 
 ## Run details
 

@@ -228,3 +228,81 @@ def test_all_reads_each_store_once_and_skips_a_repository_that_is_gone(tmp_path,
     report = stats(capsys, "--all", "--repository", str(tmp_path))
 
     assert report["runs"] == dict(total=2, approved=1, needs_attention=0, stopped=1)
+
+
+def versioned_store(tmp_path):
+    store = Store(git_repo(tmp_path / "repo"))
+    plain = dict(rounds=1, review="APPROVE", notes=[], seconds=1)
+    failed = dict(rounds=1, review=None, seconds=1, notes=[note("reviewer_failed")])
+    seed(store, "needs_attention", failed)  # recorded before the receipt named a version
+    seed(store, "needs_attention", dict(failed, harness_version="0.5.9"))
+    seed(store, "needs_attention", dict(failed, harness_version="0.5.39"))
+    seed(store, "approved", dict(plain, harness_version="0.5.40"))
+    seed(store, "approved", dict(plain, harness_version="0.5.44"))
+    seed(store, "needs_attention", dict(plain, harness_version="0.6.0", rounds=2))
+    return store
+
+
+def test_stats_reads_each_side_of_a_release(tmp_path, state, capsys):
+    path = str(versioned_store(tmp_path).repo)
+
+    newer = stats(capsys, "--repository", path, "--from-version", "0.5.40")
+    older = stats(capsys, "--repository", path, "--before-version", "0.5.40")
+
+    # 0.5.9 is older than 0.5.40 as numbers, though it sorts after it as text.
+    assert newer["runs"] == dict(total=3, approved=2, needs_attention=1, stopped=0)
+    assert newer["notes"] == {} and newer["review"]["without_verdict"] == 0
+    assert list(newer["by_version"]) == ["0.5.40", "0.5.44", "0.6.0"]
+    assert newer["rounds"]["two_or_more"] == 1
+    assert older["runs"] == dict(total=3, approved=0, needs_attention=3, stopped=0)
+    assert older["notes"] == {"reviewer_failed": dict(approved=0, needs_attention=3, stopped=0)}
+    assert list(older["by_version"]) == ["unknown", "0.5.9", "0.5.39"]
+    both = stats(capsys, "--repository", path)
+    assert both["runs"]["total"] == newer["runs"]["total"] + older["runs"]["total"]
+
+
+def test_the_two_version_bounds_together_give_one_span(tmp_path, state, capsys):
+    path = str(versioned_store(tmp_path).repo)
+    span = stats(
+        capsys, "--repository", path, "--from-version", "0.5.39", "--before-version", "0.5.44"
+    )
+    assert list(span["by_version"]) == ["0.5.39", "0.5.40"]
+    assert span["runs"]["total"] == 2
+
+
+def test_signals_and_outcomes_follow_the_version_filter(tmp_path, state, capsys):
+    store = Store(git_repo(tmp_path / "repo"))
+    plain = dict(rounds=1, review="APPROVE", notes=[], seconds=1)
+    old = seed(store, "approved", dict(plain, harness_version="0.5.30"))
+    new = seed(store, "approved", dict(plain, harness_version="0.5.44"))
+    evolve._ensure(store)
+    with store._db() as db:
+        db.executemany(
+            "insert into evolve_signals values (?,1,'risk','n_plus_one','x.py',1,1,0,?)",
+            [(old, evolve.AGREEMENT_RULE), (new, evolve.AGREEMENT_RULE)],
+        )
+        db.executemany(
+            "insert into evolve_outcomes (task, commit_sha, outcome, overlap, checked_at) "
+            "values (?,'abc',?,1.0,0)",
+            [(old, "reverted"), (new, "kept")],
+        )
+    report = stats(capsys, "--repository", str(store.repo), "--from-version", "0.5.44")
+    assert report["signals"] == {"n_plus_one": dict(fires=1, judged=1, agreed=1)}
+    assert report["outcomes"]["kept"] == 1 and report["outcomes"]["reverted"] == 0
+
+
+def test_a_version_that_is_not_numbers_counts_as_recorded_before_any(tmp_path, state, capsys):
+    store = Store(git_repo(tmp_path / "repo"))
+    plain = dict(rounds=1, review="APPROVE", notes=[], seconds=1)
+    seed(store, "approved", dict(plain, harness_version="dev"))
+    seed(store, "approved", dict(plain, harness_version="v0.5.44"))
+    report = stats(capsys, "--repository", str(store.repo), "--from-version", "0.5.44")
+    assert list(report["by_version"]) == ["v0.5.44"]
+
+
+def test_a_version_bound_that_is_not_a_version_is_refused(tmp_path, state, capsys):
+    path = str(Store(git_repo(tmp_path / "repo")).repo)
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["stats", "--repository", path, "--from-version", "latest"])
+    assert stopped.value.code == 2
+    assert "not a version" in capsys.readouterr().err
