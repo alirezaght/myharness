@@ -395,6 +395,9 @@ def _codex_parse(session, text, log, code):
                 or (
                     str(event.get("type")).startswith("item.")
                     and item.get("type") not in ("agent_message", "reasoning")
+                    # Codex reports disabled capabilities as completed error items
+                    # even on successful turns. Turn and process failures are checked below.
+                    and not (event["type"] == "item.completed" and item.get("type") == "error")
                 )
             ):
                 raise Stop("reviewer_isolation_failed", f"Codex reported tool activity (log {log})")
