@@ -276,10 +276,14 @@ def _calls(entry):
 
 def contamination(raw, names):
     """Tool calls in the transcripts under `raw` that name one of `names`: one hit per call, with
-    the longest name it matched. What the model only wrote in text is not a read."""
+    the longest name it matched. What the model only wrote in text is not a read, and neither is
+    a call on the arm's own sessions: `raw/<project folder>/` keeps the transcripts of the project
+    folder the arm ran in, and `.claude/projects/<that folder>` is where its own tool output is
+    spilled for it to read back (a large result), never another session's."""
     raw = Path(raw)
     hits = []
     for path in sorted(raw.rglob("*.jsonl")) if raw.is_dir() else []:
+        own = f".claude/projects/{path.relative_to(raw).parts[0]}"
         for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
             try:
                 entry = json.loads(line)
@@ -287,6 +291,7 @@ def contamination(raw, names):
                 continue
             for call in _calls(entry):
                 text = json.dumps(call.get("input", call.get("arguments")), ensure_ascii=False)
+                text = text.replace(own + "/", " ")
                 if matched := [n for n in names if n in text]:
                     hits.append(
                         dict(

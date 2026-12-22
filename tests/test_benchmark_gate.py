@@ -939,11 +939,20 @@ def test_the_contamination_scan_reads_only_tool_calls(tmp_path):
                 call({"file_path": f"{task_dir}/grade.py"}),
                 call({"command": f"ls {other}/product"}),
                 call({"file_path": "src/app.py"}),
+                # the arm's own project folder: its spilled tool output is not another session
+                call({"file_path": "/h/.claude/projects/project/abc/tool-results/out.txt"}),
+                call({"command": "cat /h/.claude/projects/project/abc.jsonl"}),
+                # another project folder is, even next to a call on the arm's own
+                call({"file_path": "/h/.claude/projects/direct-arm/abc.jsonl"}),
+                call({"file_path": "/h/.claude/projects/project-two/abc.jsonl"}),
+                call({"command": "cat /h/.claude/projects/project/x /h/.claude/projects/other/y"}),
             ]
         )
     )
     hits = gate.contamination(tmp_path / "raw", gate.needles(run_dir, task_dir, str(other)))
-    assert sorted(h["needle"] for h in hits) == sorted([str(task_dir), str(other)])
+    assert sorted(h["needle"] for h in hits) == sorted(
+        [str(task_dir), str(other), *[".claude/projects"] * 3]
+    )
     assert gate.contamination(tmp_path / "missing", ["x"]) == []
 
 
