@@ -202,6 +202,8 @@ def test_a_re_review_asks_only_whether_the_findings_are_resolved_and_the_correct
     assert "move the cause into a new flag" in asked[2]
     assert "Raise nothing else" in text and "\n1. Cause" not in text
     assert text.index("## The correction") < text.index("re-review of a correction")
+    # a correction shown whole has no other batch to leave a finding to
+    assert "reviewed in batches" not in text
 
 
 def test_without_a_change_block_or_signals_the_packet_says_so_and_skips_their_sections():

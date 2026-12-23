@@ -151,6 +151,11 @@ FAKE = textwrap.dedent(f'''\
             for path, mended in json.loads(os.environ["FAKE_REPAIR"]).items():
                 Path(path).write_text(mended)
             tests = None
+        elif scenario == "rounds":
+            # FAKE_ROUNDS/<n> holds the files the n-th writer turn leaves in the checkout
+            import shutil
+            shutil.copytree(Path(os.environ["FAKE_ROUNDS"], str(len(writes))), ".", dirs_exist_ok=True)
+            tests = None
         elif scenario == "blocked":
             # the spec lives in an issue the writer cannot read: it builds part and will not guess
             Path("calc.py").write_text("def fee(x):\\n    return 0\\n")
@@ -627,6 +632,9 @@ def test_an_unreviewed_change_is_reported_never_approved(repo, monkeypatch, revi
     assert result["rounds"] == 1, "a missing review is not sent to the writer as a finding"
     assert code in {n["code"] for n in result["notes"]}
     assert "APPROVED" not in compact(result)
+    # a review that failed still records what the reviewer was given
+    (stage,) = [s for s in result["stages"] if s["stage"] == "review"]
+    assert stage["diff_chars"] > 0 and (stage["diff_truncated"], stage["diff_omitted"]) == (0, 0)
 
 
 def test_a_repository_without_commits_stops_and_records_why(tmp_path, monkeypatch):
@@ -1362,9 +1370,9 @@ def test_correction_reviewer_sees_current_helper_and_unchanged_consumer(repo, mo
     if partial:
         review_diff_batches = capture.review_diff_batches
 
-        def first_review_truncated(*args):
+        def first_review_truncated(*args, **named):
             reviewed = any(c["role"] == "reviewer" for c in calls(repo))
-            return review_diff_batches(*args, limit=60_000 if reviewed else 170)
+            return review_diff_batches(*args, limit=60_000 if reviewed else 170, **named)
 
         monkeypatch.setattr(capture, "review_diff_batches", first_review_truncated)
     monkeypatch.setenv("FAKE_SCENARIO", "correction-context")
@@ -1379,6 +1387,7 @@ def test_correction_reviewer_sees_current_helper_and_unchanged_consumer(repo, mo
     assert f"template.astro:1-1\n```\n1 {template}" in evidence, "served in the first review (#377)"
     assert ("## Diff\n" in second) is partial
     assert ("## Whole change summary\n" in second) is not partial
+    assert "reviewed in batches" not in second, "one packet holds the whole correction"
     assert ("-    return {'selected': False}" in second) is partial
     assert "-    return keep_state({})\n+    return keep_state(value)" in second
     assert "route.py:3-4\n```\n3 def option(value):\n4     return keep_state(value)" in second

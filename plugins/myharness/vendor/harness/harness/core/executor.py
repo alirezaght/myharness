@@ -781,39 +781,51 @@ class Run:
 
         self.ownership = None
         self.evidence = dict(served=[], refused=[])
-        if slim_recheck:
-            delta, whole = capture.review_diff(self.repo, since, commit)
-            self.review_partial = not whole
-            if not whole:
-                self.note(Stop("review_partial", "the correction's diff exceeded the review limit"))
-            batches = [(None, "")]
-            summary = capture.stat_summary(self.repo, base, commit)
-        else:
-            batches, complete = capture.review_diff_batches(self.repo, base, commit)
-            self.review_partial = not complete
-            if not complete:
-                self.note(Stop("review_partial", "the diff exceeded the review limit"))
-            delta = None
-            summary = None
-            if since:
-                delta, whole = capture.review_diff(self.repo, since, commit)
-                if not whole:
-                    self.review_partial = True
-                    self.note(
-                        Stop("review_partial", "the correction's diff exceeded the review limit")
-                    )
+        given = {}  # what the reviewer gets of each diff: its size and what was cut
 
-        prompts = []
-        for idx, (paths, diff_text) in enumerate(batches, 1):
-            label = (
-                f"batch {idx}/{len(batches)}: {', '.join(paths[:5])}"
-                if len(batches) > 1 and paths
+        def batched(name, start, why, **named):
+            size = {}
+            parts, complete = capture.review_diff_batches(
+                self.repo, start, commit, size=size, **named
+            )
+            given.update({f"{name}_{key}": value for key, value in size.items()})
+            if not complete:
+                self.review_partial = True
+                self.note(Stop("review_partial", why))
+            return parts
+
+        # A recheck of a change reviewed whole shows the correction alone. A correction larger
+        # than one packet goes in batches, as a first review does (#419).
+        self.review_partial = False
+        batches = []
+        if not slim_recheck:
+            batches = batched("diff", base, "the diff exceeded the review limit")
+        deltas = [(None, None)]
+        if since:
+            why = "the correction's diff exceeded the review limit"
+            deltas = batched("correction", since, why, what="correction")
+        # A packet past the last batch of the change shows the correction under a summary of it.
+        summary = None
+        if len(deltas) > len(batches):
+            summary = capture.stat_summary(self.repo, base, commit)
+
+        def label(parts, idx):
+            paths = parts[idx][0]
+            return (
+                f"batch {idx + 1}/{len(parts)}: {', '.join(paths[:5])}"
+                if len(parts) > 1 and paths
                 else None
             )
+
+        prompts = []
+        for idx in range(max(len(batches), len(deltas))):
+            shown = idx < len(batches)
+            # Each batch of the change carries one batch of the correction, taken in turn.
+            turn = idx % len(deltas)
             prompts.append(
                 review.packet(
                     self.spec,
-                    diff_text,
+                    batches[idx][1] if shown else "",
                     analysis=self.analysis,
                     context=packet or None,
                     candidates=candidates,
@@ -822,12 +834,13 @@ class Run:
                     outside=self.outside,
                     previous=previous,
                     command=command,
-                    correction=delta,
+                    correction=deltas[turn][1],
                     architecture=arch,
                     test_quality=tq,
-                    diff_summary=summary,
-                    batch_label=label,
+                    diff_summary=None if shown else summary,
+                    batch_label=label(batches, idx) if shown else None,
                     answers=answered,
+                    correction_label=label(deltas, turn),
                 )
             )
 
@@ -857,7 +870,7 @@ class Run:
                 self.note(Stop("reviewer_failed", stop.detail[:300]))
             else:
                 raise
-            self.stage("review", started, verdict=None, findings=0)
+            self.stage("review", started, verdict=None, findings=0, **given)
             self.progress.outcome(f"review: the reviewer failed ({stop.detail[:60]})")
             return None, []
 
@@ -904,12 +917,13 @@ class Run:
             started,
             verdict=verdict,
             findings=len(findings),
-            batches=len(batches),
+            batches=len(prompts),
             repeated=repeated,
             unverified=len(self.unverified),
             recheck=slim_recheck,
             evidence_served=len(self.evidence["served"]),
             evidence_refused=self.evidence["refused"],
+            **given,
         )
         kinds = {}
         for f in findings:

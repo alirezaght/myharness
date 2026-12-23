@@ -49,6 +49,13 @@ RECHECK = """This is a re-review of a correction. Answer only these two question
    move the cause into a new flag, cookie, header, retry or follow-up message?
 Raise nothing else (still answer `ownership` when asked): the rest was reviewed already."""
 
+# A correction too large for one packet is rechecked in batches (#419).
+RECHECK_BATCH = """The correction is reviewed in batches and you have one of them. The summary at
+its top lists the files the correction changed. A finding from the previous round about one of
+those files that this batch does not show is judged by the batch that shows it: leave it out here,
+unless the code shown here shows it is not resolved. A finding about a file the correction did not
+change is in no batch: judge it here."""
+
 FORMAT = """Reply with only a JSON object:
 {"verdict": "APPROVE" | "REQUEST_CHANGES",
  "findings": [{"kind": "cause" | "remove" | "reuse" | "requirement" | "risk",
@@ -114,10 +121,13 @@ def packet(
     diff_summary=None,
     batch_label=None,
     answers=None,
+    correction_label=None,
 ):
     """The reviewer's prompt. When `correction` and `diff_summary` are both given (a slim round-2
     re-review of an already-reviewed change, #323), only the whole-change `--stat` summary and the
-    correction diff are included instead of resending unchanged files."""
+    correction diff are included instead of resending unchanged files. `correction_label` names
+    the batch when `correction` is one batch of the correction's diff."""
+    part = f"; {correction_label}" if correction_label else ""
     asked = coordination_check.reviewer_section(coordination) if coordination else ""
     diff_section = (
         f"## Whole change summary\n{untrusted.data(diff_summary)}"
@@ -156,7 +166,7 @@ def packet(
             untrusted.data("\n".join(f"- {f}" for f in previous)),
             None
             if correction is None
-            else "## The correction (diff since the reviewed change)\n"
+            else f"## The correction (diff since the reviewed change{part})\n"
             + (untrusted.data(correction) if correction else "The correction changed no file.")
             + "\nCHANGE block lines the correction did not restate predate it: where they differ, "
             "this diff decides.",
@@ -168,7 +178,11 @@ def packet(
             "A finding the writer answered stays a finding only when the answer is wrong or the "
             "code shown contradicts it; then say why. Otherwise do not raise it again.",
         ]
-    parts += [CHECKLIST if correction is None else RECHECK, OWNERSHIP_FORMAT if asked else FORMAT]
+    parts += [
+        CHECKLIST if correction is None else RECHECK,
+        RECHECK_BATCH if correction_label else None,
+        OWNERSHIP_FORMAT if asked else FORMAT,
+    ]
     return "\n\n".join(p for p in parts if p)
 
 
