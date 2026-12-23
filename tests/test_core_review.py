@@ -172,11 +172,42 @@ def test_the_packet_carries_analysis_candidates_risks_and_the_coordination_quest
     assert "## Risk signals" in text and "client.py:7 tls_off" in text
     assert "## Coordination check" in text and "`settle_now`" in text
     assert '"ownership": "owner" | "coordination"' in text
-    assert "`pytest -q`" in text and "existing tests" in text
+    assert "## Test command Harness runs on the captured commit" in text and "`pytest -q`" in text
     assert "no CHANGE block" not in text
     # sections come before the questions they inform
     assert text.index("## Risk signals") < text.index("\n1. Cause")
     assert "re-review" not in text and "## The correction" not in text
+
+
+def command_rule(text):
+    """What the packet says about the test command, after the command itself, on one line."""
+    section = text.split("## Test command Harness runs on the captured commit\n\n")[1]
+    return " ".join(section.split("\n\n")[0].split(f"</{untrusted.TAG}>")[1].split())
+
+
+SENT = dict(previous=["calc.py:2: wrong"], correction="")
+
+
+@pytest.mark.parametrize("round_two", [{}, SENT, dict(SENT, diff_summary=" calc.py | 3 +++")])
+def test_the_packet_asks_for_a_command_finding_only_where_the_change_shows_it(round_two):
+    # The reviewer has no tools: it reads the command's text and the change, never what the command
+    # collects. A changed test file the command names around is visible; the rest is a doubt, and
+    # a finding about it sends the writer to widen a command that already passed (#422).
+    text = review.packet(REQUEST, DIFF, command="pytest -q tests/test_calc.py", **round_two)
+    assert untrusted.data("`pytest -q tests/test_calc.py`") in text
+    # The whole rule: "names only other test files" keeps a command that names no test file (a
+    # bare runner, a script, a config path) from drawing a finding, and "the change" is also
+    # there in a re-review that carries a summary in place of the diff.
+    assert command_rule(text) == (
+        "A test file the change adds or edits that this command plainly leaves out (it names only "
+        "other test files or another directory, or excludes that file) is a `requirement` finding. "
+        'Any other doubt about what the command runs is not a finding: list it under "unverified".'
+    )
+    assert ("## Diff" in text) == ("diff_summary" not in round_two)
+    # nothing asks it to judge what the command covers beyond the files it is shown
+    assert "existing tests" not in text and "must run" not in text
+    # and "unverified" is the list the reply format says never counts against the change
+    assert '"unverified" ("unverified": ["…"]) and it does not count against the change' in text
 
 
 def test_a_re_review_asks_only_whether_the_findings_are_resolved_and_the_correction_is_sound():

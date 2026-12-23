@@ -156,8 +156,10 @@ def packet(
         parts += [
             "## Test command Harness runs on the captured commit",
             untrusted.data(f"`{command}`")
-            + "\nIt must run the repository's existing tests as well as the new ones; "
-            "if it does not, that is a `requirement` finding.",
+            + "\nA test file the change adds or edits that this command plainly leaves out (it "
+            "names only other test files or another directory, or excludes that file) is a "
+            "`requirement` finding. Any other doubt about what the command runs is not a finding: "
+            'list it under "unverified".',
         ]
     if previous:
         parts += [

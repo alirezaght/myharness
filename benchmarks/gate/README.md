@@ -79,7 +79,8 @@ it, and reviews that commit the way a run reviews its capture: the same model-fr
 same packet (context, signal sections, diff), the same tool-less session with its isolation check,
 and the same reading of the reply. No writer runs, so the packet's CHANGE block is the entry's
 `change` text. No entry has one yet, so it is empty in every packet, unlike in a real run. No test
-command is named.
+command is named, so no packet has the section about the command a run's checks use: this does not
+measure a change to that section.
 
 ```sh
 uv run python benchmarks/gate/eval_reviewer.py --host claude          # every labelled patch
