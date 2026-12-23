@@ -1254,7 +1254,23 @@ class Run:
                     self.note(Stop("check_command_ambiguous", reported[:200]))
                 elif kind != "verification":
                     command = reported
-                elif not verification:
+                elif verification and checks.normalize_command(
+                    reported, self.repo
+                ) == checks.normalize_command(verification, self.repo):
+                    pass  # the one that failed, however spelled: rerun, since Harness saw it fail
+                elif verification and checks.inspection_only(reported):
+                    # A command that checks nothing cannot stand in for one Harness saw fail.
+                    self.note(Stop("verification_replacement_ignored", reported[:200]))
+                else:
+                    # A different verification command replaces the one that failed before
+                    # (#421). One the writer ran and passed is trusted as in any round (#332).
+                    if verification:
+                        self.note(
+                            Stop(
+                                "verification_command_replaced",
+                                f"`{verification[:120]}` failed; now `{reported[:120]}`",
+                            )
+                        )
                     verification = reported
                     verified = checks.already_verified(
                         turn.ran, turn._edit_seq, reported, self.repo

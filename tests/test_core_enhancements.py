@@ -715,6 +715,10 @@ def test_reported_command_ignores_none_and_classifies_heavy_builds(tmp_path):
         "g++ -c a.cpp",
     ):
         assert checks.command_kind(command) == "verification"
+    for command in ("true", "cd pkg", "echo ok && ls", "git status", "ruff --version", "pytest -h"):
+        assert checks.command_kind(command) == "verification" and checks.inspection_only(command)
+    for command in ("cd pkg && npm run build", "ruff check . && echo ok", "python build.py"):
+        assert not checks.inspection_only(command)
     assert checks.command_kind("uv run --unknown value python -m py_compile calc.py") == "ambiguous"
     assert checks.command_kind("uv run --group=test --frozen ./scripts/run-checks.sh") is None
     assert not checks.is_test_command(

@@ -172,6 +172,8 @@ FAKE = textwrap.dedent(f'''\
             Path("ProjectSettings/ProjectSettings.asset").write_text("versionCode: 2\\n")
             tests = None
             reply = "Done.\\nTEST_COMMAND: {PY} build_release.py -projectPath ."
+            if len(writes) == 1 and "FAKE_FIRST_BUILD" in os.environ:  # one it has not run
+                reply = "Done.\\nTEST_COMMAND: " + os.environ["FAKE_FIRST_BUILD"]
         elif scenario == "nested-ignored-dep":
             Path("calc.py").write_text("def fee(x):\\n    return 5 if x > 10 else 0\\n")
             tests = [
@@ -2260,6 +2262,89 @@ def test_failed_build_goes_back_to_the_writer_even_when_the_suite_passes(
     assert "build contract failed" in writer["prompt"]
     codes = {n["code"] for n in result["notes"]}
     assert "verification_failed" in codes and "tests_failed" not in codes
+
+
+CHECKS_NOTHING = ["true", "echo ok", "ls", "git status", "cd ."]
+
+
+@pytest.mark.parametrize(
+    "correction", ["replaced", "none", "unsafe", "same", "respelled", *CHECKS_NOTHING]
+)
+def test_verification_command_reported_in_the_correction_replaces_the_failed_one(
+    repo, tmp_path, monkeypatch, correction
+):
+    ran = tmp_path / "ran.log"  # what the checks ran on the change; the import fails on the base
+    log = f"open({str(ran)!r}, 'a').write"
+    (repo["repo"] / "build.py").write_text(
+        f"import calc\n{log}('old\\n')\nraise SystemExit('build needs a tool this copy lacks')\n"
+    )
+    (repo["repo"] / "build_check.py").write_text(f"{log}('new\\n')\n")
+    build, replacement = f"{PY} build.py", f"{PY} build_check.py"
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_TEST_COMMAND", build)
+    reports = dict(
+        replaced=replacement,
+        none="none",
+        unsafe=f"sudo {replacement}",
+        same=build,
+        respelled=f"{build} 2>&1",
+    )
+    monkeypatch.setenv("FAKE_CORRECTION_TEST_COMMAND", reports.get(correction, correction))
+    _, _, run = execute(repo)
+
+    result = run.execute()
+
+    codes = {n["code"] for n in result["notes"]}
+    assert result["rounds"] == 2 and result["tests"]["passed"]
+    assert "verification_failed" in codes
+    if correction == "replaced":
+        assert ran.read_text().split() == ["old", "new"]
+        assert result["verification"]["command"] == replacement
+        assert result["verification"]["passed"] and result["status"] == "approved"
+        assert result["open_findings"] == []
+        note = next(n for n in result["notes"] if n["code"] == "verification_command_replaced")
+        assert note["detail"] == f"`{build[:120]}` failed; now `{replacement[:120]}`"
+    else:
+        assert ran.read_text().split() == ["old", "old"]
+        assert result["verification"]["command"] == build
+        assert not result["verification"]["passed"] and result["status"] == "needs_attention"
+        assert any("build needs a tool" in f for f in result["open_findings"])
+        assert "verification_command_replaced" not in codes
+        assert ("unsafe_test_command" in codes) is (correction == "unsafe")
+        assert ("verification_replacement_ignored" in codes) is (correction in CHECKS_NOTHING)
+
+
+def test_replacement_build_the_writer_ran_and_passed_is_not_rerun(repo, tmp_path, monkeypatch):
+    r = repo["repo"]
+    _seed_asset_project(r)
+    sentinel = tmp_path / "build_was_rerun"
+    (r / "build_release.py").write_text(
+        f"from pathlib import Path\nPath({str(sentinel)!r}).write_text('ran')\nraise SystemExit(1)\n"
+    )
+    (r / "build_old.py").write_text(
+        "from pathlib import Path\n"
+        "if '2' in Path('ProjectSettings/ProjectSettings.asset').read_text():\n"
+        "    raise SystemExit('old build cannot package versionCode 2')\n"
+    )
+    subprocess.run(["git", "add", "build_release.py", "build_old.py"], cwd=r, check=True)
+    subprocess.run(["git", "commit", "-qm", "build scripts"], cwd=r, check=True)
+    monkeypatch.setenv("FAKE_SCENARIO", "heavy-build-verified")
+    monkeypatch.setenv("FAKE_FIRST_BUILD", f"{PY} build_old.py")
+    monkeypatch.setattr(checks, "HEAVY_BUILD_SECONDS", 0)
+    store = Store(r)
+    task = store.create("Bump versionCode and build release artifact.")
+
+    result = Run(store, task, r, executable=str(repo["fake"]), home=repo["home"]).execute()
+
+    # round 1: Harness ran the reported build and saw it fail; round 2: the writer's own passing
+    # run of the replacement stands, as a first-round heavy build would (#332)
+    codes = {n["code"] for n in result["notes"]}
+    assert result["rounds"] == 2 and "verification_failed" in codes
+    assert {"verification_command_replaced", "heavy_build_not_rerun"} <= codes
+    assert not sentinel.exists()
+    assert result["verification"]["command"] == f"{PY} build_release.py -projectPath ."
+    assert result["verification"]["passed"] and result["verification"]["source"] == "writer"
+    assert result["open_findings"] == []
 
 
 @pytest.mark.parametrize("correction", [False, True])

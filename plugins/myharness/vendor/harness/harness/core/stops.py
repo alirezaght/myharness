@@ -154,6 +154,16 @@ CATALOGUE = {
         "The selected test command could not run in the frozen check copy; the checks ran a "
         "different test command.",
     ),
+    "verification_command_replaced": (
+        ADVISORY,
+        "The verification command failed and the writer then reported a different one; the "
+        "checks took the new one in place of the old.",
+    ),
+    "verification_replacement_ignored": (
+        ADVISORY,
+        "The verification command failed and the writer then reported one that builds or checks "
+        "nothing; the checks ran the failed one again.",
+    ),
     "check_command_remembered": (
         ADVISORY,
         "The writer reported no usable test command; the checks ran one that passed before in "

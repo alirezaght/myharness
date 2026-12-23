@@ -117,6 +117,12 @@ UV_RUN_FLAGS = frozenset(
     --no-progress --no-config
     """.split()
 )
+# Commands that only read state or print: a zero exit says nothing about the change.
+INSPECTION = (
+    r"git\s+(?:diff|status)\b|command\s+-[vV](?=\s|$)"
+    r"|(?:echo|printf|grep|cat|tee|tail|head|ls|which|type|test)(?=\s|$)"
+)
+INSPECTION_COMMAND = re.compile(r"(?i)^(?:" + INSPECTION + r")")
 # Match the tool and its action. Unknown scripts can be custom test runners.
 VERIFICATION_COMMAND = re.compile(
     r"(?ix)^"
@@ -137,9 +143,7 @@ VERIFICATION_COMMAND = re.compile(
     r"|Unity(?:\.exe)?\b(?!.*-runTests\b).*(?:-buildTarget|-executeMethod)\b"
     r"|cargo\s+test\b.*--no-run\b|go\s+test\b.*\s-c(?:\s|$)"
     r"|ctest\b.*\s(?:-N|--show-only)(?:[\s=]|$)|(?:jest|vitest)\b.*\s--listTests\b"
-    r"|git\s+(?:diff|status)\b|command\s+-[vV](?=\s|$)"
-    r"|(?:echo|printf|grep|cat|tee|tail|head|ls|which|type|test)(?=\s|$)"
-    r")"
+    r"|" + INSPECTION + r")"
 )
 ENV_FAILURE = re.compile(
     r"(?i)"
@@ -401,6 +405,22 @@ def command_kind(command):
     if "verification" in kinds or not kinds:
         return "verification"
     return None
+
+
+def inspection_only(command):
+    """Whether a verification command builds or checks nothing: every part sets up the shell,
+    reads state or prints help."""
+    for part in _status_parts(command):
+        argv = _invocation(part) or []
+        invocation = shlex.join(argv)
+        if (
+            argv
+            and not SHELL_SETUP.match(invocation)
+            and not INSPECTION_COMMAND.match(invocation)
+            and not set(argv[1:]) & INFORMATIONAL_FLAGS
+        ):
+            return False
+    return True
 
 
 def normalize_command(command, repo=None):
