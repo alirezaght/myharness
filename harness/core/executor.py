@@ -1026,7 +1026,7 @@ class Run:
             why = "recorded no writer thread" if ran_on == self.writer.host else f"ran on {ran_on}"
             self.note(Stop("continue_thread_unavailable", f"the earlier attempt {why}"))
             return fresh, None
-        self.writer.thread = writer["thread"]
+        self.writer.thread, self.writer.thread_usage = writer["thread"], writer.get("thread_usage")
         if receipt.get("revision") == self.identity["revision"]:
             return turn, fresh
         # What `harness amend` appended since the request that attempt was given.
@@ -1697,6 +1697,7 @@ class Run:
                         seconds=s.seconds,
                         turns=len(s.turns),
                         thread=s.thread,
+                        thread_usage=s.thread_usage,
                     )
                     for s in sessions
                 },

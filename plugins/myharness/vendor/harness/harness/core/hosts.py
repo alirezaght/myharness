@@ -242,6 +242,9 @@ class HostAdapter:
     # Whether a reviewer's session outlives its turn. The others review in an ephemeral session or
     # a temporary workspace and profile, so a second turn must carry the first.
     reviewer_resumes: bool = False
+    # Whether the usage a resumed turn reports covers the whole thread, not that turn alone (#420).
+    # Codex and Antigravity do that and Claude Code does not; the Gemini CLI was not measured.
+    thread_totals: bool = False
 
     def review_executable(self, repo, executable):
         # Resolve overrides and relative PATH entries before leaving the checkout.
@@ -716,13 +719,23 @@ ADAPTERS = {
         reviewer_resumes=True,
     ),
     "codex": HostAdapter(
-        "codex", ("gpt-6.2-sol", "high"), "gpt-6.3-astra", _codex_argv, _codex_parse
+        "codex",
+        ("gpt-6.2-sol", "high"),
+        "gpt-6.3-astra",
+        _codex_argv,
+        _codex_parse,
+        thread_totals=True,
     ),
     "gemini": HostAdapter(
         "gemini", ("gemini-4-neon-medium", None), "gemini-4-neon-xhigh", _gemini_argv, _gemini_parse
     ),
     "agy": HostAdapter(
-        "agy", ("gemini-4-neon-medium", None), "gemini-4-neon-xhigh", _agy_argv, _agy_parse
+        "agy",
+        ("gemini-4-neon-medium", None),
+        "gemini-4-neon-xhigh",
+        _agy_argv,
+        _agy_parse,
+        thread_totals=True,
     ),
 }
 SUPPORTED_HOSTS = tuple(ADAPTERS)
@@ -793,6 +806,7 @@ class Session:
         self.executable = executable or host
         self.model, self.effort, self.home = model, effort, home
         self.thread = None
+        self.thread_usage = None  # what the host last reported for the whole of `thread` (#420)
         self.turns = []
         self._private = None
 
@@ -832,6 +846,7 @@ class Session:
         reviewer = self.role != "writer"
         n = len(self.turns) + 1
         log = self.folder / f"{self.role}-{n}.log"
+        resumed = self.thread
         argv = self.adapter.build_argv(self)
         if reviewer:
             resolved = self.adapter.review_executable(self.repo, argv[0])
@@ -891,6 +906,8 @@ class Session:
                 raise Stop("writer_failed", f"{self.role} timed out; see {log}") from None
             pump.join(5)
         reply, usage, breakdown = self._parse(log, code)
+        if self.adapter.thread_totals:
+            usage, breakdown = self._turn_usage(resumed, breakdown)
         self.turns.append(
             dict(
                 n=n,
@@ -905,6 +922,28 @@ class Session:
     def _parse(self, log, code):
         text = log.read_text()
         return self.adapter.parse_log(self, text, log, code)
+
+    def _turn_usage(self, resumed, reported):
+        """This turn's own usage on a host that reports the usage of the whole thread: what the
+        thread had used before the turn is taken off. A thread this turn started, or one the host
+        answered on instead of the one it was asked to resume, had used nothing."""
+        before = self.thread_usage if resumed and self.thread == resumed else None
+        grew = {k: v - _count(before, k) for k, v in reported.items()}
+        # A thread only adds to what it has used. A figure with less output, or less in all, than
+        # the thread had reported is not its total: the turn reported nothing, or this CLI reports
+        # each turn alone. It is counted as reported and the thread keeps its figure. A turn that
+        # is reported alone and is larger than the thread was cannot be told from a total.
+        if grew["output"] < 0 or sum(grew.values()) < 0:
+            return sum(reported.values()), reported
+        self.thread_usage = reported
+        # What the host moved from one part to another (input it now reports as cache reads) is
+        # not new: it comes off the parts that grew, so the turn adds what the thread did.
+        moved = -sum(min(0, v) for v in grew.values())
+        turn = dict.fromkeys(reported, 0)
+        for k in sorted(grew, key=grew.get, reverse=True):
+            turn[k] = max(0, grew[k] - moved)
+            moved -= max(0, grew[k]) - turn[k]
+        return sum(turn.values()), turn
 
     @property
     def tokens(self):

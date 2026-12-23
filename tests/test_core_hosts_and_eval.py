@@ -62,11 +62,15 @@ def make_fake_host(path, host_kind):
 
         if is_reviewer:
             assert not Path("calc.py").exists()
+            reply = json.dumps(dict(verdict="APPROVE", findings=[]))
+            # FAKE_REVIEW=risk: the first review raises one finding; later reviews approve.
+            if os.environ.get("FAKE_REVIEW") == "risk" and [c["role"] for c in calls].count("reviewer") == 1:
+                finding = dict(kind="risk", where="calc.py:2", problem="clamp is recomputed.", fix="Inline it.")
+                reply = json.dumps(dict(verdict="REQUEST_CHANGES", findings=[finding]))
             if {host_kind!r} == "codex":
                 assert "--ignore-rules" in argv and "--ignore-user-config" in argv
                 disabled = {{argv[i+1] for i, flag in enumerate(argv) if flag == "--disable"}}
                 assert {{"shell_tool", "code_mode_host", "plugins", "hooks", "apps", "unified_exec"}} <= disabled
-                reply = json.dumps(dict(verdict="APPROVE", findings=[]))
                 print(json.dumps(dict(type="item.completed", item=dict(type="agent_message", text=reply))))
                 print(json.dumps(dict(type="turn.completed", usage=dict(input_tokens=20, output_tokens=5))))
                 raise SystemExit(0)
@@ -81,7 +85,6 @@ def make_fake_host(path, host_kind):
                 config = json.loads((Path(os.environ["GEMINI_CLI_HOME"])/".gemini/settings.json").read_text())
                 assert config["tools"]["core"] == [] and not config["admin"]["mcp"]["enabled"]
                 assert not config["hooksConfig"]["enabled"]
-            reply = json.dumps(dict(verdict="APPROVE", findings=[]))
             if {host_kind!r} == "gemini":
                 print(json.dumps(dict(type="init", session_id="gem-rev-1")))
                 print(json.dumps(dict(type="message", role="assistant", content=reply)))
@@ -130,6 +133,8 @@ def make_fake_host(path, host_kind):
                 stats=dict(tokens=dict(input=200, cached=50, output=40)),
             )))
         else:
+            # A resumed conversation reports what all its turns used.
+            turns = [c["role"] for c in calls].count("writer") if "--resume" in argv else 1
             print(json.dumps(dict(event="init", conversation_id="agy-w-1")))
             print(json.dumps(dict(
                 event="step_update",
@@ -159,7 +164,12 @@ def make_fake_host(path, host_kind):
                     conversation_id="agy-w-1",
                     status="SUCCESS",
                     response=reply,
-                    usage=dict(input_tokens=210, cache_read_tokens=40, output_tokens=35),
+                    num_turns=turns,
+                    usage=dict(
+                        input_tokens=210 * turns,
+                        cache_read_tokens=40 * turns,
+                        output_tokens=35 * turns,
+                    ),
                 ),
             )))
     """)
@@ -218,6 +228,45 @@ def test_same_host_model_pairs_run_end_to_end(tmp_path, monkeypatch, host_kind, 
     # Live progress parsed the edit event from the new host adapter
     records, _, _ = progress.read(store.folder(task))
     assert any(rec.get("kind") == "edit" and "calc.py" in rec.get("text", "") for rec in records)
+
+
+def test_antigravity_rounds_are_each_counted_once_in_the_result(tmp_path, monkeypatch):
+    """A correction round, in the same run or asked for later with `--continue`, resumes the
+    writer's conversation, whose result then covers every turn so far (#420)."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("FAKE_REVIEW", "risk")
+    fake = make_fake_host(tmp_path / "fake-agy", "agy")
+
+    def attempt(name, **kw):
+        monkeypatch.setenv("FAKE_CALLS", str(tmp_path / f"{name}.json"))
+        repo = tmp_path / name
+        if not repo.exists():
+            repo.mkdir()
+            git(repo, "init", "-q", "-b", "main")
+            git(repo, "config", "user.name", "t")
+            git(repo, "config", "user.email", "t@t")
+            (repo / "calc.py").write_text("def clamp(x):\n    return x\n")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-qm", "seed")
+        store = Store(repo)
+        task = kw.pop("task", None) or store.create("Add clamp(x): values above 10 become 10.")
+        run = executor.Run(store, task, repo, host="agy", executable=str(fake), home=tmp_path, **kw)
+        result = run.execute()
+        return result, result["usage"]["sessions"]["writer"]
+
+    result, writer = attempt("corrected")
+    assert result["rounds"] == 2 and writer["turns"] == 2
+    assert writer["tokens"] == 570
+    assert writer["breakdown"] == dict(input=420, cache_read=80, cache_write=0, output=70)
+
+    first, writer = attempt("continued", rounds=1)
+    assert first["open_findings"] and writer["tokens"] == 285
+    result, later = attempt("continued", rounds=1, task=first["task"], continued=True)
+    calls = json.loads((tmp_path / "continued.json").read_text())
+    assert [c["role"] for c in calls] == ["writer", "reviewer", "writer", "reviewer"]
+    assert calls[2]["argv"][-2:] == ["--resume", writer["thread"]]
+    assert result["continued_from"] == first["attempt"]
+    assert later["turns"] == 1 and later["tokens"] == 285
 
 
 def test_codex_reviewer_startup_diagnostic_is_not_tool_activity(tmp_path):
@@ -921,21 +970,230 @@ def test_host_totals_disambiguate_inclusive_and_legacy_cache_counts(
     assert breakdown["cache_read"] == 80 and breakdown["cache_write"] == 5
 
 
-def test_codex_two_identical_turns_keep_original_usage_without_double_counting(tmp_path):
-    payload = dict(
-        input_tokens=100, cached_input_tokens=80, output_tokens=10, reasoning_output_tokens=4
+# -- usage of a resumed turn (#420) ----------------------------------------------------------------
+def scripted_host(tmp_path, *turns):
+    """A stand-in host whose n-th call prints the n-th turn's events, and what each call was
+    started with."""
+    seen = tmp_path / "started.json"
+    fake = tmp_path / "host"
+    fake.write_text(
+        textwrap.dedent(f"""\
+        #!{sys.executable}
+        import json, sys
+        from pathlib import Path
+        sys.stdin.read()
+        seen = Path({str(seen)!r})
+        calls = json.loads(seen.read_text()) if seen.exists() else []
+        calls.append(sys.argv[1:])
+        seen.write_text(json.dumps(calls))
+        for event in {turns!r}[len(calls) - 1]:
+            print(json.dumps(event))
+        """)
     )
-    event = json.dumps(dict(type="turn.completed", usage=payload))
-    fake = tmp_path / "fake"
-    fake.write_text(f"#!{sys.executable}\nimport sys\nsys.stdin.read()\nprint({event!r})\n")
     fake.chmod(0o700)
-    session = hosts.Session("codex", "writer", tmp_path, tmp_path, executable=str(fake))
-    for _ in range(2):
+    return str(fake), lambda: json.loads(seen.read_text())
+
+
+def codex_turn(thread, total, cached, output):
+    usage = dict(
+        input_tokens=total,
+        cached_input_tokens=cached,
+        cache_write_input_tokens=0,
+        output_tokens=output,
+        reasoning_output_tokens=0,
+    )
+    return [
+        dict(type="thread.started", thread_id=thread),
+        dict(type="item.completed", item=dict(type="agent_message", text="ok")),
+        dict(type="turn.completed", usage=usage),
+    ]
+
+
+def agy_turn(thread, turns, fresh, cached, output):
+    usage = dict(
+        input_tokens=fresh,
+        output_tokens=output,
+        thinking_tokens=output // 2,
+        cache_read_tokens=cached,
+        total_tokens=fresh + output,
+    )
+    result = dict(
+        conversation_id=thread,
+        status="SUCCESS",
+        response="ok",
+        duration_seconds=40.5 * turns,
+        num_turns=turns,
+        usage=usage,
+    )
+    return [dict(event="init", conversation_id=thread), dict(event="result", result=result)]
+
+
+def test_codex_resumed_turn_reports_the_thread_total_and_is_counted_once(tmp_path):
+    # `codex exec resume` reports the usage of the whole thread: a second one-word turn on a real
+    # thread reported about twice the first one's input, cache reads and output.
+    fake, started = scripted_host(
+        tmp_path, codex_turn("t1", 9000, 8000, 6), codex_turn("t1", 18100, 16900, 13)
+    )
+    session = hosts.Session("codex", "writer", tmp_path, tmp_path, executable=fake)
+    session.send("work")
+    session.send("work")
+    assert "resume" not in started()[0] and started()[1][-3:] == ["resume", "t1", "-"]
+    first, second = session.turns
+    assert first["tokens"] == 9006
+    assert first["breakdown"] == dict(input=1000, cache_read=8000, cache_write=0, output=6)
+    assert second["tokens"] == 9107
+    assert second["breakdown"] == dict(input=200, cache_read=8900, cache_write=0, output=7)
+    assert session.tokens == sum(session.breakdown.values()) == 18113
+    # The log keeps what the host said.
+    reported = json.loads(Path(second["log"]).read_text().splitlines()[-1])["usage"]
+    assert reported["input_tokens"] == 18100 and reported["output_tokens"] == 13
+
+
+def test_antigravity_second_round_is_counted_without_the_first(tmp_path):
+    # The result of a resumed conversation counts both turns (`num_turns` 2).
+    fake, started = scripted_host(
+        tmp_path, agy_turn("conv-1", 1, 1200, 9000, 300), agy_turn("conv-1", 2, 2000, 14000, 380)
+    )
+    session = hosts.Session("agy", "writer", tmp_path, tmp_path, executable=fake)
+    session.send("work")
+    session.send("correct it")
+    assert "--resume" not in started()[0] and started()[1][-2:] == ["--resume", "conv-1"]
+    assert [turn["tokens"] for turn in session.turns] == [1500, 880]
+    assert session.turns[1]["breakdown"] == dict(input=0, cache_read=800, cache_write=0, output=80)
+    assert session.tokens == sum(session.breakdown.values()) == 2380
+    assert session.thread_usage == dict(input=0, cache_read=2000, cache_write=0, output=380)
+
+
+def test_a_host_that_reports_each_turn_alone_still_adds_up(tmp_path):
+    turn = [
+        dict(
+            type="result",
+            subtype="success",
+            session_id="s1",
+            result="ok",
+            usage=dict(
+                input_tokens=100,
+                cache_creation_input_tokens=5,
+                cache_read_input_tokens=1000,
+                output_tokens=10,
+            ),
+        )
+    ]
+    fake, started = scripted_host(tmp_path, turn, turn)
+    session = hosts.Session("claude", "writer", tmp_path, tmp_path, executable=fake, home=tmp_path)
+    session.send("work")
+    session.send("correct it")
+    assert started()[1][-2:] == ["--resume", "s1"]
+    assert [turn["tokens"] for turn in session.turns] == [1115, 1115]
+    assert session.tokens == sum(session.breakdown.values()) == 2230
+
+
+def test_gemini_turns_are_counted_as_reported(tmp_path):
+    # What the Gemini CLI reports on a resumed turn was not measured: nothing is taken off.
+    turn = [
+        dict(type="init", session_id="gem-1"),
+        dict(type="message", role="assistant", content="ok"),
+        dict(
+            type="result",
+            status="success",
+            stats=dict(tokens=dict(input=200, cached=50, output=40)),
+        ),
+    ]
+    fake, started = scripted_host(tmp_path, turn, turn)
+    session = hosts.Session("gemini", "writer", tmp_path, tmp_path, executable=fake)
+    session.send("work")
+    session.send("correct it")
+    assert started()[1][-2:] == ["--resume", "gem-1"]
+    assert [turn["tokens"] for turn in session.turns] == [290, 290]
+    assert session.tokens == sum(session.breakdown.values()) == 580
+
+
+@pytest.mark.parametrize("dropped, answered", [(True, "t2"), (False, "t2"), (True, None)])
+def test_a_new_thread_is_counted_whole(tmp_path, dropped, answered):
+    # After a fallback the session starts a new thread, named in the log or not; a host may also
+    # answer on a new thread instead of the one it was asked to resume. None of them has the first
+    # thread's usage in it.
+    second = codex_turn(answered, 12000, 9000, 9)[0 if answered else 1 :]
+    fake, started = scripted_host(tmp_path, codex_turn("t1", 9000, 8000, 6), second)
+    session = hosts.Session("codex", "writer", tmp_path, tmp_path, executable=fake)
+    session.send("work")
+    if dropped:
+        session.thread = None
+    session.send("work")
+    assert ("resume" in started()[1]) is not dropped
+    assert session.thread == answered
+    assert [turn["tokens"] for turn in session.turns] == [9006, 12009]
+    assert session.turns[1]["breakdown"] == dict(
+        input=3000, cache_read=9000, cache_write=0, output=9
+    )
+
+
+def test_tokens_the_host_moved_between_parts_are_not_counted_again(tmp_path):
+    # Input of the first turn is reported as cache reads once the thread has more of those: the
+    # parts change by -5000, +8000 and +50, and the thread grew by 3050.
+    fake, _ = scripted_host(
+        tmp_path, agy_turn("conv-1", 1, 5000, 0, 100), agy_turn("conv-1", 2, 8000, 20000, 150)
+    )
+    session = hosts.Session("agy", "writer", tmp_path, tmp_path, executable=fake)
+    session.send("work")
+    session.send("correct it")
+    assert session.turns[0]["breakdown"] == dict(
+        input=5000, cache_read=0, cache_write=0, output=100
+    )
+    assert session.turns[1]["breakdown"] == dict(input=0, cache_read=3000, cache_write=0, output=50)
+    assert session.tokens == sum(session.breakdown.values()) == 8150
+
+
+def test_a_turn_that_reports_no_usage_leaves_the_thread_total_standing(tmp_path):
+    silent = agy_turn("conv-1", 2, 0, 0, 0)
+    del silent[1]["result"]["usage"]
+    fake, _ = scripted_host(
+        tmp_path,
+        agy_turn("conv-1", 1, 1200, 9000, 300),
+        silent,
+        agy_turn("conv-1", 3, 2600, 19000, 450),
+    )
+    session = hosts.Session("agy", "writer", tmp_path, tmp_path, executable=fake)
+    for prompt in ("work", "correct it", "correct it again"):
+        session.send(prompt)
+    assert [turn["tokens"] for turn in session.turns] == [1500, 0, 1550]
+    assert session.tokens == sum(session.breakdown.values()) == 3050
+
+
+@pytest.mark.parametrize("total, cached, output", [(9400, 9000, 30), (4000, 3500, 80)])
+def test_a_figure_below_what_the_thread_reported_is_that_turn_alone(
+    tmp_path, total, cached, output
+):
+    # A thread never has less output, or less in all, than it had before. A CLI version that
+    # reports each turn alone shows that way when a turn used less than the thread had, and such a
+    # turn is not cut down.
+    fake, _ = scripted_host(
+        tmp_path,
+        codex_turn("t1", 9000, 8000, 60),
+        codex_turn("t1", total, cached, output),
+        codex_turn("t1", 6000, 5000, 90),
+    )
+    session = hosts.Session("codex", "writer", tmp_path, tmp_path, executable=fake)
+    for _ in range(3):
         session.send("work")
-        turn = session.turns[-1]
-        assert turn["tokens"] == 110 and turn["breakdown"]["input"] == 20
-        assert json.loads(Path(turn["log"]).read_text())["usage"] == payload
-    assert session.tokens == sum(session.breakdown.values()) == 220
+    assert [turn["tokens"] for turn in session.turns] == [9060, total + output, 6090]
+    assert session.turns[1]["breakdown"] == dict(
+        input=total - cached, cache_read=cached, cache_write=0, output=output
+    )
+    assert session.tokens == sum(session.breakdown.values()) == 15150 + total + output
+
+
+def test_a_thread_resumed_from_an_earlier_attempt_counts_only_its_own_turn(tmp_path):
+    # A continued run resumes the writer's thread of an earlier attempt, whose receipt has what the
+    # thread had used by then.
+    fake, started = scripted_host(tmp_path, agy_turn("conv-1", 3, 2600, 19000, 450))
+    session = hosts.Session("agy", "writer", tmp_path, tmp_path, executable=fake)
+    session.thread = "conv-1"
+    session.thread_usage = dict(input=0, cache_read=2000, cache_write=0, output=380)
+    session.send("correct it")
+    assert started()[0][-2:] == ["--resume", "conv-1"]
+    assert session.tokens == 670
+    assert session.breakdown == dict(input=0, cache_read=600, cache_write=0, output=70)
 
 
 # -- Codex isolation from the developer's own home (#396) ------------------------------------------
