@@ -49,6 +49,12 @@ RECHECK = """This is a re-review of a correction. Answer only these two question
    move the cause into a new flag, cookie, header, retry or follow-up message?
 Raise nothing else (still answer `ownership` when asked): the rest was reviewed already."""
 
+# A correction too large for one packet is rechecked in batches (#419); `routed` gives each batch
+# the findings it judges, so the reviewer is not asked to work that out.
+RECHECK_BATCH = """The correction is reviewed in batches and this is one of them. The findings from
+the previous round listed here are the ones this batch is to judge; the others are judged with
+other batches."""
+
 FORMAT = """Reply with only a JSON object:
 {"verdict": "APPROVE" | "REQUEST_CHANGES",
  "findings": [{"kind": "cause" | "remove" | "reuse" | "requirement" | "risk",
@@ -114,10 +120,14 @@ def packet(
     diff_summary=None,
     batch_label=None,
     answers=None,
+    correction_label=None,
 ):
     """The reviewer's prompt. When `correction` and `diff_summary` are both given (a slim round-2
     re-review of an already-reviewed change, #323), only the whole-change `--stat` summary and the
-    correction diff are included instead of resending unchanged files."""
+    correction diff are included instead of resending unchanged files. `correction_label` names
+    the batch when `correction` is one batch of the correction's diff; `previous` and `answers`
+    are then the ones that batch judges (`routed`)."""
+    part = f"; {correction_label}" if correction_label else ""
     asked = coordination_check.reviewer_section(coordination) if coordination else ""
     diff_section = (
         f"## Whole change summary\n{untrusted.data(diff_summary)}"
@@ -146,21 +156,26 @@ def packet(
         parts += [
             "## Test command Harness runs on the captured commit",
             untrusted.data(f"`{command}`")
-            + "\nIt must run the repository's existing tests as well as the new ones; "
-            "if it does not, that is a `requirement` finding.",
+            + "\nA test file the change adds or edits that this command plainly leaves out (it "
+            "names only other test files or another directory, or excludes that file) is a "
+            "`requirement` finding. Any other doubt about what the command runs is not a finding: "
+            'list it under "unverified".',
         ]
     if previous:
         parts += [
             "## Findings from the previous round (check each is resolved; where the writer calls a "
             "surviving mutant unobservable, raise a finding if that is wrong)",
             untrusted.data("\n".join(f"- {f}" for f in previous)),
-            None
-            if correction is None
-            else "## The correction (diff since the reviewed change)\n"
+        ]
+    elif correction_label:
+        parts.append("## Findings from the previous round\nNone is for this batch to judge.")
+    if correction is not None:
+        parts.append(
+            f"## The correction (diff since the reviewed change{part})\n"
             + (untrusted.data(correction) if correction else "The correction changed no file.")
             + "\nCHANGE block lines the correction did not restate predate it: where they differ, "
-            "this diff decides.",
-        ]
+            "this diff decides."
+        )
     if answers:
         parts += [
             "## The writer's answers to those findings",
@@ -168,7 +183,11 @@ def packet(
             "A finding the writer answered stays a finding only when the answer is wrong or the "
             "code shown contradicts it; then say why. Otherwise do not raise it again.",
         ]
-    parts += [CHECKLIST if correction is None else RECHECK, OWNERSHIP_FORMAT if asked else FORMAT]
+    parts += [
+        CHECKLIST if correction is None else RECHECK,
+        RECHECK_BATCH if correction_label else None,
+        OWNERSHIP_FORMAT if asked else FORMAT,
+    ]
     return "\n\n".join(p for p in parts if p)
 
 
@@ -296,6 +315,29 @@ def merge(findings):
         if not any(_similar(f, k) for k in kept):
             kept.append(f)
     return kept
+
+
+def _names(text, path):
+    """Whether `text` names this path itself, not a longer path or name that contains it. A path
+    with no folder or extension (`test`, `Makefile`) is a word of prose too: it is named only
+    with a line number."""
+    after = r"(?![\w/-]|\.\w)" if re.search(r"[./]", path) else r":\d"
+    return bool(re.search(rf"(?<![\w./-]){re.escape(path)}{after}", text))
+
+
+def routed(findings, shown):
+    """The previous findings each batch of a correction is to judge (#419); `shown` is the
+    repo-relative paths each batch shows. A finding goes to the batches that show a path its text
+    names, and to those alone. One that names no shown path (a lockfile or generated file, a file
+    the correction left alone, no file at all) goes to every batch, so none is left without a
+    judge; a finding two batches then repeat is one that `merge` removes."""
+    places = [
+        {i for i, paths in enumerate(shown) if any(_names(f, p) for p in paths)} for f in findings
+    ]
+    return [
+        [f for f, at in zip(findings, places, strict=True) if not at or i in at]
+        for i in range(len(shown))
+    ]
 
 
 def ownership(reply):

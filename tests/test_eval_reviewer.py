@@ -189,6 +189,8 @@ def test_each_labelled_patch_is_reviewed_once_with_its_diff_and_the_request(benc
         # the packet a run's review sends: its checklist, and no writer's account
         assert review.CHECKLIST in prompt
         assert "The writer gave no CHANGE block." in prompt
+        # nor a test command: what the packet says about one is not calibrated here
+        assert "## Test command Harness runs" not in prompt
         # a tool-less reviewer session, on the model and effort a run reviews with
         assert call["role"] == "reviewer" and args[args.index("--tools") + 1] == ""
         assert args[args.index("--setting-sources") + 1] == ""

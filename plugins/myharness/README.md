@@ -173,8 +173,11 @@ Token totals measure volume. Prices depend on the provider and cache rates. Code
 includes cache reads, so Harness splits off those reads before adding the output. Claude
 reports fresh input, cache reads and cache writes separately. For Gemini CLI and agy, when
 the event total equals input plus output, cache tokens are already part of input. Legacy
-events without a total retain their separate counters. The original host events remain
-in the task logs.
+events without a total retain their separate counters. On Codex and agy a resumed turn
+reports the usage of the whole thread, so a later round is recorded as what the thread grew
+since the turn before. `usage.sessions.<role>.thread_usage` in result.json holds the
+thread's last figure, and is empty once the host is seen to report each turn alone. The
+original host events remain in the task logs.
 
 ## Run history
 

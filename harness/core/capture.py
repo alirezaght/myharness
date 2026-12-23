@@ -238,9 +238,24 @@ def possible_concurrent_files(repo, files, edits, prior=None):
     return [p for p in files if p not in seen and p not in earlier]
 
 
-def stat_summary(repo, base, commit):
-    """Compact `--stat` overview of all files changed from `base` to `commit`."""
-    return git(repo, "diff", "--stat", "--no-color", "-M", base, commit).strip()
+def stat_summary(repo, base, commit, limit=None):
+    """Compact `--stat` overview of all files changed from `base` to `commit`. Longer than `limit`
+    characters, it lists the files that fit, counts the rest and keeps the totals line."""
+    # The widths are given: git would otherwise take them from the caller's COLUMNS and from the
+    # developer's diff.statNameWidth and diff.statGraphWidth.
+    widths = ("--stat=80", "--stat-name-width=80", "--stat-graph-width=80")
+    text = git(repo, "diff", *widths, "--no-color", "-M", base, commit).strip()
+    if limit is None or len(text) <= limit:
+        return text
+    *files, totals = text.split("\n")
+    listed, used = [], 0
+    for line in files:
+        used += len(line) + 1
+        if used > limit:
+            break
+        listed.append(line)
+    cut = f"[{len(files) - len(listed)} more changed files are not listed]"
+    return "\n".join([*listed, cut, totals])
 
 
 LOCKFILE = classify.LOCKFILE
@@ -306,21 +321,29 @@ def review_diff(repo, base, commit, limit=DIFF_LIMIT):
     return text[:limit] + "\n[diff truncated: the rest was not shown]\n", False
 
 
-def review_diff_batches(repo, base, commit, limit=DIFF_LIMIT, max_batches=4):
+def review_diff_batches(
+    repo, base, commit, limit=DIFF_LIMIT, max_batches=4, size=None, what="change"
+):
     """Split a large diff into prioritized bounded batches so every file is reviewed (#317).
 
     Returns `(batches, complete)` where each batch is `(paths, diff_text)`. For diffs that fit in
-    one batch (`<= limit`), returns a single batch with zero extra overhead.
+    one batch (`<= limit`), returns a single batch with zero extra overhead. Several batches each
+    start with a summary of the whole diff, which `what` names; it takes at most a quarter of a
+    batch, so a diff of very many files still leaves the room to the code. A `size` dict is filled
+    with what the batches hold of the diff (#419): its `chars` uncut, and the files `truncated` or
+    `omitted` (in no batch).
     """
     files, moved = review_files(repo, base, commit)
     ordered, locks, generated = _partition_review_files(files)
     tail = _summary_tail(repo, base, commit, locks, generated)
     per_file = [(f, _file_diff(repo, base, commit, f, moved)) for f in ordered]
     full = "".join(chunk for _, chunk in per_file) + tail
+    size = {} if size is None else size
+    size.update(chars=len(full), truncated=0, omitted=0)
     if len(full) <= limit:
         return [(ordered, full)], True
-    overview = stat_summary(repo, base, commit)
-    header = f"Whole change summary:\n{overview}\n\n" if overview else ""
+    overview = stat_summary(repo, base, commit, limit // 4)
+    header = f"Whole {what} summary:\n{overview}\n\n" if overview else ""
     batches, complete = [], True
     cur_paths, cur_chunks, cur_len = [], [], len(header)
     for idx, (path, chunk) in enumerate(per_file):
@@ -336,6 +359,7 @@ def review_diff_batches(repo, base, commit, limit=DIFF_LIMIT, max_batches=4):
             cur_paths.append(path)
             cur_chunks.append(chunk[:room] + "\n[diff truncated: the rest was not shown]\n")
             cur_len += room + 42
+            size["truncated"] += 1
             complete = False
         else:
             cur_paths.append(path)
@@ -349,6 +373,7 @@ def review_diff_batches(repo, base, commit, limit=DIFF_LIMIT, max_batches=4):
         batches.append((cur_paths, text))
     elif cur_paths:
         complete = False
+    size["omitted"] = len(per_file) - sum(len(paths) for paths, _ in batches)
     return batches or [([], tail)], complete
 
 

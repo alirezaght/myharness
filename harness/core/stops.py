@@ -61,7 +61,7 @@ CATALOGUE = {
     ),
     "reviewer_unparsed": (
         ADVISORY,
-        "The reviewer reply had no verdict; the change is reported unreviewed (needs attention).",
+        "The reviewer reply had no verdict; a run cannot end approved on a review without one.",
     ),
     "reviewer_retried": (
         ADVISORY,
@@ -89,7 +89,7 @@ CATALOGUE = {
     ),
     "reviewer_failed": (
         ADVISORY,
-        "The reviewer did not finish; the change is reported as unreviewed (needs attention).",
+        "The reviewer did not finish; a run cannot end approved on a review that did not finish.",
     ),
     "reviewer_isolation_failed": (
         ADVISORY,
@@ -119,7 +119,8 @@ CATALOGUE = {
     ),
     "review_partial": (
         ADVISORY,
-        "The diff was too large to review in full; the change is reported as needs attention.",
+        "The diff was too large to review in full; a run cannot end approved on a review that "
+        "was cut.",
     ),
     "correction_failed": (
         ADVISORY,
@@ -153,6 +154,16 @@ CATALOGUE = {
         ADVISORY,
         "The selected test command could not run in the frozen check copy; the checks ran a "
         "different test command.",
+    ),
+    "verification_command_replaced": (
+        ADVISORY,
+        "The verification command failed and the writer then reported a different one; the "
+        "checks took the new one in place of the old.",
+    ),
+    "verification_replacement_ignored": (
+        ADVISORY,
+        "The verification command failed and the writer then reported one that builds or checks "
+        "nothing; the checks ran the failed one again.",
     ),
     "check_command_remembered": (
         ADVISORY,

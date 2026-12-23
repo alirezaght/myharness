@@ -54,6 +54,7 @@ from .parsing import (
     unreadable_inputs,
 )
 from .prompts import (
+    AMBIGUOUS_COMMAND,
     AMENDED,
     BRIEF,
     CHANGE_ENDING,
@@ -65,10 +66,12 @@ from .prompts import (
     ENDING,
     FEATURE_BRIEF,
     FIX,
+    NO_CHECK_COMMAND,
     ORDERING_BRIEF,
     OUTSIDE_LINE,
     OWNER_SIDE,
     PACKET,
+    PLACEHOLDER_COMMAND,
     UNPROVEN_LIMIT,
     UNRELIABLE_FINDING,
     brief,
@@ -255,6 +258,24 @@ def continuing(store, task, result):
     return result, findings, None
 
 
+VERIFICATION_FAILURE_SEEN = ("verification_failed", "verification_command_replaced")
+
+
+def _saw_verification_fail(store, task, notes, receipt):
+    """Whether Harness saw a verification command fail on this change: in this attempt, whose
+    notes these are, or in any attempt it continues, starting from `receipt`. A failure that is
+    the same on the base commit leaves no note of its own; the replacement it was answered with
+    does, and a replacement is only ever taken for a command Harness saw fail."""
+    seen = set()
+    while not any(note["code"] in VERIFICATION_FAILURE_SEEN for note in notes):
+        if not receipt or receipt.get("attempt") in seen:
+            return False
+        seen.add(receipt.get("attempt"))
+        notes = receipt.get("notes") or []
+        receipt = store.archived(task, receipt.get("continued_from"))
+    return True
+
+
 def _captured(repo, commit):
     """Whether an earlier attempt's capture is still in the repository (Git prunes a commit no
     ref names any more)."""
@@ -293,6 +314,9 @@ class Run:
         self.continuation = {}  # what both receipts record about it
         self.unverified = []
         self.unproven = []  # the unverified concerns that name code, for the writer (#408)
+        # The last round's reported command when it was not run, and why (#418): the correction
+        # prompt says so, in this run or a continued one.
+        self.unused = None
         self.evidence = dict(served=[], refused=[])
         self.spec = store.get(task)["spec"]
         self.folder = store.folder(task)
@@ -776,53 +800,81 @@ class Run:
 
         self.ownership = None
         self.evidence = dict(served=[], refused=[])
-        if slim_recheck:
-            delta, whole = capture.review_diff(self.repo, since, commit)
-            self.review_partial = not whole
-            if not whole:
-                self.note(Stop("review_partial", "the correction's diff exceeded the review limit"))
-            batches = [(None, "")]
-            summary = capture.stat_summary(self.repo, base, commit)
-        else:
-            batches, complete = capture.review_diff_batches(self.repo, base, commit)
-            self.review_partial = not complete
-            if not complete:
-                self.note(Stop("review_partial", "the diff exceeded the review limit"))
-            delta = None
-            summary = None
-            if since:
-                delta, whole = capture.review_diff(self.repo, since, commit)
-                if not whole:
-                    self.review_partial = True
-                    self.note(
-                        Stop("review_partial", "the correction's diff exceeded the review limit")
-                    )
+        given = {}  # what the reviewer gets of each diff: its size and what was cut
 
-        prompts = []
-        for idx, (paths, diff_text) in enumerate(batches, 1):
-            label = (
-                f"batch {idx}/{len(batches)}: {', '.join(paths[:5])}"
-                if len(batches) > 1 and paths
+        def batched(name, start, why, **named):
+            size = {}
+            parts, complete = capture.review_diff_batches(
+                self.repo, start, commit, size=size, **named
+            )
+            given.update({f"{name}_{key}": value for key, value in size.items()})
+            if not complete:
+                self.review_partial = True
+                self.note(Stop("review_partial", why))
+            return parts
+
+        # A recheck of a change reviewed whole shows the correction alone. A correction larger
+        # than one packet goes in batches, as a first review does (#419).
+        self.review_partial = False
+        batches = []
+        if not slim_recheck:
+            batches = batched("diff", base, "the diff exceeded the review limit")
+        deltas = [(None, None)]
+        if since:
+            why = "the correction's diff exceeded the review limit"
+            deltas = batched("correction", since, why, what="correction")
+        # A packet past the last batch of the change shows the correction under a summary of it.
+        summary = None
+        if len(deltas) > len(batches):
+            summary = capture.stat_summary(self.repo, base, commit)
+
+        def label(parts, idx):
+            paths = parts[idx][0]
+            return (
+                f"batch {idx + 1}/{len(parts)}: {', '.join(paths[:5])}"
+                if len(parts) > 1 and paths
                 else None
             )
+
+        count = max(len(batches), len(deltas))
+        # A correction in batches: each packet judges the previous findings about the files it
+        # shows, and the ones no packet shows the file of (`review.routed`).
+        judged = None
+        if len(deltas) > 1:
+            judged = review.routed(
+                previous or [],
+                [
+                    [*deltas[i % len(deltas)][0], *(batches[i][0] if i < len(batches) else [])]
+                    for i in range(count)
+                ],
+            )
+
+        prompts = []
+        for idx in range(count):
+            shown = idx < len(batches)
+            # Each batch of the change carries one batch of the correction, taken in turn.
+            turn = idx % len(deltas)
+            mine = judged[idx] if judged else previous
             prompts.append(
                 review.packet(
                     self.spec,
-                    diff_text,
+                    batches[idx][1] if shown else "",
                     analysis=self.analysis,
                     context=packet or None,
                     candidates=candidates,
                     risks=risks,
                     coordination=self.coordination,
                     outside=self.outside,
-                    previous=previous,
+                    previous=mine,
                     command=command,
-                    correction=delta,
+                    correction=deltas[turn][1],
                     architecture=arch,
                     test_quality=tq,
-                    diff_summary=summary,
-                    batch_label=label,
-                    answers=answered,
+                    diff_summary=None if shown else summary,
+                    batch_label=label(batches, idx) if shown else None,
+                    # an answer goes where its finding goes
+                    answers=[a for a in answered or [] if a[0] in mine] if judged else answered,
+                    correction_label=label(deltas, turn),
                 )
             )
 
@@ -830,7 +882,13 @@ class Run:
             return context.evidence(self.graph(commit), base, items)
 
         def ask(session, prompt):
-            return self._review_batch(session, prompt, evidence if self.use_context else None)
+            # A call that fails is that batch's outcome: the other batches keep theirs.
+            try:
+                return self._review_batch(session, prompt, evidence if self.use_context else None)
+            except Stop as stop:
+                if stop.code not in ("writer_failed", "host_signed_out", "reviewer_failed"):
+                    raise
+                return stop
 
         sessions = []
         for _ in prompts:
@@ -845,19 +903,25 @@ class Run:
                 with ThreadPoolExecutor(len(sessions)) as pool:
                     replies = list(pool.map(ask, sessions, prompts))
         except Stop as stop:
-            if stop.code == "reviewer_isolation_failed":
-                self.review_limitation = stop.detail
-                self.note(stop)
-            elif stop.code in ("writer_failed", "host_signed_out", "reviewer_failed"):
-                self.note(Stop("reviewer_failed", stop.detail[:300]))
-            else:
+            if stop.code != "reviewer_isolation_failed":
                 raise
-            self.stage("review", started, verdict=None, findings=0)
-            self.progress.outcome(f"review: the reviewer failed ({stop.detail[:60]})")
+            self.review_limitation = stop.detail
+            self.note(stop)
+            replies = [stop]
+        else:
+            for failed in replies:
+                if isinstance(failed, Stop):
+                    self.note(Stop("reviewer_failed", failed.detail[:300]))
+        if all(isinstance(reply, Stop) for reply in replies):
+            self.stage("review", started, verdict=None, findings=0, **given)
+            self.progress.outcome(f"review: the reviewer failed ({replies[0].detail[:60]})")
             return None, []
 
         verdicts, findings, unverified, ownerships = [], [], [], []
         for reply in replies:
+            if isinstance(reply, Stop):
+                verdicts.append(None)
+                continue
             v, fs = review.parse(reply)
             if v is None:
                 self.note(Stop("reviewer_unparsed", reply[:300]))
@@ -888,6 +952,8 @@ class Run:
         if any(v is None for v in verdicts):
             verdict = None
             findings = [] if len(verdicts) == 1 else findings
+            # One of several batches without a verdict is a part of the change not reviewed.
+            self.review_partial = self.review_partial or len(verdicts) > 1
         elif any(v == "REQUEST_CHANGES" for v in verdicts):
             verdict = "REQUEST_CHANGES"
         else:
@@ -899,12 +965,13 @@ class Run:
             started,
             verdict=verdict,
             findings=len(findings),
-            batches=len(batches),
+            batches=len(prompts),
             repeated=repeated,
             unverified=len(self.unverified),
             recheck=slim_recheck,
             evidence_served=len(self.evidence["served"]),
             evidence_refused=self.evidence["refused"],
+            **given,
         )
         kinds = {}
         for f in findings:
@@ -998,6 +1065,7 @@ class Run:
             review.has_change_block(self.analysis),
             claims=self.use_mutants,
             outside=outside,
+            unused=receipt.get("unused_command"),
         )
         fresh = takeover(self.spec, receipt.get("files") or [], self.analysis, turn)
         writer = ((receipt.get("usage") or {}).get("sessions") or {}).get("writer") or {}
@@ -1006,7 +1074,7 @@ class Run:
             why = "recorded no writer thread" if ran_on == self.writer.host else f"ran on {ran_on}"
             self.note(Stop("continue_thread_unavailable", f"the earlier attempt {why}"))
             return fresh, None
-        self.writer.thread = writer["thread"]
+        self.writer.thread, self.writer.thread_usage = writer["thread"], writer.get("thread_usage")
         if receipt.get("revision") == self.identity["revision"]:
             return turn, fresh
         # What `harness amend` appended since the request that attempt was given.
@@ -1132,6 +1200,7 @@ class Run:
 
         for round_ in range(1, self.rounds + 1):
             self.current_round = round_
+            self.unused = None
             started = time.monotonic()
             identity = dict(self.identity, task=self.task, round=round_)
             if round_ > 1:
@@ -1218,24 +1287,51 @@ class Run:
             verified = False
             reported = checks.reported_command(reply)
             if reported:
+                unusable = None
                 ok_cmd, bad_reason = checks.safe_test_command(reported)
                 if not ok_cmd:
+                    unusable = bad_reason
                     self.note(Stop("unsafe_test_command", f"{bad_reason}: {reported[:120]}"))
                 elif placeholder := checks.unresolved_placeholder(reported):
+                    unusable = PLACEHOLDER_COMMAND.format(placeholder=placeholder)
                     self.note(
                         Stop("test_command_placeholder", f"{placeholder} in {reported[:160]}")
                     )
                 elif (kind := checks.command_kind(reported)) == "ambiguous":
+                    unusable = AMBIGUOUS_COMMAND
                     self.note(Stop("check_command_ambiguous", reported[:200]))
                 elif kind != "verification":
                     command = reported
-                elif not verification:
+                elif verification and checks.normalize_command(
+                    reported, self.repo
+                ) == checks.normalize_command(verification, self.repo):
+                    pass  # the one that failed, however spelled: rerun, since Harness saw it fail
+                elif verification and checks.checks_nothing(reported):
+                    # A command that checks nothing cannot stand in for one Harness saw fail.
+                    unusable = NO_CHECK_COMMAND
+                    self.note(Stop("verification_replacement_ignored", reported[:200]))
+                else:
+                    # A different verification command replaces the one that failed before
+                    # (#421), and Harness runs it. Once it has seen a verification command fail
+                    # on this change, a pass is never taken from the writer's own run: not for
+                    # another spelling, a later round or a continued attempt. Until then one the
+                    # writer ran and passed is trusted (#332).
+                    if verification:
+                        self.note(
+                            Stop(
+                                "verification_command_replaced",
+                                f"`{verification[:120]}` failed; now `{reported[:120]}`",
+                            )
+                        )
+                    elif not _saw_verification_fail(self.store, self.task, self.notes, receipt):
+                        verified = checks.already_verified(
+                            turn.ran, turn._edit_seq, reported, self.repo
+                        )
                     verification = reported
-                    verified = checks.already_verified(
-                        turn.ran, turn._edit_seq, reported, self.repo
-                    )
                     if verified:
                         self.note(Stop("heavy_build_not_rerun", reported[:200]))
+                if unusable:
+                    self.unused = dict(command=progress.short(reported, 200), reason=unusable)
             detected = checks.detect_for_change(self.repo, changed)
             fallbacks = checks.writer_test_commands(turn.ran, turn._edit_seq, self.repo)
             # Commands that passed before for these packages and are still fresh (#373): the
@@ -1570,6 +1666,7 @@ class Run:
                 claims=self.use_mutants and not cut,
                 outside=outside,
                 unproven=sent_unproven,
+                unused=self.unused,
             )
         status = (
             "approved"
@@ -1646,6 +1743,7 @@ class Run:
             review=verdict,
             reviewed=getattr(self, "reviewed", None),
             unobservable_claims=getattr(self, "claims", []),
+            unused_command=self.unused,
             open_findings=findings,
             removal_candidates=self.removal_candidates,
             restore=self.restore,
@@ -1668,6 +1766,7 @@ class Run:
                         seconds=s.seconds,
                         turns=len(s.turns),
                         thread=s.thread,
+                        thread_usage=s.thread_usage,
                     )
                     for s in sessions
                 },

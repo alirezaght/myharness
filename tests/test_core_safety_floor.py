@@ -87,6 +87,14 @@ def test_a_link_to_a_credential_folder_is_no_way_around_the_floor(home, sandbox,
         assert SECRET not in run(tmp_path, f"cat {path}")["tail"]
 
 
+def test_a_group_is_no_way_around_the_floor(home, sandbox, tmp_path):
+    # #418: a grouped command runs as reported, inside the same sandbox
+    for command in (f"(cat {home}/.ssh/login)", f"(cd {home} && cat .aws/login) && (true)"):
+        assert checks.command_kind(command) != "ambiguous"
+        result = run(tmp_path, command)
+        assert not result["passed"] and SECRET not in result["tail"], command
+
+
 def test_zero_turns_the_floor_off(home, tmp_path, monkeypatch):
     monkeypatch.setenv(checks.SANDBOX_ENV, "0")
     result = run(tmp_path, f"cat {home}/.ssh/login")

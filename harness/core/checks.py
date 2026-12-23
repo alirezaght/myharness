@@ -81,14 +81,33 @@ TEST_COMMAND = re.compile(
 SHELL_PART = re.compile(
     r"""((?:[^'"\\;&|()`#\n]|'[^']*'|"(?:\\.|[^"\\])*"|\\[^\n]|(?<=>)&|&(?=>)|(?<=>)\|)+)"""
 )
+GROUP_OPEN = re.compile(r"[ \t]*\(")
+GROUP_DEPTH = 8  # deeper than a command is written by hand; it bounds the recursion
+GROUP_TEXT = re.compile(r"""(?:[^'"\\()]|'[^']*'|"(?:\\.|[^"\\])*"|\\[^\n])*""")
+OPERATOR = re.compile(r"[ \t]*\n*((?:&(?!>)|\|)+)\n*")
+COMMAND_END = re.compile(r"[ \t]*\Z")
 PIPEFAIL = re.compile(r"^set[ \t]+-o[ \t]+pipefail[ \t]*(?:&&|[;\n])\s*")
+# `shopt -o` changes the options `set -o` does; `coproc` runs its command in the background.
 SHELL_CONTROL = re.compile(
     r"^(?:(?:builtin|command)\s+)?"
     r"(?:!|[{}]|if|then|else|elif|fi|for|while|until|case|do|done|function|"
-    r"set|exit|return|eval|exec|trap)(?=\s|$)"
+    r"set|shopt(?=(?:\s+-\w+)*?\s+-\w*o)|coproc|exit|return|eval|exec|trap)(?=\s|$)"
 )
 SHELL_SETUP = re.compile(r"^(?:cd|export|source|\.|true|:)(?=\s|$)")
 INFORMATIONAL_FLAGS = {"-h", "--help", "--version"}
+# Flags that make a build or check tool print or list what it would do, running none of it. Only
+# `checks_nothing` reads them: how a first report is classified does not depend on them.
+NO_EXECUTE_FLAGS = frozenset(
+    "--dry-run --just-print --recon --listTests --showConfig --print-config --show-only".split()
+)
+# The short spelling means this for these tools only. It may follow, in one argument, other flags
+# of the tool that take no value (`make -kn`). A lone `-v` is left out on purpose: it is verbose
+# for some tools and the version for others, so `gcc -v` still counts as a check.
+NO_EXECUTE_SHORT = {
+    "make": re.compile(r"-[bBdeikLmpqrRsStw]*n"),
+    "ninja": re.compile(r"-v*n"),
+    "ctest": re.compile(r"-N$"),
+}
 UV_RUN_VALUE_OPTIONS = frozenset(
     """
     --extra --no-extra --group --no-group --only-group --env-file -w --with
@@ -112,6 +131,12 @@ UV_RUN_FLAGS = frozenset(
     --no-progress --no-config
     """.split()
 )
+# Commands that only read state or print: a zero exit says nothing about the change.
+INSPECTION = (
+    r"git\s+(?:diff|status)\b|command\s+-[vV](?=\s|$)"
+    r"|(?:echo|printf|grep|cat|tee|tail|head|ls|which|type|test)(?=\s|$)"
+)
+INSPECTION_COMMAND = re.compile(r"(?i)^(?:" + INSPECTION + r")")
 # Match the tool and its action. Unknown scripts can be custom test runners.
 VERIFICATION_COMMAND = re.compile(
     r"(?ix)^"
@@ -132,9 +157,7 @@ VERIFICATION_COMMAND = re.compile(
     r"|Unity(?:\.exe)?\b(?!.*-runTests\b).*(?:-buildTarget|-executeMethod)\b"
     r"|cargo\s+test\b.*--no-run\b|go\s+test\b.*\s-c(?:\s|$)"
     r"|ctest\b.*\s(?:-N|--show-only)(?:[\s=]|$)|(?:jest|vitest)\b.*\s--listTests\b"
-    r"|git\s+(?:diff|status)\b|command\s+-[vV](?=\s|$)"
-    r"|(?:echo|printf|grep|cat|tee|tail|head|ls|which|type|test)(?=\s|$)"
-    r")"
+    r"|" + INSPECTION + r")"
 )
 ENV_FAILURE = re.compile(
     r"(?i)"
@@ -188,8 +211,8 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _COPY_PATH = re.compile(r"\S*/harness-check-[^/\s]+/tree/")
 UNSAFE_COMMAND = re.compile(
     r"(?i)"
-    r"(\b(?:curl|wget)\b[^|;\n]*\|\s*(?:ba|z|da)?sh\b"
-    r"|\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+/(?:\s|$)"
+    r"(\b(?:curl|wget)\b[^|;\n]*\|[\s(]*(?:ba|z|da)?sh\b"
+    r"|\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+/(?=[\s;&|)]|$)"
     r"|\bgit\s+push\b"
     r"|\b(?:sudo|ssh|scp)\s)"
 )
@@ -223,24 +246,64 @@ def is_test_command(command):
     return command_kind(command) == "tests"
 
 
+def _group_end(command, start):
+    """Index of the `)` that closes the `(` at `start`, quoted text skipped, or None."""
+    depth, pos = 0, start
+    while pos < len(command) and depth <= GROUP_DEPTH:
+        pos = GROUP_TEXT.match(command, pos).end()
+        if pos == len(command) or command[pos] not in "()":
+            return None  # an unclosed quote
+        depth += 1 if command[pos] == "(" else -1
+        if not depth:
+            return pos
+        pos += 1
+    return None
+
+
+def _status_tree(command, allowed=("&&",)):
+    """`_status_parts` with each parenthesised group kept as a nested list (#418). A group counts
+    only where a command can stand, and only when its content splits the same way. It is never
+    one side of a pipe, so the unsafe screen reads each pipeline as it does without groups."""
+    command = (command or "").strip()
+    if pipefail := PIPEFAIL.match(command):
+        command, allowed = command[pipefail.end() :], ("&&", "|", "|&")
+    tree, pos, piped = [], 0, False
+    while True:
+        if group := GROUP_OPEN.match(command, pos):
+            start = group.end() - 1
+            end = _group_end(command, start)
+            # `((` opens arithmetic, not a group.
+            if end is None or piped or command[start + 1] == "(":
+                return []
+            term = _status_tree(command[start + 1 : end], allowed)
+            pos = end + 1
+        else:
+            part = SHELL_PART.match(command, pos)
+            term = part and part[0].strip()
+            if not term or SHELL_CONTROL.match(term):
+                return []
+            pos = part.end()
+        if not term:
+            return []
+        tree.append(term)
+        if COMMAND_END.match(command, pos):
+            return tree
+        operator = OPERATOR.match(command, pos)
+        if not operator or operator[1] not in allowed:
+            return []
+        piped = operator[1] != "&&"
+        if piped and group:
+            return []
+        pos = operator.end()
+
+
+def _flat(tree):
+    return [part for term in tree for part in (_flat(term) if isinstance(term, list) else [term])]
+
+
 def _status_parts(command):
     """Split commands only where a zero exit status vouches for each part."""
-    command = (command or "").strip()
-    pipefail = PIPEFAIL.match(command)
-    if pipefail:
-        command = command[pipefail.end() :]
-    split = SHELL_PART.split(command)
-    parts = [part.strip() for part in split[1::2]]
-    allowed = {"&&", "|", "|&"} if pipefail else {"&&"}
-    if (
-        not parts
-        or split[0]
-        or split[-1]
-        or any(op.strip() not in allowed for op in split[2:-1:2])
-        or any(not part or SHELL_CONTROL.match(part) for part in parts)
-    ):
-        return []
-    return parts
+    return _flat(_status_tree(command))
 
 
 def _invocation(part):
@@ -358,6 +421,26 @@ def command_kind(command):
     return None
 
 
+def checks_nothing(command):
+    """Whether no part of a verification command vouches for the change: a part does only when it
+    is a recognised build or check, not a command that reads state, and no flag turns it into
+    printing help or listing what it would run."""
+    for part in _status_parts(command):
+        argv = _invocation(part) or []
+        invocation = shlex.join(argv)
+        flags = {arg.partition("=")[0] for arg in argv[1:]}
+        short = NO_EXECUTE_SHORT.get(argv[0].lower()) if argv else None
+        if (
+            argv
+            and VERIFICATION_COMMAND.match(invocation)
+            and not INSPECTION_COMMAND.match(invocation)
+            and not flags & (INFORMATIONAL_FLAGS | NO_EXECUTE_FLAGS)
+            and not (short and any(short.match(arg) for arg in argv[1:]))
+        ):
+            return False
+    return True
+
+
 def normalize_command(command, repo=None):
     """Normalize a shell command so a writer's run can be matched against `TEST_COMMAND` (#332)."""
     text = str(command or "").strip()
@@ -410,14 +493,25 @@ def already_verified(ran, edit_seq, command, repo, min_seconds=None):
         if target in (normalize_command(raw, repo), normalize_command(comparable, repo)):
             return bool(entry.get("passed") and (entry.get("seconds") or 0) >= min_seconds)
         # A successful && chain also establishes each command's result in its directory.
-        cwd = []
-        parts = _status_parts(comparable) if command_kind(comparable) != "ambiguous" else []
-        for part in parts:
-            invocation = _invocation(part)
-            if invocation and invocation[0] in {"cd", "pushd", "popd"}:
-                cwd.append(part)
-            elif normalize_command(" && ".join([*cwd, part]), repo) == target:
-                return bool(entry.get("passed") and (entry.get("seconds") or 0) >= min_seconds)
+        tree = _status_tree(comparable) if command_kind(comparable) != "ambiguous" else []
+        if _ran_in(tree, [], target, repo):
+            return bool(entry.get("passed") and (entry.get("seconds") or 0) >= min_seconds)
+    return False
+
+
+def _ran_in(tree, cwd, target, repo):
+    """Whether a chain ran `target` in the directory it names. A group's `cd` ends with it."""
+    cwd = list(cwd)
+    for term in tree:
+        if isinstance(term, list):
+            if _ran_in(term, cwd, target, repo):
+                return True
+            continue
+        invocation = _invocation(term)
+        if invocation and invocation[0] in {"cd", "pushd", "popd"}:
+            cwd.append(term)
+        elif normalize_command(" && ".join([*cwd, term]), repo) == target:
+            return True
     return False
 
 
@@ -444,7 +538,7 @@ def writer_test_commands(ran, edit_seq, repo):
 
 # A documentation placeholder such as `<throwaway postgres url>` or `<DATABASE_URL>` left in a
 # command: the shell reads `<name` as an input redirect, so the command fails on any code (#341).
-PLACEHOLDER = re.compile(r"(?<![\w<>&|$({])<([A-Za-z][\w -]*[A-Za-z0-9_])>")
+PLACEHOLDER = re.compile(r"(?<![\w<>&|${])(?<![$<>]\()<([A-Za-z][\w -]*[A-Za-z0-9_])>")
 
 
 def unresolved_placeholder(command):

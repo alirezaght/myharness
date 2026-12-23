@@ -84,7 +84,8 @@ ORDERING_BRIEF = dict(
 PACKET = "Existing code related to this request. Use these before adding anything:"
 
 CORRECT = """Independent checks of your last change found the problems below. {task} Run the
-tests again. Never install toolchains or dependencies or modify unrelated lockfiles.{outside}{claim}
+tests again. Never install toolchains or dependencies or modify unrelated
+lockfiles.{outside}{claim}{unused}
 
 {findings}
 
@@ -106,6 +107,23 @@ drop that line; if not, repeat the line and do not coordinate around it."""
 CLAIM_LINE = """
 A surviving mutant that cannot change any observable behavior needs no test: instead write one
 line `UNOBSERVABLE: <path>:<line> <why>` (an independent reviewer checks the claim)."""
+# A reported TEST_COMMAND that was not run, and why (#418), so the next one can run as reported.
+UNUSED_LINE = """
+Your TEST_COMMAND `{command}` was not run: {reason}. Report one without this problem."""
+AMBIGUOUS_COMMAND = (
+    "Harness cannot tell that a failing step would fail it (join plain commands with `&&` only, "
+    "in parentheses or not, and nothing else: no `;`, `||`, `&`, `sh -c`, unquoted `#` or "
+    "substitution, or redirect or pipe on a group; a pipe between plain commands needs a leading "
+    "`set -o pipefail;`; a plain command does not start with a redirect or a shell control word "
+    "such as `!`, `exec` or `set`, and gives a launcher such as `uv run` only options Harness "
+    "knows)"
+)
+PLACEHOLDER_COMMAND = "it still holds the placeholder {placeholder}"
+# A verification command that cannot stand in for the one Harness saw fail (#421).
+NO_CHECK_COMMAND = (
+    "it runs no build or check Harness recognises, so the verification command that failed ran "
+    "again in its place"
+)
 ENDING = "the TEST_COMMAND line."
 CHANGE_ENDING = (
     "only the CHANGE block lines that differ for the change you now deliver (always `- CHANGE:`, "
@@ -166,10 +184,11 @@ it holds, fix it within the original request; if it does not, change nothing for
 """
 
 
-def correction(findings, cut, change_block, claims, outside=None, unproven=None):
+def correction(findings, cut, change_block, claims, outside=None, unproven=None, unused=None):
     """The writer's correction prompt; quoted output in `findings` is already in data blocks.
     `unproven` are the reviewer's unverified concerns that name code (#408); a removal round,
-    which adds nothing, gets none."""
+    which adds nothing, gets none. `unused` is the reported TEST_COMMAND that was not run and
+    the reason (#418), as dict(command, reason)."""
     listed = "\n".join(f"{i}. {f}" for i, f in enumerate(findings, 1))
     if f"<{untrusted.TAG}>" in listed:
         listed = f"{untrusted.RULE}\n\n{listed}"
@@ -180,6 +199,7 @@ def correction(findings, cut, change_block, claims, outside=None, unproven=None)
         task=CUT if cut else FIX,
         outside=OUTSIDE_LINE if outside else "",
         claim=CLAIM_LINE if claims else "",
+        unused=UNUSED_LINE.format(**unused) if unused else "",
         findings=listed,
         ending=CHANGE_ENDING if change_block else ENDING,
     )
