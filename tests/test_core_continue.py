@@ -5,7 +5,7 @@ import json
 import subprocess
 
 import pytest
-from test_core_executor import calls, repo  # noqa: F401 - `repo` is a fixture
+from test_core_executor import PY, calls, repo  # noqa: F401 - `repo` is a fixture
 
 from harness.core import cli
 from harness.core.store import Store
@@ -82,6 +82,27 @@ def test_the_same_writer_thread_gets_the_open_finding_and_the_task_ends_approved
     assert result["rounds"] == 1 and result["tests"]["passed"]
     assert len(left_open["reviewers"]()) == 2
     assert FINDING in left_open["reviewers"]()[-1]["prompt"]
+
+
+def test_a_continued_writer_is_told_its_last_test_command_was_not_run(harness, monkeypatch):
+    # #418: the attempt ended on a command the check could not use; the next round must not repeat it
+    plain = f"{PY} -m pytest -q -p no:cacheprovider"
+    monkeypatch.setenv("FAKE_REVIEW", "risk")
+    monkeypatch.setenv("FAKE_TEST_COMMAND", f"{plain} | tail -n 2")
+    monkeypatch.setenv("FAKE_CORRECTION_TEST_COMMAND", plain)
+    assert harness["run"]("--rounds", "1") == 2
+    unused = harness["result"]()["unused_command"]
+    assert (
+        unused["command"] == f"{plain} | tail -n 2"
+        and "may hide a failing step" in unused["reason"]
+    )
+
+    assert harness["run"]("--continue") == 0
+
+    told = f"Your TEST_COMMAND `{plain} | tail -n 2` was not run: {unused['reason']}"
+    assert told in harness["writers"]()[-1]["prompt"]
+    result = harness["result"]()
+    assert result["tests"]["command"] == plain and result["unused_command"] is None
 
 
 def test_the_earlier_receipt_is_kept_and_the_new_one_names_it(left_open):

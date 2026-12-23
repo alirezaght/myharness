@@ -2613,6 +2613,119 @@ def test_long_scoped_test_command_reaches_the_runner_in_full(repo, monkeypatch):
     assert unsafe.endswith("git push") and not checks.safe_test_command(unsafe)[0]
 
 
+@pytest.mark.parametrize("second_fails", [False, True])
+def test_a_grouped_test_command_is_the_command_the_check_runs(repo, monkeypatch, second_fails):
+    # #418: tests scoped to two packages from the root, each in its own subshell
+    r = repo["repo"]
+    for package in ("billing", "ledger"):
+        (r / "services" / package).mkdir(parents=True)
+        (r / "services" / package / "pytest.ini").write_text("[pytest]\n")
+    (r / "services/ledger/test_ledger.py").write_text(
+        f"def test_balance():\n    assert {not second_fails}\n"
+    )
+    subprocess.run(["git", "add", "services"], cwd=r, check=True)
+    subprocess.run(["git", "commit", "-qm", "two packages"], cwd=r, check=True)
+    suite = f"{PY} -m pytest -q -p no:cacheprovider"
+    command = f"(cd services/billing && {suite}) && (cd services/ledger && {suite})"
+    monkeypatch.setenv("FAKE_TEST_COMMAND", command)
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_WRITE_DIR", "services/billing")
+    _, _, run = execute(repo, rounds=1)
+
+    result = run.execute()
+
+    assert result["tests"]["command"] == command
+    assert "check_command_ambiguous" not in {n["code"] for n in result["notes"]}
+    # the second group's result counts: a failure inside it is not hidden
+    assert result["tests"]["passed"] is not second_fails
+    assert any("test_balance" in f for f in result["open_findings"]) is second_fails
+    assert result["status"] == ("needs_attention" if second_fails else "approved")
+
+
+@pytest.mark.parametrize(
+    ("reported", "code", "why"),
+    [
+        pytest.param(
+            f"{PY} -m pytest -q -p no:cacheprovider | tail -n 2",
+            "check_command_ambiguous",
+            "its exit status may hide a failing step",
+            id="pipe",
+        ),
+        pytest.param(
+            f"(cd . && {PY} -m pytest -q -p no:cacheprovider; true)",
+            "check_command_ambiguous",
+            "its exit status may hide a failing step",
+            id="group-with-semicolon",
+        ),
+        pytest.param(
+            f"set -o pipefail; {PY} -m pytest -q -p no:cacheprovider | (cd . && cat)",
+            "check_command_ambiguous",
+            "its exit status may hide a failing step",
+            id="pipe-into-a-group",
+        ),
+        pytest.param(
+            f"{PY} -m pytest -q -p no:cacheprovider -k '{' or '.join(['clamp'] * 40)}' | tail -n 2",
+            "check_command_ambiguous",
+            "its exit status may hide a failing step",
+            id="longer-than-the-prompt-shows",
+        ),
+        pytest.param(
+            f"{PY} -m pytest -q -p no:cacheprovider && git push",
+            "unsafe_test_command",
+            "disallowed shell pattern `git push`",
+            id="unsafe",
+        ),
+        pytest.param(
+            f"DB=<throwaway url> {PY} -m pytest -q -p no:cacheprovider",
+            "test_command_placeholder",
+            "it still holds the placeholder <throwaway url>",
+            id="placeholder",
+        ),
+        pytest.param(None, None, None, id="usable"),
+    ],
+)
+def test_the_correction_round_names_a_reported_command_that_was_not_run_and_why(
+    repo, monkeypatch, reported, code, why
+):
+    # #418: told nothing, the writer reports an equally unusable command again
+    plain = f"{PY} -m pytest -q -p no:cacheprovider"
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_REVIEW", "risk")  # one finding, so there is a correction round
+    monkeypatch.setenv("FAKE_TEST_COMMAND", reported or plain)
+    monkeypatch.setenv("FAKE_CORRECTION_TEST_COMMAND", plain)
+    _, _, run = execute(repo)
+
+    result = run.execute()
+
+    assert result["rounds"] == 2
+    correction = [c for c in calls(repo) if c["role"] == "writer"][1]["prompt"]
+    if reported:
+        assert code in {n["code"] for n in result["notes"]}
+        # a command cut for the prompt is marked as cut, so it does not read as a broken command
+        shown = reported if len(reported) <= 200 else reported[:199].rstrip() + "…"
+        assert f"Your TEST_COMMAND `{shown}` was not run: {why}" in correction
+    else:
+        assert "was not run" not in correction
+    assert "read once per item" in correction, "the finding is still sent"
+    assert result["tests"]["command"] == plain and result["tests"]["passed"]
+    assert result["unused_command"] is None, "the last round's command ran"
+
+
+def test_a_later_round_is_not_told_about_a_command_an_earlier_round_reported(repo, monkeypatch):
+    plain = f"{PY} -m pytest -q -p no:cacheprovider"
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_REVIEW", "risk,risk")  # a finding after each of the first two rounds
+    monkeypatch.setenv("FAKE_TEST_COMMAND", f"{plain} | tail -n 2")
+    monkeypatch.setenv("FAKE_CORRECTION_TEST_COMMAND", plain)
+    _, _, run = execute(repo, rounds=3)
+
+    result = run.execute()
+
+    assert result["rounds"] == 3
+    second, third = [c["prompt"] for c in calls(repo) if c["role"] == "writer"][1:]
+    assert "was not run" in second and "was not run" not in third
+
+
 @pytest.mark.parametrize(
     "foreground, host, filename, detail, remedy",
     [

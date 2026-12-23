@@ -54,6 +54,7 @@ from .parsing import (
     unreadable_inputs,
 )
 from .prompts import (
+    AMBIGUOUS_COMMAND,
     AMENDED,
     BRIEF,
     CHANGE_ENDING,
@@ -69,6 +70,7 @@ from .prompts import (
     OUTSIDE_LINE,
     OWNER_SIDE,
     PACKET,
+    PLACEHOLDER_COMMAND,
     UNPROVEN_LIMIT,
     UNRELIABLE_FINDING,
     brief,
@@ -293,6 +295,9 @@ class Run:
         self.continuation = {}  # what both receipts record about it
         self.unverified = []
         self.unproven = []  # the unverified concerns that name code, for the writer (#408)
+        # The last round's reported command when it was not run, and why (#418): the correction
+        # prompt says so, in this run or a continued one.
+        self.unused = None
         self.evidence = dict(served=[], refused=[])
         self.spec = store.get(task)["spec"]
         self.folder = store.folder(task)
@@ -998,6 +1003,7 @@ class Run:
             review.has_change_block(self.analysis),
             claims=self.use_mutants,
             outside=outside,
+            unused=receipt.get("unused_command"),
         )
         fresh = takeover(self.spec, receipt.get("files") or [], self.analysis, turn)
         writer = ((receipt.get("usage") or {}).get("sessions") or {}).get("writer") or {}
@@ -1132,6 +1138,7 @@ class Run:
 
         for round_ in range(1, self.rounds + 1):
             self.current_round = round_
+            self.unused = None
             started = time.monotonic()
             identity = dict(self.identity, task=self.task, round=round_)
             if round_ > 1:
@@ -1218,14 +1225,18 @@ class Run:
             verified = False
             reported = checks.reported_command(reply)
             if reported:
+                unusable = None
                 ok_cmd, bad_reason = checks.safe_test_command(reported)
                 if not ok_cmd:
+                    unusable = bad_reason
                     self.note(Stop("unsafe_test_command", f"{bad_reason}: {reported[:120]}"))
                 elif placeholder := checks.unresolved_placeholder(reported):
+                    unusable = PLACEHOLDER_COMMAND.format(placeholder=placeholder)
                     self.note(
                         Stop("test_command_placeholder", f"{placeholder} in {reported[:160]}")
                     )
                 elif (kind := checks.command_kind(reported)) == "ambiguous":
+                    unusable = AMBIGUOUS_COMMAND
                     self.note(Stop("check_command_ambiguous", reported[:200]))
                 elif kind != "verification":
                     command = reported
@@ -1236,6 +1247,8 @@ class Run:
                     )
                     if verified:
                         self.note(Stop("heavy_build_not_rerun", reported[:200]))
+                if unusable:
+                    self.unused = dict(command=progress.short(reported, 200), reason=unusable)
             detected = checks.detect_for_change(self.repo, changed)
             fallbacks = checks.writer_test_commands(turn.ran, turn._edit_seq, self.repo)
             # Commands that passed before for these packages and are still fresh (#373): the
@@ -1570,6 +1583,7 @@ class Run:
                 claims=self.use_mutants and not cut,
                 outside=outside,
                 unproven=sent_unproven,
+                unused=self.unused,
             )
         status = (
             "approved"
@@ -1646,6 +1660,7 @@ class Run:
             review=verdict,
             reviewed=getattr(self, "reviewed", None),
             unobservable_claims=getattr(self, "claims", []),
+            unused_command=self.unused,
             open_findings=findings,
             removal_candidates=self.removal_candidates,
             restore=self.restore,

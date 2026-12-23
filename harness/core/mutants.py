@@ -329,7 +329,7 @@ def _targeted_command(command, test_paths, tree):
     """Narrow a pytest command to covering `test_paths` when present in `tree` (#327)."""
     if not test_paths or "pytest" not in command:
         return None
-    if any(op in command for op in ("&&", "||", ";", "|")):
+    if any(op in command for op in ("&&", "||", ";", "|")) or command.lstrip().startswith("("):
         return None
     present = sorted({p for p in test_paths if (tree / p).is_file()})
     if not present:
