@@ -241,7 +241,10 @@ def possible_concurrent_files(repo, files, edits, prior=None):
 def stat_summary(repo, base, commit, limit=None):
     """Compact `--stat` overview of all files changed from `base` to `commit`. Longer than `limit`
     characters, it lists the files that fit, counts the rest and keeps the totals line."""
-    text = git(repo, "diff", "--stat", "--no-color", "-M", base, commit).strip()
+    # The widths are given: git would otherwise take them from the caller's COLUMNS and from the
+    # developer's diff.statNameWidth and diff.statGraphWidth.
+    widths = ("--stat=80", "--stat-name-width=80", "--stat-graph-width=80")
+    text = git(repo, "diff", *widths, "--no-color", "-M", base, commit).strip()
     if limit is None or len(text) <= limit:
         return text
     *files, totals = text.split("\n")

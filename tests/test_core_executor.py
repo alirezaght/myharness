@@ -23,7 +23,7 @@ FAKE = textwrap.dedent(f'''\
     import json, os, sys, uuid
     from pathlib import Path
     args = sys.argv[1:]
-    prompt = sys.stdin.read()
+    prompt = sys.stdin.buffer.read().decode("utf-8")
     state = Path(os.environ["FAKE_STATE"])
     calls = json.loads(state.read_text()) if state.exists() else []
     role = "reviewer" if args[args.index("--tools") + 1] == "" else "writer"
@@ -172,8 +172,9 @@ FAKE = textwrap.dedent(f'''\
             Path("ProjectSettings/ProjectSettings.asset").write_text("versionCode: 2\\n")
             tests = None
             reply = "Done.\\nTEST_COMMAND: {PY} build_release.py -projectPath ."
-            if len(writes) == 1 and "FAKE_FIRST_BUILD" in os.environ:  # one it has not run
-                reply = "Done.\\nTEST_COMMAND: " + os.environ["FAKE_FIRST_BUILD"]
+            # FAKE_BUILDS: what its first turns report instead, in order; it ran none of them
+            if other := json.loads(os.environ.get("FAKE_BUILDS", "[]"))[len(writes) - 1:len(writes)]:
+                reply = "Done.\\nTEST_COMMAND: " + other[0]
         elif scenario == "nested-ignored-dep":
             Path("calc.py").write_text("def fee(x):\\n    return 5 if x > 10 else 0\\n")
             tests = [
@@ -2264,7 +2265,24 @@ def test_failed_build_goes_back_to_the_writer_even_when_the_suite_passes(
     assert "verification_failed" in codes and "tests_failed" not in codes
 
 
-CHECKS_NOTHING = ["true", "echo ok", "ls", "git status", "cd ."]
+CHECKS_NOTHING = [
+    "true",
+    "echo ok",
+    "ls",
+    "git status",
+    "cd .",
+    # no part is a build or check, whatever is chained
+    "pwd && echo ok",
+    "git log --oneline -1 && git status",
+    "date && ls",
+    # a build or check tool told to list or print, running nothing
+    "make -n build",
+    "python -m pytest --collect-only -q",
+]
+IGNORED = (
+    "it runs no build or check Harness recognises, so the verification command that failed ran "
+    "again in its place"
+)
 
 
 @pytest.mark.parametrize(
@@ -2279,7 +2297,9 @@ def test_verification_command_reported_in_the_correction_replaces_the_failed_one
         f"import calc\n{log}('old\\n')\nraise SystemExit('build needs a tool this copy lacks')\n"
     )
     (repo["repo"] / "build_check.py").write_text(f"{log}('new\\n')\n")
-    build, replacement = f"{PY} build.py", f"{PY} build_check.py"
+    # both commands are longer than the note shows, however short the interpreter's path is
+    label = "--label=" + "x" * 120
+    build, replacement = f"{PY} build.py {label}", f"{PY} build_check.py {label}"
     monkeypatch.setenv("FAKE_SCENARIO", "strong")
     monkeypatch.setenv("FAKE_TEST_COMMAND", build)
     reports = dict(
@@ -2301,9 +2321,15 @@ def test_verification_command_reported_in_the_correction_replaces_the_failed_one
         assert ran.read_text().split() == ["old", "new"]
         assert result["verification"]["command"] == replacement
         assert result["verification"]["passed"] and result["status"] == "approved"
-        assert result["open_findings"] == []
+        assert result["open_findings"] == [] and result["unused_command"] is None
         note = next(n for n in result["notes"] if n["code"] == "verification_command_replaced")
-        assert note["detail"] == f"`{build[:120]}` failed; now `{replacement[:120]}`"
+        old, new = re.fullmatch(r"`(.+)` failed; now `(.+)`", note["detail"]).groups()
+        assert (len(old), len(new)) == (120, 120), "each command is cut for the note"
+        assert build.startswith(old) and replacement.startswith(new)
+        assert note["remedy"] == (
+            "The verification command failed and the writer then reported a different one; the "
+            "checks took the new one in place of the old."
+        )
     else:
         assert ran.read_text().split() == ["old", "old"]
         assert result["verification"]["command"] == build
@@ -2312,14 +2338,59 @@ def test_verification_command_reported_in_the_correction_replaces_the_failed_one
         assert "verification_command_replaced" not in codes
         assert ("unsafe_test_command" in codes) is (correction == "unsafe")
         assert ("verification_replacement_ignored" in codes) is (correction in CHECKS_NOTHING)
+    if correction in CHECKS_NOTHING:
+        # the receipt says which command was not run and why, for the next attempt's writer
+        assert result["unused_command"] == dict(command=correction, reason=IGNORED)
+        note = next(n for n in result["notes"] if n["code"] == "verification_replacement_ignored")
+        assert note["remedy"] == (
+            "The verification command failed and the writer then reported one that builds or "
+            "checks nothing; the checks ran the failed one again."
+        )
 
 
-def test_replacement_build_the_writer_ran_and_passed_is_not_rerun(repo, tmp_path, monkeypatch):
+def test_the_writer_is_told_that_its_replacement_was_ignored(repo, monkeypatch):
+    (repo["repo"] / "build.py").write_text("import calc\nraise SystemExit('build fails')\n")
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_TEST_COMMAND", f"{PY} build.py")
+    monkeypatch.setenv("FAKE_CORRECTION_TEST_COMMAND", "echo ok")
+    _, _, run = execute(repo, rounds=3)
+
+    result = run.execute()
+
+    assert result["rounds"] == 3 and result["status"] == "needs_attention"
+    second, third = [c["prompt"] for c in calls(repo) if c["role"] == "writer"][1:]
+    assert "was not run" not in second
+    assert (
+        "\nYour TEST_COMMAND `echo ok` was not run: it runs no build or check Harness recognises, "
+        "so the verification command that failed ran again in its place. Report one without "
+        "this problem.\n"
+    ) in third
+    assert "verification command fails" in third, "the failure it was meant to answer is sent too"
+
+
+RELEASE_BUILD = f"{PY} build_release.py -projectPath ."
+# the build Harness saw fail, reported again under another spelling after the writer's own run
+RESPELLED = {
+    "parentheses": f"({RELEASE_BUILD})",
+    "double-space": RELEASE_BUILD.replace(" build_release.py", "  build_release.py"),
+    "env-prefix": f"env CI=1 {RELEASE_BUILD}",
+    "cd-dot-slash": f"cd ./ && {RELEASE_BUILD}",
+}
+
+
+@pytest.mark.parametrize("first", ["other-build", "other-build-then-fails", *RESPELLED])
+def test_after_a_failed_build_harness_runs_the_next_one_whatever_the_writer_ran(
+    repo, tmp_path, monkeypatch, first
+):
     r = repo["repo"]
     _seed_asset_project(r)
-    sentinel = tmp_path / "build_was_rerun"
+    passes = first == "other-build"
+    ran = tmp_path / "ran.log"  # each run of the release build on the change
     (r / "build_release.py").write_text(
-        f"from pathlib import Path\nPath({str(sentinel)!r}).write_text('ran')\nraise SystemExit(1)\n"
+        "from pathlib import Path\n"
+        "if '2' in Path('ProjectSettings/ProjectSettings.asset').read_text():\n"
+        f"    open({str(ran)!r}, 'a').write('ran\\n')\n"
+        + ("" if passes else "    raise SystemExit('release build cannot package versionCode 2')\n")
     )
     (r / "build_old.py").write_text(
         "from pathlib import Path\n"
@@ -2328,23 +2399,28 @@ def test_replacement_build_the_writer_ran_and_passed_is_not_rerun(repo, tmp_path
     )
     subprocess.run(["git", "add", "build_release.py", "build_old.py"], cwd=r, check=True)
     subprocess.run(["git", "commit", "-qm", "build scripts"], cwd=r, check=True)
+    # in every round the writer's stream shows its own passing run of the release build
     monkeypatch.setenv("FAKE_SCENARIO", "heavy-build-verified")
-    monkeypatch.setenv("FAKE_FIRST_BUILD", f"{PY} build_old.py")
+    monkeypatch.setenv("FAKE_BUILDS", json.dumps([RESPELLED.get(first, f"{PY} build_old.py")]))
     monkeypatch.setattr(checks, "HEAVY_BUILD_SECONDS", 0)
     store = Store(r)
     task = store.create("Bump versionCode and build release artifact.")
 
     result = Run(store, task, r, executable=str(repo["fake"]), home=repo["home"]).execute()
 
-    # round 1: Harness ran the reported build and saw it fail; round 2: the writer's own passing
-    # run of the replacement stands, as a first-round heavy build would (#332)
+    # round 1: Harness ran the reported build and saw it fail; round 2: the build reported then
+    # is run by Harness too, and its result there is the result
     codes = {n["code"] for n in result["notes"]}
     assert result["rounds"] == 2 and "verification_failed" in codes
-    assert {"verification_command_replaced", "heavy_build_not_rerun"} <= codes
-    assert not sentinel.exists()
-    assert result["verification"]["command"] == f"{PY} build_release.py -projectPath ."
-    assert result["verification"]["passed"] and result["verification"]["source"] == "writer"
-    assert result["open_findings"] == []
+    assert "verification_command_replaced" in codes and "heavy_build_not_rerun" not in codes
+    assert ran.read_text().split() == ["ran"] * (2 if first in RESPELLED else 1)
+    assert result["verification"]["command"] == RELEASE_BUILD
+    assert result["verification"].get("source") != "writer"
+    assert result["verification"]["passed"] is passes
+    if passes:
+        assert result["open_findings"] == []
+    else:
+        assert any("release build cannot package" in f for f in result["open_findings"])
 
 
 @pytest.mark.parametrize("correction", [False, True])
@@ -2707,6 +2783,17 @@ def test_long_scoped_test_command_reaches_the_runner_in_full(repo, monkeypatch):
     assert unsafe.endswith("git push") and not checks.safe_test_command(unsafe)[0]
 
 
+# What the writer is told about a command the check could not read (#418), word for word.
+AMBIGUOUS = (
+    "Harness cannot tell that a failing step would fail it (join plain commands with `&&` only, "
+    "in parentheses or not, and nothing else: no `;`, `||`, `&`, `sh -c`, unquoted `#` or "
+    "substitution, or redirect or pipe on a group; a pipe between plain commands needs a leading "
+    "`set -o pipefail;`; a plain command does not start with a redirect or a shell control word "
+    "such as `!`, `exec` or `set`, and gives a launcher such as `uv run` only options Harness "
+    "knows)"
+)
+
+
 @pytest.mark.parametrize("second_fails", [False, True])
 def test_a_grouped_test_command_is_the_command_the_check_runs(repo, monkeypatch, second_fails):
     # #418: tests scoped to two packages from the root, each in its own subshell
@@ -2742,26 +2829,32 @@ def test_a_grouped_test_command_is_the_command_the_check_runs(repo, monkeypatch,
         pytest.param(
             f"{PY} -m pytest -q -p no:cacheprovider | tail -n 2",
             "check_command_ambiguous",
-            "its exit status may hide a failing step",
+            AMBIGUOUS,
             id="pipe",
         ),
         pytest.param(
             f"(cd . && {PY} -m pytest -q -p no:cacheprovider; true)",
             "check_command_ambiguous",
-            "its exit status may hide a failing step",
+            AMBIGUOUS,
             id="group-with-semicolon",
         ),
         pytest.param(
             f"set -o pipefail; {PY} -m pytest -q -p no:cacheprovider | (cd . && cat)",
             "check_command_ambiguous",
-            "its exit status may hide a failing step",
+            AMBIGUOUS,
             id="pipe-into-a-group",
         ),
         pytest.param(
             f"{PY} -m pytest -q -p no:cacheprovider -k '{' or '.join(['clamp'] * 40)}' | tail -n 2",
             "check_command_ambiguous",
-            "its exit status may hide a failing step",
+            AMBIGUOUS,
             id="longer-than-the-prompt-shows",
+        ),
+        pytest.param(
+            f"exec {PY} -m pytest -q -p no:cacheprovider",
+            "check_command_ambiguous",
+            AMBIGUOUS,
+            id="one-command-that-is-not-plain",
         ),
         pytest.param(
             f"{PY} -m pytest -q -p no:cacheprovider && git push",
@@ -2797,7 +2890,9 @@ def test_the_correction_round_names_a_reported_command_that_was_not_run_and_why(
         assert code in {n["code"] for n in result["notes"]}
         # a command cut for the prompt is marked as cut, so it does not read as a broken command
         shown = reported if len(reported) <= 200 else reported[:199].rstrip() + "…"
-        assert f"Your TEST_COMMAND `{shown}` was not run: {why}" in correction
+        assert (
+            f"\nYour TEST_COMMAND `{shown}` was not run: {why}. Report one without this problem.\n"
+        ) in correction
     else:
         assert "was not run" not in correction
     assert "read once per item" in correction, "the finding is still sent"

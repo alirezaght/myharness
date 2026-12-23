@@ -234,7 +234,75 @@ def test_a_re_review_asks_only_whether_the_findings_are_resolved_and_the_correct
     assert "Raise nothing else" in text and "\n1. Cause" not in text
     assert text.index("## The correction") < text.index("re-review of a correction")
     # a correction shown whole has no other batch to leave a finding to
-    assert "reviewed in batches" not in text
+    assert "reviewed in batches" not in text and review.RECHECK_BATCH not in text
+
+
+def test_a_batch_of_a_correction_is_told_that_it_judges_the_findings_it_lists():
+    # Harness decides which batch judges a previous finding (`routed`); the reviewer is told only
+    # what follows from that, and nothing about the summary or about files it cannot see.
+    assert review.RECHECK_BATCH == (
+        "The correction is reviewed in batches and this is one of them. The findings from\n"
+        "the previous round listed here are the ones this batch is to judge; the others are judged "
+        "with\nother batches."
+    )
+    mine = dict(correction=DIFF, correction_label="batch 2/3: calc.py")
+    text = review.packet(REQUEST, DIFF, previous=["calc.py:2: fee(11) returns 0"], **mine)
+    assert "(diff since the reviewed change; batch 2/3: calc.py)\n" in text
+    assert text.index("Raise nothing else") < text.index(review.RECHECK_BATCH)
+    assert text.index(review.RECHECK_BATCH) < text.index("Reply with only a JSON object")
+    # a batch that no previous finding is for still reviews its part of the correction
+    alone = review.packet(REQUEST, DIFF, previous=[], **mine)
+    assert "## Findings from the previous round\nNone is for this batch to judge.\n\n" in alone
+    assert "(diff since the reviewed change; batch 2/3: calc.py)\n" + untrusted.data(DIFF) in alone
+    assert review.RECHECK_BATCH in alone and "check each is resolved" not in alone
+    # a first review has no previous round to speak of
+    assert "## Findings from the previous round" not in review.packet(REQUEST, DIFF)
+
+
+def test_a_previous_finding_goes_to_the_batches_that_show_the_file_it_names():
+    shown = [["src/app/rates.py", "a.py"], ["rates.py", "docs/data.py"], ["tests/test_a.py"]]
+    one = "a.py:3: The fee is read per item. Fix: Read it once."
+    nested = "src/app/rates.py:9: A rate is negative."
+    top = "A town is listed twice in rates.py."
+    both = "a.py:1: Its caller in rates.py passes the old key."
+    longer = "docs/data.py:4: The sample is stale."  # ends in "a.py", and is not a.py
+    lock = "package-lock.json:1: A dependency nobody asked for."
+    nowhere = "The request asks for a clamp and gets a floor."
+    other = "tests/test_a.pyc and rates.py.orig are build leftovers."  # names no shown path
+    routes = review.routed([one, nested, top, both, longer, lock, nowhere, other], shown)
+    assert routes == [
+        [one, nested, both, lock, nowhere, other],
+        [top, both, longer, lock, nowhere, other],
+        [lock, nowhere, other],
+    ]
+    # the order of the findings is kept, and no finding is in no batch
+    assert review.routed([], shown) == [[], [], []]
+
+
+@pytest.mark.parametrize(
+    "path, finding, named",
+    [
+        # the path as it is written, not read as a pattern
+        ("pages/[id]/index.tsx", "pages/[id]/index.tsx:3: The id is never checked.", True),
+        ("a.py", "The axpy helper is called once per row.", False),
+        ("bin/run", "The flag is read twice in bin/run.", True),
+        # the end or the start of a longer name is another file
+        ("test.js", "cart.test.js:3: Skips the empty cart.", False),
+        ("lock.json", "package-lock.json gained a dependency.", False),
+        ("bin/run", "bin/run-all starts the server twice.", False),
+        ("lib/data", "lib/data/rows.csv keeps a stale row.", False),
+        # a file name that is a plain word is, in a finding, most often that word
+        ("test", "The test for the clamp is missing.", False),
+        ("a", "A build step is a no-op where a real one is needed.", False),
+        ("build", "build: The pipeline skips the lint step.", False),
+        ("Makefile", "The Makefile target is stale.", False),
+        ("Makefile", "Makefile:12: The target is stale.", True),
+    ],
+)
+def test_a_finding_names_a_path_only_where_it_is_written_as_that_path(path, finding, named):
+    # one that names no shown path is for every batch: repeated at worst, never left unjudged
+    here, elsewhere = review.routed([finding], [[path], ["other.py"]])
+    assert (here, elsewhere) == ([finding], [] if named else [finding])
 
 
 def test_without_a_change_block_or_signals_the_packet_says_so_and_skips_their_sections():

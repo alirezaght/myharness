@@ -5,9 +5,14 @@ import json
 import subprocess
 
 import pytest
-from test_core_executor import PY, calls, repo  # noqa: F401 - `repo` is a fixture
+from test_core_executor import (
+    PY,
+    _seed_asset_project,
+    calls,
+    repo,  # noqa: F401 - a fixture
+)
 
-from harness.core import cli
+from harness.core import checks, cli
 from harness.core.store import Store
 
 REQUEST = "Add fee(x): values up to 10 are free, others cost 5."
@@ -86,21 +91,20 @@ def test_the_same_writer_thread_gets_the_open_finding_and_the_task_ends_approved
 
 def test_a_continued_writer_is_told_its_last_test_command_was_not_run(harness, monkeypatch):
     # #418: the attempt ended on a command the check could not use; the next round must not repeat it
+    skipped = "python3 -m pytest -q | tail -n 2"  # never run, so it need not name this interpreter
     plain = f"{PY} -m pytest -q -p no:cacheprovider"
     monkeypatch.setenv("FAKE_REVIEW", "risk")
-    monkeypatch.setenv("FAKE_TEST_COMMAND", f"{plain} | tail -n 2")
+    monkeypatch.setenv("FAKE_TEST_COMMAND", skipped)
     monkeypatch.setenv("FAKE_CORRECTION_TEST_COMMAND", plain)
     assert harness["run"]("--rounds", "1") == 2
     unused = harness["result"]()["unused_command"]
-    assert (
-        unused["command"] == f"{plain} | tail -n 2"
-        and "may hide a failing step" in unused["reason"]
-    )
+    assert unused["command"] == skipped
+    assert unused["reason"].startswith("Harness cannot tell that a failing step would fail it (")
 
     assert harness["run"]("--continue") == 0
 
-    told = f"Your TEST_COMMAND `{plain} | tail -n 2` was not run: {unused['reason']}"
-    assert told in harness["writers"]()[-1]["prompt"]
+    told = f"Your TEST_COMMAND `{skipped}` was not run: {unused['reason']}."
+    assert f"{told} Report one without this problem." in harness["writers"]()[-1]["prompt"]
     result = harness["result"]()
     assert result["tests"]["command"] == plain and result["unused_command"] is None
 
@@ -239,6 +243,93 @@ def test_a_failed_check_without_a_finding_is_continued(harness, monkeypatch):
     prompt = harness["writers"]()[-1]["prompt"]
     assert "The test suite" in prompt and first["tests"]["command"] in prompt
     assert harness["result"]()["tests"]["passed"]
+
+
+@pytest.mark.parametrize(
+    "attempts",
+    [
+        [["--rounds", "3"]],
+        [[], ["--continue"]],
+        [["--rounds", "1"], ["--continue"], ["--continue"]],
+    ],
+    ids=["a-later-round", "the-next-attempt", "two-attempts-on"],
+)
+def test_a_build_harness_saw_fail_is_never_again_taken_from_the_writers_own_run(
+    harness, tmp_path, monkeypatch, attempts
+):
+    # #421: Harness sees the build fail, a replacement passes in its place and a review finding
+    # keeps the task open. The writer then reports the build again, after its own passing run.
+    r = harness["repo"]
+    _seed_asset_project(r)
+    ran = tmp_path / "ran.log"  # each run of the build on the change
+    (r / "build_release.py").write_text(
+        "from pathlib import Path\n"
+        "if '2' in Path('ProjectSettings/ProjectSettings.asset').read_text():\n"
+        f"    open({str(ran)!r}, 'a').write('ran\\n')\n"
+        "    raise SystemExit('release build cannot package versionCode 2')\n"
+    )
+    subprocess.run(["git", "add", "-A"], cwd=r, check=True)
+    subprocess.run(["git", "commit", "-qm", "build script"], cwd=r, check=True)
+    build = f"{PY} build_release.py -projectPath ."
+    replacement = f"{PY} -m compileall -q build_release.py"
+    # every turn the writer's stream shows its own passing run of the build
+    monkeypatch.setenv("FAKE_SCENARIO", "heavy-build-verified")
+    monkeypatch.setenv("FAKE_BUILDS", json.dumps([f"env CI=1 {build}", replacement]))
+    monkeypatch.setenv("FAKE_REVIEW", "risk,risk")
+    monkeypatch.setattr(checks, "HEAVY_BUILD_SECONDS", 0)
+
+    for flags in attempts[:-1]:
+        assert harness["run"](*flags) == 2
+    if len(attempts) > 1:
+        # the replacement passed, so no failed command is pending for the next attempt
+        before = harness["result"]()
+        assert before["verification"]["command"] == replacement
+        assert before["verification"]["passed"] and len(before["open_findings"]) == 1
+    assert harness["run"](*attempts[-1]) == 2
+
+    result = harness["result"]()
+    assert ran.read_text().split() == ["ran", "ran"], "Harness ran the build again itself"
+    assert result["verification"]["command"] == build
+    assert not result["verification"]["passed"] and result["status"] == "needs_attention"
+    assert result["verification"].get("source") != "writer"
+    assert "heavy_build_not_rerun" not in codes(result)
+    assert any("release build cannot package" in f for f in result["open_findings"])
+
+
+def test_a_build_that_fails_as_on_the_base_commit_is_not_taken_from_the_writer_either(
+    harness, tmp_path, monkeypatch
+):
+    # The build fails on the base commit too, naming the folder the change edits, so the writer
+    # is told and no `verification_failed` note is left. A replacement passes in its place; the
+    # writer then reports the build again, after its own passing run.
+    r = harness["repo"]
+    _seed_asset_project(r)
+    ran = tmp_path / "ran.log"  # each run of the build on the change
+    (r / "build_release.py").write_text(
+        "from pathlib import Path\n"
+        "if '2' in Path('ProjectSettings/ProjectSettings.asset').read_text():\n"
+        f"    open({str(ran)!r}, 'a').write('ran\\n')\n"
+        "raise SystemExit('ProjectSettings/Version.cs(1): error: cannot package')\n"
+    )
+    subprocess.run(["git", "add", "-A"], cwd=r, check=True)
+    subprocess.run(["git", "commit", "-qm", "build script"], cwd=r, check=True)
+    build = f"{PY} build_release.py -projectPath ."
+    replacement = f"{PY} -m compileall -q build_release.py"
+    monkeypatch.setenv("FAKE_SCENARIO", "heavy-build-verified")
+    monkeypatch.setenv("FAKE_BUILDS", json.dumps([f"env CI=1 {build}", replacement]))
+    monkeypatch.setenv("FAKE_REVIEW", "risk,risk")
+    monkeypatch.setattr(checks, "HEAVY_BUILD_SECONDS", 0)
+
+    assert harness["run"]("--rounds", "3") == 2
+
+    result = harness["result"]()
+    assert "verification_failed" not in codes(result), "the failure is the base commit's"
+    assert "verification_command_replaced" in codes(result)
+    assert ran.read_text().split() == ["ran", "ran"], "Harness ran the build again itself"
+    assert result["verification"]["command"] == build
+    assert not result["verification"]["passed"] and result["status"] == "needs_attention"
+    assert result["verification"].get("source") != "writer"
+    assert "heavy_build_not_rerun" not in codes(result)
 
 
 def test_an_approved_task_has_nothing_to_continue(harness, capsys):

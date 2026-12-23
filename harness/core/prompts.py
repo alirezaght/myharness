@@ -111,11 +111,19 @@ line `UNOBSERVABLE: <path>:<line> <why>` (an independent reviewer checks the cla
 UNUSED_LINE = """
 Your TEST_COMMAND `{command}` was not run: {reason}. Report one without this problem."""
 AMBIGUOUS_COMMAND = (
-    "its exit status may hide a failing step (join plain commands with `&&` only, in parentheses "
-    "or not, and nothing else: no `;`, `||`, `&`, `sh -c`, substitution, or redirect or pipe on a "
-    "group; a pipe between plain commands needs a leading `set -o pipefail;`)"
+    "Harness cannot tell that a failing step would fail it (join plain commands with `&&` only, "
+    "in parentheses or not, and nothing else: no `;`, `||`, `&`, `sh -c`, unquoted `#` or "
+    "substitution, or redirect or pipe on a group; a pipe between plain commands needs a leading "
+    "`set -o pipefail;`; a plain command does not start with a redirect or a shell control word "
+    "such as `!`, `exec` or `set`, and gives a launcher such as `uv run` only options Harness "
+    "knows)"
 )
 PLACEHOLDER_COMMAND = "it still holds the placeholder {placeholder}"
+# A verification command that cannot stand in for the one Harness saw fail (#421).
+NO_CHECK_COMMAND = (
+    "it runs no build or check Harness recognises, so the verification command that failed ran "
+    "again in its place"
+)
 ENDING = "the TEST_COMMAND line."
 CHANGE_ENDING = (
     "only the CHANGE block lines that differ for the change you now deliver (always `- CHANGE:`, "

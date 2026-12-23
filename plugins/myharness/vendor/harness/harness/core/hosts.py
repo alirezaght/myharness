@@ -806,7 +806,9 @@ class Session:
         self.executable = executable or host
         self.model, self.effort, self.home = model, effort, home
         self.thread = None
-        self.thread_usage = None  # what the host last reported for the whole of `thread` (#420)
+        # What the host last reported for the whole of `thread`; {} once the host is seen to
+        # report each turn of it alone (#420).
+        self.thread_usage = None
         self.turns = []
         self._private = None
 
@@ -930,10 +932,13 @@ class Session:
         before = self.thread_usage if resumed and self.thread == resumed else None
         grew = {k: v - _count(before, k) for k, v in reported.items()}
         # A thread only adds to what it has used. A figure with less output, or less in all, than
-        # the thread had reported is not its total: the turn reported nothing, or this CLI reports
-        # each turn alone. It is counted as reported and the thread keeps its figure. A turn that
-        # is reported alone and is larger than the thread was cannot be told from a total.
-        if grew["output"] < 0 or sum(grew.values()) < 0:
+        # the thread had reported is not its total and is counted as reported. Either the turn
+        # reported nothing, and the thread keeps its figure, or this CLI reports each turn alone,
+        # and no later turn on the thread is a total either. Before that shows, a turn that is
+        # reported alone and is larger than the thread was cannot be told from a total.
+        if before == {} or grew["output"] < 0 or sum(grew.values()) < 0:
+            if any(reported.values()):
+                self.thread_usage = {}
             return sum(reported.values()), reported
         self.thread_usage = reported
         # What the host moved from one part to another (input it now reports as cache reads) is

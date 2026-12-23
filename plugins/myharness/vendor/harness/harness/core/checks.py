@@ -85,6 +85,7 @@ GROUP_OPEN = re.compile(r"[ \t]*\(")
 GROUP_DEPTH = 8  # deeper than a command is written by hand; it bounds the recursion
 GROUP_TEXT = re.compile(r"""(?:[^'"\\()]|'[^']*'|"(?:\\.|[^"\\])*"|\\[^\n])*""")
 OPERATOR = re.compile(r"[ \t]*\n*((?:&(?!>)|\|)+)\n*")
+COMMAND_END = re.compile(r"[ \t]*\Z")
 PIPEFAIL = re.compile(r"^set[ \t]+-o[ \t]+pipefail[ \t]*(?:&&|[;\n])\s*")
 # `shopt -o` changes the options `set -o` does; `coproc` runs its command in the background.
 SHELL_CONTROL = re.compile(
@@ -94,6 +95,19 @@ SHELL_CONTROL = re.compile(
 )
 SHELL_SETUP = re.compile(r"^(?:cd|export|source|\.|true|:)(?=\s|$)")
 INFORMATIONAL_FLAGS = {"-h", "--help", "--version"}
+# Flags that make a build or check tool print or list what it would do, running none of it. Only
+# `checks_nothing` reads them: how a first report is classified does not depend on them.
+NO_EXECUTE_FLAGS = frozenset(
+    "--dry-run --just-print --recon --listTests --showConfig --print-config --show-only".split()
+)
+# The short spelling means this for these tools only. It may follow, in one argument, other flags
+# of the tool that take no value (`make -kn`). A lone `-v` is left out on purpose: it is verbose
+# for some tools and the version for others, so `gcc -v` still counts as a check.
+NO_EXECUTE_SHORT = {
+    "make": re.compile(r"-[bBdeikLmpqrRsStw]*n"),
+    "ninja": re.compile(r"-v*n"),
+    "ctest": re.compile(r"-N$"),
+}
 UV_RUN_VALUE_OPTIONS = frozenset(
     """
     --extra --no-extra --group --no-group --only-group --env-file -w --with
@@ -272,7 +286,7 @@ def _status_tree(command, allowed=("&&",)):
         if not term:
             return []
         tree.append(term)
-        if not command[pos:].strip(" \t"):
+        if COMMAND_END.match(command, pos):
             return tree
         operator = OPERATOR.match(command, pos)
         if not operator or operator[1] not in allowed:
@@ -407,17 +421,21 @@ def command_kind(command):
     return None
 
 
-def inspection_only(command):
-    """Whether a verification command builds or checks nothing: every part sets up the shell,
-    reads state or prints help."""
+def checks_nothing(command):
+    """Whether no part of a verification command vouches for the change: a part does only when it
+    is a recognised build or check, not a command that reads state, and no flag turns it into
+    printing help or listing what it would run."""
     for part in _status_parts(command):
         argv = _invocation(part) or []
         invocation = shlex.join(argv)
+        flags = {arg.partition("=")[0] for arg in argv[1:]}
+        short = NO_EXECUTE_SHORT.get(argv[0].lower()) if argv else None
         if (
             argv
-            and not SHELL_SETUP.match(invocation)
+            and VERIFICATION_COMMAND.match(invocation)
             and not INSPECTION_COMMAND.match(invocation)
-            and not set(argv[1:]) & INFORMATIONAL_FLAGS
+            and not flags & (INFORMATIONAL_FLAGS | NO_EXECUTE_FLAGS)
+            and not (short and any(short.match(arg) for arg in argv[1:]))
         ):
             return False
     return True

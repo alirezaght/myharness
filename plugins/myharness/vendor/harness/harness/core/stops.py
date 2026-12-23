@@ -61,7 +61,7 @@ CATALOGUE = {
     ),
     "reviewer_unparsed": (
         ADVISORY,
-        "The reviewer reply had no verdict; the change is reported unreviewed (needs attention).",
+        "The reviewer reply had no verdict; a run cannot end approved on a review without one.",
     ),
     "reviewer_retried": (
         ADVISORY,
@@ -89,7 +89,7 @@ CATALOGUE = {
     ),
     "reviewer_failed": (
         ADVISORY,
-        "The reviewer did not finish; the change is reported as unreviewed (needs attention).",
+        "The reviewer did not finish; a run cannot end approved on a review that did not finish.",
     ),
     "reviewer_isolation_failed": (
         ADVISORY,
@@ -119,7 +119,8 @@ CATALOGUE = {
     ),
     "review_partial": (
         ADVISORY,
-        "The diff was too large to review in full; the change is reported as needs attention.",
+        "The diff was too large to review in full; a run cannot end approved on a review that "
+        "was cut.",
     ),
     "correction_failed": (
         ADVISORY,

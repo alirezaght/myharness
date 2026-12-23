@@ -160,6 +160,7 @@ GROUPED = "(cd a && npm test) && (cd b && npm test)"
         ('(cd "a (old)" && pytest -q)', "tests"),
         ("(pytest tests/a\\ b)", "tests"),
         ("set -o pipefail; (cd a && npm test | tee out.log)", "tests"),
+        ("set -o pipefail; npm test |& tee out.log", "tests"),
         ("(set -o pipefail; cd a && npm test | tee out.log) && (cd b && npm test)", "tests"),
         ("shopt -s globstar && (cd a && pytest tests/**/test_*.py)", "tests"),
         pytest.param("( " * 8 + "npm test" + " )" * 8, "tests", id="nested-8-deep"),
@@ -314,6 +315,8 @@ def test_a_safe_grouped_command_passes_the_screen_and_is_offered_as_a_fallback()
         ("(cd a && pytest -q < input.txt > out.txt)", None),
         ("(pytest -q -k 'a <b> c')", None),
         ("pytest -q $(<names>)", None),
+        ("diff <(<names>) expected.txt", None),
+        ("pytest -q > >(<names>)", None),
         (GROUPED, None),
     ],
 )
@@ -344,6 +347,138 @@ def test_a_build_inside_a_group_is_verified_only_for_the_directory_the_group_ran
         assert not verified(masked, masked)
 
 
+@pytest.mark.parametrize("count", [1, 2, 3000])
+def test_a_chain_of_any_length_splits_into_its_commands(count):
+    # the end of the command is found without copying what is left of it at every step
+    assert checks._status_parts(" && ".join(["npm test"] * count) + " \t") == ["npm test"] * count
+    grouped = " && ".join(["(cd a && npm test)"] * count)
+    assert checks._status_parts(f"  {grouped}\n") == ["cd a", "npm test"] * count
+    assert checks._status_parts(grouped + " \n x") == []
+
+
+# The rule a writer is given for a command the check could not read (prompts.AMBIGUOUS_COMMAND):
+#   join plain commands with `&&` only, in parentheses or not, and nothing else: no `;`, `||`,
+#   `&`, `sh -c`, unquoted `#` or substitution, or redirect or pipe on a group; a pipe between
+#   plain commands needs a leading `set -o pipefail;`; a plain command does not start with a
+#   redirect or a shell control word such as `!`, `exec` or `set`, and gives a launcher such as
+#   `uv run` only options Harness knows
+# Each form it allows must be read, and each form it forbids must not be.
+@pytest.mark.parametrize(
+    "command",
+    [
+        "pytest -q",
+        "cd a && pytest -q",
+        "(cd a && pytest -q)",
+        "(cd a && pytest -q) && (cd b && pytest -q)",
+        "set -o pipefail; pytest -q | tee out.log",
+        "set -o pipefail; cd a && pytest -q | tee out.log",
+        "pytest -q > out.log 2>&1",
+        "pytest -q -k 'not #slow' \"$(cat names.txt)\"",
+        "uv run --frozen pytest -q",
+    ],
+)
+def test_each_form_the_guidance_allows_is_read(command):
+    assert checks.command_kind(command) == "tests"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd a; pytest -q",
+        "pytest -q || true",
+        "pytest -q &",
+        "sh -c 'pytest -q'",
+        "pytest -q # the fast ones",
+        "pytest -q $(cat names.txt)",
+        "pytest -q `cat names.txt`",
+        "(cd a && pytest -q) > out.log",
+        "(cd a && pytest -q) | tee out.log",
+        "set -o pipefail; (cd a && pytest -q) | tee out.log",
+        "pytest -q | tee out.log",
+        "> out.log pytest -q",
+        "! pytest -q",
+        "exec pytest -q",
+        "set -e && pytest -q",
+        "uv run --no-such-option pytest -q",
+    ],
+)
+def test_each_form_the_guidance_forbids_is_not_read(command):
+    assert checks.command_kind(command) == "ambiguous"
+
+
+# -- #421: what can stand in for a verification command Harness saw fail --------------------------
+@pytest.mark.parametrize(
+    "command",
+    [
+        "true",
+        "cd pkg",
+        "echo ok",
+        "echo ok && ls",
+        "git status",
+        "ruff --version",
+        "pytest -h",
+        "ruff check --help",
+        # nothing chained here is a build or check
+        "pwd && echo ok",
+        "git log --oneline -1 && git status",
+        "date && ls",
+        "./scripts/build_all && ls dist",
+        "source scripts/verify.sh",
+        "psql -h localhost -f checks/schema.sql",
+        # a build or check tool told to print or list what it would run
+        "make -n build",
+        "Make -n build",
+        "make -kn build",
+        "make -nk build",
+        "make build -n",
+        "make -j4 -n build",
+        "make --just-print build",
+        "make --recon build",
+        "make build --dry-run",
+        "ninja -n",
+        "ninja -vn",
+        "pytest --collect-only -q",
+        "python -m pytest --co",
+        "tsc --showConfig",
+        "eslint --print-config .",
+        "ctest -N",
+        "ctest --show-only=json-v1",
+        "jest --listTests",
+        "cd pkg && make -n build && echo ok",
+    ],
+)
+def test_a_command_that_builds_or_checks_nothing_cannot_replace_a_failed_one(command):
+    assert checks.command_kind(command) == "verification" and checks.checks_nothing(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd pkg && npm run build",
+        "ruff check . && echo ok",
+        "python build.py",
+        "python -m compileall -q x.py",
+        "(cd a && npm run build) && (cd b && npm run lint)",
+        "make -n build && make build",
+        # these compile, though they run no test
+        "cargo test --no-run",
+        "go test -c ./...",
+        # `-n` lists for make and ninja only: here it checks the script's syntax
+        "bash -n scripts/release.sh",
+        # the `n` belongs to the value of `-C`
+        "make -Cnative build",
+    ],
+)
+def test_a_build_or_check_that_runs_can_replace_a_failed_one(command):
+    assert checks.command_kind(command) == "verification" and not checks.checks_nothing(command)
+
+
+def test_no_execute_flags_do_not_change_how_a_first_report_is_classified():
+    # only the replacement guard reads them: a first report keeps the kind it had
+    for command, kind in (("npm test --dry-run", "tests"), ("./check.sh --dry-run", None)):
+        assert checks.command_kind(command) == kind
+
+
 def test_mutants_of_a_grouped_command_are_judged_by_the_command_as_reported(repo):
     r, base, commit = repo
     generated = mutants.generate(r, base, commit)
@@ -353,3 +488,29 @@ def test_mutants_of_a_grouped_command_are_judged_by_the_command_as_reported(repo
     )
     # narrowed as one plain pytest run, the group would not start and every mutant would look killed
     assert outcome["total"] == len(generated) and outcome["survivors"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "(python -m pytest -q tests)",
+        "set -o pipefail\n(python -m pytest -q tests)",
+        "set -o pipefail\npython -m pytest -q tests",
+        "python -m pytest -q tests $(cat names.txt)",
+        "python -m pytest -q tests <(cat names.txt)",
+        # narrowed, each word is quoted: what the shell would expand here would be read as written
+        '"$PYTHON" -m pytest -q tests',
+        'python -m pytest -q -k "$(cat names.txt)" tests',
+        'python -m pytest -q -k "`cat names.txt`" tests',
+    ],
+)
+def test_a_command_that_is_not_one_plain_call_is_never_narrowed(repo, command):
+    # narrowed, the words before the group would become arguments of `set`, which exits 0 on
+    # every mutant
+    assert mutants._targeted_command(command, ["tests/test_calc.py"], repo[0]) is None
+
+
+def test_a_quoted_parenthesis_does_not_stop_a_plain_command_from_being_narrowed(repo):
+    command = "python -m pytest -q -k 'not (slow)' tests"
+    narrowed = mutants._targeted_command(command, ["tests/test_calc.py"], repo[0])
+    assert narrowed == "python -m pytest -q -k 'not (slow)' tests/test_calc.py"

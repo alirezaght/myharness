@@ -25,7 +25,7 @@ from pathlib import Path
 from . import files as classify
 from . import polyglot
 from .capture import git
-from .checks import frozen_copy, inside, resolve_sandbox, run_tests
+from .checks import GROUP_TEXT, frozen_copy, inside, resolve_sandbox, run_tests
 
 LIMIT = 24
 TEST_PATH = classify.TEST
@@ -329,7 +329,11 @@ def _targeted_command(command, test_paths, tree):
     """Narrow a pytest command to covering `test_paths` when present in `tree` (#327)."""
     if not test_paths or "pytest" not in command:
         return None
-    if any(op in command for op in ("&&", "||", ";", "|")) or command.lstrip().startswith("("):
+    # Any operator, line break, unquoted parenthesis or expansion: narrowed as one plain call of
+    # quoted words it would not run what was reported.
+    if any(
+        op in command for op in ("&&", "||", ";", "|", "\n", "$", "`")
+    ) or not GROUP_TEXT.fullmatch(command):
         return None
     present = sorted({p for p in test_paths if (tree / p).is_file()})
     if not present:

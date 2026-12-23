@@ -1183,6 +1183,78 @@ def test_a_figure_below_what_the_thread_reported_is_that_turn_alone(
     assert session.tokens == sum(session.breakdown.values()) == 15150 + total + output
 
 
+@pytest.mark.parametrize("total, cached, grew", [(9000, 8000, 0), (9500, 8400, 500)])
+def test_a_figure_equal_to_what_the_thread_reported_is_still_its_total(
+    tmp_path, total, cached, grew
+):
+    # A resumed turn that adds no output, or nothing at all, still reports the thread: neither it
+    # nor the turn after it counts the thread again.
+    fake, _ = scripted_host(
+        tmp_path,
+        codex_turn("t1", 9000, 8000, 6),
+        codex_turn("t1", total, cached, 6),
+        codex_turn("t1", 18100, 16900, 13),
+    )
+    session = hosts.Session("codex", "writer", tmp_path, tmp_path, executable=fake)
+    for _ in range(3):
+        session.send("work")
+    assert [turn["tokens"] for turn in session.turns] == [9006, grew, 9107 - grew]
+    assert session.tokens == sum(session.breakdown.values()) == 18113
+
+
+@pytest.mark.parametrize(
+    "host, turns, alone",
+    [
+        (
+            "codex",
+            [
+                codex_turn("t1", 9000, 8000, 60),
+                codex_turn("t1", 9400, 9000, 30),
+                codex_turn("t1", 12000, 9000, 95),
+                codex_turn("t1", 15000, 12000, 200),
+            ],
+            [9060, 9430, 12095, 15200],
+        ),
+        (
+            # the second turn has more output and less in all: still a turn reported alone
+            "codex",
+            [
+                codex_turn("t1", 9000, 8000, 60),
+                codex_turn("t1", 4000, 3500, 80),
+                codex_turn("t1", 12000, 9000, 95),
+            ],
+            [9060, 4080, 12095],
+        ),
+        (
+            "agy",
+            [
+                agy_turn("conv-1", 1, 1200, 9000, 300),
+                agy_turn("conv-1", 1, 900, 9000, 100),
+                agy_turn("conv-1", 1, 2500, 9000, 400),
+            ],
+            [1500, 1000, 2900],
+        ),
+    ],
+)
+def test_a_thread_seen_to_report_each_turn_alone_is_counted_as_reported_from_then_on(
+    tmp_path, host, turns, alone
+):
+    # The second turn is smaller than the thread was, so this CLI reports each turn alone. The
+    # larger turns after it are not totals either, in this run or in one that continues it from
+    # what the receipt kept of the thread.
+    fake, _ = scripted_host(tmp_path, *turns, turns[-1])
+    session = hosts.Session(host, "writer", tmp_path, tmp_path, executable=fake)
+    for _ in turns:
+        session.send("work")
+    assert [turn["tokens"] for turn in session.turns] == alone
+    assert session.tokens == sum(session.breakdown.values()) == sum(alone)
+    continued = hosts.Session(host, "writer", tmp_path, tmp_path, executable=fake)
+    continued.thread = session.thread
+    continued.thread_usage = json.loads(json.dumps(session.thread_usage))
+    continued.send("correct it")
+    assert continued.tokens == sum(continued.breakdown.values()) == alone[-1]
+
+
 def test_a_thread_resumed_from_an_earlier_attempt_counts_only_its_own_turn(tmp_path):
     # A continued run resumes the writer's thread of an earlier attempt, whose receipt has what the
     # thread had used by then.

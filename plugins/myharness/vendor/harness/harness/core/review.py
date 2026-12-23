@@ -49,12 +49,11 @@ RECHECK = """This is a re-review of a correction. Answer only these two question
    move the cause into a new flag, cookie, header, retry or follow-up message?
 Raise nothing else (still answer `ownership` when asked): the rest was reviewed already."""
 
-# A correction too large for one packet is rechecked in batches (#419).
-RECHECK_BATCH = """The correction is reviewed in batches and you have one of them. The summary at
-its top lists the files the correction changed. A finding from the previous round about one of
-those files that this batch does not show is judged by the batch that shows it: leave it out here,
-unless the code shown here shows it is not resolved. A finding about a file the correction did not
-change is in no batch: judge it here."""
+# A correction too large for one packet is rechecked in batches (#419); `routed` gives each batch
+# the findings it judges, so the reviewer is not asked to work that out.
+RECHECK_BATCH = """The correction is reviewed in batches and this is one of them. The findings from
+the previous round listed here are the ones this batch is to judge; the others are judged with
+other batches."""
 
 FORMAT = """Reply with only a JSON object:
 {"verdict": "APPROVE" | "REQUEST_CHANGES",
@@ -126,7 +125,8 @@ def packet(
     """The reviewer's prompt. When `correction` and `diff_summary` are both given (a slim round-2
     re-review of an already-reviewed change, #323), only the whole-change `--stat` summary and the
     correction diff are included instead of resending unchanged files. `correction_label` names
-    the batch when `correction` is one batch of the correction's diff."""
+    the batch when `correction` is one batch of the correction's diff; `previous` and `answers`
+    are then the ones that batch judges (`routed`)."""
     part = f"; {correction_label}" if correction_label else ""
     asked = coordination_check.reviewer_section(coordination) if coordination else ""
     diff_section = (
@@ -166,13 +166,16 @@ def packet(
             "## Findings from the previous round (check each is resolved; where the writer calls a "
             "surviving mutant unobservable, raise a finding if that is wrong)",
             untrusted.data("\n".join(f"- {f}" for f in previous)),
-            None
-            if correction is None
-            else f"## The correction (diff since the reviewed change{part})\n"
+        ]
+    elif correction_label:
+        parts.append("## Findings from the previous round\nNone is for this batch to judge.")
+    if correction is not None:
+        parts.append(
+            f"## The correction (diff since the reviewed change{part})\n"
             + (untrusted.data(correction) if correction else "The correction changed no file.")
             + "\nCHANGE block lines the correction did not restate predate it: where they differ, "
-            "this diff decides.",
-        ]
+            "this diff decides."
+        )
     if answers:
         parts += [
             "## The writer's answers to those findings",
@@ -312,6 +315,29 @@ def merge(findings):
         if not any(_similar(f, k) for k in kept):
             kept.append(f)
     return kept
+
+
+def _names(text, path):
+    """Whether `text` names this path itself, not a longer path or name that contains it. A path
+    with no folder or extension (`test`, `Makefile`) is a word of prose too: it is named only
+    with a line number."""
+    after = r"(?![\w/-]|\.\w)" if re.search(r"[./]", path) else r":\d"
+    return bool(re.search(rf"(?<![\w./-]){re.escape(path)}{after}", text))
+
+
+def routed(findings, shown):
+    """The previous findings each batch of a correction is to judge (#419); `shown` is the
+    repo-relative paths each batch shows. A finding goes to the batches that show a path its text
+    names, and to those alone. One that names no shown path (a lockfile or generated file, a file
+    the correction left alone, no file at all) goes to every batch, so none is left without a
+    judge; a finding two batches then repeat is one that `merge` removes."""
+    places = [
+        {i for i, paths in enumerate(shown) if any(_names(f, p) for p in paths)} for f in findings
+    ]
+    return [
+        [f for f, at in zip(findings, places, strict=True) if not at or i in at]
+        for i in range(len(shown))
+    ]
 
 
 def ownership(reply):
