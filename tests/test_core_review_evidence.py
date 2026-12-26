@@ -276,6 +276,9 @@ def test_what_is_served_stays_within_the_budget(repo):  # noqa: F811
         ("could not see page.html:1", "page.html:1-1"),  # tracked, not in the graph
         ("could not see `run` in one.py", "one.py:3-4"),  # ambiguous alone, not in its file
         ("could not see run()", None),  # two definitions
+        ("could not see `two.run()`", "two.py:1-2"),  # of two, the member of what is named
+        # the words between two quoted spans are prose, though `settle` is a function
+        ("whether `Store` orders settle as `finish_task` says", "pkg/store.py:1-3"),
         ("whether orders settle after a crash", None),  # prose, though `settle` is a function
     ],
 )
@@ -394,10 +397,8 @@ RENUMBER_TEST = (
 )
 COLUMN = "the `replies.path` column may still hold the old number"
 ARCHIVE = "def stored():\n    return []\n"  # an unrelated module with the name of the helper
-HELPER_TEST = (
-    "from calc import fee\n\n\ndef stored():\n    return fee(3)\n\n\n"
-    "def test_fee():\n    assert stored() == 0\n"
-)
+HELPER = "from calc import fee\n\n\ndef stored():\n    return fee(3)\n"
+HELPER_TEST = HELPER + "\n\ndef test_fee():\n    assert stored() == 0\n"
 
 
 def change(r, before, after):
@@ -408,24 +409,52 @@ def change(r, before, after):
 
 
 @pytest.mark.parametrize(
-    ("item", "sent"),
+    "item",
     [
-        (COLUMN, True),  # a data location: no file, but the change writes it
-        ("readers of `legacy_number` may remain", True),  # only in a line the change removed
-        ("`db.execute(sql)` may run outside a transaction", True),  # a call of the change
-        ("the `threads.slug` column was not shown", False),  # nothing the change touches
-        ("`pat` may be stale", False),  # a piece of a word of the change, not a whole word
-        ("`pytest -q` could not be run", False),  # a command line, not a token of the change
-        ("replies.path may still hold the old number", False),  # not quoted as code
+        COLUMN,  # a data location: no file, but the change writes it
+        "readers of `legacy_number` may remain",  # only in a line the change removed
+        "`db.execute(sql)` may run outside a transaction",  # a call of the change
+        "whether `self.ran` is reset between two calls",  # a member the change sets
+        # a statement of the change as it stands there, in part or whole
+        "`set path = replace(path, ?, ?)` also rewrites a 7 inside 17",
+        "`update replies set path` runs for every row",
     ],
 )
-def test_a_concern_that_quotes_what_the_change_touches_is_for_the_writer(repo, item, sent):  # noqa: F811
+def test_a_concern_that_quotes_what_the_change_touches_is_for_the_writer(repo, item):  # noqa: F811
     g, base = change(
         repo,
         {"store.py": "legacy_number = 7\n"},
         {"store.py": RENUMBER, "test_store.py": RENUMBER_TEST},
     )
-    assert context.named(g, base, [[item]]) == [item] * sent
+    assert context.named(g, base, [[item]]) == [item]
+
+
+@pytest.mark.parametrize(
+    "remark",
+    [
+        # as before #425: nothing here is of the change
+        "the `threads.slug` column was not shown",
+        "`pat` may be stale",  # a piece of a word of the change, not a whole word
+        "`pytest -q` could not be run",  # a command line the change does not hold
+        "replies.path may still hold the old number",  # not quoted as code
+        # a word that any change holds says nothing about this one
+        "`self` of the payment service was not shown",
+        "the CI job's `assert` step could not be run",
+        "`import` order of the other packages was not shown",
+        "whether the payment service does `return None` on a timeout",
+        # a file or module of which the change holds one part only
+        "the migration `schema.sql` was not shown",
+        "the caller in `billing.old` was not shown",
+        "whether `os.path` handling on another system is right was not checked",
+    ],
+)
+def test_a_remark_that_quotes_nothing_of_the_change_stays_out(repo, remark):  # noqa: F811
+    g, base = change(
+        repo,
+        {"store.py": "legacy_number = 7\n"},
+        {"store.py": RENUMBER + "    return None\n", "test_store.py": RENUMBER_TEST},
+    )
+    assert context.named(g, base, [[remark]]) == []
 
 
 def test_a_concern_about_a_column_the_change_writes_reaches_the_writer_as_text(
@@ -465,17 +494,86 @@ def test_a_helper_the_change_defines_is_the_place_not_an_unrelated_symbol_of_its
     assert "return []" not in text and not refused
 
 
+CALC = "def fee(x):\n    return 1\n"
+SHARED = "from conftest import stored\n\n\ndef test_fee():\n    assert stored() == 0\n"
+STORED = "\n\ndef stored(number):\n    return number\n"  # the change's, with the helper's name
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "expected"),
+    [
+        (  # the helper is in one new test file and its caller in another
+            {},
+            {"conftest.py": HELPER, "test_calc.py": SHARED},
+            ["conftest.py:1-5"],
+        ),
+        (  # the helper was there already: the change adds a test that calls it
+            {"test_calc.py": HELPER_TEST},
+            {"test_calc.py": HELPER_TEST + "\n\ndef test_more():\n    assert stored() >= 0\n"},
+            ["test_calc.py:1-13"],
+        ),
+        (  # the change also adds tracked code of that name, and calls it
+            {},
+            {"calc.py": CALC + STORED + "\n\nSEEN = stored(1)\n", "test_calc.py": HELPER_TEST},
+            ["test_calc.py:1-9"],
+        ),
+    ],
+)
+def test_the_helper_a_changed_test_calls_stands_for_its_name(repo, before, after, expected):  # noqa: F811
+    g, base = change(repo, {"archive.py": ARCHIVE, "calc.py": CALC, **before}, after)
+    item = "could not confirm what `stored()` returns for a large value"
+    text, served, refused = context.evidence(g, base, [item])
+    assert re.findall(r"^- (\S+)$", text, re.M) == expected and served == [item]
+    assert "return []" not in text and not refused
+
+
+POOL = "async def acquire():\n    return object()\n\n\nasync def fetch(q):\n    yield q\n"
+SERVICE = (
+    "from pool import acquire, fetch\n\n\nasync def load(q):\n    async with acquire() as conn:\n"
+    "        async for row in fetch(q):\n            return row\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("item", "expected"),
+    [
+        ("could not see `acquire()`: whether it releases on error", "pool.py:1-2"),
+        ("could not see `fetch()`", "pool.py:5-6"),
+        ("could not see `only()`", "far.py:1-2"),
+    ],
+)
+def test_a_call_or_a_document_of_the_change_defines_no_name(repo, item, expected):  # noqa: F811
+    """`async with acquire() as conn:` calls `acquire`, and a document that shows `def only():`
+    is no code: the place is still the one tracked definition."""
+    g, base = change(
+        repo,
+        {
+            "pool.py": POOL,
+            "service.py": "async def load(q):\n    return None\n",
+            "far.py": "def only():\n    return 5\n",
+        },
+        {"service.py": SERVICE, "docs/guide.md": "Example:\n\n    def only():\n        ...\n"},
+    )
+    text, served, refused = context.evidence(g, base, [item])
+    assert re.findall(r"^- (\S+)$", text, re.M) == [expected] and served == [item]
+
+
 @pytest.mark.parametrize(
     ("item", "expected"),
     [
         ("could not see `run()`", ["one.py:1-2"]),  # of two, the one the changed lines call
-        ("could not see `top()`", ["four.py:1-2"]),  # of two, the one in a file the change touches
+        ("could not see `top()`", ["four.py:1-2"]),  # of two, the one the change edits
         ("could not see `spare()`", []),  # of two, neither is near the change
         ("could not see `only()`", ["far.py:1-2"]),  # the only tracked definition, as before
+        # of two, neither is edited: the change only adds a line beside each
+        ("whether the client's `session.low()` retries was not shown", []),
+        ("could not see `both()`", []),  # of two, the change edits both: which one is not said
+        ("could not see `Late.both()`", ["six.py:5-9"]),  # of two, the member of what is named
     ],
 )
 def test_a_shared_name_is_the_definition_the_change_is_about(repo, item, expected):  # noqa: F811
     two = "def {}():\n    return {}\n\n\ndef spare():\n    return {}\n"
+    kind = "def low():\n    return 1\n\n\nclass {}:\n    {}\n\n    def both(self):\n        return {}\n"
     g, base = change(
         repo,
         {
@@ -483,12 +581,16 @@ def test_a_shared_name_is_the_definition_the_change_is_about(repo, item, expecte
             "two.py": two.format("run", 2, 2),
             "three.py": "def top():\n    return 3\n",
             "four.py": "def top():\n    return 4\n",
+            "five.py": kind.format("Early", "pass", 5),
+            "six.py": kind.format("Late", "pass", 6),
             "far.py": "def only():\n    return 5\n",
             "calc.py": "def fee(x):\n    return 0\n",
         },
         {
             "calc.py": "from one import run\n\n\ndef fee(x):\n    return run()\n",
-            "four.py": "def top():\n    return 4\n\n\nLIMIT = 4\n",
+            "four.py": "def top():\n    return 44\n",
+            "five.py": kind.format("Early", "LIMIT = 5", 55),
+            "six.py": kind.format("Late", "LIMIT = 6", 66),
         },
     )
     text, served, refused = context.evidence(g, base, [item])
@@ -532,6 +634,75 @@ def test_the_changed_lines_come_first_and_the_review_batches_take_turns(repo):  
         UNSEEN,
         beside,
     ]
+    # a word of prose that is the name of changed code is for the writer, as before, but it is
+    # not what puts a concern among those about the changed lines
+    prose = "whether the fee is rounded down for a large value"
+    assert context.named(g, base, [[prose, one[4]]]) == [one[4], prose]
+
+
+def test_no_batch_fills_what_is_sent_and_a_repeated_concern_takes_one_turn(repo):  # noqa: F811
+    g, base = change(
+        repo,
+        {"rates.py": RATES, "calc.py": "def fee(x):\n    return 1\n"},
+        {"calc.py": "def fee(x):\n    return 0\n"},
+    )
+    many = [f"whether `fee` holds in case {n}" for n in range(9)]  # all about the changed lines
+    other = [UNSEEN, "could not see rates.py:1", "could not see rates.py:2"]  # none is
+    assert context.named(g, base, [many, other]) == [many[0], other[0], *many[1:], *other[1:]]
+    # three times the same concern is one turn of its batch, not three
+    again = [many[0], many[0], many[0], many[1]]
+    assert context.named(g, base, [again, many[2:6]]) == [
+        many[0],
+        many[2],
+        many[1],
+        *many[3:6],
+    ]
+    # and a concern that an earlier batch raised leaves its turn to the batch's next one
+    both = [many[:2], [many[0], *many[2:4]]]
+    assert context.named(g, base, both) == [many[0], many[2], many[1], many[3]]
+
+
+def test_the_changed_lines_are_read_alike_under_any_hunk_setting_of_the_user(repo):  # noqa: F811
+    """`diff.interHunkContext` joins hunks that are near each other: lines the change left alone
+    then stand inside a hunk, and the file after it must still be read as its own."""
+    rows = [f"a{n} = {n}\n" for n in range(12)]
+    g, base = change(
+        repo,
+        {"rates.py": RATES, "table.py": "".join(rows), "calc.py": "def fee(x):\n    return 1\n"},
+        {
+            "table.py": "".join(rows)
+            .replace("a2 = 2\n", "a2 = 20\n")
+            .replace("a5 = 5\n", "a5 = 50\n"),
+            "zone.py": "def tariff(x):\n    return 0\n",
+        },
+    )
+    items = [UNSEEN, "could not see zone.py:2", "whether `a3` is still read"]
+    expected = context.named(g, base, [items])
+    assert expected == [items[1], items[0]], "a3 is in no changed line"
+    subprocess.run(["git", "config", "diff.interHunkContext", "3"], cwd=repo["repo"], check=True)
+    assert context.named(g, base, [items]) == expected
+
+
+def test_a_large_change_is_read_once_for_what_the_concerns_quote(repo):  # noqa: F811
+    """A regenerated lock file is in the change. Every quoted token of every concern used to be
+    searched for in all of its text."""
+    import time
+
+    lock = "".join(
+        f'  "pkg{n}": {{"version": "1.{n}.0", "from": "registry/pkg{n}"}},\n' for n in range(60_000)
+    )
+    g, base = change(
+        repo,
+        {"calc.py": "def fee(x):\n    return 1\n"},
+        {"calc.py": "def fee(x):\n    return 0\n", "deps.lock.json": lock},
+    )
+    items = [
+        f"whether `absent_{n}` and `other.missing_{n}.thing` and `third_{n}()` hold"
+        for n in range(24)
+    ]
+    started = time.process_time()
+    assert context.named(g, base, [[*items, "whether `fee` rounds"]]) == ["whether `fee` rounds"]
+    assert time.process_time() - started < 1, "seconds of this process, not of the clock"
 
 
 def test_more_concerns_than_are_sent_come_from_every_batch_and_the_note_counts_them(
@@ -544,7 +715,9 @@ def test_more_concerns_than_are_sent_come_from_every_batch_and_the_note_counts_t
     parts = [(["calc.py"], "part one"), (["test_calc.py"], "part two")]
     monkeypatch.setattr(capture, "review_diff_batches", lambda *a, **k: (parts, True))
     one = [f"whether `fee` holds in case {n}" for n in range(7)] + ["the suite was not run"]
-    two = [f"whether `test_edges` covers case {n}" for n in range(3)] + ["whether it retries"]
+    # the second batch also raises the first one's first concern: that is no turn of its own
+    two = [one[0]] + [f"whether `test_edges` covers case {n}" for n in range(3)]
+    two.append("whether it retries")
     run = execute(r)[2]
     make = run.make_reviewer
 
@@ -565,7 +738,7 @@ def test_more_concerns_than_are_sent_come_from_every_batch_and_the_note_counts_t
     run.make_reviewer = reviewer
     result = run.execute()
     # each batch in turn while both have one, then the next of the batch that has more
-    sent = [one[0], two[0], one[1], two[1], one[2], two[2], one[3], one[4]]
+    sent = [one[0], two[1], one[1], two[2], one[2], two[3], one[3], one[4]]
     assert re.findall(r"^- (whether .*)$", writers(r)[1]["prompt"], re.M) == sent
     assert len(sent) == UNPROVEN_LIMIT
     assert details(result, "review_unverified_forwarded") == [

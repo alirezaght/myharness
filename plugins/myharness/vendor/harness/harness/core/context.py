@@ -26,12 +26,12 @@ from the same capture and under the same rules (`evidence`).
 import ast
 import functools
 import json
+import keyword
 import re
 import subprocess
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from itertools import zip_longest
 from pathlib import Path, PurePosixPath
 
 from . import checks, polyglot, untrusted
@@ -684,6 +684,8 @@ class Graph:
         facts = self._facts(store)
         self.symbols, self.module_assigns, self.imports, self.import_edges = [], {}, {}, {}
         self.import_names = {}
+        # {name: [(path, line, end)]} of what a test file defines beside its tests (#425)
+        self.helpers = defaultdict(list)
         for path, data in facts.items():
             test = bool(TEST_PATH.search(path))
             self.module_assigns[path] = data.get("assigns", {})
@@ -694,7 +696,9 @@ class Graph:
             for s in data["symbols"]:
                 is_test = s["kind"] == "test" or (test and s["name"].lower().startswith("test"))
                 if test and not is_test:
-                    continue  # fixtures and helpers in test files are not code under test
+                    # fixtures and helpers in test files are not code under test
+                    self.helpers[s["name"]].append((path, s["line"], s["end"]))
+                    continue
                 self.symbols.append(Symbol(path=path, test=is_test, **s))
         self.by_name = defaultdict(list)
         for s in self.symbols:
@@ -1493,6 +1497,9 @@ def _recheck_sources(g, changed, since, concerns):
     return snippets
 
 
+_SPAN = re.compile(r"`([^`\n]+)`")  # what a reply writes as code
+
+
 def _is_code(name, text):
     """Whether `text` writes `name` as code (quoted, called, a member or a compound name), not as
     a word of prose that happens to be some function's name."""
@@ -1500,65 +1507,115 @@ def _is_code(name, text):
     return bool(
         "_" in name.strip("_")
         or re.search(r"[a-z][A-Z]", name)
-        or re.search(rf"`[^`]*\b{n}\b[^`]*`|\b{n}\(|[.:]{n}\b", text)
+        or re.search(rf"\b{n}\(|[.:]{n}\b", text)
+        # inside one quoted span: the prose between two spans is not code (#425)
+        or any(re.search(rf"\b{n}\b", span) for span in _SPAN.findall(text))
     )
 
 
 class _Change:
     """What the change from `base` to the capture touched, for placing what a review names (#425):
-    `lines` as `changed_lines` gives them, the `text` of the lines it added or removed, and
-    `defined`, {name: {path: line}} for a name that an added line defines where the graph holds
-    no such definition (a helper in a test file, a file the graph does not read)."""
+    `lines` as `changed_lines` gives them, and the `text` of the lines it added or removed."""
 
     def __init__(self, g, base):
-        out = git(g.repo, "diff", "-U0", "--no-color", "--no-renames", base, g.commit)
-        self.lines, self.defined, rows = {}, defaultdict(dict), []
-        path, n, left = None, 0, 0
+        # one hunk per run of changed lines, whatever diff.interHunkContext says
+        flags = ("-U0", "--inter-hunk-context=0", "--no-color", "--no-renames")
+        out = git(g.repo, "diff", *flags, base, g.commit)
+        self.lines, rows = {}, []
+        path, old, new = None, 0, 0
         for row in out.split("\n"):
-            if left and row[:1] in ("+", "-"):  # counted, so a line of `++ ` is not a header
-                left -= 1
-                rows.append(row[1:])
-                if row[0] == "+":
-                    name = path and _definition(row[1:])
-                    if name and not any(s.path == path for s in g.by_name.get(name, ())):
-                        self.defined[name].setdefault(path, n)
-                    n += 1
+            # counted on each side, so a changed line of `++ ` or `-- ` is not read as a header
+            # and a hunk that holds unchanged lines does not run into the next file
+            if (old > 0 or new > 0) and row[:1] in ("+", "-", " "):
+                old -= row[0] != "+"
+                new -= row[0] != "-"
+                if row[0] != " ":
+                    rows.append(row[1:])
             elif row.startswith("+++ "):
                 path = row[6:] if row.startswith("+++ b/") else None
             elif row.startswith("@@"):
                 m = re.match(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", row)
-                n, count = int(m[2]), int(m[3] or 1)
-                left = int(m[1] or 1) + count
+                old, n, new = int(m[1] or 1), int(m[2]), int(m[3] or 1)
                 if path:  # a pure deletion still touches the symbol around it
-                    self.lines.setdefault(path, set()).update(range(n, n + max(count, 1)))
+                    self.lines.setdefault(path, set()).update(range(n, n + max(new, 1)))
         self.text = "\n".join(rows)
 
+    @functools.cached_property
+    def words(self):
+        """Every whole word of the changed lines: read once, however large the change is."""
+        return set(re.findall(r"\w+", self.text))
 
-def _definition(row):
-    """The name that one line of code defines, by the patterns of `generic_facts`, or None."""
-    for pattern in _DEFS:
-        m = pattern.match(row)
-        if m and m[1] not in KEYWORDS:
-            return m[1]
+    @functools.cached_property
+    def flat(self):
+        """The changed lines with each run of blanks as one space."""
+        return re.sub(r"[ \t]+", " ", self.text)
 
 
-def _used(g, sym, change):
-    """Whether changed lines call `sym`. The lines of a file where the change defines that name
-    itself call their own definition, not `sym`."""
-    own = change.defined.get(sym.name, {})
-    users = [*g.callers.get(sym.id, ()), *(g.by_id[t] for t in g.covered_by.get(sym.id, ()))]
-    return any(
-        u.path not in own and any(u.line <= n <= u.end for n in change.lines.get(u.path, ()))
-        for u in users
+def _touched(change, path, start, end):
+    """Whether the change has a line in `start`..`end` of `path`."""
+    return any(start <= n <= end for n in change.lines.get(path, ()))
+
+
+def _helpers(g, path, name):
+    """The helpers named `name` that a call in the test file `path` reaches, as the graph links
+    a call: the file's own, else those of a file it imports, else those beside it. A file that
+    imports tracked code of that name reaches no helper but its own."""
+    found = g.helpers.get(name, ())
+    own = [h for h in found if h[0] == path]
+    edges = g.import_edges.get(path, ())
+    if own or not found or any(s.path in edges for s in g.by_name.get(name, ())):
+        return own
+    return [h for h in found if h[0] in edges] or [h for h in found if g._reaches(path, h[0])]
+
+
+def _helper_places(g, name, change, shared):
+    """[(path, line)] of the helpers named `name` that the change is about: the ones it adds or
+    edits, else the ones its changed tests call when tracked code has that name too (`shared`).
+    The graph holds no helper of a test file, so without them a call of the change to its own
+    helper reads as a call of whatever tracked code has that name (#425)."""
+    found = g.helpers.get(name, ())
+    hit = [h for h in found if _touched(change, *h)]
+    if found and shared and not hit:
+        tests = [
+            t
+            for path in change.lines
+            for t in g.by_path.get(path, ())
+            if t.test and name in t.calls and _touched(change, path, t.line, t.end)
+        ]
+        hit = [h for t in tests for h in _helpers(g, t.path, name)]
+    return list(dict.fromkeys(h[:2] for h in hit))
+
+
+def _member(g, sym, owner):
+    """Whether `sym` is what `owner.sym` names: it is defined inside a symbol called `owner`, or
+    in a module of that name."""
+    return g._locations[sym.path][2] == owner or any(
+        o is not sym and o.path == sym.path and o.line <= sym.line <= o.end
+        for o in g.by_name.get(owner, ())
     )
 
 
-def _places(g, text, change):
+def _used(g, sym, change):
+    """Whether changed lines call `sym`."""
+    users = [*g.callers.get(sym.id, ()), *(g.by_id[t] for t in g.covered_by.get(sym.id, ()))]
+    return any(_touched(change, u.path, u.line, u.end) for u in users)
+
+
+def _in_change(g, path, n, lines):
+    """Whether `path:n` is a changed line, or in the innermost symbol that one of them is in."""
+    hit = lines.get(path, ())
+    around = [s for s in g.by_path.get(path, ()) if s.line <= n <= s.end]
+    inner = min(around, key=lambda s: s.end - s.line, default=None)
+    return n in hit or bool(inner and any(inner.line <= c <= inner.end for c in hit))
+
+
+def _places(g, text, change, prose=True):
     """([(path, line)], {path never read: why}) for the code one unverified item names. A name
-    written as code is the definition the change is about (#425): one in a file the change
-    touches, one its changed lines call, the one the change itself defines outside the graph, or
-    else the only tracked one. An unrelated symbol that shares the name of a definition of the
-    change's own is not the place."""
+    written as code is the definition the item is about (#425), the first of these that there
+    is: the member of what the item writes before it (`Owner.name`); the helper of a test file
+    that the change adds, edits or calls; the only tracked definition; of several, the one
+    whose own lines the change edits or calls, when that is one. So an unrelated symbol that
+    shares the name is not the place. `prose` also takes a word that is not written as code."""
     places, refused, rest = [], {}, text
     words = re.findall(r"\b[A-Za-z_]\w{2,}\b", text)
     for ref, number in _REFERENCE.findall(text):
@@ -1579,41 +1636,70 @@ def _places(g, text, change):
         if path in g.blobs:
             rest = rest.replace(ref, " ")
     for name in dict.fromkeys(re.findall(r"\b[A-Za-z_]\w{2,}\b", rest)):
-        defs, own = g.by_name.get(name, ()), change.defined.get(name, {})
-        if not (defs or own):
-            continue
+        defs = g.by_name.get(name, ())
         if not _is_code(name, rest):
             # a word of prose is a place only when nothing else is, and it is by the change
-            if len(defs) == 1 and not places and _near_change(g, defs[0], change.lines):
+            if prose and len(defs) == 1 and not places and _near_change(g, defs[0], change.lines):
                 places.append((defs[0].path, defs[0].line))
             continue
-        places += own.items()
-        near = [s for s in defs if s.path in change.lines or _used(g, s, change)]
-        places += [(s.path, s.line) for s in near or (defs if len(defs) == 1 and not own else ())]
+        owners = re.findall(rf"\b(\w+)\.{name}\b", rest)
+        members = [s for s in defs if any(_member(g, s, owner) for owner in owners)]
+        if members:
+            defs = members
+        elif own := _helper_places(g, name, change, bool(defs)):
+            places += own
+            continue
+        if len(defs) > 1:
+            defs = [
+                s
+                for s in defs
+                if _in_change(g, s.path, s.line, change.lines) or _used(g, s, change)
+            ]
+        if len(defs) == 1:
+            places.append((defs[0].path, defs[0].line))
     return list(dict.fromkeys(places)), refused
 
 
 _TOKEN = re.compile(r"\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:\(.*\))?\s*")
+# Words that any change is full of: quoting one says nothing about this change.
+_PLAIN = {
+    w.lower()
+    for w in (
+        *KEYWORDS,
+        *STOP,
+        *keyword.kwlist,
+        *"self this cls null nil undefined void const let var export static public private".split(),
+    )
+}
+_QUOTE = 8  # the characters of a quoted statement that can be told from a chance match
 
 
 def _quotes_change(text, change):
-    """Whether `text` quotes as code a token the change touches (#425): the token, or one of its
-    dot-separated parts, is a whole word of three characters or more in the lines the change
-    added or removed. A data location (`table.column`) is such a token; no tracked file is."""
-    tokens = [m[1] for span in re.findall(r"`([^`\n]+)`", text) if (m := _TOKEN.fullmatch(span))]
-    return any(
-        len(part) > 2 and re.search(rf"(?<!\w){re.escape(part)}(?!\w)", change.text)
-        for token in tokens
-        for part in {token, *token.split(".")}
-    )
+    """Whether `text` quotes as code something the change touches (#425): a token whose
+    dot-separated parts are all whole words of the lines it added or removed, or eight
+    characters or more that stand in one of those lines as written. Either must hold a word of
+    three characters or more that is not a keyword or a receiver, so `self`, `import` and
+    `schema.sql` (a file name, where the change only holds `sql`) quote nothing. A data
+    location (`table.column`) is such a token; no tracked file is. A plain word that the change
+    does hold, such as the name of a tool it imports, still counts."""
+    for span in _SPAN.findall(text):
+        token, flat = _TOKEN.fullmatch(span), " ".join(span.split())
+        words = token[1].split(".") if token else re.findall(r"\w+", flat)
+        if not any(len(w) > 2 and w.lower() not in _PLAIN for w in words):
+            continue
+        if token and all(w in change.words for w in words):
+            return True
+        if not token and len(flat) >= _QUOTE and flat in change.flat:
+            return True
+    return False
 
 
-def _in_change(g, path, n, lines):
-    """Whether `path:n` is a changed line, or in the innermost symbol that one of them is in."""
-    hit = lines.get(path, ())
-    around = [s for s in g.by_path.get(path, ()) if s.line <= n <= s.end]
-    inner = min(around, key=lambda s: s.end - s.line, default=None)
-    return n in hit or bool(inner and any(inner.line <= c <= inner.end for c in hit))
+def _turn(queues, order):
+    """Adds to `order` the next item of each queue that it does not hold yet."""
+    for queue in queues:
+        while queue and queue[0] in order:
+            del queue[0]
+        order.update(dict.fromkeys(queue[:1]))
 
 
 def named(g, base, batches):
@@ -1621,24 +1707,31 @@ def named(g, base, batches):
     review batch raised, in its reviewer's order. An item is for the writer when it names tracked
     code in the capture (a path, a path and line, or a symbol written as code: what the reviewer
     could not settle about a specific place, #408) or quotes as code something the change touches
-    (#425), as against a remark about what it was not shown or could not run. The items about the
-    changed lines come first, and the batches are taken in turn, so that the ones sent are not
-    all one batch's."""
+    (#425), as against a remark about what it was not shown or could not run. Every batch's first
+    comes first, so that no batch fills what is sent; then the items about the changed lines and
+    then the others, the batches taken in turn. A word of prose that happens to be the name of
+    code by the change makes an item one for the writer, as before, and not one about the changed
+    lines."""
     change = _Change(g, base)
     near, far = [], []
     for items in batches:
         near.append([])
         far.append([])
-        for item in items:
-            places = _places(g, item[:1200], change)[0]
-            if _quotes_change(item[:1200], change) or any(
-                _in_change(g, p, n, change.lines) for p, n in places
+        for item in dict.fromkeys(items):  # a concern a reviewer repeats takes one turn
+            text = item[:1200]
+            coded = _places(g, text, change, prose=False)[0]
+            if _quotes_change(text, change) or any(
+                _in_change(g, p, n, change.lines) for p, n in coded
             ):
                 near[-1].append(item)
-            elif any(p in g.blobs for p, _ in places):
+            elif any(p in g.blobs for p, _ in _places(g, text, change)[0]):
                 far[-1].append(item)
-    turns = [i for tier in (near, far) for turn in zip_longest(*tier) for i in turn if i]
-    return list(dict.fromkeys(turns))
+    order = {}
+    _turn([n + f for n, f in zip(near, far, strict=True)], order)
+    for tier in (near, far):
+        while any(tier):
+            _turn(tier, order)
+    return list(order)
 
 
 def evidence(g, base, items, budget=EVIDENCE_BUDGET):
