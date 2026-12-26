@@ -329,7 +329,9 @@ def test_an_unverified_concern_that_names_code_goes_to_the_writers_correction(sc
     assert "could not confirm the concerns below" in correction["prompt"]
     assert f"- {OPEN}" in correction["prompt"]
     assert "The fee ignores base_rate." in correction["prompt"], "the finding is still first"
-    assert details(result, "review_unverified_forwarded") == [f"1 of 1 unverified item(s): {OPEN}"]
+    assert details(result, "review_unverified_forwarded") == [
+        f"1 sent of 1 that name code or the change, 1 unverified in all: {OPEN}"
+    ]
     # it is still only listed: the verdicts are the reviewer's, and the second review approves
     assert [s["verdict"] for s in stages(result)] == ["REQUEST_CHANGES", "APPROVE"]
     assert result["status"] == "approved" and result["rounds"] == 2
@@ -341,6 +343,7 @@ def test_an_unverified_concern_that_names_code_goes_to_the_writers_correction(sc
         "whether the payment service retries",
         "could not see gone.py:vanished",  # a file the capture does not hold
         "the test command was not run, so a green suite is not confirmed",
+        "the `orders.total` column was not shown",  # quoted, and nothing the change touches
     ],
 )
 def test_a_remark_that_names_no_captured_code_is_not_sent_to_the_writer(scripted, remark):
@@ -377,3 +380,194 @@ def test_the_correction_prompt_caps_the_concerns_and_a_removal_round_gets_none()
     assert f"concern {UNPROVEN_LIMIT} " not in prompt
     assert "could not confirm" not in correction(["one"], True, False, False, unproven=many)
     assert "could not confirm" not in correction(["one"], False, False, False)
+
+
+# -- #425: which concerns are for the writer, where a name is, and which are sent ----------------
+RENUMBER = (
+    "def renumber(db, old, new):\n"
+    '    db.execute("update replies set path = replace(path, ?, ?)", (old, new))\n'
+)
+RENUMBER_TEST = (
+    "import pytest\n\nfrom store import renumber\n\n\nclass Db:\n    def execute(self, sql, args):\n"
+    "        self.ran = sql\n\n\ndef test_renumber():\n    db = Db()\n"
+    '    renumber(db, "7", "8")\n    assert "replies" in db.ran\n'
+)
+COLUMN = "the `replies.path` column may still hold the old number"
+ARCHIVE = "def stored():\n    return []\n"  # an unrelated module with the name of the helper
+HELPER_TEST = (
+    "from calc import fee\n\n\ndef stored():\n    return fee(3)\n\n\n"
+    "def test_fee():\n    assert stored() == 0\n"
+)
+
+
+def change(r, before, after):
+    """The graph of a capture that turned `before` into `after`, and the commit it began at."""
+    commit(r["repo"], before)
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=r["repo"], text=True)
+    return graph(r, after), base.strip()
+
+
+@pytest.mark.parametrize(
+    ("item", "sent"),
+    [
+        (COLUMN, True),  # a data location: no file, but the change writes it
+        ("readers of `legacy_number` may remain", True),  # only in a line the change removed
+        ("`db.execute(sql)` may run outside a transaction", True),  # a call of the change
+        ("the `threads.slug` column was not shown", False),  # nothing the change touches
+        ("`pat` may be stale", False),  # a piece of a word of the change, not a whole word
+        ("`pytest -q` could not be run", False),  # a command line, not a token of the change
+        ("replies.path may still hold the old number", False),  # not quoted as code
+    ],
+)
+def test_a_concern_that_quotes_what_the_change_touches_is_for_the_writer(repo, item, sent):  # noqa: F811
+    g, base = change(
+        repo,
+        {"store.py": "legacy_number = 7\n"},
+        {"store.py": RENUMBER, "test_store.py": RENUMBER_TEST},
+    )
+    assert context.named(g, base, [[item]]) == [item] * sent
+
+
+def test_a_concern_about_a_column_the_change_writes_reaches_the_writer_as_text(
+    scripted, tmp_path, monkeypatch
+):
+    """A data location is no tracked file, so no code is served for it: the writer, which can
+    query it, gets the concern as the reviewer wrote it."""
+    remark = "the `threads.slug` column was not shown"
+    finding = dict(kind="risk", where="store.py:2", problem="Closed threads are skipped.", fix="x")
+    r = scripted(says("REQUEST_CHANGES", finding, unverified=[COLUMN, remark]), says())
+    for turn, more in (("1", ""), ("2", '    assert "path" in db.ran\n')):
+        (tmp_path / "rounds" / turn).mkdir(parents=True)
+        (tmp_path / "rounds" / turn / "store.py").write_text(RENUMBER)
+        (tmp_path / "rounds" / turn / "test_store.py").write_text(RENUMBER_TEST + more)
+    monkeypatch.setenv("FAKE_SCENARIO", "rounds")
+    monkeypatch.setenv("FAKE_ROUNDS", str(tmp_path / "rounds"))
+    result = execute(r)[2].execute()
+    correction = writers(r)[1]["prompt"]
+    assert f"- {COLUMN}" in correction and remark not in correction
+    assert len(reviews(r)) == 2, "nothing can be served for a column: no follow-up call"
+    assert details(result, "review_unverified_forwarded") == [
+        f"1 sent of 1 that name code or the change, 2 unverified in all: {COLUMN}"
+    ]
+
+
+def test_a_helper_the_change_defines_is_the_place_not_an_unrelated_symbol_of_its_name(repo):  # noqa: F811
+    """The graph leaves out the helpers of a test file, so `stored` has one definition in it: an
+    unrelated module's. The new test file calls its own."""
+    g, base = change(
+        repo,
+        {"archive.py": ARCHIVE, "calc.py": "def fee(x):\n    return 1\n"},
+        {"calc.py": "def fee(x):\n    return 0\n", "test_calc.py": HELPER_TEST},
+    )
+    item = "could not confirm what `stored()` returns for a large value"
+    text, served, refused = context.evidence(g, base, [item])
+    assert re.findall(r"^- (\S+)$", text, re.M) == ["test_calc.py:1-9"] and served == [item]
+    assert "return []" not in text and not refused
+
+
+@pytest.mark.parametrize(
+    ("item", "expected"),
+    [
+        ("could not see `run()`", ["one.py:1-2"]),  # of two, the one the changed lines call
+        ("could not see `top()`", ["four.py:1-2"]),  # of two, the one in a file the change touches
+        ("could not see `spare()`", []),  # of two, neither is near the change
+        ("could not see `only()`", ["far.py:1-2"]),  # the only tracked definition, as before
+    ],
+)
+def test_a_shared_name_is_the_definition_the_change_is_about(repo, item, expected):  # noqa: F811
+    two = "def {}():\n    return {}\n\n\ndef spare():\n    return {}\n"
+    g, base = change(
+        repo,
+        {
+            "one.py": two.format("run", 1, 1),
+            "two.py": two.format("run", 2, 2),
+            "three.py": "def top():\n    return 3\n",
+            "four.py": "def top():\n    return 4\n",
+            "far.py": "def only():\n    return 5\n",
+            "calc.py": "def fee(x):\n    return 0\n",
+        },
+        {
+            "calc.py": "from one import run\n\n\ndef fee(x):\n    return run()\n",
+            "four.py": "def top():\n    return 4\n\n\nLIMIT = 4\n",
+        },
+    )
+    text, served, refused = context.evidence(g, base, [item])
+    assert re.findall(r"^- (\S+)$", text, re.M) == expected
+    assert (served, list(refused)) == (([item], []) if expected else ([], [item]))
+
+
+def test_the_changed_lines_come_first_and_the_review_batches_take_turns(repo):  # noqa: F811
+    g, base = change(
+        repo,
+        {
+            "rates.py": RATES,
+            "calc.py": "def fee(x):\n    return 1\n\n\ndef vat(x):\n    return 2\n",
+        },
+        {
+            "calc.py": "def fee(x):\n    return 0\n\n\ndef vat(x):\n    return 2\n",
+            "test_calc.py": HELPER_TEST,
+        },
+    )
+    beside = "could not see calc.py:6"  # in a file of the change, not in its lines
+    one = [
+        UNSEEN,  # tracked code the change does not touch
+        "whether `fee` rounds a half down",
+        "the test command was not run",
+        "what `stored()` returns for a large value",  # the helper of the change's own test
+        "could not see calc.py:2",
+    ]
+    two = [
+        "whether the payment service retries",
+        beside,
+        "whether `calc.fee` is read once per order",
+        "whether `test_fee` covers a negative value",
+        one[1],  # raised by both batches: sent once
+    ]
+    assert context.named(g, base, [one, two]) == [
+        one[1],
+        two[2],
+        one[3],
+        two[3],
+        one[4],
+        UNSEEN,
+        beside,
+    ]
+
+
+def test_more_concerns_than_are_sent_come_from_every_batch_and_the_note_counts_them(
+    scripted, monkeypatch
+):
+    from harness.core import capture
+    from harness.core.prompts import UNPROVEN_LIMIT
+
+    r = scripted()
+    parts = [(["calc.py"], "part one"), (["test_calc.py"], "part two")]
+    monkeypatch.setattr(capture, "review_diff_batches", lambda *a, **k: (parts, True))
+    one = [f"whether `fee` holds in case {n}" for n in range(7)] + ["the suite was not run"]
+    two = [f"whether `test_edges` covers case {n}" for n in range(3)] + ["whether it retries"]
+    run = execute(r)[2]
+    make = run.make_reviewer
+
+    def reviewer(n):  # parallel batches: answer by what was asked first, also in the follow-up
+        session, shown = make(n), []
+
+        def send(text):
+            if "re-review of a correction" in text:
+                return says()
+            shown.append(text)
+            if "part two" in shown[0]:
+                return says(unverified=two)
+            return says("REQUEST_CHANGES", FINDING, unverified=one)
+
+        session.send = send
+        return session
+
+    run.make_reviewer = reviewer
+    result = run.execute()
+    # each batch in turn while both have one, then the next of the batch that has more
+    sent = [one[0], two[0], one[1], two[1], one[2], two[2], one[3], one[4]]
+    assert re.findall(r"^- (whether .*)$", writers(r)[1]["prompt"], re.M) == sent
+    assert len(sent) == UNPROVEN_LIMIT
+    assert details(result, "review_unverified_forwarded") == [
+        "8 sent of 10 that name code or the change, 12 unverified in all: " + "; ".join(sent)
+    ]

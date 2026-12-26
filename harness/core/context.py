@@ -31,6 +31,7 @@ import subprocess
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from itertools import zip_longest
 from pathlib import Path, PurePosixPath
 
 from . import checks, polyglot, untrusted
@@ -1503,8 +1504,61 @@ def _is_code(name, text):
     )
 
 
-def _places(g, text, changed):
-    """([(path, line)], {path never read: why}) for the code one unverified item names."""
+class _Change:
+    """What the change from `base` to the capture touched, for placing what a review names (#425):
+    `lines` as `changed_lines` gives them, the `text` of the lines it added or removed, and
+    `defined`, {name: {path: line}} for a name that an added line defines where the graph holds
+    no such definition (a helper in a test file, a file the graph does not read)."""
+
+    def __init__(self, g, base):
+        out = git(g.repo, "diff", "-U0", "--no-color", "--no-renames", base, g.commit)
+        self.lines, self.defined, rows = {}, defaultdict(dict), []
+        path, n, left = None, 0, 0
+        for row in out.split("\n"):
+            if left and row[:1] in ("+", "-"):  # counted, so a line of `++ ` is not a header
+                left -= 1
+                rows.append(row[1:])
+                if row[0] == "+":
+                    name = path and _definition(row[1:])
+                    if name and not any(s.path == path for s in g.by_name.get(name, ())):
+                        self.defined[name].setdefault(path, n)
+                    n += 1
+            elif row.startswith("+++ "):
+                path = row[6:] if row.startswith("+++ b/") else None
+            elif row.startswith("@@"):
+                m = re.match(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", row)
+                n, count = int(m[2]), int(m[3] or 1)
+                left = int(m[1] or 1) + count
+                if path:  # a pure deletion still touches the symbol around it
+                    self.lines.setdefault(path, set()).update(range(n, n + max(count, 1)))
+        self.text = "\n".join(rows)
+
+
+def _definition(row):
+    """The name that one line of code defines, by the patterns of `generic_facts`, or None."""
+    for pattern in _DEFS:
+        m = pattern.match(row)
+        if m and m[1] not in KEYWORDS:
+            return m[1]
+
+
+def _used(g, sym, change):
+    """Whether changed lines call `sym`. The lines of a file where the change defines that name
+    itself call their own definition, not `sym`."""
+    own = change.defined.get(sym.name, {})
+    users = [*g.callers.get(sym.id, ()), *(g.by_id[t] for t in g.covered_by.get(sym.id, ()))]
+    return any(
+        u.path not in own and any(u.line <= n <= u.end for n in change.lines.get(u.path, ()))
+        for u in users
+    )
+
+
+def _places(g, text, change):
+    """([(path, line)], {path never read: why}) for the code one unverified item names. A name
+    written as code is the definition the change is about (#425): one in a file the change
+    touches, one its changed lines call, the one the change itself defines outside the graph, or
+    else the only tracked one. An unrelated symbol that shares the name of a definition of the
+    change's own is not the place."""
     places, refused, rest = [], {}, text
     words = re.findall(r"\b[A-Za-z_]\w{2,}\b", text)
     for ref, number in _REFERENCE.findall(text):
@@ -1524,26 +1578,74 @@ def _places(g, text, changed):
         places += [(path, n) for n in lines]
         if path in g.blobs:
             rest = rest.replace(ref, " ")
-    for name in _named(g, rest)[0]:
-        sym = g.by_name[name][0]
-        if _is_code(name, rest) or (not places and _near_change(g, sym, changed)):
-            places.append((sym.path, sym.line))
+    for name in dict.fromkeys(re.findall(r"\b[A-Za-z_]\w{2,}\b", rest)):
+        defs, own = g.by_name.get(name, ()), change.defined.get(name, {})
+        if not (defs or own):
+            continue
+        if not _is_code(name, rest):
+            # a word of prose is a place only when nothing else is, and it is by the change
+            if len(defs) == 1 and not places and _near_change(g, defs[0], change.lines):
+                places.append((defs[0].path, defs[0].line))
+            continue
+        places += own.items()
+        near = [s for s in defs if s.path in change.lines or _used(g, s, change)]
+        places += [(s.path, s.line) for s in near or (defs if len(defs) == 1 and not own else ())]
     return list(dict.fromkeys(places)), refused
 
 
-def named(g, base, items):
-    """The unverified `items` that name tracked code in the capture (a path, a path and line, or
-    a symbol written as code): what the reviewer could not settle about a specific place (#408),
-    as against a remark about what it was not shown or could not run."""
-    changed = changed_lines(g.repo, base, g.commit)
-    return [i for i in items if any(p in g.blobs for p, _ in _places(g, i[:1200], changed)[0])]
+_TOKEN = re.compile(r"\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:\(.*\))?\s*")
+
+
+def _quotes_change(text, change):
+    """Whether `text` quotes as code a token the change touches (#425): the token, or one of its
+    dot-separated parts, is a whole word of three characters or more in the lines the change
+    added or removed. A data location (`table.column`) is such a token; no tracked file is."""
+    tokens = [m[1] for span in re.findall(r"`([^`\n]+)`", text) if (m := _TOKEN.fullmatch(span))]
+    return any(
+        len(part) > 2 and re.search(rf"(?<!\w){re.escape(part)}(?!\w)", change.text)
+        for token in tokens
+        for part in {token, *token.split(".")}
+    )
+
+
+def _in_change(g, path, n, lines):
+    """Whether `path:n` is a changed line, or in the innermost symbol that one of them is in."""
+    hit = lines.get(path, ())
+    around = [s for s in g.by_path.get(path, ()) if s.line <= n <= s.end]
+    inner = min(around, key=lambda s: s.end - s.line, default=None)
+    return n in hit or bool(inner and any(inner.line <= c <= inner.end for c in hit))
+
+
+def named(g, base, batches):
+    """The unverified items for the writer, in the order to send them. `batches` holds what each
+    review batch raised, in its reviewer's order. An item is for the writer when it names tracked
+    code in the capture (a path, a path and line, or a symbol written as code: what the reviewer
+    could not settle about a specific place, #408) or quotes as code something the change touches
+    (#425), as against a remark about what it was not shown or could not run. The items about the
+    changed lines come first, and the batches are taken in turn, so that the ones sent are not
+    all one batch's."""
+    change = _Change(g, base)
+    near, far = [], []
+    for items in batches:
+        near.append([])
+        far.append([])
+        for item in items:
+            places = _places(g, item[:1200], change)[0]
+            if _quotes_change(item[:1200], change) or any(
+                _in_change(g, p, n, change.lines) for p, n in places
+            ):
+                near[-1].append(item)
+            elif any(p in g.blobs for p, _ in places):
+                far[-1].append(item)
+    turns = [i for tier in (near, far) for turn in zip_longest(*tier) for i in turn if i]
+    return list(dict.fromkeys(turns))
 
 
 def evidence(g, base, items, budget=EVIDENCE_BUDGET):
     """The captured code that a review's unverified `items` name (#377), or why it is not served:
     (text, the items served, {item or path not served: why}). No item served gives no text."""
-    changed = changed_lines(g.repo, base, g.commit)
-    wanted = [(item, *_places(g, item[:1200], changed)) for item in items[:24]]
+    change = _Change(g, base)
+    wanted = [(item, *_places(g, item[:1200], change)) for item in items[:24]]
     sources = cited_sources(g.repo, g.commit, [p for _, places, _ in wanted for p, _ in places])
     b = _Budget(budget, "")  # review.follow_up puts the block around it
     shown, served, refused = defaultdict(set), [], {}
