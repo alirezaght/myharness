@@ -122,6 +122,12 @@ CATALOGUE = {
         "The diff was too large to review in full; a run cannot end approved on a review that "
         "was cut.",
     ),
+    "review_long_lines": (
+        ADVISORY,
+        "Lines too long to read (minified or generated output on one line) were shown to the "
+        "reviewer by what changed in them, with a count of what was left out; the review is not "
+        "partial for that.",
+    ),
     "correction_failed": (
         ADVISORY,
         "A correction round did not finish; the last checked change and its findings are reported.",

@@ -808,6 +808,22 @@ class Run:
                 self.repo, start, commit, size=size, **named
             )
             given.update({f"{name}_{key}": value for key, value in size.items()})
+            if lines := size.get("long_lines"):  # reported, and no cut: see `capture._shorten`
+                hidden = size["long_hidden"]
+                detail = (
+                    f"the {name}: {sum(lines.values())} line(s) over {capture.LONG_LINE} "
+                    "characters shortened, "
+                    + (
+                        f"{hidden} changed character(s) not shown"
+                        if hidden
+                        else "nothing of the change hidden (only unchanged text was left out)"
+                    )
+                    + ", in "
+                    + ", ".join(f"{path} ({count})" for path, count in lines.items())
+                )
+                seen = Stop("review_long_lines", detail[:300])
+                if seen.record() not in self.notes:
+                    self.note(seen)
             if not complete:
                 self.review_partial = True
                 self.note(Stop("review_partial", why))
