@@ -179,6 +179,25 @@ def test_the_packet_carries_analysis_candidates_risks_and_the_coordination_quest
     assert "re-review" not in text and "## The correction" not in text
 
 
+def test_the_packet_carries_a_long_list_of_places_whole_with_the_fields_around_it():
+    from harness.core import parsing
+
+    items = [f"store {n}: the rows of the person are deleted" for n in range(60)]
+    account = parsing.analysis(
+        "CHANGE:\n- OWNER: the store\n- PLACES:\n"
+        + "".join(f"  - {item}\n" for item in items)
+        + "- CHOICE: the owner-side fix"
+    )
+    text = review.packet(REQUEST, DIFF, analysis=account)
+    block = text.split("## The writer's CHANGE block\n")[1].split(f"\n</{untrusted.TAG}>")[0]
+    # one line per field: the list is one of them, and no item is cut from it
+    assert block.splitlines()[1:] == [
+        "OWNER: the store",
+        "CHOICE: the owner-side fix",
+        "PLACES: - " + " - ".join(items),
+    ]
+
+
 def command_rule(text):
     """What the packet says about the test command, after the command itself, on one line."""
     section = text.split("## Test command Harness runs on the captured commit\n\n")[1]

@@ -1011,7 +1011,8 @@ def remember(store, repo, task, spec, result, raised):
         if block.strip():
             add("decision", "developer", block, files, "agreed")
     if result.get("root_cause"):
-        # Owner and choice come first, so the cut at 600 characters keeps them.
+        # The list of places comes last (parsing.FIELDS), so the cut at 600 characters falls
+        # in it and keeps the owner and the choice.
         add("decision", "writer", "CHANGE block: " + result["root_cause"], files, "proposed")
     seen = set()
     for source, text, kind in raised:
