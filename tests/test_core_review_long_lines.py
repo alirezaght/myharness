@@ -5,7 +5,9 @@ a removed and an added line share, and the rest of a long unchanged line. What c
 cut by this: a change that is too large with all of it shown is batched and cut as any diff, and
 its review is partial as before. A diff that its reviewers get whole as git wrote it is that text,
 long lines and all: also the change that is reviewed again after a review that was whole only for
-what was left out. The writer and the reviewer are the stand-in CLI from `test_core_executor.py`."""
+what was left out. Such a review that ends without a verdict leaves the change to be reviewed
+again, as the cut did. The writer and the reviewer are the stand-in CLI from
+`test_core_executor.py`."""
 
 import base64
 import json
@@ -1713,3 +1715,116 @@ def test_a_change_that_is_cut_as_git_wrote_it_stays_a_recheck_of_the_correction(
     assert (recheck["correction_truncated"], recheck["correction_omitted"]) == (0, 0)
     assert ends == [APPROVED] and "review_partial" not in codes(result)
     assert long_line_notes(result) == [long_lines_note("diff", **{name: 2})]
+
+
+def test_a_third_attempt_rechecks_the_correction_after_a_verdict_on_the_whole_change(
+    harness,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+):
+    before, after = pages(5)
+    commit(harness["repo"], before)
+    turns = (
+        after | {"calc.py": MODULE % "min(x, 10)", "test_page.py": CHECK},
+        before | {"calc.py": MODULE % "min(10, x)"},
+        {"calc.py": MODULE % "x if x < 10 else 10"},
+    )
+    steps = (("--rounds", "1"), ("--continue",), ("--continue",))
+    (ends, (first, _, third), packets), (was, (cut_first, *_), earlier) = now_and_before(
+        harness, monkeypatch, tmp_path, turns, (finds, finds, says), *steps
+    )
+    # the first attempt's review was cut before #426, and is whole now for what is left out
+    assert "review_partial" in codes(cut_first) and "review_partial" not in codes(first)
+    # the second attempt puts the pages back: its reviewer gets the whole change as git wrote it
+    # and no correction, as before #426, and asks for a change
+    assert packets[2] == earlier[2] and len(packets[2]) == 1
+    assert "## Diff" in packets[2][0] and "## The correction" not in packets[2][0]
+    # that verdict is on the whole change, so its capture is the reviewed one, then and now: the
+    # third attempt's reviewer gets what was corrected since, alone
+    assert packets[3] == earlier[3]
+    (packet,) = packets[3]
+    assert "## Diff" not in packet
+    assert "\n-    return min(10, x)\n+    return x if x < 10 else 10\n" in correction(packet)
+    assert ends == was == [OPEN, OPEN, APPROVED]
+    (stage,) = stages(third)
+    assert stage["recheck"] and "diff_chars" not in stage
+    assert not {"review_long_lines", "review_partial"} & codes(third)
+
+
+def test_a_continued_attempt_on_a_change_with_no_long_line_rechecks_the_correction_as_before(
+    harness,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+):
+    turns = (
+        {"calc.py": MODULE % "min(x, 10)", "test_page.py": CHECK},
+        {"calc.py": MODULE % "x if x < 10 else 10"},
+    )
+    steps = (("--rounds", "1"), ("--continue",))
+    (ends, (first, result), packets), (was, _, earlier) = now_and_before(
+        harness, monkeypatch, tmp_path, turns, (finds, says), *steps
+    )
+    # nothing was left out of any line of the first review, and its result says so
+    assert packets[1] == earlier[1] and "[line shortened" not in packets[1][0]
+    assert first["review_shortened"] is False and long_line_notes(first) == []
+    # so the attempt continued from it is what it was before #426: of the correction alone
+    assert packets[2] == earlier[2]
+    (packet,) = packets[2]
+    assert "## Diff" not in packet
+    assert "\n-    return min(x, 10)\n+    return x if x < 10 else 10\n" in correction(packet)
+    assert ends == was == [OPEN, APPROVED]
+    (stage,) = stages(result)
+    assert stage["recheck"] and "diff_chars" not in stage
+    assert result["review_shortened"] is False and long_line_notes(result) == []
+
+
+@pytest.mark.parametrize("lost", [no_verdict, fails])
+@pytest.mark.parametrize("steps", [[("--rounds", "3")], [("--rounds", "2"), ("--continue",)]])
+def test_a_change_shown_whole_only_to_a_reviewer_without_a_verdict_is_reviewed_again(
+    harness,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+    lost,
+    steps,
+):
+    start, end = numbered(50_000, ","), numbered(50_000, ";")
+    commit(harness["repo"], {"page.html": f"{start}<i>x</i>{end}\n"})
+
+    def table(first):
+        rows = "".join(f'    ("big-row-{i}", {i}),\n' for i in range(first, 2600))
+        return {"big.py": f"ROWS = [\n{rows}]\n"}
+
+    last = '\n+    ("big-row-2599", 2599),\n'
+    turns = (
+        table(0)
+        | {"page.html": f"{start}<b>x</b>{end}\n"}
+        | {"calc.py": MODULE % "min(x, 10)", "test_page.py": CHECK},
+        table(800) | {"calc.py": MODULE % "min(10, x)", "test_page.py": FAILING},
+        {"test_page.py": CHECK},
+    )
+    for turn, files in enumerate(turns, 1):
+        write_round(tmp_path, files, turn)
+    ends, results, packets = attempts(
+        harness, monkeypatch, tmp_path / "rounds", (finds, lost, says), *steps
+    )
+    one, two = stages(results[0])[:2]
+    three = stages(results[-1])[-1]
+    # the table is more than a packet holds, also without the unchanged text of the page's line:
+    # the first review is cut, and its verdict is on a change whose last rows no packet shows
+    assert one["diff_truncated"] == 1 and one["verdict"] == "REQUEST_CHANGES"
+    assert not any(last in packet for packet in packets[1])
+    # with 800 rows fewer the change is whole in one packet, only for what is left out of the
+    # page's line: before #426 this review was cut too. Its reviewer has the last rows, and gives
+    # no verdict on them
+    assert two["diff_long_lines"] == {"page.html": 2} and two["verdict"] is None
+    assert (two["diff_truncated"], two["diff_omitted"]) == (0, 0)
+    assert all(last in packet for packet in packets[2])
+    # so no review with a verdict has shown those rows, and the next one is given the change
+    # again, as after a review that was cut: not what was corrected since the first one alone
+    (packet,) = packets[3]
+    assert "## Diff" in packet and last in packet.split("## The correction")[0]
+    assert not three["recheck"] and three["verdict"] == "APPROVE"
+    assert three["diff_long_lines"] == {"page.html": 2}
+    assert (three["diff_truncated"], three["diff_omitted"]) == (0, 0)
+    # all of the change is in that packet, so the run can end approved
+    assert ends == ([APPROVED] if len(steps) == 1 else [(2, None, "needs_attention"), APPROVED])
