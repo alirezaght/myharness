@@ -453,6 +453,7 @@ def test_a_concern_that_quotes_what_the_change_touches_is_for_the_writer(repo, i
         # a piece of a statement of the change that cuts a word at one end
         "`_number = 7` is assigned twice",
         "`ath = replace(pa` looks wrong",
+        "`update replies set pa` runs for every row",  # at its right end only
     ],
 )
 def test_a_remark_that_quotes_nothing_of_the_change_stays_out(repo, remark):  # noqa: F811
@@ -462,6 +463,32 @@ def test_a_remark_that_quotes_nothing_of_the_change_stays_out(repo, remark):  # 
         {"store.py": RENUMBER + "    return None\n", "test_store.py": RENUMBER_TEST},
     )
     assert context.named(g, base, [[remark]]) == []
+
+
+def test_a_quoted_statement_that_begins_with_a_call_is_read_whole(repo):  # noqa: F811
+    """The arguments of a quoted call end at the parenthesis that matches their first. What
+    goes on after it is a statement, which quotes the change when it stands in one of its
+    lines, and is no call of its first name with all the rest as arguments."""
+    g, base = change(
+        repo,
+        {"store.py": "legacy_number = 7\n"},
+        {
+            "store.py": "def pick(cache, old, new):\n"
+            "    value = cache.get(old) or compute(old)\n"
+            "    return value, set(old) - set(new)\n"
+        },
+    )
+    stands = [
+        "`get(old) or compute(old)` may compute twice",
+        "`set(old) - set(new)` drops duplicates",
+        "`compute(str(old), new)` may be slow",  # one call, of a name the change holds
+    ]
+    # each begins with a call of a name the change holds, and stands in no line of it
+    absent = [
+        "`compute(new) or cache.get(new)` may compute twice",
+        "`compute(old) + compute(new)` may overflow",
+    ]
+    assert context.named(g, base, [stands + absent]) == stands
 
 
 def test_a_concern_about_a_column_the_change_writes_reaches_the_writer_as_text(
@@ -649,6 +676,55 @@ def test_a_test_that_imports_tracked_code_calls_it_and_not_a_helper_beside_it(re
     assert re.findall(r"^- (\S+)$", text, re.M) == ["calc.py:1-2"] and served == [item]
 
 
+FIXTURE = "import pytest\n\n\n@pytest.fixture\ndef fee():\n    return lambda x: 9\n"
+
+
+@pytest.mark.parametrize(
+    ("before", "test", "more", "expected"),
+    [
+        (  # the changed test imports the function through its package, which hands it on
+            {
+                "shop/__init__.py": "from .orders import fee\n",
+                "shop/orders.py": CALC,
+                "tests/factories.py": "def fee(x=1):\n    return {'id': x}\n",
+            },
+            "from shop import fee\n\n\ndef test_one():\n    assert fee(1) == 1\n",
+            "\n\ndef test_two():\n    assert fee(2) == 1\n",
+            ["shop/orders.py:1-2", "tests/factories.py:1-2"],
+        ),
+        (  # it calls a member of that name, on what a fixture gives it
+            {"calc.py": CALC, "tests/helpers.py": "def fee():\n    return 'unrelated'\n"},
+            "def test_a(client):\n    assert client.fee(3) == 1\n",
+            "\n\ndef test_b(client):\n    assert client.fee(4) == 1\n",
+            ["calc.py:1-2", "tests/helpers.py:1-2"],
+        ),
+        (  # it does call the fixture beside it: nothing in the test file says so
+            {"calc.py": CALC, "tests/conftest.py": FIXTURE},
+            "def test_a(fee):\n    assert fee(3) == 9\n",
+            "\n\ndef test_b(fee):\n    assert fee(4) == 9\n",
+            ["calc.py:1-2", "tests/conftest.py:1-6"],
+        ),
+    ],
+)
+def test_a_helper_that_only_stands_beside_a_changed_test_does_not_stand_for_tracked_code(
+    repo,  # noqa: F811
+    before,
+    test,
+    more,
+    expected,
+):
+    """The change adds a test and touches neither the tracked `fee` nor the helper of that name.
+    The test file does not define the helper and names its file in no import, so the helper is
+    linked to the test only by its folder: the one tracked definition is served first and the
+    helper after it, not in its place."""
+    g, base = change(
+        repo, {**before, "tests/test_api.py": test}, {"tests/test_api.py": test + more}
+    )
+    item = "could not see `fee()`: whether it rounds"
+    text, served, refused = context.evidence(g, base, [item])
+    assert re.findall(r"^- (\S+)$", text, re.M) == expected and served == [item]
+
+
 SERVER = "function withServer(fn) {\n  return fn(1);\n}\nmodule.exports = { withServer };\n"
 SPEC = (
     "const { withServer } = require('../lib/server');\ndescribe('server', function() {\n"
@@ -751,7 +827,8 @@ def test_a_call_or_a_document_of_the_change_defines_no_name(repo, item, expected
         ("could not see `only()`", ["far.py:1-2"]),  # the only tracked definition, as before
         # of two, neither is edited: the change only adds a line beside each
         ("whether the client's `session.low()` retries was not shown", []),
-        ("could not see `both()`", []),  # of two, the change edits both: which one is not said
+        # of two, the change edits both: each of them, in the order of their files
+        ("could not see `both()`", ["five.py:8-9", "six.py:8-9"]),
         ("could not see `lone()`", []),  # of two, one is in a file of the change, and not edited
         ("could not see `Late.both()`", ["six.py:5-9"]),  # of two, the member of what is named
         # of two, the one the change edits, also when a test of the change calls the other one
@@ -798,6 +875,45 @@ def test_a_shared_name_is_the_definition_the_change_is_about(repo, item, expecte
     assert (served, list(refused)) == (([item], []) if expected else ([], [item]))
 
 
+PART = "def stored(x):\n    y = x\n    return y\n"
+EDITED = PART.replace("return y", "return y * 2")
+OWN_TEST = "def stored():\n    return 3\n\n\ndef test_stored():\n    assert stored() == 3\n"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "expected"),
+    [
+        (  # the change edits both definitions and adds a helper of their name: all three
+            {"a.py": PART, "b.py": PART},
+            {"a.py": EDITED, "b.py": EDITED, "test_calc.py": OWN_TEST},
+            ["a.py:1-3", "b.py:1-3", "test_calc.py:1-6"],
+        ),
+        (  # it edits one and adds the other whole: both are of the change
+            {"a.py": PART},
+            {"a.py": EDITED, "b.py": PART},
+            ["a.py:1-3", "b.py:1-3"],
+        ),
+        (  # with its own helper as well: the definition it adds whole gives way to the helper
+            {"a.py": PART},
+            {"a.py": EDITED, "b.py": PART, "test_calc.py": OWN_TEST},
+            ["a.py:1-3", "test_calc.py:1-6"],
+        ),
+        (  # as do two that it adds whole: none of them was there before
+            {},
+            {"a.py": PART, "b.py": PART, "test_calc.py": OWN_TEST},
+            ["test_calc.py:1-6"],
+        ),
+    ],
+)
+def test_every_definition_of_a_name_that_the_change_edits_is_served(repo, before, after, expected):  # noqa: F811
+    """Of several tracked definitions of a quoted name, each one the change edits is a place,
+    in the order of their files, and the change's own helper comes after them."""
+    g, base = change(repo, {"calc.py": CALC, **before}, after)
+    item = "could not confirm what `stored()` returns"
+    text, served, refused = context.evidence(g, base, [item])
+    assert re.findall(r"^- (\S+)$", text, re.M) == expected and served == [item]
+
+
 def test_the_changed_lines_come_first_and_the_review_batches_take_turns(repo):  # noqa: F811
     g, base = change(
         repo,
@@ -838,6 +954,30 @@ def test_the_changed_lines_come_first_and_the_review_batches_take_turns(repo):  
     # not what puts a concern among those about the changed lines
     prose = "whether the fee is rounded down for a large value"
     assert context.named(g, base, [[prose, one[4]]]) == [one[4], prose]
+
+
+def test_a_helper_the_change_edits_in_its_body_is_about_the_changed_lines(repo):  # noqa: F811
+    """The graph has no symbol for a helper of a test file. The change leaves the helper's first
+    line alone and its name is in no changed line: the line it changes is still inside it."""
+    calc = "def fee(x):\n    return 1\n\n\ndef vat(x):\n    return 2\n"
+    g, base = change(
+        repo,
+        {
+            "rates.py": RATES,
+            "orders.py": ORDERS,
+            "calc.py": calc,
+            "tests/factories.py": FACTORY,
+            "tests/test_orders.py": ORDER_TEST,
+        },
+        {
+            "calc.py": calc.replace("return 2", "return 3"),
+            "tests/factories.py": FACTORY.replace("return real(n)", "return real(n) + 0"),
+        },
+    )
+    helper = "could not confirm what `make_order()` returns after the edit"
+    edited = "whether `vat` rounds a half down"
+    # with the concerns about the changed lines, in the reviewer's order, before the others
+    assert context.named(g, base, [[UNSEEN, helper, edited]]) == [helper, edited, UNSEEN]
 
 
 def test_no_batch_fills_what_is_sent_and_a_repeated_concern_takes_one_turn(repo):  # noqa: F811

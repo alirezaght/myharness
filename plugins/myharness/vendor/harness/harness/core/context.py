@@ -1586,15 +1586,18 @@ def _touched(change, path, start, end):
 
 
 def _helpers(g, path, name):
-    """The helpers named `name` that a call in the test file `path` reaches, as the graph links
-    a call: the file's own, else those of a file it imports, else those beside it. A file that
-    imports tracked code of that name reaches no helper but its own."""
+    """(the helpers named `name` that a call in the test file `path` reaches, whether the file
+    says so), as the graph links a call: the file's own, else those of a file it imports or
+    names in an import; else those beside it, which nothing in the file says it calls. A file
+    that imports tracked code of that name reaches no helper but its own."""
     found = g.helpers.get(name, ())
     own = [h for h in found if h[0] == path]
     edges = g.import_edges.get(path, ())
     if own or not found or any(s.path in edges for s in g.by_name.get(name, ())):
-        return own
-    return [h for h in found if h[0] in edges] or [h for h in found if g._reaches(path, h[0])]
+        return own, True
+    last, before = g.import_names.get(path) or ((), ())
+    stated = [h for h in found if h[0] in edges or g._locations[h[0]][2] in {*last, *before}]
+    return (stated, True) if stated else ([h for h in found if g._reaches(path, h[0])], False)
 
 
 def _parsed(path):
@@ -1605,12 +1608,15 @@ def _parsed(path):
 
 
 def _helper_places(g, name, change, called):
-    """[(path, line)] of the helpers named `name` that the change is about: the ones it adds or
-    edits, else (`called`) the ones its changed tests call. The graph holds no helper of a test
-    file, so without them a call of the change to its own helper reads as a call of whatever
-    tracked code has that name (#425)."""
+    """([(path, line)] of the helpers named `name` that the change is about, whether they are
+    surely its own): the ones it adds or edits, else (`called`) the ones its changed tests
+    call. Those are surely its own when every such test defines or imports the one it calls: a
+    helper that only stands beside a test may not be what the test calls. The graph holds no
+    helper of a test file, so without them a call of the change to its own helper reads as a
+    call of whatever tracked code has that name (#425)."""
     found = g.helpers.get(name, ())
     hit = [h for h in found if _touched(change, *h)]
+    sure = True
     if found and called and not hit:
         tests = [
             t
@@ -1618,8 +1624,10 @@ def _helper_places(g, name, change, called):
             for t in g.by_path.get(path, ())
             if t.test and name in t.calls and _touched(change, path, t.line, t.end)
         ]
-        hit = [h for t in tests for h in _helpers(g, t.path, name)]
-    return list(dict.fromkeys(h[:2] for h in hit))
+        reached = [_helpers(g, t.path, name) for t in tests]
+        hit = [h for helpers, _ in reached for h in helpers]
+        sure = all(stated for _, stated in reached)
+    return list(dict.fromkeys(h[:2] for h in hit)), sure
 
 
 def _member(g, sym, owner):
@@ -1664,13 +1672,16 @@ def _places(g, text, change, prose=True):
     is: the member of what the item writes before it (`Owner.name`); the helper of a test file
     that the change adds or edits, or that a changed test calls when the change neither edits a
     tracked definition of the name nor calls one from tracked code; the only tracked definition;
-    of several, the one the change edits or, when it edits none, the one it calls, when that is
-    one. So an unrelated symbol that shares the name is not the place. A helper stands beside
-    the tracked definition and not for it in two cases: the change edits that definition, which
+    of several, each one the change edits or, when it edits none, the one it calls, when that
+    is one. So an unrelated symbol that shares the name is not the place. A helper stands beside
+    a tracked definition and not for it in three cases: the change edits that definition, which
     was there before it (one that the change adds whole gives way to the change's own helper);
-    or only the line patterns found the helper, which may then be a call and no definition.
-    What stands beside comes after every other place of the item: only the first few places
-    are served. `prose` also takes a word that is not written as code."""
+    only the line patterns found the helper, which may then be a call and no definition; or the
+    helper is one that a changed test calls and it only stands beside that test, which neither
+    defines it nor names its file in an import, so the test may as well call the tracked
+    definition (through a package that hands it on, or as a member). What stands beside comes
+    after every other place of the item: only the first few places are served. `prose` also
+    takes a word that is not written as code."""
     places, beside, refused, rest = [], [], {}, text
     words = re.findall(r"\b[A-Za-z_]\w{2,}\b", text)
     for ref, number in _REFERENCE.findall(text):
@@ -1699,7 +1710,7 @@ def _places(g, text, change, prose=True):
             continue
         owners = re.findall(rf"\b(\w+)\.{name}\b", rest)
         members = [s for s in defs if any(_member(g, s, owner) for owner in owners)]
-        own = []
+        own, sure = [], True
         if members:
             defs = members
         else:
@@ -1707,21 +1718,24 @@ def _places(g, text, change, prose=True):
             relied = any(
                 _in_change(g, s.path, s.line, change.lines) or _called(g, s, change) for s in defs
             )
-            own = _helper_places(g, name, change, bool(defs) and not relied)
+            own, sure = _helper_places(g, name, change, bool(defs) and not relied)
         if len(defs) > 1:
+            # each one the change edits, in file order; when it edits none, the one it calls
             edited = [s for s in defs if _in_change(g, s.path, s.line, change.lines)]
-            defs = edited or [s for s in defs if _used(g, s, change)]
+            used = [] if edited else [s for s in defs if _used(g, s, change)]
+            defs = sorted(edited, key=lambda s: (s.path, s.line)) or (used if len(used) < 2 else [])
         # the change's own helper stands for the name, except beside a definition it edits
-        alone = own and all(_parsed(path) for path, _ in own)
-        if len(defs) == 1 and not (alone and not _edits(g, defs[0], change)):
-            places.append((defs[0].path, defs[0].line))
+        if own and sure and all(_parsed(path) for path, _ in own):
+            defs = [s for s in defs if _edits(g, s, change)]
+        places += [(s.path, s.line) for s in defs]
+        if defs:
             beside += own
         else:
             places += own
     return list(dict.fromkeys(places + beside)), refused
 
 
-_TOKEN = re.compile(r"\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:\(.*\))?\s*")
+_TOKEN = re.compile(r"\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(\(.*\))?\s*")
 # Words that any change is full of: quoting one says nothing about this change.
 _PLAIN = {
     w.lower()
@@ -1735,18 +1749,32 @@ _PLAIN = {
 _QUOTE = 8  # the characters of a quoted statement that can be told from a chance match
 
 
+def _token(span):
+    """The dotted name that `span` is, alone or as one call with its arguments, else None. The
+    arguments end at the parenthesis that matches their first: `foo(a) + bar(b)` is a statement
+    and no call of `foo`."""
+    found = _TOKEN.fullmatch(span)
+    depth, arguments = 0, (found and found[2]) or ""
+    for n, char in enumerate(arguments, 1):
+        depth += (char == "(") - (char == ")")
+        if not depth and n < len(arguments):
+            return None
+    return found and found[1]
+
+
 def _quotes_change(text, change):
     """Whether `text` quotes as code something the change touches (#425): a name that is a
     whole word of the lines it added or removed, a dotted token whose parts are all whole words
-    of one of those lines, or eight characters or more that stand in one of them as written,
-    without cutting a word. Each must hold a word of three characters or more that is not a
-    keyword or a receiver, so `self`, `import`, `schema.sql` (a file name, where the change only
-    holds `sql`) and `os.path` (where it holds `os` in one line and `path` in another) quote
-    nothing. A data location (`table.column`) is such a token; no tracked file is. A plain word
-    that the change does hold, such as the name of a tool it imports, still counts."""
+    of one of those lines (either may be written as one call), or eight characters or more that
+    stand in one of them as written, without cutting a word. Each must hold a word of three
+    characters or more that is not a keyword or a receiver, so `self`, `import`, `schema.sql`
+    (a file name, where the change only holds `sql`) and `os.path` (where it holds `os` in one
+    line and `path` in another) quote nothing. A data location (`table.column`) is such a
+    token; no tracked file is. A plain word that the change does hold, such as the name of a
+    tool it imports, still counts."""
     for span in _SPAN.findall(text):
-        token, flat = _TOKEN.fullmatch(span), " ".join(span.split())
-        words = token[1].split(".") if token else re.findall(r"\w+", flat)
+        token, flat = _token(span), " ".join(span.split())
+        words = token.split(".") if token else re.findall(r"\w+", flat)
         if not any(len(w) > 2 and w.lower() not in _PLAIN for w in words):
             continue
         if token and change.together(words):
@@ -1771,10 +1799,13 @@ def named(g, base, batches):
     could not settle about a specific place, #408) or quotes as code something the change touches
     (#425), as against a remark about what it was not shown or could not run. Every batch's first
     comes first, so that no batch fills what is sent; then the items about the changed lines and
-    then the others, the batches taken in turn. A word of prose that happens to be the name of
-    code by the change makes an item one for the writer, as before, and not one about the changed
-    lines."""
+    then the others, the batches taken in turn. A helper of a test file is about the changed
+    lines when the change has a line anywhere in it. A word of prose that happens to be the name
+    of code by the change makes an item one for the writer, as before, and not one about the
+    changed lines."""
     change = _Change(g, base)
+    # the graph has no symbol for a helper: where each one that an item may be placed at ends
+    ends = {(path, line): end for found in g.helpers.values() for path, line, end in found}
     near, far = [], []
     for items in batches:
         near.append([])
@@ -1783,7 +1814,9 @@ def named(g, base, batches):
             text = item[:1200]
             coded = _places(g, text, change, prose=False)[0]
             if _quotes_change(text, change) or any(
-                _in_change(g, p, n, change.lines) for p, n in coded
+                _in_change(g, p, n, change.lines)
+                or ((p, n) in ends and _touched(change, p, n, ends[p, n]))
+                for p, n in coded
             ):
                 near[-1].append(item)
             elif any(p in g.blobs for p, _ in _places(g, text, change)[0]):
