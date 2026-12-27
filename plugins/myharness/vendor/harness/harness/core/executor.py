@@ -372,6 +372,8 @@ class Run:
         self.coordination = None
         self.ownership = None
         self.review_partial = False
+        self.review_shortened = False  # the last review was whole only for what #426 leaves out
+        self.review_restarted = False  # the review gave up the receipt's reviewed capture
         self.removal_candidates = []
         self.restore = None
         self.round_one = None
@@ -781,6 +783,56 @@ class Run:
     ):
         started = time.monotonic()
         slim_recheck = bool(since) and not self.review_partial
+        self.ownership = None
+        self.evidence = dict(served=[], refused=[])
+        given = {}  # what the reviewer gets of each diff: its size and what was cut
+
+        def batched(name, start, why, as_git=False, **named):
+            size = {}
+            parts, complete = capture.review_diff_batches(
+                self.repo, start, commit, size=size, **named
+            )
+            lines = size.get("long_lines")
+            if as_git and (lines or not complete):
+                return []
+            given.update({f"{name}_{key}": value for key, value in size.items()})
+            if lines:  # reported, and no cut: see `capture._shorten`
+                self.review_shortened = True
+                detail = (
+                    f"the {name}: unchanged text left out of {sum(lines.values())} line(s) over "
+                    f"{capture.LONG_LINE} characters, in "
+                    + ", ".join(f"{path} ({count})" for path, count in lines.items())
+                )
+                seen = Stop("review_long_lines", detail[:300])
+                if seen.record() not in self.notes:
+                    self.note(seen)
+            if not complete:
+                self.review_partial = True
+                self.note(Stop("review_partial", why))
+            return parts
+
+        # A recheck of a change reviewed whole shows the correction alone. A correction larger
+        # than one packet goes in batches, as a first review does (#419).
+        again = slim_recheck and self.review_shortened
+        self.review_partial = self.review_shortened = False
+        batches = []
+        if not slim_recheck:
+            batches = batched("diff", base, "the diff exceeded the review limit")
+        elif again:
+            # The last review was whole only without unchanged text of long lines. Before #426 it
+            # was cut, so this one was given the change again: it still is when its packets now
+            # hold the change as git wrote it. A continued attempt then had no reviewed capture:
+            # this one shows no correction and gives up the receipt's capture, so that only its
+            # own verdict leaves one (`_execute`). Otherwise the recheck stays slim, and the next
+            # one tries again.
+            batches = batched("diff", base, None, as_git=True)
+            slim_recheck = self.review_shortened = not batches
+            if batches and self.continuation:
+                since, self.review_restarted = None, True
+        deltas = [(None, None)]
+        if since:
+            why = "the correction's diff exceeded the review limit"
+            deltas = batched("correction", since, why, what="correction")
         packet = self._context(
             f"reviewer{len(self.reviewers) + 1}",
             lambda: context.reviewer_packet(
@@ -797,32 +849,6 @@ class Run:
         if packet:
             packet, stats = packet
             self.context_stats["reviewers"].append(stats)
-
-        self.ownership = None
-        self.evidence = dict(served=[], refused=[])
-        given = {}  # what the reviewer gets of each diff: its size and what was cut
-
-        def batched(name, start, why, **named):
-            size = {}
-            parts, complete = capture.review_diff_batches(
-                self.repo, start, commit, size=size, **named
-            )
-            given.update({f"{name}_{key}": value for key, value in size.items()})
-            if not complete:
-                self.review_partial = True
-                self.note(Stop("review_partial", why))
-            return parts
-
-        # A recheck of a change reviewed whole shows the correction alone. A correction larger
-        # than one packet goes in batches, as a first review does (#419).
-        self.review_partial = False
-        batches = []
-        if not slim_recheck:
-            batches = batched("diff", base, "the diff exceeded the review limit")
-        deltas = [(None, None)]
-        if since:
-            why = "the correction's diff exceeded the review limit"
-            deltas = batched("correction", since, why, what="correction")
         # A packet past the last batch of the change shows the correction under a summary of it.
         summary = None
         if len(deltas) > len(batches):
@@ -1196,6 +1222,7 @@ class Run:
             )
             if same and _captured(self.repo, receipt.get("reviewed")):
                 reviewed = receipt["reviewed"]
+                self.review_shortened = bool(receipt.get("review_shortened"))
             prompt, fresh = self._resume(receipt, findings, outside)
         base_graph = self._graphs.get(base)
 
@@ -1453,6 +1480,8 @@ class Run:
                     verdict, review_findings = review_job.result()
                     if verdict:
                         reviewed = commit
+                    elif self.review_restarted:
+                        reviewed = None  # as before #426: the next attempt reviews all again
                     try:
                         evolve.record_signals(
                             self.store,
@@ -1744,6 +1773,7 @@ class Run:
             and {k: checked["mutants"][k] for k in ("total", "killed", "survivors")},
             review=verdict,
             reviewed=getattr(self, "reviewed", None),
+            review_shortened=self.review_shortened,
             unobservable_claims=getattr(self, "claims", []),
             unused_command=self.unused,
             open_findings=findings,
