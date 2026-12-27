@@ -684,6 +684,7 @@ class Graph:
         facts = self._facts(store)
         self.symbols, self.module_assigns, self.imports, self.import_edges = [], {}, {}, {}
         self.import_names = {}
+        self.import_texts = {}
         # {name: [(path, line, end)]} of what a test file defines beside its tests (#425)
         self.helpers = defaultdict(list)
         for path, data in facts.items():
@@ -693,6 +694,7 @@ class Graph:
             self.imports[path] = raw_imports
             self.import_edges[path] = resolve_imports(path, raw_imports, self.blobs)
             self.import_names[path] = _import_names([*raw_imports, *data.get("stated", [])])
+            self.import_texts[path] = [*raw_imports, *data.get("stated", [])]
             for s in data["symbols"]:
                 is_test = s["kind"] == "test" or (test and s["name"].lower().startswith("test"))
                 if test and not is_test:
@@ -1585,6 +1587,22 @@ def _touched(change, path, start, end):
     return any(start <= n <= end for n in change.lines.get(path, ()))
 
 
+def _names_file(g, path, target, edges):
+    """Whether an import of the file `path` names the file `target`: what it writes, read from
+    its last part back, is the end of `target`'s own path, and it resolves to no other file."""
+    file = PurePosixPath(target)
+    parts = file.parent.parts if file.stem in _ENTRY_FILES else file.with_suffix("").parts
+    if not parts or any(g._locations[e][2] == parts[-1] for e in edges):
+        return False
+    for imp in g.import_texts.get(path, ()):
+        named = _SEGMENT.findall(imp)
+        if len(named) > 1 and "." + named[-1].lower() in CODE:
+            named.pop()
+        if named and tuple(named) == parts[-len(named) :]:
+            return True
+    return False
+
+
 def _helpers(g, path, name):
     """(the helpers named `name` that a call in the test file `path` reaches, whether the file
     says so), as the graph links a call: the file's own, else those of a file it imports or
@@ -1595,8 +1613,7 @@ def _helpers(g, path, name):
     edges = g.import_edges.get(path, ())
     if own or not found or any(s.path in edges for s in g.by_name.get(name, ())):
         return own, True
-    last, before = g.import_names.get(path) or ((), ())
-    stated = [h for h in found if h[0] in edges or g._locations[h[0]][2] in {*last, *before}]
+    stated = [h for h in found if h[0] in edges or _names_file(g, path, h[0], edges)]
     return (stated, True) if stated else ([h for h in found if g._reaches(path, h[0])], False)
 
 

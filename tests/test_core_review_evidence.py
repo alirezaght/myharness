@@ -704,6 +704,23 @@ FIXTURE = "import pytest\n\n\n@pytest.fixture\ndef fee():\n    return lambda x: 
             "\n\ndef test_b(fee):\n    assert fee(4) == 9\n",
             ["calc.py:1-2", "tests/conftest.py:1-6"],
         ),
+        (  # it imports a tracked file whose name the helper's file shares: not the helper's file
+            {
+                "calc.py": CALC,
+                "app/__init__.py": "",
+                "app/utils.py": "def slug(x):\n    return x\n",
+                "tests/utils.py": "def fee():\n    return 'unrelated'\n",
+            },
+            "from app.utils import slug\n\n\ndef test_a(till):\n    assert till.fee(1) == 1\n",
+            "\n\ndef test_b(till):\n    assert till.fee(2) == 1\n",
+            ["calc.py:1-2", "tests/utils.py:1-2"],
+        ),
+        (  # or one from outside the repository that ends in that name
+            {"calc.py": CALC, "tests/models.py": "def fee():\n    return 'unrelated'\n"},
+            "from django.db import models\n\n\ndef test_a(till):\n    assert till.fee(1) == 1\n",
+            "\n\ndef test_b(till):\n    assert till.fee(2) == 1\n",
+            ["calc.py:1-2", "tests/models.py:1-2"],
+        ),
     ],
 )
 def test_a_helper_that_only_stands_beside_a_changed_test_does_not_stand_for_tracked_code(
@@ -723,6 +740,81 @@ def test_a_helper_that_only_stands_beside_a_changed_test_does_not_stand_for_trac
     item = "could not see `fee()`: whether it rounds"
     text, served, refused = context.evidence(g, base, [item])
     assert re.findall(r"^- (\S+)$", text, re.M) == expected and served == [item]
+
+
+@pytest.mark.parametrize(
+    "imported",
+    ["from utils import fee", "from tests.utils import fee", "from .utils import fee"],
+)
+def test_a_helper_the_changed_test_imports_by_its_file_stands_for_its_name(repo, imported):  # noqa: F811
+    """The test file names the helper's own file in an import, so the call is the helper's:
+    the tracked function of that name is not what the concern is about."""
+    test = f"{imported}\n\n\ndef test_one():\n    assert fee() == 1\n"
+    g, base = change(
+        repo,
+        {
+            "calc.py": CALC,
+            "tests/__init__.py": "",
+            "tests/utils.py": "def fee():\n    return 'unrelated'\n",
+            "tests/test_api.py": test,
+        },
+        {"tests/test_api.py": test + "\n\ndef test_two():\n    assert fee() == 2\n"},
+    )
+    item = "could not see `fee()`: whether it rounds"
+    text, served, refused = context.evidence(g, base, [item])
+    assert re.findall(r"^- (\S+)$", text, re.M) == ["tests/utils.py:1-2"] and served == [item]
+
+
+def test_one_changed_test_that_only_stands_beside_a_helper_keeps_the_tracked_code_first(repo):  # noqa: F811
+    """Two changed tests call `fee`: one imports the helper's file, the other only stands beside
+    it. Not every caller says it means the helper, so the tracked function is served first."""
+    helper = "def fee():\n    return 'unrelated'\n"
+    states = "from utils import fee\n\n\ndef test_one():\n    assert fee() == 1\n"
+    beside = "def test_a(till):\n    assert till.fee(1) == 1\n"
+    g, base = change(
+        repo,
+        {
+            "calc.py": CALC,
+            "tests/utils.py": helper,
+            "tests/test_a.py": states,
+            "tests/test_b.py": beside,
+        },
+        {
+            "tests/test_a.py": states + "\n\ndef test_two():\n    assert fee() == 2\n",
+            "tests/test_b.py": beside + "\n\ndef test_b(till):\n    assert till.fee(2) == 1\n",
+        },
+    )
+    item = "could not see `fee()`: whether it rounds"
+    text, served, refused = context.evidence(g, base, [item])
+    assert re.findall(r"^- (\S+)$", text, re.M) == ["calc.py:1-2", "tests/utils.py:1-2"]
+
+
+def test_edited_definitions_are_served_in_the_order_of_their_files(repo):  # noqa: F811
+    """Two tracked definitions of the name are edited; the one in the first file starts on a
+    later line than the one in the second."""
+    late = "def other(x):\n    return x\n\n\n" + PART
+    g, base = change(
+        repo,
+        {"calc.py": CALC, "a.py": late, "b.py": PART},
+        {"a.py": late.replace("return y", "return y * 2"), "b.py": EDITED},
+    )
+    item = "could not confirm what `stored()` returns"
+    text, served, refused = context.evidence(g, base, [item])
+    assert re.findall(r"^- (\S+)$", text, re.M) == ["a.py:5-7", "b.py:1-3"] and served == [item]
+
+
+def test_two_definitions_the_change_calls_and_does_not_edit_are_no_place(repo):  # noqa: F811
+    """Changed lines call both definitions of the name and edit neither: nothing says which one
+    the concern is about, so none is served and the item is not for the writer."""
+    use = "import a\nimport b\n\n\ndef run(x):\n    return a.stored(x)\n"
+    g, base = change(
+        repo,
+        {"calc.py": CALC, "a.py": PART, "b.py": PART, "use.py": use},
+        {"use.py": use.replace("a.stored(x)", "a.stored(x) + b.stored(x)")},
+    )
+    item = "could not confirm what `stored()` returns"
+    text, served, refused = context.evidence(g, base, [item])
+    assert (text, served, list(refused)) == ("", [], [item])
 
 
 SERVER = "function withServer(fn) {\n  return fn(1);\n}\nmodule.exports = { withServer };\n"
