@@ -128,8 +128,8 @@ CATALOGUE = {
     "review_long_lines": (
         ADVISORY,
         "Lines too long to read (minified or generated output on one line) were shown to the "
-        "reviewer by what changed in them. The review is not partial for that; text the note "
-        "counts as not shown was not reviewed.",
+        "reviewer without unchanged text of theirs. Nothing that changed was left out for that, "
+        "and the review is not partial for it.",
     ),
     "correction_failed": (
         ADVISORY,

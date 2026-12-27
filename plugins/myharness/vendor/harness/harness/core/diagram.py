@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from . import context, parsing
 from . import files as classify
-from .capture import LONG_HIDDEN, git
+from .capture import git
 from .report import verification_status
 
 FILE = "progress.diagram.json"
@@ -344,18 +344,13 @@ def evidence(tests, result=None):
     if paths := res.get("possible_concurrent_files"):
         rows.append(dict(text=f"Possible concurrent edits in {len(paths)} file(s)", tone="wait"))
     for n in res.get("notes") or []:
-        if isinstance(n, dict) and (
-            n.get("code")
-            in (
-                "review_unverified",
-                "review_partial",
-                "reviewer_failed",
-                "cut_failed",
-                "writer_failed",
-                "correction_failed",
-            )
-            # long lines shortened are listed when part of the change in them was not shown
-            or (n.get("code") == "review_long_lines" and LONG_HIDDEN in str(n.get("detail")))
+        if isinstance(n, dict) and n.get("code") in (
+            "review_unverified",
+            "review_partial",
+            "reviewer_failed",
+            "cut_failed",
+            "writer_failed",
+            "correction_failed",
         ):
             rows.append(
                 dict(text=f"{n['code'].replace('_', ' ')} · {_first(n.get('detail'))}", tone="wait")

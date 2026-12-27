@@ -71,8 +71,8 @@ def compact(result):
                 shlex.quote(p) for p in restored["delete"]
             )
     for n in result["notes"]:
-        # which check failed, or how much of long lines the reviewer was not shown, is in the
-        # detail; the remedy alone does not say
+        # which check failed, or which files have the long lines, is in the detail; the remedy
+        # alone does not say
         which = (
             f" ({n['detail'][:200]})"
             if n["code"] in ("check_unavailable", "reviewer_failed", "review_long_lines")

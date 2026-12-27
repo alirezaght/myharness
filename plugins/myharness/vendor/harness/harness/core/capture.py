@@ -18,25 +18,12 @@ from .stops import Stop
 
 # Characters of diff in one review packet; the data block around it counts against them.
 DIFF_LIMIT = 60_000 - len(untrusted.data(""))
-# A diff line longer than this cannot be read by a reviewer: it is shown by what changed in it.
+# A diff line longer than this cannot be read by a reviewer: unchanged text is left out of it.
 LONG_LINE = 2000
 LONG_CONTEXT = 200  # unchanged characters kept on each side of what changed in a long line
-LONG_HEAD = 400  # characters kept of a long unchanged line, and of the end of a part cut as below
-# What changed in a long line is shown whole while a reviewer can be given it whole: a packet
-# holds it, together with what changed in the line it is read against when it has one. So it is
-# cut, to its first LONG_LINE and last LONG_HEAD characters, only when it is longer than half a
-# packet and the two are longer than a packet. The rule reads a line and its other side and never
-# the rest of the diff, so a line a person wrote is not cut because of the files beside it, and a
-# diff too large with such lines whole is batched and cut as any diff.
-LONG_CHANGE = DIFF_LIMIT // 2
+LONG_HEAD = 400  # characters kept of a long unchanged line
 LONG_CANDIDATES = 8  # long lines of the other side a long line is compared with whole for its pair
 LONG_PROBE = 200  # characters compared at each end of the long lines after those
-REPLACED = "\ufffd"  # what `git` puts in place of bytes that are not text
-# What a note says after the count when part of the change in long lines was not shown; the
-# result's diagram lists the note by it.
-LONG_HIDDEN = (
-    "character(s) not shown that changed or lie between the first and the last change of a line"
-)
 # What points Git at one repository; a command meant for a check copy must not inherit it.
 LOCAL_GIT_ENV = frozenset(
     "GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY "
@@ -320,12 +307,19 @@ def _summary_tail(repo, base, commit, locks, generated):
 
 
 def _file_diff(repo, base, commit, path, moved=None):
-    """One file's diff. A moved file is diffed with its old path, so git pairs the two and shows
-    the move with only its edits."""
+    """(one file's diff, how many of its lines were shortened). A moved file is diffed with its
+    old path, so git pairs the two and shows the move with only its edits. Lines too long to read
+    lose unchanged text (`_shorten`), in a diff that is UTF-8 all through: there, equal text is
+    equal bytes. Any other diff is as git wrote it, with what is no text in it replaced."""
     old = (moved or {}).get(path)
     paths = (old, path) if old else (path,)
     flag = "-M" if old else "--no-renames"
-    return git(repo, "diff", "--no-color", "--no-ext-diff", flag, base, commit, "--", *paths)
+    args = ("diff", "--no-color", "--no-ext-diff", flag, base, commit, "--", *paths)
+    raw = git(repo, *args, text=False)
+    try:
+        return _shorten(raw.decode())
+    except UnicodeDecodeError:
+        return raw.decode("utf-8", "replace"), 0
 
 
 def _shared(a, b):
@@ -342,69 +336,40 @@ def _shared(a, b):
 
 def _ends(a, b):
     """(before, after): the characters `a` and `b` share at their start and, of the rest, at
-    their end, at the cost of reading the shorter of the two. REPLACED stands for bytes that may
-    differ where the text is the same: the shared start ends before the first of them and the
-    shared end begins after the last, so none is ever in text called unchanged."""
+    their end, at the cost of reading the shorter of the two."""
     before = _shared(a, b)
-    if (bad := a.find(REPLACED, 0, before)) >= 0:
-        before = bad
     rest = min(len(a), len(b)) - before
-    after = _shared(a[len(a) - rest :][::-1], b[len(b) - rest :][::-1])
-    if (bad := a.rfind(REPLACED, len(a) - after)) >= 0:
-        after = len(a) - bad - 1
-    return before, after
+    return before, _shared(a[len(a) - rest :][::-1], b[len(b) - rest :][::-1])
 
 
 def _long(line):
     return len(line) - 1 > LONG_LINE
 
 
-def _counted(text, what):
-    """(`text` or, where that is shorter, the marker that counts it in its place; how many
-    characters the marker stands for)."""
-    mark = f"[line shortened: {len(text)} {what} left out]"
-    return (mark, len(text)) if len(mark) < len(text) else (text, 0)
-
-
-def _changed(text, before=0, after=0, what="changed characters", other=0):
-    """A long line by what changed in it: (how it is shown, how many characters of its changed
-    part are not). The line shares its first `before` and last `after` characters with the line
-    it is read against; one with no such line is all change. The shared ends are unchanged text
-    and are left out beyond LONG_CONTEXT characters, with their count. The part between holds
-    every difference, and whatever the two lines share between differences: it is shown whole
-    while a packet holds it with the `other` characters that are this part of the line it is
-    read against. Only a part longer than LONG_CHANGE that does not fit so is its start and its
-    end around a count that says `what` the characters are, and never calls them unchanged."""
-    end = len(text) - after
-    part, hidden = text[before:end], 0
-    if len(part) > LONG_CHANGE and len(part) + other > DIFF_LIMIT:
-        gap, hidden = _counted(part[LONG_LINE:-LONG_HEAD], what)
-        part = part[:LONG_LINE] + gap + part[-LONG_HEAD:]
-    first, last = max(0, before - LONG_CONTEXT), min(len(text), end + LONG_CONTEXT)
-    lead, tail = (_counted(side, "unchanged characters")[0] for side in (text[:first], text[last:]))
-    return lead + text[first:before] + part + text[end:last] + tail, hidden
+def _left_out(text):
+    """Unchanged `text` of a long line as it is shown: the marker that counts it, or the text
+    itself where that is no longer."""
+    mark = f"[line shortened: {len(text)} unchanged characters left out]"
+    return mark if len(mark) < len(text) else text
 
 
 def _read_against(lines, removed, added):
-    """{line: (before, after, what lies between, how long that part is in the other line)} for
-    the long lines of a run of `removed` lines and the `added` lines that replace it: what each
-    shares (`_ends`) with the line of the other side it is read against. Long lines are read
-    against long lines: each of the side with fewer takes, of the free ones of the other side,
-    the one it shares most with. The next LONG_CANDIDATES free ones are compared whole. When the
-    best of them shares less than half of the longer of the two, the line's own other side may
-    lie further on (more long lines than that came or went before it): the free ones after are
-    then compared by LONG_PROBE characters at each end, and of those the one that shares most
-    there and the one nearest in length (lines of one format share their ends) are compared
-    whole. The probes of a pass together read at most as many characters as the lines of the run
-    have, so the cost stays linear in the diff. There are two passes: first only a line that
-    shares that half with its best takes it, then the rest take theirs in order, so a long line
-    that came or went does not take the other side of an edited line after it. A long line left
-    over is read against the line at its place in the other run, when that one is free. Two
-    lines that are equal as text and hold REPLACED differ in bytes that are no text: nothing of
-    them is known to be unchanged."""
+    """{line: (before, after)} for the long lines of a run of `removed` lines and the `added`
+    lines that replace it: what each shares (`_ends`) with the line of the other side it is read
+    against. Which line that is only decides how much is found to be unchanged. Long lines are
+    read against long lines: each of the side with fewer takes, of the free ones of the other
+    side, the one it shares most with. The next LONG_CANDIDATES free ones are compared whole.
+    When the best of them shares less than half of the longer of the two, the line's own other
+    side may lie further on (more long lines than that came or went before it): the free ones
+    after are then compared by LONG_PROBE characters at each end, and of those the one that
+    shares most there and the one nearest in length (lines of one format share their ends) are
+    compared whole. The probes of a pass together read at most as many characters as the lines of
+    the run have, so the cost stays linear in the diff. There are two passes: first only a line
+    that shares that half with its best takes it, then the rest take theirs in order, so a long
+    line that came or went does not take the other side of an edited line after it. A long line
+    left over is read against the line at its place in the other run, when that one is free."""
     runs = ([at for at in run if _long(lines[at])] for run in (removed, added))
     (few, free), found = sorted(runs, key=len), {}
-    between = "characters between the first and the last difference"
 
     def nearest(text, probes):
         """(the free line `text` shares most with, what the two share, whether that is at least
@@ -437,40 +402,34 @@ def _read_against(lines, removed, added):
         for at in few:
             if at in found:
                 continue
-            text = lines[at][1:]
-            best, (before, after), half, probes = nearest(text, probes)
+            best, ends, half, probes = nearest(lines[at][1:], probes)
             if sure and not half:
                 continue
             free.remove(best)
-            if text == lines[best][1:] and REPLACED in text:
-                before, after, what = 0, 0, "characters that may differ in bytes"
-            else:
-                what = between
-            found[at] = (before, after, what, len(lines[best]) - 1 - before - after)
-            found[best] = (before, after, what, len(text) - before - after)
+            found[at] = found[best] = ends
     taken, left = set(found), set(free)
     for run, other in ((removed, added), (added, removed)):
         for place, at in enumerate(run):
             if at in left and place < len(other) and other[place] not in taken:
                 taken.add(other[place])
-                found[at] = (*_ends(lines[at][1:], lines[other[place]][1:]), between)
+                found[at] = _ends(lines[at][1:], lines[other[place]][1:])
     return found
 
 
 def _shorten(chunk):
-    """(text, lines, hidden): one file's diff as a reviewer can read it (#426). A line of a hunk
-    longer than LONG_LINE (one line of a bundle or of minified output is megabytes) is shown by
-    what changed in it (`_changed`): a removed line and the added line it is read against
-    (`_read_against`) lose the start and the end they share, and a context line keeps its start.
-    That leaves out unchanged text only, and all of the change is shown, but for a changed part
-    that no packet could hold with the one of its other side, which is cut. Each omission is a
-    marker with its count that says what the text is. `lines` were shortened, and `hidden`
-    characters of them that are not unchanged are not shown. Every other line, and a diff
-    without a long line, is returned as it was."""
+    """(text, lines): one file's diff as a reviewer can read it (#426), and how many of its lines
+    were shortened. Only unchanged text is ever left out, and only of a line of a hunk longer than
+    LONG_LINE (one line of a bundle or of minified output is megabytes), each time as a marker
+    with its count. A removed line and the added line it is read against (`_read_against`) lose
+    the start and the end they share beyond LONG_CONTEXT characters, and a context line keeps
+    its first LONG_HEAD. What changed is never cut here: all that lies between the first and the
+    last difference of a pair is shown, and so is all of a line with no other side. A diff that is
+    too large with that is batched and cut as any diff. Every other line, and a diff without a
+    long line, is returned as it was."""
     lines = chunk.split("\n")
     if not any(map(_long, lines)):
-        return chunk, 0, 0
-    out, cut, hidden, hunk, i = [], 0, 0, False, 0
+        return chunk, 0
+    out, cut, hunk, i = [], 0, False, 0
     while i < len(lines):
         line = lines[i]
         if line.startswith("@@"):
@@ -483,8 +442,7 @@ def _shorten(chunk):
             continue
         if line[0] == " ":
             if _long(line):
-                rest, _ = _counted(line[1 + LONG_HEAD :], "unchanged characters")
-                line = line[: 1 + LONG_HEAD] + rest
+                line = line[: 1 + LONG_HEAD] + _left_out(line[1 + LONG_HEAD :])
                 cut += 1
             out.append(line)
             i += 1
@@ -497,28 +455,25 @@ def _shorten(chunk):
                 if lines[i][0] == sign:
                     run.append(i)
                 i += 1
-        against, shown = _read_against(lines, removed, added), {}
-        for at in removed + added:
-            if not _long(lines[at]):
-                continue
-            text = lines[at][1:]
-            new, lost = _changed(text, *against.get(at, ()))
-            if new != text:
-                shown[at] = lines[at][0] + new
-                cut += 1
-                hidden += lost
-        out += [shown.get(at, lines[at]) for at in range(start, i)]
-    return "\n".join(out), cut, hidden
+        against = _read_against(lines, removed, added)
+        for at in range(start, i):
+            sign, text = lines[at][:1], lines[at][1:]
+            before, after = against.get(at, (0, 0))
+            first, last = max(0, before - LONG_CONTEXT), len(text) - max(0, after - LONG_CONTEXT)
+            shown = sign + _left_out(text[:first]) + text[first:last] + _left_out(text[last:])
+            cut += shown != lines[at]
+            out.append(shown)
+    return "\n".join(out), cut
 
 
 def review_diff(repo, base, commit, limit=DIFF_LIMIT):
     """(text, complete): the diff a reviewer reads, prioritized production-first. Lockfiles and
     generated/snapshot files are summarized, not shown, so they cannot crowd the code out, and a
-    line too long to read is shown by what changed in it (`_shorten`); `complete` is False when
+    line too long to read is shown without unchanged text (`_shorten`); `complete` is False when
     the rest still exceeds `limit`."""
     files, moved = review_files(repo, base, commit)
     ordered, locks, generated = _partition_review_files(files)
-    chunks = [_shorten(_file_diff(repo, base, commit, f, moved))[0] for f in ordered]
+    chunks = [_file_diff(repo, base, commit, f, moved)[0] for f in ordered]
     text = "".join(chunks) + _summary_tail(repo, base, commit, locks, generated)
     if len(text) <= limit:
         return text, True
@@ -535,44 +490,31 @@ def review_diff_batches(
     start with a summary of the whole diff, which `what` names; it takes at most a quarter of a
     batch, so a diff of very many files still leaves the room to the code. A `size` dict is filled
     with what the batches hold of the diff (#419): its `chars` uncut, and the files `truncated` or
-    `omitted` (in no batch). Lines too long to read are shortened first (`_shorten`, #426), which
-    is no cut: `size` then also has the `long_lines` shortened in each path of a batch and the
-    `long_hidden` characters of them not shown that changed or lie between the changes of a line.
+    `omitted` (in no batch). Unchanged text is left out of lines too long to read first
+    (`_shorten`, #426), which is no cut: `size` then also has the `long_lines` shortened so in
+    each path of a batch.
     """
     files, moved = review_files(repo, base, commit)
     ordered, locks, generated = _partition_review_files(files)
     tail = _summary_tail(repo, base, commit, locks, generated)
-    shown = [_shorten(_file_diff(repo, base, commit, f, moved)) for f in ordered]
-    chunks, header = [text for text, _, _ in shown], ""
-    if sum(map(len, chunks)) + len(tail) > limit:
-        overview = stat_summary(repo, base, commit, limit // 4)
-        header = f"Whole {what} summary:\n{overview}\n\n" if overview else ""
-    batches, held, complete = _batches(ordered, chunks, tail, header, limit, max_batches)
-    sent = {path for paths, _ in batches for path in paths}
-    long = {
-        path: (cut, lost)
-        for path, (_, cut, lost) in zip(ordered, shown, strict=True)
-        if cut and path in sent
-    }
-    if long:
-        held.update(
-            long_lines={path: cut for path, (cut, _) in long.items()},
-            long_hidden=sum(lost for _, lost in long.values()),
-        )
-    if size is not None:
-        for key in ("long_lines", "long_hidden"):  # of an earlier diff, in a dict used again
-            size.pop(key, None)
-        size.update(held)
-    return batches, complete
+    shown = [_file_diff(repo, base, commit, f, moved) for f in ordered]
+    per_file = [(f, chunk) for f, (chunk, _) in zip(ordered, shown, strict=True)]
+    full = "".join(chunk for _, chunk in per_file) + tail
+    size = {} if size is None else size
+    size.pop("long_lines", None)  # of an earlier diff, in a dict used again
+    size.update(chars=len(full), truncated=0, omitted=0)
 
+    def held(batches, complete):
+        sent = {path for paths, _ in batches for path in paths}
+        long = {f: cut for f, (_, cut) in zip(ordered, shown, strict=True) if cut and f in sent}
+        if long:
+            size["long_lines"] = long
+        return batches, complete
 
-def _batches(ordered, chunks, tail, header, limit, max_batches):
-    """(batches, what they hold of the diff, complete) for `review_diff_batches`."""
-    per_file = list(zip(ordered, chunks, strict=True))
-    full = "".join(chunks) + tail
-    size = dict(chars=len(full), truncated=0, omitted=0)
     if len(full) <= limit:
-        return [(ordered, full)], size, True
+        return held([(ordered, full)], True)
+    overview = stat_summary(repo, base, commit, limit // 4)
+    header = f"Whole {what} summary:\n{overview}\n\n" if overview else ""
     batches, complete = [], True
     cur_paths, cur_chunks, cur_len = [], [], len(header)
     for idx, (path, chunk) in enumerate(per_file):
@@ -603,7 +545,7 @@ def _batches(ordered, chunks, tail, header, limit, max_batches):
     elif cur_paths:
         complete = False
     size["omitted"] = len(per_file) - sum(len(paths) for paths, _ in batches)
-    return batches or [([], tail)], size, complete
+    return held(batches or [([], tail)], complete)
 
 
 def diff(repo, base, commit, limit=60000):
