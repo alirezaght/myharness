@@ -938,7 +938,11 @@ class Run:
             for failed in replies:
                 if isinstance(failed, Stop):
                     self.note(Stop("reviewer_failed", failed.detail[:300]))
+        # The change was whole only without unchanged text of long lines. With no verdict on it,
+        # the next review is given the change again, as after the cut that it was before #426.
+        unanswered = "diff_long_lines" in given
         if all(isinstance(reply, Stop) for reply in replies):
+            self.review_partial = self.review_partial or unanswered
             self.stage("review", started, verdict=None, findings=0, **given)
             self.progress.outcome(f"review: the reviewer failed ({replies[0].detail[:60]})")
             return None, []
@@ -980,7 +984,7 @@ class Run:
             verdict = None
             findings = [] if len(verdicts) == 1 else findings
             # One of several batches without a verdict is a part of the change not reviewed.
-            self.review_partial = self.review_partial or len(verdicts) > 1
+            self.review_partial = self.review_partial or len(verdicts) > 1 or unanswered
         elif any(v == "REQUEST_CHANGES" for v in verdicts):
             verdict = "REQUEST_CHANGES"
         else:
