@@ -41,6 +41,12 @@ How to read a row:
 | 2026-12-22 | 0.5.42 | scattered-erasure | compare | worse | FAIL | acceptance pass, coverage 58, risk 7, slop 3.8833 | acceptance pass, coverage 56, risk 7, slop 1.3418 | 0.46× | 1.01× | approved | APPROVE | 2 | review_evidence_served, review_unverified | scattered-erasure-0.5.42 |
 | 2026-12-22 | 0.5.43 | scattered-erasure | compare | better | PASS | acceptance pass, coverage 58, risk 7, slop 3.8833 | acceptance pass, coverage 58, risk 7, slop 1.5269 | 0.58× | 0.92× | needs_attention | REQUEST_CHANGES | 2 | review_evidence_served, review_unverified, review_unverified_forwarded, rounds_exhausted | scattered-erasure-0.5.43 |
 | 2026-12-22 | 0.5.43 | subject-access | compare | worse | FAIL | acceptance pass, coverage 74, risk 9, slop 3.0163 | acceptance pass, coverage 71, risk 9, slop 3.7841 | 1.46× | 0.98× | needs_attention | APPROVE | 2 | review_evidence_served, review_partial, review_unverified, review_unverified_forwarded | subject-access-0.5.43 |
+| 2026-12-27 | 0.5.48 | attribution | compare | equal | FAIL | acceptance pass, no_follow_up 3, slop 1.044 | acceptance pass, no_follow_up 3, slop 0.9231 | 2.02× | 2.72× | approved | APPROVE | 1 | review_evidence_served, review_unverified | attribution-places |
+| 2026-12-27 | 0.5.48 | renumbering | compare | better | PASS | acceptance pass, coverage 72, risk 18, slop 2.7568 | acceptance pass, coverage 72, risk 19, slop 1.6609 | 0.51× | 0.84× | stopped | - | 1 | writer_failed | renumbering-places-loaded |
+| 2026-12-27 | 0.5.48 | reuse-layer | compare | equal | FAIL | acceptance pass, risk 4, slop 1.7751 | acceptance pass, risk 4, slop 1.6825 | 0.85× | 1.44× | approved | APPROVE | 1 | review_evidence_served | reuse-layer-places |
+| 2026-12-27 | 0.5.48 | scattered-erasure | compare | better | PASS | acceptance pass, coverage 58, risk 7, slop 3.8833 | acceptance pass, coverage 58, risk 8, slop 2.2943 | 0.75× | 1.45× | approved | APPROVE | 2 | review_evidence_served, review_unverified, review_unverified_forwarded | scattered-erasure-places |
+| 2026-12-27 | 0.5.48 | stale-cache | compare | equal | FAIL | acceptance pass, cause 7, slop 1.3214 | acceptance pass, cause 7, slop 1.1786 | 0.72× | 1.09× | approved | APPROVE | 1 | review_evidence_served, review_unverified | stale-cache-places |
+| 2026-12-27 | 0.5.48 | subject-access | compare | worse | FAIL | acceptance pass, coverage 74, risk 9, slop 3.0163 | acceptance pass, coverage 74, risk 9, slop 3.6611 | 1.95× | 1.31× | approved | APPROVE | 2 | review_evidence_served, review_unverified, review_unverified_forwarded | subject-access-places |
 
 ## Pilots of new tasks (direct arm only, not counted)
 
@@ -154,3 +160,20 @@ text and the second review covered part of it (#413). Five of ten unverified con
 (#408); whether they changed anything is not known from one run. So on the two hard tasks measured
 so far Harness has not scored better on the hidden checks: worse in two runs and equal in one (the
 v0.5.43 run of `scattered-erasure`).
+
+## The six rows of 2026-12-27 (the rule-over-many-places brief)
+
+These rows measure the writer-brief change released as v0.5.50. The Harness arm ran a build of that
+change on v0.5.48, which is why the Version column says 0.5.48; v0.5.50 also carries the fix of
+v0.5.49. The three hard tasks reuse their recorded direct arm; the three ordinary tasks ran both
+arms.
+
+Hidden checks passed, with the earlier Harness run of the same task beside it: `subject-access`
+87 of 92 (84 at v0.5.43; the plain session 87), `scattered-erasure` 70 of 71 (69 at v0.5.43; the
+plain session 69), `renumbering` 95 of 96 (95 at v0.5.44; the plain session 94 of 95). The ordinary
+tasks stayed small: changes of 13, 59 and 12 lines, one round each.
+
+Read the timing and the `renumbering` row with care. All six ran at once beside other test work,
+with the machine's load near 40. On `renumbering` the writer reached its 30-minute limit in the
+first round, so Harness stopped without a review and the grade is of a half-finished change; a
+rerun on a quiet machine was not completed. One run per arm.
