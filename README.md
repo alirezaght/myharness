@@ -167,7 +167,10 @@ release changed can be read on each side of it; the memory rows are not runs and
   change there, reusing existing code and keeping responsibilities cohesive within existing module
   boundaries (pragmatic SOLID, no speculative abstractions; repo-specific methodologies stay in
   the repository's own `AGENTS.md` / `CLAUDE.md`). It ends with a `CHANGE` block: the cause (or
-  place), the owner, the change and the code it reuses.
+  place), the owner, the change and the code it reuses. When the request states a rule that must
+  hold wherever something is kept, the smallest change is the one under which the rule holds at
+  every such place: the writer lists those places before editing and reports them under
+  `PLACES`, which the reviewer sees.
 - **Scoped checks & model-free signals:** Harness captures the change on a private Git ref (never
   rewriting your checkout) and runs scoped tests on a frozen copy (linking top-level and nested
   `node_modules`/`.venv`, classifying missing test tooling as advisory). The copy is a throwaway

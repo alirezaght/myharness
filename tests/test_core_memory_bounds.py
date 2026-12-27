@@ -107,6 +107,26 @@ def test_a_files_rows_stay_at_the_cap_and_every_developer_decision_survives(repo
     assert held(store, "cart.py") == ["Change cart.", "cart r1", "cart r2"]
 
 
+def test_a_long_list_of_places_is_cut_before_any_other_field_of_the_account(repo):
+    from harness.core import parsing
+
+    account = parsing.analysis(
+        "CHANGE:\n- PLACE: shop.py\n- OWNER: the shop\n- CHANGE: erase in each store\n"
+        "- REUSE: `erase()`\n- PLACES:\n"
+        + "".join(f"  - store {n}: the rows of the person are deleted\n" for n in range(60))
+        + "- CHOICE: the owner-side fix\n- OPTIONS: the owner or a flag"
+    )
+    store = Store(repo)
+    run(store, repo, "erasure", account=account)
+    row = held(store)[-1]
+    # the row is cut at its limit, and the cut falls in the list: the fields of the change stay
+    assert len(row) == 600 and row.startswith("CHANGE block: PLACE: shop.py\nOWNER: the shop\n")
+    assert (
+        "\nCHANGE: erase in each store\nREUSE: `erase()`\nCHOICE: the owner-side fix\n"
+        "OPTIONS: the owner or a flag\nPLACES: - store 0: the rows of the person are deleted - "
+    ) in row
+
+
 def test_under_pressure_resolved_findings_go_first_then_changes_and_accounts_then_open_findings(
     repo, monkeypatch
 ):

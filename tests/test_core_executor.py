@@ -54,6 +54,9 @@ FAKE = textwrap.dedent(f'''\
             reply = "Done.\\nTEST_COMMAND: no-such-launcher-3.14 -m pytest -q"
         if os.environ.get("FAKE_ANSWER") and len(writes) > 1:
             reply += "\\nANSWER 1: " + os.environ["FAKE_ANSWER"]
+        # FAKE_CHANGE: the CHANGE block lines each writer turn adds to its reply, in order
+        if block := json.loads(os.environ.get("FAKE_CHANGE", "[]"))[len(writes) - 1:len(writes)]:
+            reply += "\\n" + block[0]
         if scenario.startswith("flag"):
             # Round 1 settles the server's state through a new flag the client sends; round 2
             # makes the server settle on its own.
@@ -1148,6 +1151,50 @@ def test_a_defect_without_order_or_timing_gets_no_ordering_analysis(request_text
     assert "A risk you can name in code you may change is yours to fix in this change" in flat
 
 
+# The wording measured in #404, as the writer reads it (line breaks in the brief are layout).
+PLACES_RULE = (
+    "When the request states a rule that must hold wherever something is kept or shown "
+    "(everything, every place, whatever shape, existing data), the smallest change is the "
+    "smallest one under which the rule holds at every such place: a place or a case left out is "
+    "unfinished, not smaller. Before your first edit, list each place the rule reaches (every "
+    "store, field and format that holds or carries it, copies included, and what earlier versions "
+    "wrote if existing data must keep working) and what the rule requires there. Leave a place "
+    "out only where the request, or a document it names, says so in its own words. Handling older "
+    "data that the request says must keep working is requested, not a legacy path. For such a "
+    "rule, test each kind of place, not the rule once, and test with what is most likely to break "
+    "it: data your own code did not write, values that contain one another, and entries that "
+    "belong to someone else."
+)
+PLACES_FIELD = (
+    "For a rule over many places, add `- PLACES:` with each place the rule reaches and how the "
+    "change meets it there, then each place you left out and the sentence that says it may be."
+)
+
+
+@pytest.mark.parametrize(
+    "request_text, defect",
+    [("Add clamp(x).", False), ("Fix the defect: fee(11) returns 0.", True), (DEFECT, True)],
+)
+def test_every_brief_says_a_rule_over_many_places_is_not_smaller_with_places_left_out(
+    request_text, defect
+):
+    from harness.core.executor import brief
+
+    flat = " ".join(brief(request_text, "", defect=defect).split())
+    # the rule sits with the smallest-change rules, so "smallest" is read with it
+    assert (
+        flat.index("edits to files the change does not need.")
+        < flat.index(PLACES_RULE)
+        < flat.index("Follow the code's existing patterns")
+    )
+    # and the list of places is a field of the CHANGE block, after the fields every change has
+    assert (
+        flat.index("- REUSE: the existing code it uses instead of adding")
+        < flat.index(PLACES_FIELD)
+        < flat.index("For a meaningful branch")
+    )
+
+
 def test_a_reply_without_a_change_block_still_runs(repo, monkeypatch):
     monkeypatch.setenv("FAKE_SCENARIO", "strong")  # the fake writer gives no CHANGE block
     store, task, run = execute(repo)
@@ -1197,6 +1244,88 @@ def test_the_change_block_is_read_in_any_markdown(reply, expected, outside):
     if expected is not None:
         assert analysis(reply) == expected
     assert out_of_scope(reply) == outside
+
+
+@pytest.mark.parametrize(
+    "places, kept",
+    [
+        (  # the layout that lost the list in #404: a bare label, then nested bullets
+            "- PLACES:\n  - users table: row deleted\n  - audit log: entries rewritten",
+            "- users table: row deleted - audit log: entries rewritten",
+        ),
+        (
+            "- PLACES: users table: row deleted; audit log: entries rewritten",
+            "users table: row deleted; audit log: entries rewritten",
+        ),
+        (
+            "3. PLACES:\n   1. users table: row deleted\n   2. audit log: entries rewritten",
+            "1. users table: row deleted 2. audit log: entries rewritten",
+        ),
+        (
+            "**PLACES:**\n- **users table**: row deleted\n- **audit log**: entries rewritten",
+            "- users table: row deleted - audit log: entries rewritten",
+        ),
+        (
+            "* __PLACES__:\n\t* users table: row deleted\n\t  in one statement",
+            "* users table: row deleted in one statement",
+        ),
+    ],
+)
+def test_a_value_that_starts_below_its_label_is_kept_with_its_items(places, kept):
+    from harness.core.executor import analysis
+
+    reply = f"CHANGE:\n- OWNER: the store\n{places}\n- REUSE: `erase()`\n1. CHOICE: owner-side"
+    assert analysis(reply + "\nTEST_COMMAND: pytest") == (
+        f"OWNER: the store\nREUSE: `erase()`\nCHOICE: owner-side\nPLACES: {kept}"
+    )
+    # any field may be written this way, not only the list of places
+    assert analysis(reply.replace("PLACES", "OPTIONS")).endswith(f"\nOPTIONS: {kept}")
+
+
+def test_a_nested_item_that_starts_with_a_field_name_stays_in_its_field():
+    from harness.core.executor import analysis
+
+    block = (
+        "CHANGE:\n- OWNER: the store\n- CHANGE: erase in each store\n- PLACES:\n"
+        "  - CHANGE: the change log, entries rewritten\n  - OWNER: the owner column, cleared\n"
+        "- REUSE: `erase()`"
+    )
+    # nesting decides: indented deeper than `- PLACES:`, the two lines are its items
+    assert analysis(block) == (
+        "OWNER: the store\nCHANGE: erase in each store\nREUSE: `erase()`\n"
+        "PLACES: - CHANGE: the change log, entries rewritten - OWNER: the owner column, cleared"
+    )
+    # written at the block's own indent, a line that starts with a field name is that field
+    assert analysis(block.replace("\n  - ", "\n- ")) == (
+        "OWNER: the owner column, cleared\nCHANGE: the change log, entries rewritten\n"
+        "REUSE: `erase()`"
+    )
+    # except under `CHANGE:`, the header's name: the block's fields may be nested below it
+    for header in ("- CHANGE:", "CHANGE: the erasure"):
+        nested = analysis(f"{header}\n  - CAUSE: a copy is kept\n  - OWNER: the store")
+        assert nested.startswith("CAUSE: a copy is kept\nOWNER: the store")
+
+
+def test_a_value_below_its_label_keeps_the_older_rules_of_the_block():
+    from harness.core import review
+    from harness.core.executor import analysis
+
+    # a bare `CHANGE:` header is not a value, and neither is prose under it or an empty list
+    assert analysis("CHANGE:\n- CAUSE: a copy is kept") == "CAUSE: a copy is kept"
+    assert analysis("CHANGE:\nHere is what I did.\n- OWNER: the store") == "OWNER: the store"
+    assert analysis("- PLACES:\n- OWNER: the store\n- PLACES:") == "OWNER: the store"
+    # a field stops at the next field label, the lines that follow the block, or a blank line
+    for end in ("- REUSE: `erase()`", "OUT_OF_SCOPE: the archive", "  BLOCKED_INPUT: the schema"):
+        reply = f"- OWNER: the store\n- PLACES:\n  - users table: row deleted\n{end}"
+        assert "PLACES: - users table: row deleted" in analysis(reply).splitlines(), end
+    for end in ("TEST_COMMAND: pytest", 'FLOW: {"kind":"branch"}', ""):
+        reply = f"- OWNER: the store\n- PLACES:\n  - users table: row deleted\n{end}\n  - x"
+        assert analysis(reply) == "OWNER: the store\nPLACES: - users table: row deleted", end
+    # one matched field alone is not a CHANGE block, however many lines it has
+    alone = analysis("PLACES:\n- users table: row deleted\n- audit log: entries rewritten")
+    assert alone == "PLACES: - users table: row deleted - audit log: entries rewritten"
+    assert not review.has_change_block(alone)
+    assert review.packet("Erase a person.", "diff", analysis=alone).count("no CHANGE block") == 1
 
 
 def test_a_stopped_task_runs_again_without_an_amendment(repo, monkeypatch):
@@ -1321,6 +1450,43 @@ def test_a_risk_finding_gets_its_correction_round_and_a_re_review(repo, monkeypa
     assert "cut_skipped" not in {n["code"] for n in result["notes"]}
     writers = [c for c in calls(repo) if c["role"] == "writer"]
     assert "OUT_OF_SCOPE" not in writers[1]["prompt"], "no out-of-scope line without a proposal"
+
+
+def test_a_nested_list_of_places_reaches_the_reviewer_and_the_receipt(repo, monkeypatch):
+    # #404: the writer lists the places as bullets under a bare `- PLACES:`, and the correction
+    # restates CHANGE only.
+    monkeypatch.setenv("FAKE_SCENARIO", "strong")
+    monkeypatch.setenv("FAKE_REVIEW", "risk")
+    first = (
+        "CHANGE:\n- PLACE: calc.py\n- OWNER: fee\n- CHANGE: one rule in fee\n- PLACES:\n"
+        "  - calc.py `fee`: values above 10 cost 5\n"
+        '  - CHANGE: the change log is left out ("the log keeps what was charged")\n'
+        "- REUSE: none"
+    )
+    monkeypatch.setenv("FAKE_CHANGE", json.dumps([first, "- CHANGE: the fee is read once"]))
+    store, task, run = execute(repo)
+    result = run.execute()
+    assert result["status"] == "approved" and result["rounds"] == 2
+    writers = [c for c in calls(repo) if c["role"] == "writer"]
+    assert PLACES_RULE in " ".join(writers[0]["prompt"].split())
+    assert PLACES_FIELD in " ".join(writers[0]["prompt"].split())
+    places = (
+        "PLACES: - calc.py `fee`: values above 10 cost 5 - CHANGE: the change log is left out "
+        '("the log keeps what was charged")'
+    )
+
+    def block(prompt):
+        return prompt.split("## The writer's CHANGE block\n<harness-data>\n")[1].split("\n</")[0]
+
+    reviewers = [c for c in calls(repo) if c["role"] == "reviewer"]
+    assert block(reviewers[0]["prompt"]) == (
+        f"PLACE: calc.py\nOWNER: fee\nCHANGE: one rule in fee\nREUSE: none\n{places}"
+    )
+    # the correction did not restate the places: the re-review and the receipt still hold them
+    after = f"PLACE: calc.py\nOWNER: fee\nCHANGE: the fee is read once\nREUSE: none\n{places}"
+    assert block(reviewers[1]["prompt"]) == after
+    assert result["root_cause"] == after
+    assert json.loads((store.folder(task) / "result.json").read_text())["root_cause"] == after
 
 
 def test_a_change_whose_first_review_gave_no_answer_gets_the_full_review(repo, monkeypatch):
@@ -1834,6 +2000,24 @@ def test_a_correction_restates_only_the_change_block_lines_that_changed():
     # a value may itself hold ": "
     assert "CHANGE: claim: one UPDATE" in merged(first, "CHANGE: claim: one UPDATE")
     assert merged("", "") == ""
+
+
+def test_a_correction_keeps_the_list_of_places_until_it_restates_it():
+    from harness.core.executor import analysis, merged
+
+    places = "- PLACES:\n  - users table: row deleted\n  - audit log: entries rewritten"
+    first = analysis(f"CHANGE:\n- OWNER: the store\n- CHANGE: erase in each store\n{places}")
+    # the correction restates CHANGE only: the places of round 1 stay, items and all
+    assert merged(first, analysis("- CHANGE: erase in one transaction")) == (
+        "OWNER: the store\nCHANGE: erase in one transaction\n"
+        "PLACES: - users table: row deleted - audit log: entries rewritten"
+    )
+    # restated, the new list replaces the old one whole
+    again = analysis(f"- CHANGE: erase the cache too\n{places}\n  - cache: key dropped")
+    assert merged(first, again) == (
+        "OWNER: the store\nCHANGE: erase the cache too\n"
+        "PLACES: - users table: row deleted - audit log: entries rewritten - cache: key dropped"
+    )
 
 
 # -- live progress (#318) ---------------------------------------------------------------------------

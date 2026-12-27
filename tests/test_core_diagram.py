@@ -476,6 +476,22 @@ def test_behavior_examples_are_optional_and_validate_the_captured_source(tmp_pat
         assert diagram.explanation("FLOW: " + raw, repo, "HEAD") is None
 
 
+def test_a_list_of_places_is_one_field_of_the_change_the_views_read():
+    from harness.core import parsing
+
+    account = parsing.analysis(
+        "CHANGE:\n- OWNER: the store\n- CHANGE: erase in each store\n- PLACES:\n"
+        "  - CHANGE: the change log, entries rewritten\n  - users table: row deleted\n"
+    )
+    places = "- CHANGE: the change log, entries rewritten - users table: row deleted"
+    change = dict(OWNER="the store", CHANGE="erase in each store", PLACES=places)
+    assert diagram._parse_change(account) == change
+    assert progress.result_summary(dict(root_cause=account))["change"] == change
+    # the explanation still names the change itself, not an item of the list
+    sol = diagram.solution({}, dict(root_cause=account, files=["store.py"]))
+    assert sol["fix"] == "erase in each store" and sol["owner"] == "the store"
+
+
 def test_damaged_saved_examples_fall_back_to_the_change_and_available_paths():
     data = dict(
         flow=dict(kind="branch", input="Retry", rule="Check key", cases=[["Missing"]]),

@@ -18,6 +18,16 @@ code that does nothing; a new helper or layer where an existing one would do; ch
 that cannot happen; unrequested fallback or legacy paths, or superseded code left behind;
 comments or docs that restate the code; tests that mirror the implementation; edits to files
 the change does not need.
+When the request states a rule that must hold wherever something is kept or shown (everything,
+every place, whatever shape, existing data), the smallest change is the smallest one under which
+the rule holds at every such place: a place or a case left out is unfinished, not smaller. Before
+your first edit, list each place the rule reaches (every store, field and format that holds or
+carries it, copies included, and what earlier versions wrote if existing data must keep working)
+and what the rule requires there. Leave a place out only where the request, or a document it
+names, says so in its own words. Handling older data that the request says must keep working is
+requested, not a legacy path. For such a rule, test each kind of place, not the rule once, and
+test with what is most likely to break it: data your own code did not write, values that contain
+one another, and entries that belong to someone else.
 Follow the code's existing patterns and names unless an existing pattern itself causes the defect
 or a clarified design decision replaces it. Validate untrusted input at the boundary and keep
 the existing auth, secret and injection guards. Make no query, network or paid call per item where
@@ -34,6 +44,8 @@ CHANGE:
 - OWNER: {owner}{fields}
 - CHANGE: the smallest change, in one or two lines
 - REUSE: the existing code it uses instead of adding
+For a rule over many places, add `- PLACES:` with each place the rule reaches and how the change
+meets it there, then each place you left out and the sentence that says it may be.
 For a meaningful branch, sequence or state change, add one compact JSON line before TEST_COMMAND.
 Use a concrete input, the decision in one sentence, and up to four outcome pairs. Omit FLOW for
 a simple edit. Optional fields are question, answer, changed, same, tradeoff and refs

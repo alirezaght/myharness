@@ -16,17 +16,14 @@ FIELDS = (
     "CHOICE",
     "ORDERS",
     "OPTIONS",
+    # Last: the one field that is a list, so a text cut by length loses places, not other fields.
+    "PLACES",
 )
 # `- OWNER: …`, `1. OWNER: …`, `**OWNER:** …` and `- **OWNER**: …` all count.
 _LABEL = r"^[ \t]*(?:[-*+]|\d+[.)])?[ \t]*(?:\*\*|__)?(%s)(?:\*\*|__)?[ \t]*:(?:\*\*|__)?[ \t]*"
-ANALYSIS = re.compile(
-    _LABEL % "|".join(FIELDS)
-    + r"(.+(?:\n(?!"
-    + _LABEL.replace("(%s)", "(?:%s)")
-    % ("|".join(FIELDS) + "|OUT_OF_SCOPE|BLOCKED_INPUT|TEST_COMMAND|FLOW")
-    + r"|[ \t]*$).+)*)",
-    re.MULTILINE,
-)
+ANALYSIS = re.compile(_LABEL % "|".join(FIELDS))  # a field's label; its value follows
+_ENDS = re.compile(_LABEL % "OUT_OF_SCOPE|BLOCKED_INPUT|TEST_COMMAND|FLOW")
+_ITEM = re.compile(r"[ \t]*(?:[-*+]|\d+[.)])[ \t]")
 OUT_OF_SCOPE = re.compile(_LABEL % "OUT_OF_SCOPE" + r"(.+?)[ \t]*$", re.MULTILINE)
 BLOCKED_INPUT = re.compile(_LABEL % "BLOCKED_INPUT" + r"(.+?)[ \t]*$", re.MULTILINE)
 # What a writer session cannot fetch for itself: a `gh`/`curl`/`wget` call or a URL in the request.
@@ -40,10 +37,36 @@ NOT_A_PROPOSAL = re.compile(
 
 
 def analysis(reply):
-    """The writer's CHANGE block, in FIELDS order, one `KEY: value` per line; '' when none."""
+    """The writer's CHANGE block, in FIELDS order, one `KEY: value` per line; '' when none.
+    A value runs to the next field label, OUT_OF_SCOPE, BLOCKED_INPUT, TEST_COMMAND, FLOW or blank
+    line. Under a label with nothing after it, the value is the list below it (items, or lines
+    indented deeper). A line indented deeper than its field's label belongs to that field even
+    when it starts with a field name (an item `- CHANGE: …` under PLACES), except under CHANGE,
+    the name of the block's header, whose fields may be nested below it."""
+    found = []  # (key, the lines of its value), in the reply's order
+    depth = None  # the indent of the label of the field being read; None between fields
+    for line in (reply or "").expandtabs().splitlines():
+        if not line.strip() or _ENDS.match(line):
+            depth = None
+            continue
+        label = ANALYSIS.match(line)
+        indent = len(line) - len(line.lstrip())
+        if depth is not None:
+            key, value = found[-1]
+            if label:
+                more = indent > depth and key != "CHANGE"
+            else:
+                more = value or indent > depth or _ITEM.match(line)
+            if more:
+                value.append(line)
+                continue
+        depth = indent if label else None
+        if label:
+            rest = line[label.end() :].replace("**", "").strip()
+            found.append((label[1], [rest] if rest else []))
     fields = {}
-    for key, value in ANALYSIS.findall(reply or ""):
-        if value := " ".join(value.replace("**", "").split()):
+    for key, value in found:
+        if value := " ".join(" ".join(value).replace("**", "").split()):
             fields[key] = value  # a bare `CHANGE:` header is not a value
     return "\n".join(f"{k}: {fields[k]}" for k in FIELDS if k in fields)
 
