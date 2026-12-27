@@ -418,6 +418,7 @@ def change(r, before, after):
         # a statement of the change as it stands there, in part or whole
         "`set path = replace(path, ?, ?)` also rewrites a 7 inside 17",
         "`update replies set path` runs for every row",
+        "`(path, ?, ?)` binds one value twice",  # it begins after a word, and cuts none
     ],
 )
 def test_a_concern_that_quotes_what_the_change_touches_is_for_the_writer(repo, item):  # noqa: F811
@@ -446,6 +447,12 @@ def test_a_concern_that_quotes_what_the_change_touches_is_for_the_writer(repo, i
         "the migration `schema.sql` was not shown",
         "the caller in `billing.old` was not shown",
         "whether `os.path` handling on another system is right was not checked",
+        # or holds every part, but no line of it holds them together
+        "the `store.path` setting of the deployment was not shown",
+        "whether `pytest.args` are passed on by the CI job was not checked",
+        # a piece of a statement of the change that cuts a word at one end
+        "`_number = 7` is assigned twice",
+        "`ath = replace(pa` looks wrong",
     ],
 )
 def test_a_remark_that_quotes_nothing_of_the_change_stays_out(repo, remark):  # noqa: F811
@@ -512,7 +519,7 @@ STORED = "\n\ndef stored(number):\n    return number\n"  # the change's, with th
             {"test_calc.py": HELPER_TEST + "\n\ndef test_more():\n    assert stored() >= 0\n"},
             ["test_calc.py:1-13"],
         ),
-        (  # the change also adds tracked code of that name, and calls it
+        (  # the change also adds tracked code of that name, whole, and calls it
             {},
             {"calc.py": CALC + STORED + "\n\nSEEN = stored(1)\n", "test_calc.py": HELPER_TEST},
             ["test_calc.py:1-9"],
@@ -525,6 +532,114 @@ def test_the_helper_a_changed_test_calls_stands_for_its_name(repo, before, after
     text, served, refused = context.evidence(g, base, [item])
     assert re.findall(r"^- (\S+)$", text, re.M) == expected and served == [item]
     assert "return []" not in text and not refused
+
+
+ORDERS = "def make_order(n):\n    return n\n"
+FACTORY = "from orders import make_order as real\n\n\ndef make_order(n=1):\n    return real(n)\n"
+ORDER_TEST = "from factories import make_order\n\n\ndef test_one():\n    assert make_order() == 1\n"
+ORDER_TESTS = ORDER_TEST + "\n\ndef test_two():\n    assert make_order(2) == 2\n"
+
+
+@pytest.mark.parametrize(
+    ("edit", "item", "expected"),
+    [
+        # the change edits the tracked definition: it is the place, and no helper it left alone
+        (
+            {"orders.py": ORDERS.replace("return n", "return n + 0")},
+            "could not see `make_order()`: whether it rounds",
+            ["orders.py:1-2"],
+        ),
+        # it does not: the helper that its new test calls is the place
+        ({}, "could not see `make_order()`: whether it rounds", ["tests/factories.py:1-5"]),
+        # it edits a line of the tracked definition and the helper too: both, the tracked first
+        (
+            {
+                "orders.py": ORDERS.replace("return n", "return n + 0"),
+                "tests/factories.py": FACTORY.replace("n=1", "n=2"),
+            },
+            "could not confirm what `make_order()` returns after the edit",
+            ["orders.py:1-2", "tests/factories.py:1-5"],
+        ),
+        # it edits the helper alone: the helper, unless the item says which file it means
+        (
+            {"tests/factories.py": FACTORY.replace("n=1", "n=2")},
+            "could not confirm what `make_order()` returns after the edit",
+            ["tests/factories.py:1-5"],
+        ),
+        (
+            {"tests/factories.py": FACTORY.replace("n=1", "n=2")},
+            "could not see `make_order()` in orders.py",
+            ["orders.py:1-2", "tests/factories.py:1-5"],
+        ),
+    ],
+)
+def test_a_definition_the_change_edits_is_a_place_whatever_helper_has_its_name(
+    repo,  # noqa: F811
+    edit,
+    item,
+    expected,
+):
+    g, base = change(
+        repo,
+        {"orders.py": ORDERS, "tests/factories.py": FACTORY, "tests/test_orders.py": ORDER_TEST},
+        {"tests/test_orders.py": ORDER_TESTS, **edit},
+    )
+    text, served, refused = context.evidence(g, base, [item])
+    assert re.findall(r"^- (\S+)$", text, re.M) == expected and served == [item]
+
+
+def test_a_test_that_imports_tracked_code_calls_it_and_not_a_helper_beside_it(repo):  # noqa: F811
+    """`tests/helpers.py` has a `fee` of its own that nothing uses: the new test's `fee` is the
+    one it imports."""
+    test = "from calc import fee\n\n\ndef test_a():\n    assert fee(3) == 1\n"
+    g, base = change(
+        repo,
+        {
+            "calc.py": CALC,
+            "tests/helpers.py": "def fee():\n    return 'unrelated'\n",
+            "tests/test_calc.py": test,
+        },
+        {"tests/test_calc.py": test + "\n\ndef test_b():\n    assert fee(4) == 1\n"},
+    )
+    item = "could not see `fee()`"
+    text, served, refused = context.evidence(g, base, [item])
+    assert re.findall(r"^- (\S+)$", text, re.M) == ["calc.py:1-2"] and served == [item]
+
+
+SERVER = "function withServer(fn) {\n  return fn(1);\n}\nmodule.exports = { withServer };\n"
+SPEC = (
+    "const { withServer } = require('../lib/server');\ndescribe('server', function() {\n"
+    "  withServer(function(server) {\n    expect(server).toBe(2);\n  });\n});\n"
+)
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        {"lib/server.js": SERVER.replace("fn(1)", "fn(2)")},  # the change edits the definition
+        {"app.js": "const x = 2;\n"},  # or leaves it alone: it is the only one there is
+    ],
+)
+def test_what_only_the_line_patterns_call_a_helper_does_not_stand_for_tracked_code(
+    repo,  # noqa: F811
+    monkeypatch,
+    edit,
+):
+    """Without a parser for the language, a call that is handed a function reads as a
+    definition, and the new spec file calls `withServer` so. What only the line patterns found
+    is served after the function and not in its place; a helper that a parser found stands for
+    its name, as in the tests above."""
+    monkeypatch.setattr(context.polyglot, "_cached_parser", lambda lang: None)
+    g, base = change(
+        repo,
+        {"lib/server.js": SERVER, "app.js": "const x = 1;\n"},
+        {"spec/server.spec.js": SPEC, **edit},
+    )
+    assert g.helpers["withServer"] == [("spec/server.spec.js", 3, 6)], "read as a definition"
+    item = "could not see `withServer()`: whether it closes the server"
+    text, served, refused = context.evidence(g, base, [item])
+    assert re.findall(r"^- (\S+)$", text, re.M) == ["lib/server.js:1-4", "spec/server.spec.js:1-6"]
+    assert served == [item] and "return fn(" in text
 
 
 POOL = "async def acquire():\n    return object()\n\n\nasync def fetch(q):\n    yield q\n"
@@ -568,6 +683,7 @@ def test_a_call_or_a_document_of_the_change_defines_no_name(repo, item, expected
         # of two, neither is edited: the change only adds a line beside each
         ("whether the client's `session.low()` retries was not shown", []),
         ("could not see `both()`", []),  # of two, the change edits both: which one is not said
+        ("could not see `lone()`", []),  # of two, one is in a file of the change, and not edited
         ("could not see `Late.both()`", ["six.py:5-9"]),  # of two, the member of what is named
     ],
 )
@@ -579,8 +695,8 @@ def test_a_shared_name_is_the_definition_the_change_is_about(repo, item, expecte
         {
             "one.py": two.format("run", 1, 1),
             "two.py": two.format("run", 2, 2),
-            "three.py": "def top():\n    return 3\n",
-            "four.py": "def top():\n    return 4\n",
+            "three.py": "def top():\n    return 3\n\n\ndef lone():\n    return 3\n",
+            "four.py": "def top():\n    return 4\n\n\ndef lone():\n    return 4\n",
             "five.py": kind.format("Early", "pass", 5),
             "six.py": kind.format("Late", "pass", 6),
             "far.py": "def only():\n    return 5\n",
@@ -588,7 +704,7 @@ def test_a_shared_name_is_the_definition_the_change_is_about(repo, item, expecte
         },
         {
             "calc.py": "from one import run\n\n\ndef fee(x):\n    return run()\n",
-            "four.py": "def top():\n    return 44\n",
+            "four.py": "def top():\n    return 44\n\n\ndef lone():\n    return 4\n",
             "five.py": kind.format("Early", "LIMIT = 5", 55),
             "six.py": kind.format("Late", "LIMIT = 6", 66),
         },
@@ -681,6 +797,17 @@ def test_the_changed_lines_are_read_alike_under_any_hunk_setting_of_the_user(rep
     assert expected == [items[1], items[0]], "a3 is in no changed line"
     subprocess.run(["git", "config", "diff.interHunkContext", "3"], cwd=repo["repo"], check=True)
     assert context.named(g, base, [items]) == expected
+
+
+def test_a_name_in_lines_the_change_only_removes_is_quoted_too(repo):  # noqa: F811
+    """The hunk has no line on its new side: what it removed is still what the change touched."""
+    g, base = change(
+        repo,
+        {"calc.py": CALC + "\n\nlegacy_number = 7\n"},
+        {"calc.py": CALC},
+    )
+    items = ["readers of `legacy_number` may remain", "readers of `other_number` may remain"]
+    assert context.named(g, base, [items]) == items[:1]
 
 
 def test_a_large_change_is_read_once_for_what_the_concerns_quote(repo):  # noqa: F811

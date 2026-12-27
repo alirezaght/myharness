@@ -1515,7 +1515,7 @@ def _is_code(name, text):
 
 class _Change:
     """What the change from `base` to the capture touched, for placing what a review names (#425):
-    `lines` as `changed_lines` gives them, and the `text` of the lines it added or removed."""
+    `lines` as `changed_lines` gives them, and the `rows` it added or removed (`text` in one)."""
 
     def __init__(self, g, base):
         # one hunk per run of changed lines, whatever diff.interHunkContext says
@@ -1538,12 +1538,30 @@ class _Change:
                 old, n, new = int(m[1] or 1), int(m[2]), int(m[3] or 1)
                 if path:  # a pure deletion still touches the symbol around it
                     self.lines.setdefault(path, set()).update(range(n, n + max(new, 1)))
-        self.text = "\n".join(rows)
+        self.rows, self.text = rows, "\n".join(rows)
 
     @functools.cached_property
     def words(self):
         """Every whole word of the changed lines: read once, however large the change is."""
         return set(re.findall(r"\w+", self.text))
+
+    def together(self, words):
+        """Whether one changed line holds every one of `words` as a whole word."""
+        if len(words) < 2 or not self.words.issuperset(words):
+            return self.words.issuperset(words)
+        return any(
+            all(w in row for w in words) and set(re.findall(r"\w+", row)).issuperset(words)
+            for row in self.rows
+        )
+
+    def states(self, quoted):
+        """Whether `quoted` stands in one changed line as written, blanks apart, and whole: it
+        does not begin or end inside a word of that line."""
+        if quoted not in self.flat:
+            return False
+        left = r"(?<!\w)" if re.match(r"\w", quoted) else ""
+        right = r"(?!\w)" if re.search(r"\w$", quoted) else ""
+        return bool(re.search(left + re.escape(quoted) + right, self.flat))
 
     @functools.cached_property
     def flat(self):
@@ -1568,14 +1586,21 @@ def _helpers(g, path, name):
     return [h for h in found if h[0] in edges] or [h for h in found if g._reaches(path, h[0])]
 
 
-def _helper_places(g, name, change, shared):
+def _parsed(path):
+    """Whether a parser read `path` (Python's own, or tree-sitter's where it is installed), as
+    `Graph._facts` keys it. The line patterns that read the other files take a call that is
+    handed a function (`withServer(function(server) {`) for a definition."""
+    return path.endswith(".py") or polyglot.supports(path)
+
+
+def _helper_places(g, name, change, called):
     """[(path, line)] of the helpers named `name` that the change is about: the ones it adds or
-    edits, else the ones its changed tests call when tracked code has that name too (`shared`).
-    The graph holds no helper of a test file, so without them a call of the change to its own
-    helper reads as a call of whatever tracked code has that name (#425)."""
+    edits, else (`called`) the ones its changed tests call. The graph holds no helper of a test
+    file, so without them a call of the change to its own helper reads as a call of whatever
+    tracked code has that name (#425)."""
     found = g.helpers.get(name, ())
     hit = [h for h in found if _touched(change, *h)]
-    if found and shared and not hit:
+    if found and called and not hit:
         tests = [
             t
             for path in change.lines
@@ -1609,13 +1634,25 @@ def _in_change(g, path, n, lines):
     return n in hit or bool(inner and any(inner.line <= c <= inner.end for c in hit))
 
 
+def _edited_in_part(g, sym, change):
+    """Whether the change edits `sym` and leaves a line of it as it was: the diff of a
+    definition that it adds or rewrites whole shows all there is of it."""
+    hit = change.lines.get(sym.path, ())
+    edited = _in_change(g, sym.path, sym.line, change.lines)
+    return edited and not all(n in hit for n in range(sym.line, sym.end + 1))
+
+
 def _places(g, text, change, prose=True):
     """([(path, line)], {path never read: why}) for the code one unverified item names. A name
     written as code is the definition the item is about (#425), the first of these that there
     is: the member of what the item writes before it (`Owner.name`); the helper of a test file
-    that the change adds, edits or calls; the only tracked definition; of several, the one
-    whose own lines the change edits or calls, when that is one. So an unrelated symbol that
-    shares the name is not the place. `prose` also takes a word that is not written as code."""
+    that the change adds or edits, or that a changed test calls when the change edits no tracked
+    definition of the name; the only tracked definition; of several, the one whose own lines the
+    change edits or calls, when that is one. So an unrelated symbol that shares the name is not
+    the place. A helper stands beside the tracked definition, the tracked one first, and not
+    for it, in two cases: the change edits that definition in part, so its diff does not show
+    the rest; or only the line patterns found the helper, which may then be a call and no
+    definition. `prose` also takes a word that is not written as code."""
     places, refused, rest = [], {}, text
     words = re.findall(r"\b[A-Za-z_]\w{2,}\b", text)
     for ref, number in _REFERENCE.findall(text):
@@ -1644,19 +1681,23 @@ def _places(g, text, change, prose=True):
             continue
         owners = re.findall(rf"\b(\w+)\.{name}\b", rest)
         members = [s for s in defs if any(_member(g, s, owner) for owner in owners)]
+        own = []
         if members:
             defs = members
-        elif own := _helper_places(g, name, change, bool(defs)):
-            places += own
-            continue
+        else:
+            edited = any(_in_change(g, s.path, s.line, change.lines) for s in defs)
+            own = _helper_places(g, name, change, bool(defs) and not edited)
         if len(defs) > 1:
             defs = [
                 s
                 for s in defs
                 if _in_change(g, s.path, s.line, change.lines) or _used(g, s, change)
             ]
-        if len(defs) == 1:
+        # the change's own helper stands for the name, except beside a definition it edits in part
+        alone = own and all(_parsed(path) for path, _ in own)
+        if len(defs) == 1 and not (alone and not _edited_in_part(g, defs[0], change)):
             places.append((defs[0].path, defs[0].line))
+        places += own
     return list(dict.fromkeys(places)), refused
 
 
@@ -1675,21 +1716,22 @@ _QUOTE = 8  # the characters of a quoted statement that can be told from a chanc
 
 
 def _quotes_change(text, change):
-    """Whether `text` quotes as code something the change touches (#425): a token whose
-    dot-separated parts are all whole words of the lines it added or removed, or eight
-    characters or more that stand in one of those lines as written. Either must hold a word of
-    three characters or more that is not a keyword or a receiver, so `self`, `import` and
-    `schema.sql` (a file name, where the change only holds `sql`) quote nothing. A data
-    location (`table.column`) is such a token; no tracked file is. A plain word that the change
-    does hold, such as the name of a tool it imports, still counts."""
+    """Whether `text` quotes as code something the change touches (#425): a name that is a
+    whole word of the lines it added or removed, a dotted token whose parts are all whole words
+    of one of those lines, or eight characters or more that stand in one of them as written,
+    without cutting a word. Each must hold a word of three characters or more that is not a
+    keyword or a receiver, so `self`, `import`, `schema.sql` (a file name, where the change only
+    holds `sql`) and `os.path` (where it holds `os` in one line and `path` in another) quote
+    nothing. A data location (`table.column`) is such a token; no tracked file is. A plain word
+    that the change does hold, such as the name of a tool it imports, still counts."""
     for span in _SPAN.findall(text):
         token, flat = _TOKEN.fullmatch(span), " ".join(span.split())
         words = token[1].split(".") if token else re.findall(r"\w+", flat)
         if not any(len(w) > 2 and w.lower() not in _PLAIN for w in words):
             continue
-        if token and all(w in change.words for w in words):
+        if token and change.together(words):
             return True
-        if not token and len(flat) >= _QUOTE and flat in change.flat:
+        if not token and len(flat) >= _QUOTE and change.states(flat):
             return True
     return False
 
