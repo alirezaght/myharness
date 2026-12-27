@@ -809,16 +809,15 @@ class Run:
             )
             given.update({f"{name}_{key}": value for key, value in size.items()})
             if lines := size.get("long_lines"):  # reported, and no cut: see `capture._shorten`
-                hidden = size["long_hidden"]
+                if hidden := size["long_hidden"]:
+                    left_out = f"{hidden} {capture.LONG_HIDDEN}"
+                elif complete:
+                    left_out = "nothing of the change hidden (only unchanged text was left out)"
+                else:  # the diff was cut as well: this says nothing of the lines past a cut
+                    left_out = "only unchanged text left out of the ones shown"
                 detail = (
                     f"the {name}: {sum(lines.values())} line(s) over {capture.LONG_LINE} "
-                    "characters shortened, "
-                    + (
-                        f"{hidden} changed character(s) not shown"
-                        if hidden
-                        else "nothing of the change hidden (only unchanged text was left out)"
-                    )
-                    + ", in "
+                    f"characters shortened, {left_out}, in "
                     + ", ".join(f"{path} ({count})" for path, count in lines.items())
                 )
                 seen = Stop("review_long_lines", detail[:300])
