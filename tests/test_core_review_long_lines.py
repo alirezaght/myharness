@@ -13,9 +13,16 @@ import re
 import pytest
 from test_core_continue import harness  # noqa: F401 - `harness run` through the command line
 from test_core_executor import calls, execute, repo  # noqa: F401 - the stand-in CLI fixture
-from test_core_review_recheck import codes, corrected, correction, stages, tables  # noqa: F401
+from test_core_review_recheck import (  # noqa: F401
+    codes,
+    corrected,
+    correction,
+    says,
+    stages,
+    tables,
+)
 
-from harness.core import capture, review
+from harness.core import capture, hosts, review
 from harness.core.report import compact
 
 MARKER = re.compile(r"\[line shortened: (\d+) unchanged characters left out\]")
@@ -56,6 +63,22 @@ def write_round(folder, files, turn=1):
         path = folder / "rounds" / str(turn) / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
+
+
+def reviewers_in_process(monkeypatch, answer=lambda packet: says()):
+    """The packets that reviewers are given from here on, which they `answer` in the test's
+    process, as in the suite's other tests of a diff in several batches: the stand-in CLI's record
+    of its calls is not safe when several of it run at once. The writer stays the stand-in CLI."""
+    send, packets = hosts.Session.send, []
+
+    def answered(session, prompt, *args, **named):
+        if session.role == "writer":
+            return send(session, prompt, *args, **named)
+        packets.append(prompt)
+        return answer(prompt)
+
+    monkeypatch.setattr(hosts.Session, "send", answered)
+    return packets
 
 
 def real_length(shown):
@@ -436,8 +459,9 @@ def test_a_change_too_large_with_all_of_it_shown_is_cut_and_partial_as_before(
     write_round(tmp_path, after | {"test_page.py": CHECK})
     monkeypatch.setenv("FAKE_SCENARIO", "rounds")
     monkeypatch.setenv("FAKE_ROUNDS", str(tmp_path / "rounds"))
+    packets = reviewers_in_process(monkeypatch)
     result = execute(repo)[2].execute()
-    # the stand-in reviewer approves what it was given, which is not all: the run does not
+    # the reviewers approve what they were given, which is not all: the run does not
     assert result["review"] == "APPROVE" and result["status"] == "needs_attention"
     assert "review_partial" in codes(result)
     base, head = result["base"], result["commit"]
@@ -455,7 +479,7 @@ def test_a_change_too_large_with_all_of_it_shown_is_cut_and_partial_as_before(
     plain = raw(root, base, head, *paths)
     assert changed in text
     assert only_unchanged_text_is_left_out(text, plain) == shortened
-    packets = [c["prompt"] for c in calls(repo) if c["role"] == "reviewer"]
+    assert len(packets) == 2 and sum(CUT in packet for packet in packets) == 1
     assert all(MARKER.fullmatch(mark) for packet in packets for mark in ANY_MARKER.findall(packet))
     if shortened:
         assert size["long_lines"] == {path: shortened} and len(text) < len(plain)
@@ -916,15 +940,18 @@ def continued(harness, monkeypatch, tmp_path, page):  # noqa: F811
     write_round(tmp_path, {"calc.py": module % "x if x < 10 else 10"}, turn=2)
     monkeypatch.setenv("FAKE_SCENARIO", "rounds")
     monkeypatch.setenv("FAKE_ROUNDS", str(tmp_path / "rounds"))
-    monkeypatch.setenv("FAKE_REVIEW", "risk")
+    found = dict(kind="risk", where="calc.py:2", problem="min is looked up anew.", fix="Compare.")
+    packets = reviewers_in_process(
+        monkeypatch,
+        lambda packet: says("REQUEST_CHANGES", found) if "\n+    return min(" in packet else says(),
+    )
     assert harness["run"]("--rounds", "1") == 2
-    first = harness["result"]()
+    first, before = harness["result"](), list(packets)
     assert first["review"] == "REQUEST_CHANGES" and len(first["open_findings"]) == 1
-    before = [c["prompt"] for c in harness["reviewers"]()]
     code = harness["run"]("--continue")
     result = harness["result"]()
     assert result["continued_from"] == first["attempt"]
-    return first, before, code, result, [c["prompt"] for c in harness["reviewers"]()][len(before) :]
+    return first, before, code, result, packets[len(before) :]
 
 
 def test_a_continued_attempt_reviews_again_a_change_that_was_cut(
@@ -934,9 +961,10 @@ def test_a_continued_attempt_reviews_again_a_change_that_was_cut(
 ):
     row = megabyte(5)
     page = f"{row[:500_000]}{PAYLOAD}{row[500_000:]}\n"
-    first, _, code, result, _ = continued(harness, monkeypatch, tmp_path, page)
+    first, before, code, result, after = continued(harness, monkeypatch, tmp_path, page)
     # no packet holds the line of the new file, and nothing of it is left out: both attempts
     # review the whole diff, cut, and neither ends approved
+    assert len(before) == len(after) == 3 and "[line shortened" not in "".join(before + after)
     plain = raw(
         harness["repo"], result["base"], result["commit"], "calc.py", "page.html", "test_page.py"
     )
