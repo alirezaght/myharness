@@ -174,7 +174,7 @@ def brief(spec, packet, defect):
     return BRIEF.format(request=spec.strip(), context=context, **variant)
 
 
-UNPROVEN_LIMIT = 5  # concerns sent, and the characters of each
+UNPROVEN_LIMIT = 8  # concerns sent, and the characters of each
 UNPROVEN = """
 The reviewer could not confirm the concerns below from what it was shown. They are not findings
 and the review does not count them against you. You can read and run the code: check each one. If
@@ -186,9 +186,10 @@ it holds, fix it within the original request; if it does not, change nothing for
 
 def correction(findings, cut, change_block, claims, outside=None, unproven=None, unused=None):
     """The writer's correction prompt; quoted output in `findings` is already in data blocks.
-    `unproven` are the reviewer's unverified concerns that name code (#408); a removal round,
-    which adds nothing, gets none. `unused` is the reported TEST_COMMAND that was not run and
-    the reason (#418), as dict(command, reason)."""
+    `unproven` are the reviewer's unverified concerns that name code or quote what the change
+    touches, in the order to send them (#408, #425); a removal round, which adds nothing, gets
+    none. `unused` is the reported TEST_COMMAND that was not run and the reason (#418), as
+    dict(command, reason)."""
     listed = "\n".join(f"{i}. {f}" for i, f in enumerate(findings, 1))
     if f"<{untrusted.TAG}>" in listed:
         listed = f"{untrusted.RULE}\n\n{listed}"
