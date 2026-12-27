@@ -76,8 +76,9 @@ The five static checks look for signals in the captured change. Their cited ques
 diff and graph context in the packet for the independent, tool-free reviewer. Scoped tests use a
 frozen copy of the capture and run alongside review when both are available. With `--mutants`,
 passing tests trigger mutation testing. The executor uses test and mutation results along with
-any review verdict and findings. It sends actionable findings to the same writer when a correction
-round remains, or reports the outcome and saves findings, including any gaps in verification.
+any review verdict and findings. It sends actionable findings, and the concerns the reviewer
+could not verify, to the same writer when a correction round remains, or reports the outcome and
+saves findings, including any gaps in verification.
 
 In Birgitta Böckeler's terms, the brief provides *feedforward* guidance and verification
 provides *feedback* on the captured change. Harness code does the computational work of
@@ -196,11 +197,17 @@ release changed can be read on each side of it; the memory rows are not runs and
   prioritized production-first and split into parallel batches; round-2 re-reviews send only the
   correction delta and whole-change summary; broken Python syntax fast-fails before spending a
   review call. When the reviewer lists code it could not see, Harness reads that code from the
-  capture, shows it once, and takes the answer as the final verdict.
+  capture, shows it once, and takes the answer as the final verdict. A moved file costs only its
+  edits. When a diff would otherwise be cut, the unchanged text of lines over 2,000 characters
+  (minified bundles, inlined assets) is left out and the note `review_long_lines` says so;
+  nothing that changed is left out. A diff that is still too large is cut, and the note
+  `review_partial` keeps the run from ending approved.
 - **Bounded corrections & cuts:** The default budget is two rounds total, including the initial
-  write. Amended re-runs preserve the task's original base snapshot. A removal-only round skips
-  re-review and must not grow the change or break tests (on `cut_failed`, the result gives a
-  restore line).
+  write. A correction round carries the reviewer's findings and up to eight concerns it could not
+  verify that name code the change touches; the writer checks each and fixes the ones that hold
+  (`review_unverified_forwarded`). Amended re-runs preserve the task's original base snapshot.
+  A removal-only round skips re-review and must not grow the change or break tests (on
+  `cut_failed`, the result gives a restore line).
 - **Results & opt-in mutants:** The result reports `+added/-removed` lines, test status, review
   verdict, and per-category token usage (`input`, `cache_write`, `cache_read`, `output`). Fast
   worker-reused, test-targeted mutation testing runs when asked (`--mutants`).
