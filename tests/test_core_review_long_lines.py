@@ -4,7 +4,8 @@ does not make the review partial. Only unchanged text is ever left out: the star
 a removed and an added line share, and the rest of a long unchanged line. What changed is never
 cut by this: a change that is too large with all of it shown is batched and cut as any diff, and
 its review is partial as before. A diff that its reviewers get whole as git wrote it is that text,
-long lines and all. The writer and the reviewer are the stand-in CLI from `test_core_executor.py`."""
+long lines and all: also the change that is reviewed again after a review that was whole only for
+what was left out. The writer and the reviewer are the stand-in CLI from `test_core_executor.py`."""
 
 import base64
 import json
@@ -250,6 +251,12 @@ def pages(count):
         {name: f"{start}<i>{name}</i>{end}\n" for name in names},
         {name: f"{start}<b>{name}</b>{end}\n" for name in names},
     )
+
+
+def by_its_edit(line):
+    """The added `line` of one of the `pages` as a diff that would be cut shows it."""
+    gone = left_out(9801)
+    return f"\n+{gone}{line[9801:-9802]}{gone}\n"
 
 
 def test_a_diff_that_fits_as_git_wrote_it_is_that_text_with_its_long_lines_whole(repo):  # noqa: F811
@@ -1244,20 +1251,42 @@ def test_the_recheck_of_a_correction_shows_its_long_lines_the_same_way(corrected
     assert "diff_long_lines" not in recheck
 
 
-def continued(harness, monkeypatch, tmp_path, page):  # noqa: F811
-    """`harness run --rounds 1`, whose writer leaves page.html and a module on which the reviewer
-    has a finding, and then `harness run --continue`, whose writer corrects the module: (the
-    first result, its review packets, the exit code of the second, its result, its packets)."""
-    module = "def clamp(x):\n    return %s\n"
-    write_round(tmp_path, {"page.html": page, "calc.py": module % "min(x, 10)"})
+MODULE = "def clamp(x):\n    return %s\n"
+FOUND = dict(kind="risk", where="calc.py:2", problem="min is looked up anew.", fix="Compare.")
+
+
+def writer_turns(monkeypatch, tmp_path, *turns):
+    """The stand-in writer leaves the files of each of `turns` in the checkout, in that order,
+    and the first also a test. The reviewers, in process, have a finding on a packet that shows a
+    call of `min` added: their packets."""
     write_round(tmp_path, {"test_page.py": CHECK})
-    write_round(tmp_path, {"calc.py": module % "x if x < 10 else 10"}, turn=2)
+    for turn, files in enumerate(turns, 1):
+        write_round(tmp_path, files, turn)
     monkeypatch.setenv("FAKE_SCENARIO", "rounds")
     monkeypatch.setenv("FAKE_ROUNDS", str(tmp_path / "rounds"))
-    found = dict(kind="risk", where="calc.py:2", problem="min is looked up anew.", fix="Compare.")
-    packets = reviewers_in_process(
+    return reviewers_in_process(
         monkeypatch,
-        lambda packet: says("REQUEST_CHANGES", found) if "\n+    return min(" in packet else says(),
+        lambda packet: says("REQUEST_CHANGES", FOUND) if "\n+    return min(" in packet else says(),
+    )
+
+
+def as_git_wrote_it(monkeypatch, root, base, head):
+    """The batches of a diff before #426: with nothing left out of any line."""
+    with monkeypatch.context() as patch:
+        patch.setattr(capture, "_shorten", lambda chunk: (chunk, 0))
+        return capture.review_diff_batches(root, base, head)
+
+
+def continued(harness, monkeypatch, tmp_path, first, second=None):  # noqa: F811
+    """`harness run --rounds 1`, whose writer leaves the files `first` and a module on which the
+    reviewer has a finding, and then `harness run --continue`, whose writer corrects the module
+    and leaves the files `second`: (the first result, its review packets, the exit code of the
+    second, its result, its packets)."""
+    packets = writer_turns(
+        monkeypatch,
+        tmp_path,
+        first | {"calc.py": MODULE % "min(x, 10)"},
+        (second or {}) | {"calc.py": MODULE % "x if x < 10 else 10"},
     )
     assert harness["run"]("--rounds", "1") == 2
     first, before = harness["result"](), list(packets)
@@ -1275,7 +1304,9 @@ def test_a_continued_attempt_reviews_again_a_change_that_was_cut(
 ):
     row = megabyte(5)
     page = f"{row[:500_000]}{PAYLOAD}{row[500_000:]}\n"
-    first, before, code, result, after = continued(harness, monkeypatch, tmp_path, page)
+    first, before, code, result, after = continued(
+        harness, monkeypatch, tmp_path, {"page.html": page}
+    )
     # no packet holds the line of the new file, and nothing of it is left out: both attempts
     # review the whole diff, cut, and neither ends approved
     assert len(before) == len(after) == 3 and "[line shortened" not in "".join(before + after)
@@ -1299,15 +1330,99 @@ def test_a_continued_attempt_after_lines_without_their_unchanged_text_is_of_the_
     row = megabyte(5)
     commit(harness["repo"], {"page.html": f"{row}\n"})
     page = f"{row[:500_000]}{PAYLOAD}{row[500_000:]}\n"
-    first, before, code, result, after = continued(harness, monkeypatch, tmp_path, page)
+    first, before, code, result, after = continued(
+        harness, monkeypatch, tmp_path, {"page.html": page}
+    )
     # the first attempt's reviewer got all that changed in the line, in a review that was whole
     (packet,) = before
     assert f"\n+{left_out(499_800)}{row[499_800:500_000]}{PAYLOAD}{row[500_000:500_200]}" in packet
     assert "review_partial" not in codes(first)
     assert long_line_notes(first) == [long_lines_note("diff", **{"page.html": 2})]
-    # so the continued attempt shows the correction alone, as after any whole review
+    # as git wrote it the change would still be cut: the continued attempt shows the correction
+    # alone, as after any whole review
     (packet,) = after
     assert "+    return x if x < 10 else 10\n" in packet and "## Diff" not in packet
     assert code == 0 and (result["review"], result["status"]) == ("APPROVE", "approved")
     (stage,) = stages(result)
     assert stage["recheck"] and stage["correction_truncated"] == 0
+
+
+def test_a_recheck_after_lines_without_their_unchanged_text_is_given_a_change_that_now_fits(
+    repo,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+):
+    root = repo["repo"]
+    before, after = pages(5)
+    back = {name: before[name] for name in list(before)[3:]}
+    commit(root, before)
+    packets = writer_turns(
+        monkeypatch,
+        tmp_path,
+        after | {"calc.py": MODULE % "min(x, 10)"},
+        {"calc.py": MODULE % "min(10, x)"},
+        back | {"calc.py": MODULE % "x if x < 10 else 10"},
+    )
+    result = execute(repo, rounds=3)[2].execute()
+    base, head = result["base"], result["commit"]
+    first, second, third = stages(result)
+    assert [stage["batches"] for stage in (first, second, third)] == [1, 1, 3]
+    one, two, *three = packets
+    # as git wrote it the change was more than the packets hold, so it was cut before #426, and
+    # the next review was given all of it again. Now it is whole in one packet without the
+    # unchanged text of its lines
+    assert first["diff_long_lines"] == dict.fromkeys(after, 2) and first["diff_truncated"] == 0
+    assert all(by_its_edit(line) in one for line in after.values())
+    # the first correction leaves the change as large: its recheck is of the correction alone
+    assert second["recheck"] and "diff_chars" not in second and "## Diff" not in two
+    assert "\n+    return min(10, x)\n" in correction(two)
+    # the second one puts two of the pages back, and the packets hold the rest as git wrote it:
+    # the reviewers get what they got before #426, each a batch of the change with its lines
+    # whole and under it a batch of the correction, taken in turn
+    whole, complete = as_git_wrote_it(monkeypatch, root, base, head)
+    assert complete and [paths for paths, _ in whole] == [
+        ["calc.py", "page0.html"],
+        ["page1.html"],
+        ["page2.html", "test_page.py"],
+    ]
+    assert all(sum(text in packet for packet in three) == 1 for _, text in whole)
+    assert "[line shortened" not in "".join(three)
+    undone = [f"\n-{after[name]}+{before[name]}" for name in back]
+    shown = [[text in correction(packet) for text in undone] for packet in three]
+    assert sorted(shown) == [[False, True], [True, False], [True, False]]
+    assert not third["recheck"] and third["diff_chars"] == sum(
+        len(raw(root, base, head, *paths)) for paths, _ in whole
+    )
+    assert not {"diff_long_lines", "correction_long_lines"} & set(third)
+    assert (third["diff_truncated"], third["diff_omitted"]) == (0, 0)
+    assert result["rounds"] == 3 and (result["review"], result["status"]) == ("APPROVE", "approved")
+    assert "review_partial" not in codes(result)
+    assert long_line_notes(result) == [long_lines_note("diff", **dict.fromkeys(after, 2))]
+
+
+def test_a_continued_attempt_after_such_lines_reviews_again_a_change_that_now_fits(
+    harness,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+):
+    root = harness["repo"]
+    before, after = pages(5)
+    back = {name: before[name] for name in list(before)[3:]}
+    commit(root, before)
+    first, (packet,), code, result, packets = continued(harness, monkeypatch, tmp_path, after, back)
+    # the first attempt's review was whole only without the unchanged text of its long lines
+    assert all(by_its_edit(line) in packet for line in after.values())
+    assert "review_partial" not in codes(first)
+    assert long_line_notes(first) == [long_lines_note("diff", **dict.fromkeys(after, 2))]
+    # before #426 it was cut, and an attempt continued from it reviewed the whole change, with
+    # no correction to show. So does this one, of a change its packets now hold as git wrote it
+    whole, complete = as_git_wrote_it(monkeypatch, root, result["base"], result["commit"])
+    assert complete and len(whole) == len(packets) == 3
+    assert all(sum(text in packet for packet in packets) == 1 for _, text in whole)
+    assert "[line shortened" not in "".join(packets)
+    assert not any("## The correction" in packet for packet in packets)
+    assert all(FOUND["problem"] in packet for packet in packets)
+    assert code == 0 and (result["review"], result["status"]) == ("APPROVE", "approved")
+    (stage,) = stages(result)
+    assert not stage["recheck"] and "correction_chars" not in stage
+    assert not {"review_long_lines", "review_partial"} & codes(result)
