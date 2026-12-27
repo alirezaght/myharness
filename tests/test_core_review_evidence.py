@@ -538,6 +538,7 @@ ORDERS = "def make_order(n):\n    return n\n"
 FACTORY = "from orders import make_order as real\n\n\ndef make_order(n=1):\n    return real(n)\n"
 ORDER_TEST = "from factories import make_order\n\n\ndef test_one():\n    assert make_order() == 1\n"
 ORDER_TESTS = ORDER_TEST + "\n\ndef test_two():\n    assert make_order(2) == 2\n"
+CHECKOUT = "from orders import make_order\n\n\ndef checkout(n):\n    return make_order(n)\n"
 
 
 @pytest.mark.parametrize(
@@ -560,6 +561,21 @@ ORDER_TESTS = ORDER_TEST + "\n\ndef test_two():\n    assert make_order(2) == 2\n
             "could not confirm what `make_order()` returns after the edit",
             ["orders.py:1-2", "tests/factories.py:1-5"],
         ),
+        # the same when it rewrites every line of the tracked definition: it was there before
+        (
+            {
+                "orders.py": "def make_order(count):\n    return count\n",
+                "tests/factories.py": FACTORY.replace("n=1", "n=2"),
+            },
+            "could not confirm what `make_order()` returns after the edit",
+            ["orders.py:1-2", "tests/factories.py:1-5"],
+        ),
+        # it edits tracked code that calls the definition: what that relies on is the place
+        (
+            {"checkout.py": CHECKOUT.replace("make_order(n)", "make_order(n + 1)")},
+            "could not see `make_order()`: whether it rounds",
+            ["orders.py:1-2"],
+        ),
         # it edits the helper alone: the helper, unless the item says which file it means
         (
             {"tests/factories.py": FACTORY.replace("n=1", "n=2")},
@@ -581,11 +597,38 @@ def test_a_definition_the_change_edits_is_a_place_whatever_helper_has_its_name(
 ):
     g, base = change(
         repo,
-        {"orders.py": ORDERS, "tests/factories.py": FACTORY, "tests/test_orders.py": ORDER_TEST},
+        {
+            "orders.py": ORDERS,
+            "checkout.py": CHECKOUT,
+            "tests/factories.py": FACTORY,
+            "tests/test_orders.py": ORDER_TEST,
+        },
         {"tests/test_orders.py": ORDER_TESTS, **edit},
     )
     text, served, refused = context.evidence(g, base, [item])
     assert re.findall(r"^- (\S+)$", text, re.M) == expected and served == [item]
+
+
+def test_a_helper_the_change_left_alone_does_not_stand_for_what_its_tracked_code_calls(repo):  # noqa: F811
+    """The change edits `total`, which calls `fee`, and so does not show `fee`. Its new test
+    reaches `fee` through a fixture; the `fee` of `tests/helpers.py` is something else."""
+    calc = "def fee(x):\n    return 1\n\n\ndef total(x):\n    return fee(x)\n"
+    test = "def test_a(client):\n    assert client.fee(3) == 1\n"
+    g, base = change(
+        repo,
+        {
+            "calc.py": calc,
+            "tests/helpers.py": "def fee():\n    return 'unrelated'\n",
+            "tests/test_api.py": test,
+        },
+        {
+            "calc.py": calc.replace("fee(x)\n", "fee(x) + 1\n"),
+            "tests/test_api.py": test + "\n\ndef test_b(client):\n    assert client.fee(4) == 1\n",
+        },
+    )
+    item = "could not see `fee()`: whether it rounds"
+    text, served, refused = context.evidence(g, base, [item])
+    assert re.findall(r"^- (\S+)$", text, re.M) == ["calc.py:1-2"] and served == [item]
 
 
 def test_a_test_that_imports_tracked_code_calls_it_and_not_a_helper_beside_it(repo):  # noqa: F811
@@ -642,6 +685,32 @@ def test_what_only_the_line_patterns_call_a_helper_does_not_stand_for_tracked_co
     assert served == [item] and "return fn(" in text
 
 
+def test_every_definition_an_item_names_is_served_before_a_helper_beside_one(repo):  # noqa: F811
+    """An item is served its first four places. It quotes three names: the change edits the
+    definition of each, and its new test file has a helper of each name."""
+    names = ("alpha", "beta", "gamma")
+    body = "def {}(x):\n    y = x\n    return y\n"
+    helpers = "".join(f"def {name}():\n    return 1\n\n\n" for name in names)
+    g, base = change(
+        repo,
+        {f"{name}.py": body.format(name) for name in names},
+        {
+            **{f"{name}.py": body.format(name).replace("return y", "return -y") for name in names},
+            "test_all.py": helpers
+            + "def test_all():\n    assert alpha() + beta() + gamma() == 3\n",
+        },
+    )
+    item = "could not see `alpha()`, `beta()` or `gamma()`: whether any rounds"
+    text, served, refused = context.evidence(g, base, [item])
+    assert re.findall(r"^- (\S+)$", text, re.M) == [
+        "alpha.py:1-3",
+        "beta.py:1-3",
+        "gamma.py:1-3",
+        "test_all.py:1-14",
+    ]
+    assert served == [item]
+
+
 POOL = "async def acquire():\n    return object()\n\n\nasync def fetch(q):\n    yield q\n"
 SERVICE = (
     "from pool import acquire, fetch\n\n\nasync def load(q):\n    async with acquire() as conn:\n"
@@ -685,11 +754,17 @@ def test_a_call_or_a_document_of_the_change_defines_no_name(repo, item, expected
         ("could not see `both()`", []),  # of two, the change edits both: which one is not said
         ("could not see `lone()`", []),  # of two, one is in a file of the change, and not edited
         ("could not see `Late.both()`", ["six.py:5-9"]),  # of two, the member of what is named
+        # of two, the one the change edits, also when a test of the change calls the other one
+        ("could not see `mid()`", ["seven.py:1-3"]),
+        # or calls its own helper of that name, which reads as a call of both
+        ("could not confirm what `kept()` returns", ["nine.py:1-3"]),
     ],
 )
 def test_a_shared_name_is_the_definition_the_change_is_about(repo, item, expected):  # noqa: F811
     two = "def {}():\n    return {}\n\n\ndef spare():\n    return {}\n"
     kind = "def low():\n    return 1\n\n\nclass {}:\n    {}\n\n    def both(self):\n        return {}\n"
+    part = "def {}():\n    rows = []\n    return rows{}\n"
+    kept = "def kept():\n    return 3\n\n\ndef test_kept():\n    assert kept() == 3\n"
     g, base = change(
         repo,
         {
@@ -701,8 +776,17 @@ def test_a_shared_name_is_the_definition_the_change_is_about(repo, item, expecte
             "six.py": kind.format("Late", "pass", 6),
             "far.py": "def only():\n    return 5\n",
             "calc.py": "def fee(x):\n    return 0\n",
+            "seven.py": part.format("mid", ""),
+            "eight.py": "def mid():\n    return 8\n",
+            "nine.py": part.format("kept", ""),
+            "ten.py": "def kept():\n    return 10\n",
+            "test_kept.py": kept,
         },
         {
+            "seven.py": part.format("mid", "[:1]"),
+            "test_eight.py": "from eight import mid\n\n\ndef test_mid():\n    assert mid() == 8\n",
+            "nine.py": part.format("kept", "[:1]"),
+            "test_kept.py": kept + "\n\ndef test_more():\n    assert kept() >= 0\n",
             "calc.py": "from one import run\n\n\ndef fee(x):\n    return run()\n",
             "four.py": "def top():\n    return 44\n\n\ndef lone():\n    return 4\n",
             "five.py": kind.format("Early", "LIMIT = 5", 55),
@@ -830,6 +914,16 @@ def test_a_large_change_is_read_once_for_what_the_concerns_quote(repo):  # noqa:
     started = time.process_time()
     assert context.named(g, base, [[*items, "whether `fee` rounds"]]) == ["whether `fee` rounds"]
     assert time.process_time() - started < 1, "seconds of this process, not of the clock"
+    # nor is every line read again for each token whose parts the change holds in separate lines
+    apart = [
+        "whether " + " and ".join(f"`pkg{n}.pkg{n + 7}`" for n in range(m, m + 40)) + " hold"
+        for m in range(0, 960, 40)
+    ]
+    started = time.process_time()
+    assert context.named(g, base, [[*apart, "the `pkg7.version` may be stale"]]) == [
+        "the `pkg7.version` may be stale"
+    ]
+    assert time.process_time() - started < 1
 
 
 def test_more_concerns_than_are_sent_come_from_every_batch_and_the_note_counts_them(

@@ -1515,13 +1515,14 @@ def _is_code(name, text):
 
 class _Change:
     """What the change from `base` to the capture touched, for placing what a review names (#425):
-    `lines` as `changed_lines` gives them, and the `rows` it added or removed (`text` in one)."""
+    `lines` as `changed_lines` gives them, those of them that are `added` where nothing was
+    removed, and the `rows` it added or removed (`text` in one)."""
 
     def __init__(self, g, base):
         # one hunk per run of changed lines, whatever diff.interHunkContext says
         flags = ("-U0", "--inter-hunk-context=0", "--no-color", "--no-renames")
         out = git(g.repo, "diff", *flags, base, g.commit)
-        self.lines, rows = {}, []
+        self.lines, self.added, rows = {}, {}, []
         path, old, new = None, 0, 0
         for row in out.split("\n"):
             # counted on each side, so a changed line of `++ ` or `-- ` is not read as a header
@@ -1538,6 +1539,8 @@ class _Change:
                 old, n, new = int(m[1] or 1), int(m[2]), int(m[3] or 1)
                 if path:  # a pure deletion still touches the symbol around it
                     self.lines.setdefault(path, set()).update(range(n, n + max(new, 1)))
+                if path and not old:
+                    self.added.setdefault(path, set()).update(range(n, n + new))
         self.rows, self.text = rows, "\n".join(rows)
 
     @functools.cached_property
@@ -1545,14 +1548,22 @@ class _Change:
         """Every whole word of the changed lines: read once, however large the change is."""
         return set(re.findall(r"\w+", self.text))
 
+    @functools.cached_property
+    def held(self):
+        """{word: the numbers of the changed lines that hold it}: read once, and only when a
+        token of several parts asks, however many of them a review quotes."""
+        held = {}
+        for n, row in enumerate(self.rows):
+            for word in re.findall(r"\w+", row):
+                held.setdefault(word, []).append(n)
+        return held
+
     def together(self, words):
         """Whether one changed line holds every one of `words` as a whole word."""
         if len(words) < 2 or not self.words.issuperset(words):
             return self.words.issuperset(words)
-        return any(
-            all(w in row for w in words) and set(re.findall(r"\w+", row)).issuperset(words)
-            for row in self.rows
-        )
+        first, *others = sorted((self.held[w] for w in words), key=len)
+        return bool(set(first).intersection(*others))
 
     def states(self, quoted):
         """Whether `quoted` stands in one changed line as written, blanks apart, and whole: it
@@ -1620,10 +1631,15 @@ def _member(g, sym, owner):
     )
 
 
+def _called(g, sym, change):
+    """Whether changed lines of tracked code, and not of a test, call `sym`."""
+    return any(_touched(change, u.path, u.line, u.end) for u in g.callers.get(sym.id, ()))
+
+
 def _used(g, sym, change):
-    """Whether changed lines call `sym`."""
-    users = [*g.callers.get(sym.id, ()), *(g.by_id[t] for t in g.covered_by.get(sym.id, ()))]
-    return any(_touched(change, u.path, u.line, u.end) for u in users)
+    """Whether changed lines call `sym`, those of a test included."""
+    tests = (g.by_id[t] for t in g.covered_by.get(sym.id, ()))
+    return _called(g, sym, change) or any(_touched(change, t.path, t.line, t.end) for t in tests)
 
 
 def _in_change(g, path, n, lines):
@@ -1634,26 +1650,28 @@ def _in_change(g, path, n, lines):
     return n in hit or bool(inner and any(inner.line <= c <= inner.end for c in hit))
 
 
-def _edited_in_part(g, sym, change):
-    """Whether the change edits `sym` and leaves a line of it as it was: the diff of a
-    definition that it adds or rewrites whole shows all there is of it."""
-    hit = change.lines.get(sym.path, ())
+def _edits(g, sym, change):
+    """Whether the change edits `sym`, a definition that was there before it: it has a line in
+    it, and does not add every line of it where it removed nothing."""
+    new = change.added.get(sym.path, ())
     edited = _in_change(g, sym.path, sym.line, change.lines)
-    return edited and not all(n in hit for n in range(sym.line, sym.end + 1))
+    return edited and not all(n in new for n in range(sym.line, sym.end + 1))
 
 
 def _places(g, text, change, prose=True):
     """([(path, line)], {path never read: why}) for the code one unverified item names. A name
     written as code is the definition the item is about (#425), the first of these that there
     is: the member of what the item writes before it (`Owner.name`); the helper of a test file
-    that the change adds or edits, or that a changed test calls when the change edits no tracked
-    definition of the name; the only tracked definition; of several, the one whose own lines the
-    change edits or calls, when that is one. So an unrelated symbol that shares the name is not
-    the place. A helper stands beside the tracked definition, the tracked one first, and not
-    for it, in two cases: the change edits that definition in part, so its diff does not show
-    the rest; or only the line patterns found the helper, which may then be a call and no
-    definition. `prose` also takes a word that is not written as code."""
-    places, refused, rest = [], {}, text
+    that the change adds or edits, or that a changed test calls when the change neither edits a
+    tracked definition of the name nor calls one from tracked code; the only tracked definition;
+    of several, the one the change edits or, when it edits none, the one it calls, when that is
+    one. So an unrelated symbol that shares the name is not the place. A helper stands beside
+    the tracked definition and not for it in two cases: the change edits that definition, which
+    was there before it (one that the change adds whole gives way to the change's own helper);
+    or only the line patterns found the helper, which may then be a call and no definition.
+    What stands beside comes after every other place of the item: only the first few places
+    are served. `prose` also takes a word that is not written as code."""
+    places, beside, refused, rest = [], [], {}, text
     words = re.findall(r"\b[A-Za-z_]\w{2,}\b", text)
     for ref, number in _REFERENCE.findall(text):
         path = ref.removeprefix("./")
@@ -1685,20 +1703,22 @@ def _places(g, text, change, prose=True):
         if members:
             defs = members
         else:
-            edited = any(_in_change(g, s.path, s.line, change.lines) for s in defs)
-            own = _helper_places(g, name, change, bool(defs) and not edited)
+            # a helper the change left alone does not stand for what its tracked code relies on
+            relied = any(
+                _in_change(g, s.path, s.line, change.lines) or _called(g, s, change) for s in defs
+            )
+            own = _helper_places(g, name, change, bool(defs) and not relied)
         if len(defs) > 1:
-            defs = [
-                s
-                for s in defs
-                if _in_change(g, s.path, s.line, change.lines) or _used(g, s, change)
-            ]
-        # the change's own helper stands for the name, except beside a definition it edits in part
+            edited = [s for s in defs if _in_change(g, s.path, s.line, change.lines)]
+            defs = edited or [s for s in defs if _used(g, s, change)]
+        # the change's own helper stands for the name, except beside a definition it edits
         alone = own and all(_parsed(path) for path, _ in own)
-        if len(defs) == 1 and not (alone and not _edited_in_part(g, defs[0], change)):
+        if len(defs) == 1 and not (alone and not _edits(g, defs[0], change)):
             places.append((defs[0].path, defs[0].line))
-        places += own
-    return list(dict.fromkeys(places)), refused
+            beside += own
+        else:
+            places += own
+    return list(dict.fromkeys(places + beside)), refused
 
 
 _TOKEN = re.compile(r"\s*([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:\(.*\))?\s*")
