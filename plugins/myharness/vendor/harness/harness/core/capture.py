@@ -22,10 +22,12 @@ DIFF_LIMIT = 60_000 - len(untrusted.data(""))
 LONG_LINE = 2000
 LONG_CONTEXT = 200  # unchanged characters kept on each side of what changed in a long line
 LONG_HEAD = 400  # characters kept of a long unchanged line, and of the end of a part cut as below
-# What changed in a long line is shown whole unless it alone would take more than half a review
-# packet: only then is it shown as its first LONG_LINE and last LONG_HEAD characters. The rule
-# reads one line and never the rest of the diff, so a line a person wrote is not cut because of
-# the files beside it, and a diff too large with such lines whole is batched and cut as any diff.
+# What changed in a long line is shown whole while a reviewer can be given it whole: a packet
+# holds it, together with what changed in the line it is read against when it has one. So it is
+# cut, to its first LONG_LINE and last LONG_HEAD characters, only when it is longer than half a
+# packet and the two are longer than a packet. The rule reads a line and its other side and never
+# the rest of the diff, so a line a person wrote is not cut because of the files beside it, and a
+# diff too large with such lines whole is batched and cut as any diff.
 LONG_CHANGE = DIFF_LIMIT // 2
 LONG_CANDIDATES = 8  # long lines of the other side a long line is compared with whole for its pair
 LONG_PROBE = 200  # characters compared at each end of the long lines after those
@@ -340,10 +342,17 @@ def _shared(a, b):
 
 def _ends(a, b):
     """(before, after): the characters `a` and `b` share at their start and, of the rest, at
-    their end, at the cost of reading the shorter of the two."""
+    their end, at the cost of reading the shorter of the two. REPLACED stands for bytes that may
+    differ where the text is the same: the shared start ends before the first of them and the
+    shared end begins after the last, so none is ever in text called unchanged."""
     before = _shared(a, b)
+    if (bad := a.find(REPLACED, 0, before)) >= 0:
+        before = bad
     rest = min(len(a), len(b)) - before
-    return before, _shared(a[len(a) - rest :][::-1], b[len(b) - rest :][::-1])
+    after = _shared(a[len(a) - rest :][::-1], b[len(b) - rest :][::-1])
+    if (bad := a.rfind(REPLACED, len(a) - after)) >= 0:
+        after = len(a) - bad - 1
+    return before, after
 
 
 def _long(line):
@@ -357,17 +366,18 @@ def _counted(text, what):
     return (mark, len(text)) if len(mark) < len(text) else (text, 0)
 
 
-def _changed(text, before=0, after=0, what="changed characters"):
+def _changed(text, before=0, after=0, what="changed characters", other=0):
     """A long line by what changed in it: (how it is shown, how many characters of its changed
     part are not). The line shares its first `before` and last `after` characters with the line
     it is read against; one with no such line is all change. The shared ends are unchanged text
     and are left out beyond LONG_CONTEXT characters, with their count. The part between holds
-    every difference, and whatever the two lines share between differences: it is shown whole,
-    unless it is longer than LONG_CHANGE. Then it is its start and its end around a count that
-    says `what` the characters are, and never calls them unchanged."""
+    every difference, and whatever the two lines share between differences: it is shown whole
+    while a packet holds it with the `other` characters that are this part of the line it is
+    read against. Only a part longer than LONG_CHANGE that does not fit so is its start and its
+    end around a count that says `what` the characters are, and never calls them unchanged."""
     end = len(text) - after
     part, hidden = text[before:end], 0
-    if len(part) > LONG_CHANGE:
+    if len(part) > LONG_CHANGE and len(part) + other > DIFF_LIMIT:
         gap, hidden = _counted(part[LONG_LINE:-LONG_HEAD], what)
         part = part[:LONG_LINE] + gap + part[-LONG_HEAD:]
     first, last = max(0, before - LONG_CONTEXT), min(len(text), end + LONG_CONTEXT)
@@ -376,50 +386,68 @@ def _changed(text, before=0, after=0, what="changed characters"):
 
 
 def _read_against(lines, removed, added):
-    """{line: (before, after, what lies between)} for the long lines of a run of `removed` lines
-    and the `added` lines that replace it: what each shares (`_ends`) with the line of the other
-    side it is read against. Long lines are read against long lines: each of the side with fewer
-    takes, of the free ones of the other side, the one it shares most with, so a line that comes
-    or goes beside a long line does not set it against an unrelated one. The next LONG_CANDIDATES
-    free ones are compared whole. When the best of them shares less than half of the line, its
-    own other side may lie further on (more long lines than that came or went before it): the
-    free ones after are then compared by LONG_PROBE characters at each end, up to one that shares
-    all of them, and the best of those is compared whole. All probes of a run together read at
-    most as many characters as its lines have, so the cost stays linear in the diff. A long line
-    left over is read against the line at its place in the other run, when that one is free. Two
+    """{line: (before, after, what lies between, how long that part is in the other line)} for
+    the long lines of a run of `removed` lines and the `added` lines that replace it: what each
+    shares (`_ends`) with the line of the other side it is read against. Long lines are read
+    against long lines: each of the side with fewer takes, of the free ones of the other side,
+    the one it shares most with. The next LONG_CANDIDATES free ones are compared whole. When the
+    best of them shares less than half of the longer of the two, the line's own other side may
+    lie further on (more long lines than that came or went before it): the free ones after are
+    then compared by LONG_PROBE characters at each end, and of those the one that shares most
+    there and the one nearest in length (lines of one format share their ends) are compared
+    whole. The probes of a pass together read at most as many characters as the lines of the run
+    have, so the cost stays linear in the diff. There are two passes: first only a line that
+    shares that half with its best takes it, then the rest take theirs in order, so a long line
+    that came or went does not take the other side of an edited line after it. A long line left
+    over is read against the line at its place in the other run, when that one is free. Two
     lines that are equal as text and hold REPLACED differ in bytes that are no text: nothing of
     them is known to be unchanged."""
     runs = ([at for at in run if _long(lines[at])] for run in (removed, added))
     (few, free), found = sorted(runs, key=len), {}
-    probes = sum(len(lines[at]) for at in free) // (2 * LONG_PROBE)
     between = "characters between the first and the last difference"
 
-    def shared(other):
-        return sum(ends[other])
-
-    for at in few:
-        text = lines[at][1:]
+    def nearest(text, probes):
+        """(the free line `text` shares most with, what the two share, whether that is at least
+        half of the longer of the two, the probes left)."""
         ends = {other: _ends(text, lines[other][1:]) for other in free[:LONG_CANDIDATES]}
+
+        def shared(other):
+            return sum(ends[other])
+
+        def half(other):
+            return 2 * shared(other) >= max(len(text), len(lines[other]) - 1)
+
         best = max(ends, key=shared)  # the first of equals
-        if 2 * shared(best) < len(text):
-            head, tail, far, most = text[:LONG_PROBE], text[-LONG_PROBE:][::-1], None, -1
+        if not half(best):
+            head, tail, far = text[:LONG_PROBE], text[-LONG_PROBE:][::-1], {}
             for other in islice(free, LONG_CANDIDATES, LONG_CANDIDATES + probes):
-                if most == 2 * LONG_PROBE:
-                    break
-                probes -= 1
                 line = lines[other]
                 same = _shared(head, line[1 : 1 + LONG_PROBE])
                 same += _shared(tail, line[-LONG_PROBE:][::-1])
-                if same > most:
-                    far, most = other, same
-            if far is not None:
-                ends[far] = _ends(text, lines[far][1:])
+                far[other] = (same, -abs(len(line) - 1 - len(text)))
+            probes -= len(far)
+            if far:
+                for other in (max(far, key=far.get), max(far, key=lambda at: far[at][::-1])):
+                    ends[other] = _ends(text, lines[other][1:])
                 best = max(ends, key=shared)
-        free.remove(best)
-        if text == lines[best][1:] and REPLACED in text:
-            found[at] = found[best] = (0, 0, "characters that may differ in bytes")
-        else:
-            found[at] = found[best] = (*ends[best], between)
+        return best, ends[best], half(best), probes
+
+    for sure in (True, False):
+        probes = sum(len(lines[at]) for at in free) // (2 * LONG_PROBE)
+        for at in few:
+            if at in found:
+                continue
+            text = lines[at][1:]
+            best, (before, after), half, probes = nearest(text, probes)
+            if sure and not half:
+                continue
+            free.remove(best)
+            if text == lines[best][1:] and REPLACED in text:
+                before, after, what = 0, 0, "characters that may differ in bytes"
+            else:
+                what = between
+            found[at] = (before, after, what, len(lines[best]) - 1 - before - after)
+            found[best] = (before, after, what, len(text) - before - after)
     taken, left = set(found), set(free)
     for run, other in ((removed, added), (added, removed)):
         for place, at in enumerate(run):
@@ -435,10 +463,10 @@ def _shorten(chunk):
     what changed in it (`_changed`): a removed line and the added line it is read against
     (`_read_against`) lose the start and the end they share, and a context line keeps its start.
     That leaves out unchanged text only, and all of the change is shown, but for a changed part
-    longer than LONG_CHANGE, which is cut. Each omission is a marker with its count that says
-    what the text is. `lines` were shortened, and `hidden` characters of them that are not
-    unchanged are not shown. Every other line, and a diff without a long line, is returned as it
-    was."""
+    that no packet could hold with the one of its other side, which is cut. Each omission is a
+    marker with its count that says what the text is. `lines` were shortened, and `hidden`
+    characters of them that are not unchanged are not shown. Every other line, and a diff
+    without a long line, is returned as it was."""
     lines = chunk.split("\n")
     if not any(map(_long, lines)):
         return chunk, 0, 0
