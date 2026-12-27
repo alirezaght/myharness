@@ -313,7 +313,7 @@ class Run:
         self.continued = continued  # `run --continue` (#378)
         self.continuation = {}  # what both receipts record about it
         self.unverified = []
-        self.unproven = []  # the unverified concerns that name code, for the writer (#408)
+        self.unproven = []  # the unverified concerns for the writer, in the order to send (#408)
         # The last round's reported command when it was not run, and why (#418): the correction
         # prompt says so, in this run or a continued one.
         self.unused = None
@@ -917,7 +917,7 @@ class Run:
             self.progress.outcome(f"review: the reviewer failed ({replies[0].detail[:60]})")
             return None, []
 
-        verdicts, findings, unverified, ownerships = [], [], [], []
+        verdicts, findings, raised, ownerships = [], [], [], []
         for reply in replies:
             if isinstance(reply, Stop):
                 verdicts.append(None)
@@ -927,10 +927,11 @@ class Run:
                 self.note(Stop("reviewer_unparsed", reply[:300]))
             verdicts.append(v)
             findings += fs
-            unverified += review.unverified(reply)
+            raised.append(review.unverified(reply))  # by batch: each gets its turn (#425)
             if own := review.ownership(reply):
                 ownerships.append(own)
         findings = review.merge(findings)
+        unverified = [item for batch in raised for item in batch]
         self.unverified = list(dict.fromkeys(unverified))
         self.unproven = []
         if unverified:
@@ -939,7 +940,7 @@ class Run:
                 self.unproven = (
                     self.safely(
                         "unproven concerns",
-                        lambda: context.named(self.graph(commit), base, self.unverified),
+                        lambda: context.named(self.graph(commit), base, raised),
                     )
                     or []
                 )
@@ -1655,7 +1656,8 @@ class Run:
                 self.note(
                     Stop(
                         "review_unverified_forwarded",
-                        f"{len(sent_unproven)} of {len(self.unverified)} unverified item(s): "
+                        f"{len(sent_unproven)} sent of {len(self.unproven)} that name code or "
+                        f"the change, {len(self.unverified)} unverified in all: "
                         + "; ".join(c[:80] for c in sent_unproven),
                     )
                 )

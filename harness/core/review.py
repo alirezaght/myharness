@@ -286,7 +286,8 @@ def parse(reply):
 def unverified(reply):
     """What the reviewer could not check from its packet: its `unverified` lines and the findings
     that say they rest on code it was not shown. Reported, and never counted against the change;
-    the ones that name tracked code also go to the writer's correction round (#408)."""
+    the ones that name tracked code or quote what the change touches also go to the writer's
+    correction round (#408, #425)."""
     return _read(reply)[2]
 
 

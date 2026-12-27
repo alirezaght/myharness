@@ -79,8 +79,11 @@ CATALOGUE = {
     ),
     "review_unverified_forwarded": (
         ADVISORY,
-        "Concerns the reviewer could not confirm, and that name code, were given to the writer's "
-        "correction round to check; the verdict does not depend on them.",
+        "Concerns the reviewer could not confirm, and that name code or quote something the change "
+        "touches, were given to the writer's correction round to check: the first of every review "
+        "batch, then the ones about the changed lines and then the others, each batch in turn. "
+        "The note counts the ones sent, the ones that qualified and every unverified item; the "
+        "verdict does not depend on them.",
     ),
     "review_evidence_failed": (
         ADVISORY,
