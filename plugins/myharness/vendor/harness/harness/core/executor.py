@@ -373,6 +373,7 @@ class Run:
         self.ownership = None
         self.review_partial = False
         self.review_shortened = False  # the last review was whole only for what #426 leaves out
+        self.review_restarted = False  # the review gave up the receipt's reviewed capture
         self.removal_candidates = []
         self.restore = None
         self.round_one = None
@@ -820,12 +821,14 @@ class Run:
         elif again:
             # The last review was whole only without unchanged text of long lines. Before #426 it
             # was cut, so this one was given the change again: it still is when its packets now
-            # hold the change as git wrote it. A continued attempt then had no reviewed capture,
-            # so no correction. Otherwise the recheck stays slim, and the next one tries again.
+            # hold the change as git wrote it. A continued attempt then had no reviewed capture:
+            # this one shows no correction and gives up the receipt's capture, so that only its
+            # own verdict leaves one (`_execute`). Otherwise the recheck stays slim, and the next
+            # one tries again.
             batches = batched("diff", base, None, as_git=True)
             slim_recheck = self.review_shortened = not batches
             if batches and self.continuation:
-                since = None
+                since, self.review_restarted = None, True
         deltas = [(None, None)]
         if since:
             why = "the correction's diff exceeded the review limit"
@@ -1477,6 +1480,8 @@ class Run:
                     verdict, review_findings = review_job.result()
                     if verdict:
                         reviewed = commit
+                    elif self.review_restarted:
+                        reviewed = None  # as before #426: the next attempt reviews all again
                     try:
                         evolve.record_signals(
                             self.store,
